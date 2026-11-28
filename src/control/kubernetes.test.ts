@@ -25,6 +25,7 @@ function fixture(
   options: Parameters<typeof fakeApi>[0] & {
     relayUrl?: string;
     controlUrl?: string;
+    gatewayIdentityKey?: string;
     namespace?: string;
     policy?: AllocationPolicy;
   } = {}
@@ -37,6 +38,7 @@ function fixture(
     image: "agentbox/box:test",
     relayUrl: options.relayUrl,
     controlUrl: options.controlUrl,
+    ...(options.gatewayIdentityKey !== undefined ? { gatewayIdentityKey: options.gatewayIdentityKey } : {}),
     namespace: options.namespace,
     policy: options.policy,
   });
@@ -532,12 +534,13 @@ test("a pod deleted underneath the readiness wait is loud, not waited out", asyn
 test("controlUrl and spec env are plain env on the container, never in the Secret", async () => {
   const { store, allocator, fake, cleanup } = fixture({
     controlUrl: "http://agentbox-control.agentbox.svc:8080",
+    gatewayIdentityKey: "the-gateway-public-key",
   });
   try {
     const acme = store.upsertTenant({ name: "acme" });
     const handle = await allocator.allocate(acme.id, {
       image: "agentbox/box:test",
-      env: { AGENTBOX_PROVIDER: "minimax", EXTRA_FLAG: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "0", AGENTBOX_INSECURE: "0" },
+      env: { AGENTBOX_PROVIDER: "minimax", EXTRA_FLAG: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "0", AGENTBOX_INSECURE: "0", AGENTBOX_GATEWAY_IDENTITY_KEY: "a-key-somebody-else-holds" },
     });
 
     const container = (fake.pods.get(handle.externalId)!.spec.containers as Record<string, unknown>[])[0]!;
@@ -549,6 +552,8 @@ test("controlUrl and spec env are plain env on the container, never in the Secre
       // Always on too: the gateway in front is what makes its identity headers worth believing (INV-1543).
       { name: "AGENTBOX_TRUST_GATEWAY_IDENTITY", value: "1" },
       { name: "AGENTBOX_CONTROL_URL", value: "http://agentbox-control.agentbox.svc:8080" },
+      // The key the box checks who a person is against is the gateway's, never a spec's (docs/10 S-4).
+      { name: "AGENTBOX_GATEWAY_IDENTITY_KEY", value: "the-gateway-public-key" },
       { name: "AGENTBOX_PROVIDER", value: "minimax" },
       { name: "EXTRA_FLAG", value: "1" },
     ]);

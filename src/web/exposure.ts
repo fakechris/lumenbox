@@ -25,6 +25,12 @@
  *   auth.ts): refused in an address and as a cookie, accepted as a bearer header only from this
  *   machine itself or through the gateway.
  *
+ * What public adds (R9, docs/10; R4's address): the address a sign-in is limited by is believed only
+ * from the proxies named in `AGENTBOX_TRUSTED_PROXIES`, since on the Internet anyone can reach the port
+ * and write `X-Forwarded-For`; a box behind the gateway believes only identity the gateway signed (S-4,
+ * gateway-identity.ts); the gateway's password list holds no password in clear and none generated at
+ * start (S-3, control/passwords.ts). R10's outside review is a person's, and the log says so.
+ *
  * Shared by the installation's web server and the control plane's gateway, so the two doors a
  * person can reach are held to one rule. It reads no environment: the caller passes what it read.
  */
@@ -52,6 +58,12 @@ export interface ExposureInput {
   insecure?: boolean;
   /** `AGENTBOX_NO_TOKEN=1`: serve with no check at all. */
   noToken?: boolean;
+  /** `AGENTBOX_TRUSTED_PROXIES` names the proxies `X-Forwarded-For` is believed from. */
+  trustedProxies?: boolean;
+  /** Behind the gateway: the box was told the gateway's public key (`AGENTBOX_GATEWAY_IDENTITY_KEY`). */
+  gatewaySigned?: boolean;
+  /** The control plane's gateway: how many of its password-list entries are in clear, and whether one was generated for this start. */
+  passwords?: { plain: number; generated: boolean };
 }
 
 export interface Exposure {
@@ -106,12 +118,14 @@ export function resolveExposure(input: ExposureInput): Exposure {
     );
     if (input.insecure === true) missing.push("AGENTBOX_INSECURE=1 no longer starts a server other machines can reach");
   }
+  const withoutTls = missing.length > 0;
+  if (level === "public") missing.push(...publicMissing(input, behindGateway));
   if (missing.length > 0) {
     const why = source === "declared"
       ? `AGENTBOX_EXPOSURE=${level}`
       : `it binds ${input.host}, which other machines can reach, so its exposure level is private`;
     throw new Error(
-      `Refusing to serve ${at} without TLS: ${why}, and that level requires what is missing here — ${missing.join("; ")}. ` +
+      `Refusing to serve ${at}${withoutTls ? " without TLS" : ""}: ${why}, and that level requires what is missing here — ${missing.join("; ")}. ` +
         "If only this machine can reach the port (a container published on loopback, a port-forward), say so with AGENTBOX_EXPOSURE=local."
     );
   }
@@ -124,9 +138,32 @@ export function resolveExposure(input: ExposureInput): Exposure {
         "The installation token is not a way in: it is accepted only as a bearer header from this machine itself.",
   ];
   if (level === "public") {
-    notes.push("exposure public: this version enforces HTTPS, Secure cookies and the token rule. The rest of what public requires (docs/106 §5, R4–R10) is not enforced yet.");
+    notes.push(
+      "exposure public: R1–R9 are held at start (docs/106 §5). R10 is a person's: an outside security review of the remote surface before a public deployment is sold, " +
+        "reports to the contact in SECURITY.md, and the release's third-party list (third-party-licenses.txt in the app)."
+    );
   }
   return { level, source, secureCookies: https, hsts: https, behindGateway, ...(publicOrigin !== undefined ? { publicOrigin } : {}), notes };
+}
+
+/** What public requires beyond private, each said with what to do (R9 and R4's address). */
+function publicMissing(input: ExposureInput, behindGateway: boolean): string[] {
+  const missing: string[] = [];
+  if (!behindGateway && input.trustedProxies !== true) {
+    missing.push(
+      "AGENTBOX_TRUSTED_PROXIES: name the TLS terminator's addresses (10.42.0.0/16, 192.0.2.10), or anyone on the Internet who reaches the port writes the X-Forwarded-For sign-in limits count by"
+    );
+  }
+  if (behindGateway && input.gatewaySigned !== true) {
+    missing.push("AGENTBOX_GATEWAY_IDENTITY_KEY: this box believes the gateway's plain identity headers, which anyone holding its UI token can write (docs/10 S-4); re-create it from a control plane that signs");
+  }
+  const passwords = input.passwords;
+  if (passwords !== undefined && passwords.generated) {
+    missing.push("AGENTBOX_CONTROL_USERS: a password generated for this start is printed in the log; set the list, each password hashed with `agentbox control hash-password`");
+  } else if (passwords !== undefined && passwords.plain > 0) {
+    missing.push(`AGENTBOX_CONTROL_USERS has ${passwords.plain} password(s) in clear (docs/10 S-3): replace each with what \`agentbox control hash-password\` prints`);
+  }
+  return missing;
 }
 
 const FORWARDING_HEADERS = ["x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip", "forwarded", "via"];

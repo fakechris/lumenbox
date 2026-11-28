@@ -70,7 +70,7 @@ this file and the headers disagree. Edit the header, not this table.
 
 | doc | title | status | updated |
 |---|---|---|---|
-| [06-deployment](06-deployment.md) | Deployment | current | 2026-11-27 |
+| [06-deployment](06-deployment.md) | Deployment | current | 2026-11-28 |
 | [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-11-21 |
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
@@ -98,7 +98,7 @@ this file and the headers disagree. Edit the header, not this table.
 |---|---|---|---|
 | [07-review](07-review.md) | Review against the specification | current | 2026-08-20 |
 | [09-tenancy](09-tenancy.md) | Tenancy: teams, users, and who may drive which agent | superseded by [22-domain-model](22-domain-model.md) — §3 retires per-agent visibility; §0 sets uniformity | 2026-08-19 |
-| [10-security-backlog](10-security-backlog.md) | Security backlog | current | 2026-11-19 |
+| [10-security-backlog](10-security-backlog.md) | Security backlog | current | 2026-11-28 |
 | [102-verification-reports](102-verification-reports.md) | 带录像的验证报告：场景与断言两级、时间轴、结论，在对话里是一张卡 | current | 2026-11-20 |
 | [104-axiomatic-design](104-axiomatic-design.md) | LumenBox 功能需求提取与 MIT 公理设计分析 | current | 2026-11-26 |
 | [107-organisation-sign-in](107-organisation-sign-in.md) | Signing in to an organisation with DingTalk: activation by an Admin, a box on first sign-in | superseded by [109-organisation-onboarding](109-organisation-onboarding.md) — activation now makes the person, their box and their agent at once; the rest is restated there | 2026-11-27 |

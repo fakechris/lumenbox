@@ -216,6 +216,20 @@ side; nothing is re-attached and no agent stops. Tokens minted, revoked and rota
 `tokens.jsonl`, approvals answered through the API or the Outbox name who answered them
 (`user:<person>`) in `policy.jsonl`, and `audit export` carries both.
 
+**Part 5: R9 and R10 for public** (INV-2217; `src/web/exposure.ts`, `src/web/gateway-identity.ts`,
+`src/control/passwords.ts`; docs/06 "What public adds"). Public starts only with what private needs
+plus: the proxies `X-Forwarded-For` is believed from named (`AGENTBOX_TRUSTED_PROXIES`), because
+R4 counts by that address and on the Internet anyone can write it; S-3 closed — the gateway's
+password list holds scrypt hashes, none in clear and none generated; S-4 closed — the gateway
+signs who a request is with a key only it holds, and a box behind it believes nothing else. S-2
+was closed for private and public in part 1. R10: the contact for reports is `SECURITY.md`
+(private reports through GitHub's advisories); every release build writes the third-party
+components the app carries, with their licence texts, to `dist/third-party-licenses.txt`, packs
+it into the app, and `release-check` refuses a release whose list is missing, stale or short of
+the dependency closure. The outside review is not something code can do; it is still owed before
+the first public deployment is sold. Not met at public, and not part of R9–R10: R5's strict
+`script-src` (the page still allows inline script).
+
 Where else a box is started from is changed with it (INV-2299):
 
 - **A personal box on Kubernetes**: its Secret is re-written from the host's token file once the box
@@ -276,7 +290,7 @@ first delivery; the client API is needed only when they show the board on a scre
 | 2. Organisation onboarding | docs/109: DingTalk sign-in, activation that makes the person, their box and their agent, the first chat, organisation skills | Not built. Feishu sign-in, the directory sync, roles, quotas and personal boxes on Kubernetes exist |
 | 3. Remote access, private level | §5 R1–R8 at **private**, and R9's part for that level (S-2 of docs/10 closed); a cluster rerun of what 0.4.8 fixed (sessions across a restart, Admins managing every member's box) | Part built (INV-2204 parts 1–3): the declared level and its start-up check, R1, R2, R4, R5 (except a strict `script-src`), R6, R7, R8, and S-2 closed for private. Not done: the kind pass through a TLS Ingress. Role-chosen view-only stream, per-person hashed MCP tokens and the audit export exist |
 | 4. Client API, read slice | `/meta`, `/me`, `/agents`, `/work`, `/board`, `/events`, `/changes`; pure default-deny route table; service and personal tokens with scopes and views; OpenAPI + contract tests | Built (INV-2213, three parts): `/meta`, `/me`, `/agents`, `/work` (with history), `/board`, `/changes`, `/events`, the route table, personal and service tokens, the OpenAPI document on the surface ratchet, the contract tests and the Swift and Kotlin generation check — §8.1. The page has no form for the tokens yet (INV-2316); minting asks for a sign-in in the last ten minutes (INV-2318, §8.1) |
-| 5. Client API, the rest; remote access, public level | Auth & device credentials, polymorphic decisions, conversations & uploads, deliverables, desktop tickets; R9–R10 | Built (INV-2214 parts 1–4): auth and device credentials; decisions, the inbox and step-up; conversations, uploads and the live stream; deliverables and desktop view tickets, §8.1. R9–R10: not built |
+| 5. Client API, the rest; remote access, public level | Auth & device credentials, polymorphic decisions, conversations & uploads, deliverables, desktop tickets; R9–R10 | Built (INV-2214 parts 1–4): auth and device credentials; decisions, the inbox and step-up; conversations, uploads and the live stream; deliverables and desktop view tickets, §8.1. R9–R10 (INV-2217, §5 part 5): built, except the outside review R10 asks of a person |
 | 6. Shared storage for an organisation; mobile apps | Shared storage: a design of its own. Native iOS and Android clients, encrypted relay and wake-only push: docs/110 | Decided in docs/110; not built |
 
 ### 8.1 The client API as built (INV-2213)

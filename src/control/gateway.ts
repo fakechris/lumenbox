@@ -32,14 +32,16 @@
  *     down; nobody can watch them, which is recoverable, and a restart costs nothing.
  */
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual, type KeyObject } from "node:crypto";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect as netConnect, type Socket } from "node:net";
 import { parseCookies, safeNext } from "../web/auth.ts";
 import { HSTS } from "../web/exposure.ts";
+import { IDENTITY_HEADER, signIdentity } from "../web/gateway-identity.ts";
 import { originRefusal, securityHeaders } from "../web/browser-guard.ts";
 import { clientAddress, type SignInGuard } from "../web/sign-in-limits.ts";
 import { adminRouteOf, handleAdmin } from "./admin.ts";
+import { isPasswordHash, verifyPasswordHash } from "./passwords.ts";
 import type { BoxAllocator, BoxHandle } from "./allocator.ts";
 import { isRole, type ControlStore, type Role } from "./store.ts";
 import { handleTemplateApi, renderSharePage, sharePageIdOf, templateRouteOf } from "./templates.ts";
@@ -60,12 +62,13 @@ export interface IdentityProvider {
 }
 
 /**
- * A password list, as the placeholder.
+ * A password list.
  *
- * Honest about what it is not: passwords are compared, not hashed with a slow KDF, and there is no
- * lockout, no rotation and no second factor. It is a stand-in that makes the rest of the gateway
- * real, and it should be replaced by an identity provider before anyone who is not the operator uses
- * it. The comparison is at least timing-safe, because that costs one function call.
+ * Each password is a slow hash (`scrypt.…`, passwords.ts, docs/10 S-3) or, below the public level,
+ * still in clear, compared timing-safe; `plain` says how many are, and a public gateway does not
+ * start with any. Wrong tries wait and are recorded by the sign-in limits (R4). Honest about what it
+ * is not: no second factor, and rotation is the operator editing the list. A user who is not on the
+ * list costs one hash, like one who is.
  */
 export class PasswordListIdentity implements IdentityProvider {
   constructor(private readonly users: ReadonlyMap<string, { password: string; tenant: string }>) {}
@@ -81,14 +84,19 @@ export class PasswordListIdentity implements IdentityProvider {
     return new PasswordListIdentity(users);
   }
 
+  /** How many entries hold a password in clear. */
+  get plain(): number {
+    return [...this.users.values()].filter(user => !isPasswordHash(user.password)).length;
+  }
+
   async authenticate(username: string, password: string): Promise<string | undefined> {
     const found = this.users.get(username);
-    // Compared even when the user does not exist, so the answer takes the same time either way.
-    const expected = found?.password ?? randomBytes(16).toString("hex");
+    if (found === undefined || isPasswordHash(found.password)) {
+      return (await verifyPasswordHash(password, found?.password)) && found !== undefined ? found.tenant : undefined;
+    }
     const a = Buffer.from(password);
-    const b = Buffer.from(expected);
-    const matches = a.length === b.length && timingSafeEqual(a, b);
-    return matches && found !== undefined ? found.tenant : undefined;
+    const b = Buffer.from(found.password);
+    return a.length === b.length && timingSafeEqual(a, b) ? found.tenant : undefined;
   }
 }
 
@@ -157,6 +165,8 @@ export interface GatewayOptions {
   identity: IdentityProvider;
   /** Signs sessions. Minted if absent, which logs everyone out on restart — fine for development. */
   sessionSecret?: Buffer;
+  /** Signs who a proxied request is, for boxes told its public half (web/gateway-identity.ts, docs/10 S-4). */
+  identityKey?: KeyObject;
   /** The image a new box is created from. */
   image: string;
   /**
@@ -245,7 +255,7 @@ export function stripIdentityHeaders<T extends Record<string, unknown>>(headers:
   for (const name of Object.keys(copy)) {
     // Node lower-cases incoming header names, but a comparison that assumes so would break the
     // moment this is reused somewhere that does not.
-    if (name.toLowerCase() === USER_HEADER || name.toLowerCase() === ROLE_HEADER) {
+    if (name.toLowerCase() === USER_HEADER || name.toLowerCase() === ROLE_HEADER || name.toLowerCase() === IDENTITY_HEADER) {
       delete copy[name];
     }
   }
@@ -511,6 +521,12 @@ export class Gateway {
     res.end();
   }
 
+  /** The same person and role, signed for a box that checks (S-4); good as long as a session, because a desktop socket asks again while it is open. */
+  private signedIdentity(session: Session): Record<string, string> {
+    const key = this.options.identityKey;
+    return key === undefined ? {} : { [IDENTITY_HEADER]: signIdentity(key, { userId: session.userId, role: session.role }, Date.now() + SESSION_TTL_MS) };
+  }
+
   /** Forwards a request to the tenant's box UI, holding the credential back. */
   private proxy(
     req: IncomingMessage,
@@ -530,6 +546,7 @@ export class Gateway {
       // token above, which is the proof the request came through here.
       [USER_HEADER]: session.userId,
       [ROLE_HEADER]: session.role,
+      ...this.signedIdentity(session),
     };
     const cookie = forwardableCookies(req.headers.cookie);
     if (cookie === undefined) delete headers.cookie;
@@ -606,6 +623,7 @@ export class Gateway {
       forwarded.authorization = `Bearer ${box.tokens.ui}`;
       forwarded[USER_HEADER] = session.userId;
       forwarded[ROLE_HEADER] = session.role;
+      Object.assign(forwarded, this.signedIdentity(session));
       const cookie = forwardableCookies(req.headers.cookie);
       if (cookie !== undefined) forwarded.cookie = cookie;
 
