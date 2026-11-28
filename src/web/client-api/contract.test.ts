@@ -248,7 +248,7 @@ test("agents, work and the board show what the page shows this person: their box
   assert.deepEqual([open.total, open.cards[0]!.id], [2, ids.t1], "the card waiting on Dee is first");
 
   // A service token: Ann's reach (Pat's box is closed to Admins too), and only what its view names.
-  const service = async (view: Record<string, unknown>) => (await box.mint({ kind: "service", principalId: "ann", label: "Acme", scopes: ["agents:read", "work:read"], view })).token;
+  const service = async (view: Record<string, unknown>) => (await box.mint({ kind: "service", principalId: "ann", label: "Acme", scopes: ["agents:read", "work:read", "chat:read"], view })).token;
   const none = await service({});
   assert.deepEqual((await read<Page<unknown>>("listAgents", none)).items, [], "a view that names nothing shows nothing");
   assert.deepEqual((await read<Page<unknown>>("listWork", none)).items, []);
@@ -264,7 +264,9 @@ test("agents, work and the board show what the page shows this person: their box
   assert.ok(namedWork.items.every(item => item.agentId === undefined), "and without naming an agent its view does not");
   await assertRefusal(await box.call(op("getWork"), { token: named, id: ids.t4 }), "api-not-found", "work outside the view");
   const withText = await service({ allAgents: true, allWork: true, conversationText: true });
-  assert.equal((await read<Work>("getWork", withText, { id: ids.t1 })).description, "Draft the plan for the December issue.");
+  const textual = await read<Work>("getWork", withText, { id: ids.t1 });
+  assert.equal(textual.description, "Draft the plan for the December issue.");
+  assert.equal((await box.call(op("listMessages"), { token: withText, id: textual.conversationId! })).status, 200, "with the text, its conversation opens");
 });
 
 /** Reads a server-sent event stream until `ready`, and gives each event's name, id and data. */
