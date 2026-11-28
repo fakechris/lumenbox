@@ -72,7 +72,7 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   const patBot = registry.create({ name: "PatBot", boxId: "pat-box" });
   const board = new TaskStore(join(home, "tasks.jsonl"));
   // Asked for three days ago: a close may be proposed only once the requester has had time to look.
-  const t1 = board.create({ title: "Plan the issue", description: "Draft the plan for the December issue.", requester: "dee", assigneeId: writer.id, now: new Date(Date.now() - 3 * 24 * 3_600_000) })!;
+  const t1 = board.create({ title: "Plan the issue", description: "Draft the plan for the December issue.", requester: "dee", assigneeId: writer.id, conversation: "main", now: new Date(Date.now() - 3 * 24 * 3_600_000) })!;
   const t2 = board.create({ title: "Write the lead story", requester: "dee", assigneeId: writer.id, origin: { kind: "internal", parentId: t1.id } })!;
   board.update(t2.id, { status: "blocked", note: "Halfway through the draft.", waitingOn: "the photographs" }, writer.id); // a start puts "doing" back to "open"
   const t3 = board.create({ title: "Pat's private errand", requester: "pat", assigneeId: patBot.id })!;

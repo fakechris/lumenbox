@@ -12,6 +12,7 @@ import { type BoardItem, boardOrder, isTaskRef } from "../board-order.ts";
 import { lastReport } from "../task-board-record.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
+import { conversationIdOf } from "./conversations.ts";
 import { deliverableRefs } from "./deliverables.ts";
 import { apiTime } from "./times.ts";
 import { WAIT_KINDS, WORK_STATES } from "./schema.ts";
@@ -24,6 +25,8 @@ interface Reading {
   mine: readonly BoardItem[];
   theirs: readonly BoardItem[];
   agentName(id: string): string | undefined;
+  /** The v1 id of the conversation this work was asked in, when the caller may open it with `/conversations/{id}`. */
+  conversationOf(task: Task): string | undefined;
 }
 
 function readingOf(call: Call): Reading {
@@ -32,7 +35,19 @@ function readingOf(call: Call): Reading {
   const { mine, theirs } = call.deps.world.attention(call.caller!.person, visible);
   const names = new Map(call.deps.world.agents().map(agent => [agent.id, agent.name]));
   const owed = new Map(mine.filter(item => isTaskRef(item.ref)).map(item => [item.ref, item]));
-  return { sight, owed, mine, theirs, agentName: id => names.get(id) };
+  // What `conversationFor` would open: the agent's, readable as conversation text with `chat:read`, and still there.
+  const mayRead = sight.text && call.caller!.credential.scopes.includes("chat:read");
+  const threads = new Map<string, ReadonlySet<string>>();
+  const threadsOf = (agentId: string): ReadonlySet<string> => {
+    if (!threads.has(agentId)) threads.set(agentId, new Set(call.deps.chat.conversations(agentId).map(row => row.id)));
+    return threads.get(agentId)!;
+  };
+  const conversationOf = (task: Task): string | undefined => {
+    const { assigneeId, conversation } = task;
+    if (!mayRead || assigneeId === undefined || conversation === undefined || !names.has(assigneeId) || !sight.agent(assigneeId)) return undefined;
+    return threadsOf(assigneeId).has(conversation) ? conversationIdOf(assigneeId, conversation) : undefined;
+  };
+  return { sight, owed, mine, theirs, agentName: id => names.get(id), conversationOf };
 }
 
 /** The highest piece of work above this one the caller may read: the grouping a client shows. */
@@ -52,6 +67,7 @@ export function workOf(task: Task, reading: Reading) {
   const agentId = task.assigneeId !== undefined && sight.agent(task.assigneeId) ? task.assigneeId : undefined;
   const parent = task.origin?.parentId === undefined ? undefined : sight.byId.get(task.origin.parentId);
   const summary = lastReport(task)?.note;
+  const conversationId = reading.conversationOf(task);
   return {
     id: task.id,
     title: task.title,
@@ -59,7 +75,7 @@ export function workOf(task: Task, reading: Reading) {
     topLevelId: visibleTop(task, sight).id,
     ...(parent !== undefined && sight.task(parent) ? { parentId: parent.id } : {}),
     ...(agentId !== undefined ? { agentId, ...(reading.agentName(agentId) !== undefined ? { agentName: reading.agentName(agentId) } : {}) } : {}),
-    ...(task.conversation !== undefined ? { conversationId: task.conversation } : {}),
+    ...(conversationId !== undefined ? { conversationId } : {}),
     waitsOnMe: owed !== undefined,
     ...(owed !== undefined && (WAIT_KINDS as readonly string[]).includes(owed.kind) ? { waitKind: owed.kind } : {}),
     ...(summary !== undefined && summary !== "" ? { summary } : {}),
