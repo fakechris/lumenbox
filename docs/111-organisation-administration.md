@@ -45,16 +45,16 @@ Three rules follow, and every capability in §2 is checked against them:
 
 | Area | Acts | Recorded (today) |
 |---|---|---|
-| People | Activate a person or a department (not a department as Admins); approve or dismiss a request; set a role; remove a person; end one sign-in or all of a person's sessions; issue an invite code | Activations: `activations.jsonl`. Roles, removals, sign-outs, invites: **log only** |
+| People | Activate a person or a department (not a department as Admins); approve or dismiss a request; set a role; remove a person; end one sign-in or all of a person's sessions; issue an invite code | Activations: `activations.jsonl`. A person added, a role, a sign-in linked or taken, a removal, a sign-out: `administration.jsonl`, written first (INV-2313). An invite: `tokens.jsonl`, written first |
 | Directory | Sync now; confirm or dismiss a held sync | `activations.jsonl` |
 | Channels | Add, edit, remove a door; public address; connectors | **log only** |
-| Boxes | See every personal box (owner, state, image, age, quota); stop, keep, delete, recover; update images; limits; attach and detach shared boxes and nodes | **nothing** for personal-box acts; log only for the rest |
+| Boxes | See every personal box (owner, state, image, age, quota); stop, keep, delete, recover; update images; limits; attach and detach shared boxes and nodes | Personal-box acts: `administration.jsonl`, written first (INV-2298). A connection code and a box token's rotation: `tokens.jsonl`. **Log only** for the rest |
 | Quotas | Default, per department, per person | **log only** |
 | Organisation knowledge | Review, publish, correct | `org-knowledge.jsonl`, `receipts.jsonl` |
 | Organisation skills | Publish, update, withdraw, mark required; review members' offers | `org-skills.jsonl` |
 | Models and spend | Provider keys, fallbacks, spend limits, push allowance, pausing an agent | `spend-limits.jsonl`; keys **log only** |
 | Policy | Rules, scopes, bundles, hooks, the vault's entries (never their values) | Rules: `policy.jsonl`. The rest **log only**; the vault records only reads (`vault-audit.jsonl`) |
-| Tokens | Revoke anybody's side-door token | **nothing** |
+| Tokens | Revoke anybody's side-door token | `tokens.jsonl` (INV-2204 part 4), written after the revocation: a failed write is logged, not refused (§7) |
 | Watching | Spend, network events, behaviour audit, guest audit, approvals in every box (`seesAgent`) | — |
 
 ### 2.2 May not
@@ -80,8 +80,10 @@ process.
 |---|---|---|---|
 | `sign-ins.jsonl` | Sign-ins that worked and that failed or were limited, with address and peer | Yes | **No** |
 | `desktop-sessions.jsonl` | Who watched or drove which desktop, how long, whether input was sent | Yes | **No** |
-| `activations.jsonl` | Activations, requests, enrolment, boxes asked for, leaving, held syncs | **No** | **No** (the route exists) |
-| `org-skills.jsonl` | Publish, update, withdraw, require (and, with #868, members' consent) | **No** | **No** (the route exists) |
+| `administration.jsonl` | Every other Admin act (§2.1), written before it takes effect: who, at which role, what, to whom or what, when, from which address and door (`src/host/admin-ledger.ts`) | Yes: a box's acts with that box, the rest with every box | **No** |
+| `tokens.jsonl` | Credentials minted, revoked, rotated: side-door and client tokens, devices, invites, connection codes, box tokens | Yes | **No** |
+| `activations.jsonl` | Activations, requests, enrolment, boxes asked for, leaving, held syncs | Yes | **No** (the route exists) |
+| `org-skills.jsonl` | Publish, update, withdraw, require (and, with #868, members' consent) | Yes | **No** (the route exists) |
 | `org-knowledge.jsonl`, `receipts.jsonl` | Promotions, decisions, corrections | No | Memory review |
 | `policy.jsonl` | Approvals asked, granted, revoked, used; stops; rule loads | Yes | Partly |
 | `vault-audit.jsonl` | Each read of a secret by an agent | Yes | **No** |
@@ -90,8 +92,11 @@ process.
 | `usage.jsonl` | Tokens and cost per agent, box, person | Yes | Spend |
 | Control plane `audit` table | Every act on the control plane's admin surface | Its own route | Its own page |
 
-**Gaps** (§8): the acts marked *log only* or *nothing* in §2.1; four ledgers missing from the
-export; five not shown anywhere; `network-events` rotation drops a generation from the export;
+Which ledger each Admin route writes, or why it writes none, is a table the build checks
+(`ADMIN_ROUTES` in `src/host/architecture-guard.test.ts`): an Admin route that changes state and is
+not in it fails the build.
+
+**Gaps** (§8): the acts marked *log only* in §2.1; `memory-audit` missing from the export; five not shown anywhere; `network-events` rotation drops a generation from the export;
 the export is a CLI command on the server with no role of its own and covers one box at a time.
 
 **Retention.** Records are append-only and kept; three are compacted with archives the export
@@ -144,7 +149,9 @@ machine — the export is the way out.
 ## 7. What must hold
 
 - Every audit act in §3's sense writes its line before it takes effect; a failure to write
-  refuses the act.
+  refuses the act (`admin-ledger-failed`). One exception: revoking a credential is not refused
+  when its line cannot be written — that would keep the credential alive — and the failure is
+  logged.
 - No audit line holds a credential, a secret's value, or the content of a box.
 - The export can be produced for the whole organisation for a time window, and a reader can tell
   from its manifest that nothing was removed from the middle of a ledger.
@@ -156,8 +163,8 @@ machine — the export is the way out.
 |---|---|---|
 | 1 | An Admin can read a member's agent's memory by promoting it; receipts and the team-memory review are not filtered by box | INV-2297 (bug) |
 | 2 | An Admin can transfer a personal box to themselves; personal-box acts record nothing | INV-2298 (bug) |
-| 3 | Roles, removals, sign-outs, invites, channels, quotas, keys, scopes, bundles, hooks, vault changes and token mint/revoke are log only | To propose: one administration ledger written by every Admin route |
-| 4 | `activations`, `org-skills`, `memory-audit` and the new administration ledger are not in the export; `network-events.1` is not read | Same proposal |
+| 3 | Channels, quotas, keys, scopes, bundles, hooks, vault changes and the rest of the box acts are log only (people and personal boxes are written first; the guard's `pending` list names the rest) | INV-2313 PR 2 |
+| 4 | `memory-audit` is not in the export; `network-events.1` is not read | INV-2313 PR 2 |
 | 5 | The export is per box, CLI only, with no role | To propose: an organisation-wide export, Admin-only, from the page as well |
 | 6 | No audit view; five ledgers shown nowhere | To propose: the Audit pane (§5) |
 | 7 | Retention not configurable; no off-machine shipping | Later |

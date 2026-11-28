@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -350,6 +350,9 @@ test("member provisioning uses canonical owner, rejects injected host options, e
     });
     assert.equal(cleanup.status, 200);
     assert.deepEqual(((await cleanup.json()) as { boxes: unknown[] }).boxes, []);
+    // Written through the request's own writer (INV-2313): who, at which role, from where, beside what was done.
+    const line = JSON.parse(readFileSync(join(home, "administration.jsonl"), "utf8").trim().split("\n").pop()!) as Record<string, string>;
+    assert.deepEqual([line.act, line.box, line.by, line.role, line.address], ["personal-box.cleanup", orphan.id, "operator", "admin", "127.0.0.1"]);
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;

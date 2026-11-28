@@ -3,7 +3,7 @@ import { roleAtLeast, type Principal, type Principals } from "../host/principals
 import { personalBoxesOf } from "../host/box-quota.ts";
 import type { apiError } from "./api-error.ts";
 import type { AutoPersonalBoxes } from "../host/auto-personal-box.ts";
-import type { AdminAct, WriteAdminAct } from "../host/admin-ledger.ts";
+import { recorded, type AdminAct, type WriteAdminAct } from "../host/admin-ledger.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 
 interface Deps {
@@ -38,8 +38,8 @@ export function ownerCanSignIn(principals: Pick<Principals, "byId" | "hasCurrent
 
 /** Writes the act first; false, with the refusal sent, when it could not be written. */
 function noted(deps: Pick<Deps, "record" | "send" | "error">, act: AdminAct): boolean {
-  try { deps.record(act); return true; }
-  catch { deps.send(503, deps.error("admin-ledger-failed")); return false; }
+  if (recorded(deps.record, act)) return true;
+  deps.send(503, deps.error("admin-ledger-failed")); return false;
 }
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Personal computer operation failed.";
