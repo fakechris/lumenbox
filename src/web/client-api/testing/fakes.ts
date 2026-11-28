@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { createServer } from "node:http";
 import { BOXD_PROTOCOL } from "../../../protocol/index.ts";
 
-/** A box daemon: health, uploads kept by path, listings of what was uploaded, and an empty answer for anything else. */
+/** A box daemon: health, uploads kept by path, listings of what was uploaded, desktop sockets held open, and an empty answer for anything else. */
 export async function fakeBox(t: TestContext) {
   const uploads = new Map<string, Buffer>();
   const daemon = createServer(async (req, res) => {
@@ -24,9 +24,16 @@ export async function fakeBox(t: TestContext) {
     }
     res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
   });
+  // A desktop's socket: answered as a WebSocket, held open, and named by the path it asked for.
+  const sockets: { path: string; socket: import("node:net").Socket }[] = [];
+  daemon.on("upgrade", (req, socket) => {
+    sockets.push({ path: req.url ?? "", socket: socket as import("node:net").Socket });
+    socket.on("error", () => {});
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: x\r\n\r\n");
+  });
   await new Promise<void>(resolve => daemon.listen(0, "127.0.0.1", resolve));
-  t.after(() => { daemon.closeAllConnections(); daemon.close(); });
-  return { uploads, port: (daemon.address() as { port: number }).port };
+  t.after(() => { for (const held of sockets) held.socket.destroy(); daemon.closeAllConnections(); daemon.close(); });
+  return { uploads, sockets, port: (daemon.address() as { port: number }).port };
 }
 
 /** The card the scripted model draws, and its one action. */

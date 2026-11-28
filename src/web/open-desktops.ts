@@ -29,7 +29,8 @@ export class OpenDesktops {
       // The holder may have something to say to the page first (why it ended); the socket goes either way.
       try { held.revoked?.(); } catch { /* the record is not a reason to keep the socket */ }
       // After what was written to it has gone out: a reason said to the page must arrive before the socket does not.
-      socket.destroySoon();
+      // A relay's socket is an in-memory stream with no destroySoon: ended, which also lets what was written go first.
+      if (typeof socket.destroySoon === "function") socket.destroySoon(); else socket.end();
       closed++;
     }
     return closed;

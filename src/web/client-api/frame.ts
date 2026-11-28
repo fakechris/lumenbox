@@ -23,6 +23,8 @@ import { type IdempotencyStore, KEY_PATTERN } from "../idempotency.ts";
 import type { ClientCredential, McpTokenStore } from "../mcp-tokens.ts";
 import type { DeviceAuth } from "./auth.ts";
 import type { ChatAccess } from "./conversations.ts";
+import type { FileAccess } from "./deliverables.ts";
+import type { DesktopAccess } from "./desktops.ts";
 import type { DecisionAccess } from "./inbox.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
@@ -53,6 +55,8 @@ export interface AgentFact {
   hidden: boolean;
   /** In a turn now. */
   working: boolean;
+  /** Its sandbox has a desktop to watch now. */
+  hasDesktop?: boolean;
 }
 
 /** What the read operations read, as the server has it at the moment of the call (mount.ts wires it). */
@@ -84,6 +88,10 @@ export interface ClientApiDeps {
   decisions: DecisionAccess;
   /** Conversations: what was said, sending, stopping, files, the live stream (conversations.ts). */
   chat: ChatAccess;
+  /** Deliverables' kept copies and their download links (deliverables.ts). */
+  files: FileAccess;
+  /** Desktops and their client tickets (desktops.ts). */
+  desktops: DesktopAccess;
   /** The roster person with this id, now; undefined once they are gone. */
   person(id: string): ClientPerson | undefined;
   installationMode(): "single-machine" | "organisation";
@@ -291,9 +299,10 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
         operation, params: read.values, body: body.values, ...(upload !== undefined ? { upload } : {}), ...(caller !== undefined ? { caller } : {}), deps, requestId, locale: requestLocaleOf(req), stillValid, track,
         signInFailed: reason => deps.signIns.failed(req, reason), signInSucceeded: account => deps.signIns.succeeded(req, account),
       };
-      if (operation.stream === true) {
+      // A stream, or a file's bytes: the handler writes the answer itself once the frame has said yes.
+      if (operation.stream === true || operation.download === true) {
         const opened = await handler(call);
-        if (!isStream(opened)) throw new Error(`${operation.operationId} is a stream and answered something else`);
+        if (!isStream(opened)) throw new Error(`${operation.operationId} writes its own answer and answered something else`);
         opened.open(req, res, requestId);
         return true;
       }

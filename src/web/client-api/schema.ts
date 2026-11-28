@@ -19,7 +19,7 @@
 import type { ErrorCode } from "../../i18n/server-errors.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 5;
+export const API_REVISION = 6;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -103,7 +103,7 @@ export const WORK_STATES = ["open", "doing", "blocked", "review", "done", "dropp
 export const WAIT_KINDS = ["question", "review", "close-proposal", "reauthorize", "flagged", "nudged", "waiting"] as const;
 export const AGENT_STATUSES = ["working", "idle"] as const;
 export const ACTOR_KINDS = ["person", "agent", "system"] as const;
-export const CHANGE_TYPES = ["work", "agent", "inbox", "conversation", "message"] as const;
+export const CHANGE_TYPES = ["work", "agent", "inbox", "conversation", "message", "deliverable"] as const;
 /** A conversation: an agent's own (`main`, the page's chat), an outside chat's, or another thread. */
 export const CONVERSATION_KINDS = ["main", "chat", "other"] as const;
 /** What one entry of a conversation is, as the page draws it (web/transcript.ts). */
@@ -177,6 +177,10 @@ export const ERRORS = {
   "upload-too-large": { status: 413, meaning: "Larger than this kind of file may be: an image 10 MB, a voice note or another file 20 MB." },
   "upload-type-refused": { status: 415, meaning: "`Content-Type` is not one taken here, or an image's bytes are not the image type it names." },
   "upload-unknown": { status: 400, meaning: "An `attachmentIds` entry is not an upload this person made to this conversation in the last 24 hours." },
+  "link-expired": { status: 410, meaning: "This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` for a new one." },
+  "deliverable-missing": { status: 409, meaning: "The deliverable is on the record but its kept copy is missing or does not match its digest." },
+  "desktop-control-refused": { status: 403, meaning: "Driving a desktop is not offered through v1: a ticket is `view` only." },
+  "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
 
@@ -232,6 +236,7 @@ export const SCHEMAS = {
     teams: list(text("A team: a label on agents in one box."), "The teams the agent is on."),
     status: known("`working`: in a turn now. `idle`: not.", AGENT_STATUSES),
     isHome: flag("Whether a direct message from the person reaches this agent."),
+    hasDesktop: flag("Whether its sandbox has a desktop to watch now (`POST /desktops/{agentId}/tickets`). Like `status`, not a durable change."),
   }, ["id", "name", "boxId", "boxName", "teams", "status", "isHome"]),
   AgentPage: object("A page of agents, by name.", {
     items: list(ref("Agent"), "The agents on this page."),
@@ -259,7 +264,8 @@ export const SCHEMAS = {
     waitKind: known("What the person owes, when `waitsOnMe`.", WAIT_KINDS),
     summary: text("The newest thing said about what was done (the result so far), cut to 700 characters."),
     description: text("The request in full. Absent for a service token whose view does not include conversation text."),
-    deliverableIds: list(text("A deliverable id."), "What it handed over."),
+    deliverableIds: list(text("A deliverable id."), "What it handed over: ids within this work. `deliverables` carries the ids `GET /deliverables/{id}` takes."),
+    deliverables: list(ref("DeliverableRef"), "What it handed over, newest last."),
     due: text("When it is due: a date (`2026-12-01`) or a time, as given."),
     createdAt: time("When it was asked for."),
     updatedAt: time("When it last changed."),
@@ -300,6 +306,7 @@ export const SCHEMAS = {
     id: text("Its id."),
     op: known("`upsert`: it is new or changed. `delete`: it is gone.", CHANGE_OPS),
     conversationId: text("For a `message`: the conversation it is in."),
+    workId: text("For a `deliverable`: the work it was handed over for."),
   }, ["seq", "at", "type", "id", "op"]),
   Changes: object([
     "What changed since `since`, oldest first, each thing once (its newest change).",
@@ -586,6 +593,39 @@ export const SCHEMAS = {
   }, ["phrase", "state"]),
   StreamTurn: object("A turn in this conversation.", { state: known("`started`, `ended`, `failed`, or `stopped`.", TURN_STATES) }, ["state"]),
   StreamMessage: object("A message: for `sent`, the `messageId` a send answered; for `message`, a `Message.id` to read with `after`.", { id: text("The id.") }, ["id"]),
+  DeliverableRef: object("A file the agent handed over for a piece of work: copied when it was handed over, so it is what was delivered whatever the sandbox does next.", {
+    id: text("What `GET /deliverables/{id}` names. Opaque."),
+    name: text("Its file name."),
+    sizeBytes: { type: "integer", format: "int64", description: "Its size." },
+    note: text("What it is, in the agent's words."),
+    at: time("When it was handed over."),
+  }, ["id", "name", "sizeBytes", "at"]),
+  Deliverable: object("A deliverable and a link to its bytes. The link needs no credential, works for five minutes, for this one file, while the credential that asked still works and its person may still read the work; then ask again.", {
+    id: text("The deliverable."),
+    workId: text("The work it was handed over for."),
+    name: text("Its file name."),
+    mimeType: text("Its type, by its name: what it is sent as when it is one a client may show (an image, a recording, text); otherwise `application/octet-stream`."),
+    sizeBytes: { type: "integer", format: "int64", description: "Its size." },
+    sha256: text("The SHA-256 of its bytes, hex: the link's answer carries the same in `X-Content-SHA256`."),
+    note: text("What it is, in the agent's words."),
+    at: time("When it was handed over."),
+    url: text("Where its bytes are: a path on this server, `GET` with no credential."),
+    urlExpiresAt: time("When `url` stops working."),
+  }, ["id", "workId", "name", "mimeType", "sizeBytes", "sha256", "at", "url", "urlExpiresAt"]),
+  DesktopTicketRequest: request("A ticket to watch an agent's desktop.", {
+    mode: known("`view`: watch. `control` is not offered through v1 and is refused.", ["view", "control"]),
+  }, []),
+  DesktopTicket: object([
+    "One use, within 60 seconds: open a WebSocket to `path` on this server (or, through the relay, to `relayPath`) and speak RFB, read-only. The stream is the",
+    "sandbox's view-only one whatever is sent on it; it closes when the credential or the person's access ends, and after fifteen minutes with nothing moving.",
+  ].join(" "), {
+    ticket: text("The ticket. It is in `path` already; it is a credential for one use: keep it out of logs."),
+    path: text("Where to open the socket over HTTPS, ticket included."),
+    relayPath: text("Where to open it through the encrypted relay (a personal installation), ticket included."),
+    mode: known("`view`.", ["view", "control"]),
+    expiresInSeconds: { type: "integer", description: "Seconds it is good for, from when it was issued." },
+    expiresAt: time("When it can no longer be used."),
+  }, ["ticket", "path", "relayPath", "mode", "expiresInSeconds", "expiresAt"]),
   DeviceEnded: object("A device signed out: its tokens stopped working, its open streams closed. Calling with them now answers `access-removed`.", {
     id: text("The device."),
     endedAt: time("When."),
@@ -639,6 +679,8 @@ export interface Operation {
   stream?: true;
   /** The body is a file's bytes (`application/octet-stream` in the document), at most `UPLOAD_MAX_BYTES`, not JSON. */
   upload?: true;
+  /** The answer is a file's bytes, written by the handler (`application/octet-stream` in the document); no `ETag`. */
+  download?: true;
 }
 
 /** The largest body an `upload` operation reads: what the sandbox's own upload takes, with room to spare. */
@@ -902,6 +944,33 @@ export const OPERATIONS = [
       "the person must be able to enter. Then send it with a message (`attachmentIds`); the agent is told where it is.",
     ].join(" "),
   },
+  {
+    operationId: "getDeliverable", method: "GET", path: "/deliverables/{id}", auth: "credential", scope: "files:read", tier: "stable", response: "Deliverable",
+    pathParams: [{ name: "id", description: "The deliverable's id (`Work.deliverables[].id`).", schema: { type: "string", maxLength: 400 } }], errors: ["api-not-found"],
+    summary: "A deliverable, and a short-lived link to its bytes",
+    description: "On work the caller may read (for a service token, work its view names). The link is good for five minutes; asked again while it has more than a minute left, the answer is the same link.",
+  },
+  {
+    operationId: "downloadDeliverable", method: "GET", path: "/deliverables/{id}/content", auth: "none", tier: "stable", response: "Deliverable", download: true,
+    pathParams: [{ name: "id", description: "The deliverable's id.", schema: { type: "string", maxLength: 400 } }],
+    query: [{ name: "link", description: "The link's secret, as `Deliverable.url` gives it.", schema: { type: "string", maxLength: 100 }, required: true }],
+    errors: ["api-not-found", "link-expired", "deliverable-missing"],
+    summary: "A deliverable's bytes, by its link",
+    description: [
+      "What `Deliverable.url` names: no credential, the link is one. `application/octet-stream` unless the file is one a client may show (an image, a recording,",
+      "text, each under a type that is not run), `Content-Disposition` with its name, `X-Content-SHA256`, `Cache-Control: no-store`. Unknown link: 404; over: 410.",
+    ].join(" "),
+  },
+  {
+    operationId: "issueDesktopTicket", method: "POST", path: "/desktops/{agentId}/tickets", auth: "credential", scope: "desktop:view", tier: "stable", response: "DesktopTicket", requestBody: "DesktopTicketRequest", secret: true,
+    pathParams: [{ name: "agentId", description: "The agent whose desktop to watch.", schema: { type: "string", maxLength: 200 } }],
+    errors: ["api-not-found", "desktop-control-refused", "desktop-unavailable"],
+    summary: "A ticket to watch an agent's desktop",
+    description: [
+      "For an agent the caller may reach: a ticket good for one use within 60 seconds, for this person, this credential, this desktop, read-only. Opening it is",
+      "recorded in `desktop-sessions.jsonl` with the device. `control` is refused: v1 watches and does not drive.",
+    ].join(" "),
+  },
 ] as const satisfies readonly Operation[];
 export type OperationId = (typeof OPERATIONS)[number]["operationId"];
 
@@ -917,28 +986,3 @@ export function commonErrors(operation: Operation): ApiErrorCode[] {
   if (operation.method === "POST") codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));
   return [...codes, ...(operation.errors ?? [])];
 }
-
-/** The conventions every client relies on (docs/106 §4.1), as the OpenAPI document states them. */
-export const CONVENTIONS = [
-  "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.",
-  "",
-  "Conventions, the same for every operation:",
-  "- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).",
-  "- A field with no value is absent, never null.",
-  "- A client ignores fields it does not know.",
-  "- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.",
-  "- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.",
-  "- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.",
-  "- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.",
-  "- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.",
-  "- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —",
-  "  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).",
-  "- 429 carries `Retry-After` in seconds.",
-  "- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.",
-  "",
-  "Credentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;",
-  "a device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.",
-  "A request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.",
-  "What a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.",
-  "Cross-origin browser calls are not answered with CORS headers.",
-].join("\n");

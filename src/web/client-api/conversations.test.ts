@@ -235,6 +235,9 @@ test("the live stream says a message was taken, and ends when the device does; w
   };
   const sent = await box.read<{ messageId: string }>("sendMessage", { token: tokens.accessToken, id: main, body: { clientMessageId: "stream-0001", text: "Are you there?" } });
   assert.ok(await until(new RegExp(`event: sent\\ndata: \\{"kind":"sent","sent":\\{"id":"${sent.messageId}"\\}\\}`)), seen);
+  // The record of what was sent says which device sent it; the board and the transcript keep the person.
+  const record = readFileSync(join(box.home, "messages.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.id === sent.messageId);
+  assert.deepEqual([record?.channel, record?.identity, record?.channelMessageId, record?.via], ["client-api", "dee", "stream-0001", `device:${tokens.deviceId}`]);
 
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const changes = await box.read<{ items: { type: string; id: string }[] }>("getChanges", { token: dee, query: "?since=0" });

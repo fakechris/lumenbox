@@ -27,6 +27,10 @@ import { type OutboxAnswerDeps, answerDraft } from "../outbox-answer.ts";
 import { type SecretAnswerDeps, answerSecret, dismissSecret } from "../secret-requests.ts";
 import { type DecisionAccess, inboxChanges, inboxRouting } from "./inbox.ts";
 import { type ChatWorld, chatAccess } from "./chat-access.ts";
+import { type DeliverableLink, type FileAccess, deliverableRefs } from "./deliverables.ts";
+import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
+import { desktopIndexOn } from "../../box/boxes.ts";
+import type { TaskDeliverable } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientWorld, clientApi } from "./frame.ts";
 
@@ -75,11 +79,20 @@ export function mountClientApi(server: {
   };
   /** Conversations: what the page draws of them, its send path and Stop, a chat's files (chat-access.ts). */
   chat: ChatWorld;
+  /** A deliverable's kept copy (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
+  deliverableBytes(task: Task, item: TaskDeliverable): Buffer | undefined;
+  desktopReady(agentId: string): boolean;
 }) {
   const { registry, principals } = server;
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
   const changes = new ChangeLedger(join(server.home, CHANGES_LEDGER), server.log);
-  server.onTask(task => { changes.append({ type: "work", id: task.id, op: "upsert", requester: task.requester, ...(task.assigneeId !== undefined ? { assigneeId: task.assigneeId } : {}) }); });
+  // A deliverable handed over is a change of its own, routed as its work is; each is written once.
+  const delivered = new Set(changes.lastOf("deliverable").keys());
+  server.onTask(task => {
+    const routed = { requester: task.requester, ...(task.assigneeId !== undefined ? { assigneeId: task.assigneeId } : {}) };
+    changes.append({ type: "work", id: task.id, op: "upsert", ...routed });
+    for (const ref of deliverableRefs(task)) if (!delivered.has(ref.id)) { delivered.add(ref.id); changes.append({ type: "deliverable", id: ref.id, op: "upsert", workId: task.id, ...routed }); }
+  });
   // Agents change in files the registry reads, with no event of their own: what a client shows of each is fingerprinted,
   // and a change to the print, a new agent or one gone is written. On start, against the ledger's last word, so a
   // restart announces only what did change; then before each read of the ledger and every few seconds.
@@ -108,7 +121,7 @@ export function mountClientApi(server: {
       const box = registry.boxOf(record.id);
       return {
         id: record.id, name: record.profile.name, ...(record.profile.title !== undefined ? { title: record.profile.title } : {}), description: record.profile.description,
-        boxId: box.id, boxName: box.name, teams: record.profile.tags ?? [], hidden: record.profile.hidden === true, working: server.working(record.id),
+        boxId: box.id, boxName: box.name, teams: record.profile.tags ?? [], hidden: record.profile.hidden === true, working: server.working(record.id), hasDesktop: hasDesktop(record.id),
       };
     }),
     tasks: server.tasks,
@@ -189,8 +202,39 @@ export function mountClientApi(server: {
     noteInbox,
   };
   const chat = chatAccess(server.chat, registry, changes, server.log);
+  /** Whether the credential with this id still works: a device not ended whose sign-in is still its person's, or a token not revoked and in time. */
+  const credentialLive = (id: string): boolean => (id.startsWith("dev_") ? devices.live(id, holds)
+    : server.tokens.listClient().some(credential => credential.id === id && Date.parse(credential.expiresAt) > Date.now()));
+  const links = new Map<string, DeliverableLink>();
+  const files: FileAccess = {
+    bytes: server.deliverableBytes,
+    links: { put: link => { const now = Date.now(); for (const [secret, kept] of links) if (kept.expiresAt < now) links.delete(secret); links.set(link.secret, link); }, get: secret => links.get(secret),
+      find: (credentialId, deliverableId) => [...links.values()].find(link => link.credentialId === credentialId && link.deliverableId === deliverableId && link.expiresAt > Date.now()) },
+    live: credentialLive,
+  };
+  const tickets = new ClientDesktopTickets();
+  /** A desktop to watch now: the agent's sandbox is connected and has screens (a host box only when it opened this machine's own). */
+  function hasDesktop(agentId: string): boolean {
+    const box = registry.boxOf(agentId);
+    return server.desktopReady(agentId) && desktopIndexOn(box, () => 0) !== undefined;
+  }
+  const desktops: DesktopAccess = {
+    desktopOf: agentId => {
+      if (!registry.has(agentId) || !hasDesktop(agentId)) return undefined;
+      const box = registry.boxOf(agentId), boxId = box.id, display = desktopIndexOn(box, () => registry.displayIndexFor(agentId))!;
+      return { boxId, display, path: `/desktop/${boxId === registry.box.id ? "" : `b/${boxId}/`}${display}/websockify`, relayPath: `/vnc-ro/${display}/websockify` };
+    },
+    issue: ticket => tickets.issue(ticket),
+  };
+  /** A client's ticket's holder may watch while the credential works and the person may still enter the box. */
+  const mayWatch = (holder: { personId: string; credentialId: string; boxId: string }): boolean => {
+    principals.reload();
+    return principals.byId(holder.personId) !== undefined && credentialLive(holder.credentialId) && world.reachOf({ id: holder.personId, name: "", role: "viewer" }).box(holder.boxId);
+  };
   const api = clientApi({
     world,
+    files,
+    desktops,
     decisions: decisionAccess,
     chat: chat.access,
     // A device's access token to the device store, any other to the token store: each prefix has one home.
@@ -225,6 +269,9 @@ export function mountClientApi(server: {
     ...api,
     /** Everything the page is sent, as it happens: a conversation's live stream, and what its change records are written from. */
     live: chat.live,
+    /** A desktop socket that came with a client's ticket, or through the relay: what it is let into, or why not; undefined for the page's own. */
+    desktopUpgrade: (pathname: string, search: string, remoteAddress: string) =>
+      tickets.admit(pathname, search, remoteAddress.startsWith("relay:") ? remoteAddress.slice("relay:".length) : undefined, mayWatch, registry.box.id),
     /** The door's half of a device's sign-in (door-sign-in.ts). */
     doorSignIn: { take: (id: string) => signIns.take(id), finish: (id: string, outcome: Parameters<DeviceSignIns["finish"]>[1]) => signIns.finish(id, outcome) },
     /** The page's half (device-routes.ts): a pairing code to show, a person's devices, and ending one. */

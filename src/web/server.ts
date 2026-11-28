@@ -235,7 +235,7 @@ import {
   handleMcpRequest,
   type McpServerTool,
 } from "./mcp-server.ts";
-import { McpTokenStore } from "./mcp-tokens.ts"; import { mountClientApi } from "./client-api/mount.ts"; import { type SendMessageDeps, sendMessage } from "./send-message.ts"; import { reachOf } from "./reach.ts"; import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
+import { McpTokenStore } from "./mcp-tokens.ts"; import { mountClientApi } from "./client-api/mount.ts"; import { type SendMessageDeps, sendMessage } from "./send-message.ts"; import { recordSent } from "./client-api/chat-access.ts"; import { readSnapshot } from "../host/task-deliverables.ts"; import { reachOf } from "./reach.ts"; import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
 import { setRedactionSource, redactText } from "../host/secret-redaction.ts";
 import { OAuthGate } from "../host/oauth.ts";
@@ -3017,7 +3017,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
       drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, answered: (draft, how) => broadcast({ type: "approval_settled", id: draft.approvalId, agentId: draft.agentId, how }) } },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.policy.stop(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
-      chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }) } });
+      chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
+      record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
+    deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)) });
   tellClients = v1.live;
 
   const phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, log, // phones through the relay (INV-2327)
@@ -6562,6 +6564,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     let mode: "view" | "control" | undefined, person = "operator";
     // A socket a page on another site opened would carry this browser's cookie: only our own page may (browser-guard.ts, R5).
     if (originRefusal(req, exposure?.publicOrigin, true, exposure?.hsts === true) !== undefined) { clientSocket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+    if (clientDesktop(req, clientSocket, head, pathname ?? "", rawQuery)) return; // a client's view ticket, or any socket through the relay (INV-2214)
     // The RFB socket carries the screen, so it needs the same check. A browser sends the
     // cookie on an upgrade but cannot set a header, which is why the cookie exists. Asked again
     // whenever who may do what changes, because the socket outlives the moment it was let in (INV-2071).
@@ -6618,6 +6621,24 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       await openUpgrade(req, clientSocket, head, joined.upstream, joined.boxId, { held, open: { ...opening, ...(agent !== undefined ? { agent: agent.id } : {}) } });
     })().catch(() => clientSocket.destroy());
   });
+
+  /** A desktop socket a client's ticket opens, or one the relay carries: read-only, held while its holder may watch (client-api/desktops.ts). False for the page's own. */
+  function clientDesktop(req: IncomingMessage, clientSocket: Socket, head: Buffer, pathname: string, rawQuery: string | undefined): boolean {
+    const admitted = v1.desktopUpgrade(pathname, rawQuery ? `?${rawQuery}` : "", clientSocket.remoteAddress ?? "");
+    if (admitted === undefined) return false;
+    if ("refused" in admitted) { clientSocket.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\n${admitted.refused}\n`); return true; }
+    const held: { stream?: HeldStream } = {};
+    openDesktops.hold(clientSocket, admitted.mayStay, () => {
+      held.stream?.end("revoked");
+      try { clientSocket.write(closeFrame(REVOKED_CLOSE_CODE, "Your access to this desktop ended.")); } catch { /* already gone */ }
+    });
+    const open: StreamOpen = { person: admitted.personId, box: admitted.boxId, display: admitted.display, agent: admitted.agentId, mode: "view", by: "ticket", via: admitted.via };
+    void (async () => {
+      if (await orchestrator.ensureAgentDesktop(admitted.agentId) === undefined) { clientSocket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"); return; }
+      if (!clientSocket.destroyed) await openUpgrade(req, clientSocket, head, admitted.upstream, admitted.boxId === registry.box.id ? undefined : admitted.boxId, { held, open });
+    })().catch(() => clientSocket.destroy());
+    return true;
+  }
 
   /** The RFB socket, joined to whichever host port boxd is published on right now. */
   async function openUpgrade(

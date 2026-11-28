@@ -21,6 +21,7 @@ import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
 import { conversationIdOf } from "./conversations.ts";
+import { deliverableIdOf } from "./deliverables.ts";
 import { ERRORS, OPERATIONS, SCHEMAS, SCOPE_NAMES, type ApiErrorCode, type Operation, type Schema } from "./schema.ts";
 
 const KEYS = [
@@ -35,6 +36,7 @@ const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
   "api-internal": "frame.test.ts: a handler that throws answers 500 with the request id, and the log has the stack",
   "model-not-configured": "conversations.test.ts: a message to an agent whose model has no credential here is refused before it is taken",
   "box-not-running": "chat.test.ts: an upload to a conversation whose sandbox is not running",
+  "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
 };
 
 /** `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for. */
@@ -82,7 +84,11 @@ async function server(t: TestContext, options: { door?: boolean } = {}) {
   const t4 = board.create({ title: "Find a photographer", requester: "dee" })!;
   const t5 = board.create({ title: "Vic's own note", requester: "vic" })!;
   assert.ok("task" in board.proposeClose(t1.id, writer.id, "the plan is in the shared folder"), "the close proposal Dee is asked to answer");
-  const ids = { writer: writer.id, hidden: hidden.id, patBot: patBot.id, t1: t1.id, t2: t2.id, t3: t3.id, t4: t4.id, t5: t5.id };
+  // What the Writer handed over for the plan: its kept copy, beside the board (task-deliverables.ts).
+  const { writeSnapshot } = await import("../../host/task-deliverables.ts");
+  const plan = Buffer.from("The plan for December.\n");
+  const handed = board.deliver(t1.id, { name: "plan.md", path: "/work/plan.md", size: plan.length, sha256: writeSnapshot(join(home, "tasks.jsonl"), t1.id, plan), note: "the plan", at: new Date().toISOString(), by: writer.id })!;
+  const ids = { deliverable: deliverableIdOf(t1.id, handed.id), writer: writer.id, hidden: hidden.id, patBot: patBot.id, t1: t1.id, t2: t2.id, t3: t3.id, t4: t4.id, t5: t5.id };
   // What waits on people (INV-2214), as the gate, the Outbox and the question watch keep it, written before the server reads them:
   // an approval for an action that leaves the box, one that stays in it, one in Pat's box nobody else may see, an Outbox draft and
   // its consent record, and a question the Writer put to Dee.
@@ -149,6 +155,8 @@ async function server(t: TestContext, options: { door?: boolean } = {}) {
   };
   /** The Writer's own conversation: what `{id}` names for a conversation's operations. */
   const main = conversationIdOf(writer.id, "main");
+  /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
+  const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable : t1.id);
   /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
   const quiet = async (token: string) => {
     let last = "";
@@ -168,7 +176,7 @@ async function server(t: TestContext, options: { door?: boolean } = {}) {
   const fresh = () => { address += 1; return `198.18.${Math.floor(address / 250)}.${(address % 250) + 1}`; };
   /** A request for an operation; `{id}` is an agent the caller reaches, or work they may read, unless `id` says which. */
   const call = (operation: Operation, init: { token?: string; query?: string; headers?: Record<string, string>; from?: string; id?: string; body?: unknown } = {}) =>
-    fetch(`${base}/api/v1${operation.path.replace(/\{(id|seq)\}/, encodeURIComponent(init.id ?? (operation.path.startsWith("/agents") ? writer.id : operation.path.startsWith("/conversations") ? main : t1.id)))}${init.query ?? ""}`, { method: operation.method, headers: {
+    fetch(`${base}/api/v1${operation.path.replace(/\{(id|seq|agentId)\}/, encodeURIComponent(init.id ?? defaultId(operation.path)))}${init.query ?? ""}`, { method: operation.method, headers: {
       "x-forwarded-for": init.from ?? fresh(), ...(init.token !== undefined ? { authorization: `Bearer ${init.token}` } : {}), ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...init.headers,
     }, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) });
   const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
@@ -243,6 +251,7 @@ const WELL_FORMED: Record<string, Record<string, unknown>> = {
   decideWork: { decision: "keep-open", note: "no" },
   sendMessage: { clientMessageId: "contract-message-0001", text: "hello" },
   sendCardAction: { clientMessageId: "contract-press-0001", surfaceId: "no-such-card", action: "go" },
+  issueDesktopTicket: { mode: "view" },
 };
 /** An image's first bytes: what `/uploads` checks an image by. */
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
@@ -273,6 +282,7 @@ const SUCCEED: Record<string, (box: Box, token: string) => Promise<Response>> = 
   },
   stopTurn: (box, token) => box.call(box.op("stopTurn"), { token }),
   uploadFile: (box, token) => box.upload(token, PNG, "image/png"),
+  issueDesktopTicket: (box, token) => box.call(box.op("issueDesktopTicket"), { token, body: WELL_FORMED.issueDesktopTicket }),
 };
 
 /** An error answer is the documented shape, with the code asked for and the request id of its header. */
@@ -293,6 +303,17 @@ test("every operation in the document answers its resource — every field docum
   assert.deepEqual(inDoc, OPERATIONS.map(operation => operation.operationId).sort(), "the document is the schema's operations, all of them");
   for (const operation of OPERATIONS as readonly Operation[]) {
     const token = operation.auth === "none" ? undefined : all.token;
+    if (operation.download === true) {
+      // A file's bytes, by the link `getDeliverable` gave: no credential, no ETag, the digest in a header.
+      const { url, sha256 } = await (await box.call(box.op("getDeliverable"), { token: all.token })).json() as { url: string; sha256: string };
+      const file = await fetch(`${box.base}${url}`);
+      assert.equal(file.status, 200);
+      assert.equal(file.headers.get("x-content-sha256"), sha256);
+      assert.match(file.headers.get("x-request-id") ?? "", /^[0-9a-f-]{36}$/);
+      assert.equal(file.headers.get("etag"), null);
+      await file.body?.cancel();
+      continue;
+    }
     if (operation.stream === true) {
       // A stream is not JSON and has no ETag: what it says is the next test's.
       const opened = await box.call(operation, { token: token! });
@@ -391,7 +412,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
-    sendMessage: "text", sendCardAction: "action",
+    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode",
   };
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
   const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
@@ -448,6 +469,23 @@ test("every error the document lists for an operation is provoked on it, and an 
         await (await box.upload(dee, PNG, "image/png", { headers: { "idempotency-key": "upload-key-0001" } })).body?.cancel();
         return box.upload(dee, Buffer.concat([PNG, Buffer.from("x")]), "image/png", { headers: { "idempotency-key": "upload-key-0001" } });
       },
+    },
+    getDeliverable: { "api-param-invalid": () => box.call(box.op("getDeliverable"), { token: dee, id: "x".repeat(401) }) },
+    downloadDeliverable: {
+      "api-not-found": () => box.call(box.op("downloadDeliverable"), { query: "?link=not-a-link" }),
+      "api-param-invalid": () => box.call(box.op("downloadDeliverable")),
+      // The credential that asked for the link is revoked: the link ends with it.
+      "link-expired": async () => {
+        const holder = await box.mint({ principalId: "dee", label: "brief", scopes: SCOPE_NAMES });
+        const { url } = await (await box.call(box.op("getDeliverable"), { token: holder.token })).json() as { url: string };
+        await (await fetch(`${box.base}/api/client-tokens/revoke`, { method: "POST", headers: box.operator, body: JSON.stringify({ id: holder.credential.id }) })).body?.cancel();
+        return fetch(`${box.base}${url}`);
+      },
+    },
+    issueDesktopTicket: {
+      "desktop-control-refused": () => box.call(box.op("issueDesktopTicket"), { token: dee, body: { mode: "control" } }),
+      // Pat's own sandbox is attached with no address: nothing to watch there now.
+      "desktop-unavailable": async () => box.call(box.op("issueDesktopTicket"), { token: (await box.mint({ principalId: "pat", label: "p", scopes: SCOPE_NAMES })).token, id: box.ids.patBot, body: { mode: "view" } }),
     },
     getNotification: {
       "api-not-found": () => box.call(box.op("getNotification"), { token: dee, id: "999999999" }),
@@ -524,6 +562,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     "device-credential-needed": () => box.call(box.op("signOutDevice"), { token: dee }),
     // Each answered on the operation it belongs to (`special`, above).
     "api-role-needed": undefined, "approval-always-refused": undefined, "step-up-required": undefined, "step-up-invalid": undefined, "inbox-answer-invalid": undefined, "decision-refused": undefined,
+    "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
     // No card is drawn under this name: the press does nothing and makes no work.
     "surface-work-unavailable": () => box.call(box.op("sendCardAction"), { token: dee, body: WELL_FORMED.sendCardAction }),
@@ -606,6 +645,8 @@ test("the generation check's fixtures stand for a newer server: each fits its sc
     ["inbox-page.json", "InboxPage"], ["decision-ack.json", "DecisionAck"],
     // Conversations (INV-2214): a message, a conversation, a live event and an upload of a kind added later, each with a field added later.
     ["message-page.json", "MessagePage"], ["conversation-page.json", "ConversationPage"], ["conversation-event.json", "ConversationEvent"], ["upload.json", "Upload"],
+    // Desktops (INV-2214): a ticket of a mode added later.
+    ["desktop-ticket.json", "DesktopTicket"],
   ];
   for (const [file, name] of fixtures) {
     const body = JSON.parse(readFileSync(new URL(`../../../clients/codegen/fixtures/${file}`, import.meta.url), "utf8")) as unknown;
@@ -718,8 +759,9 @@ test("a phone away for more than the page's 512 live events, and across a restar
   const box = await server(t);
   const { ids } = box;
   const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
-  // Without `chat:read`: the agents' own turns (a note on their work wakes them) write in their conversations, which is not this test's.
-  const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: SCOPE_NAMES.filter(scope => scope !== "chat:read") })).token;
+  // Without `chat:read` or `files:read`: the agents' own turns (a note on their work wakes them) write in their conversations, and the
+  // plan handed over for t1 is told once t1 changes; neither is this test's.
+  const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: SCOPE_NAMES.filter(scope => scope !== "chat:read" && scope !== "files:read") })).token;
   type Changes = { items: { seq: number; type: string; id: string; op: string }[]; durableSeq: number; hasMore: boolean; reset: boolean };
   const changes = async (since: number, limit?: number): Promise<Changes> => {
     const answer = await box.call(op("getChanges"), { token: dee, query: `?since=${since}${limit !== undefined ? `&limit=${limit}` : ""}` });

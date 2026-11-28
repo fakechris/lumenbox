@@ -84,6 +84,12 @@ async function sendThrough(call: Call, found: { id: string; agent: { id: string 
     if (sent.refused === "text-required") return refuse("api-param-invalid", { name: "text", why: "words" });
     return refuse(sent.refused as ApiErrorCode, sent.vars ?? {});
   }
+  // The transcript and the board keep the person; the record says which device or token it came from (docs/106 §8.1).
+  const { person, credential } = call.caller!;
+  call.deps.chat.record({
+    messageId, clientMessageId: String(call.body.clientMessageId), agentId: found.agent.id, conversation: found.conversation, personId: person.id, personName: person.name,
+    via: `${credential.kind === "device" ? "device" : "token"}:${credential.id}`, text, card: surfaceAction !== undefined,
+  });
   return { messageId, clientMessageId: String(call.body.clientMessageId), conversationId: found.id, acceptedAt: apiTime(new Date().toISOString()) };
 }
 

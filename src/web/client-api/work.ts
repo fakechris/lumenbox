@@ -12,6 +12,7 @@ import { type BoardItem, boardOrder, isTaskRef } from "../board-order.ts";
 import { lastReport } from "../task-board-record.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
+import { deliverableRefs } from "./deliverables.ts";
 import { apiTime } from "./times.ts";
 import { WAIT_KINDS, WORK_STATES } from "./schema.ts";
 import { decodeCursor, encodeCursor, limitOf, type Sight, sightOf } from "./visibility.ts";
@@ -64,6 +65,7 @@ export function workOf(task: Task, reading: Reading) {
     ...(summary !== undefined && summary !== "" ? { summary } : {}),
     ...(sight.text && task.description !== undefined && task.description !== "" ? { description: task.description } : {}),
     deliverableIds: (task.deliverables ?? []).map(file => file.id),
+    ...((task.deliverables ?? []).length > 0 ? { deliverables: deliverableRefs(task) } : {}),
     ...(task.due !== undefined ? { due: task.due } : {}),
     createdAt: apiTime(task.createdAt),
     updatedAt: apiTime(task.updatedAt),
