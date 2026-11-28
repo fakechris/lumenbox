@@ -32,7 +32,7 @@ test("an update backs the volumes up only when asked: one default, sent to both 
   const acts: string[] = [];
   await boxUpdateRoute("POST /api/box/image/update", fake, { readJson: async () => ({}), refusedAdmin: () => false, record: act => { acts.push(act.act); } });
   const unwritten = await boxUpdateRoute("POST /api/box/image/update", fake, { readJson: async () => ({}), refusedAdmin: () => false, record: () => { throw new Error("disk full"); } });
-  assert.deepEqual([unwritten?.status, (unwritten?.body as { code: string }).code], [503, "admin-ledger-failed"]);
+  assert.deepEqual([unwritten!.status, (unwritten!.body as { code: string }).code], [503, "admin-ledger-failed"]);
   const reset = await boxUpdateRoute("POST /api/box/reset", fake, { readJson: async () => ({ confirm: "x" }), refusedAdmin: () => false, record: () => { throw new Error("disk full"); } });
   assert.equal(reset?.status, 503, "a reset is not started either");
   assert.deepEqual([acts, asked.length], [["box.image-update"], 4], "one more update started, the refused one not");
