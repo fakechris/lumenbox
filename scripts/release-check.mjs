@@ -18,6 +18,8 @@
  *   - the packaged app in dist-app/ carries the full production dependency closure, and a
  *     dmg exists beside every zip (the 0.3.0 installers shipped with three packages and
  *     crashed on every new user's first import — a green check above would not have seen it)
+ *   - the third-party licence list exists for this version, names the whole closure and Electron,
+ *     and is inside every packaged zip; SECURITY.md names a private way to report (docs/106 R10)
  *   - the image tag this app pulls at its version exists on Docker Hub, because a fresh
  *     install's first "Start the box" pulls exactly that tag (skippable per environment)
  *   - every macOS app, and the app inside every dmg, of this version passes
@@ -37,6 +39,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assess, macArtifacts } from "./notarization.mjs";
+import { SHIPPED_DEV_DEPENDENCIES } from "./third-party-licenses.mjs";
 import { DEVELOPER_ID_TEAM, developerIdProblems, signingRefusal } from "./signature.mjs";
 import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
@@ -196,6 +199,33 @@ check("every packaged app carries the full production dependency closure", () =>
     }
     note(`${name}: ${packaged.size} top-level packages, all ${expected.size} expected present`);
   }
+});
+
+// ── what a release owes the people outside it (docs/106 §5 R10, INV-2217) ─────────────
+
+check("the third-party licence list names every component the app carries", () => {
+  // Written by the build (npm run build:licenses) and by dist before packing; a release without it
+  // ships other people's code with no notice of their licences.
+  const listPath = join(root, "dist/third-party-licenses.json");
+  if (!existsSync(listPath) || !existsSync(join(root, "dist/third-party-licenses.txt"))) {
+    throw new Error("dist/third-party-licenses.txt and .json are missing — run npm run build:licenses (npm run build does)");
+  }
+  const list = JSON.parse(readFileSync(listPath, "utf8"));
+  if (list.version !== version) throw new Error(`the list is for ${list.version}, this is ${version}: run npm run build:licenses again`);
+  const listed = new Set(list.components.map(component => component.name));
+  const missing = [...expectedPackagedPackages(), ...SHIPPED_DEV_DEPENDENCIES].filter(name => !listed.has(name));
+  if (missing.length > 0) throw new Error(`not in the list: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""} — run npm run build:licenses on this tree`);
+  const zips = existsSync(distDir) ? readdirSync(distDir).filter(name => name.startsWith(`LumenBox-${version}`) && name.endsWith(".zip")) : [];
+  for (const name of zips) {
+    const listing = execFileSync("unzip", ["-l", join(distDir, name)], { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+    if (!/\/dist\/third-party-licenses\.txt\s*$/m.test(listing)) throw new Error(`${name} does not carry dist/third-party-licenses.txt: rebuild with npm run dist:mac`);
+  }
+  note(`${list.components.length} components listed${zips.length > 0 ? `, and every ${version} zip carries the list` : ""}`);
+});
+
+check("a security contact is published for private reports", () => {
+  const text = existsSync(join(root, "SECURITY.md")) ? readFileSync(join(root, "SECURITY.md"), "utf8") : "";
+  if (!/security\/advisories\/new/.test(text)) throw new Error("SECURITY.md is missing, or names no private way to report a vulnerability");
 });
 
 check("every packaged dmg exists beside its zip (same staged app, same tree)", () => {

@@ -18,9 +18,10 @@
  * the page then replaces the URL so it does not sit in history.
  */
 
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, type KeyObject } from "node:crypto";
 import { roleAtLeast, type Role } from "../host/principals.ts";
 import type { ExposureLevel } from "./exposure.ts";
+import { IDENTITY_HEADER, verifyIdentity } from "./gateway-identity.ts";
 
 export const COOKIE_NAME = "agentbox_ui";
 
@@ -32,10 +33,9 @@ export const COOKIE_NAME = "agentbox_ui";
  * client sent before setting them. A box reachable directly (a developer's laptop, a misconfigured
  * publish) would otherwise accept any claimed identity, so the check is not optional.
  *
- * The trust this creates is real and one-directional: the box believes the gateway completely. That
- * is the same dependency the UI token already establishes. A box verifying a signed assertion itself
- * would be better and is deliberately deferred; the seam for it is that identity is read here and
- * nowhere else.
+ * The trust this creates is real and one-directional: the box believes the gateway completely. A box
+ * that was told the gateway's public key (gateway-identity.ts, docs/10 S-4) believes only what the
+ * gateway signed, so the UI token alone names nobody; one that was not believes these two headers.
  */
 export const USER_HEADER = "x-agentbox-user";
 export const ROLE_HEADER = "x-agentbox-role";
@@ -98,15 +98,21 @@ export interface Caller {
 export function callerOf(
   headers: { [key: string]: string | string[] | undefined },
   allowedByToken: boolean,
-  /** A gateway stands in front (`trustsGatewayIdentity`). Without one the headers are anyone's words (INV-1543). */
-  behindGateway: boolean
+  /**
+   * A gateway stands in front (`gatewayIdentity`, config.ts): its public key, when the box was told one, and
+   * then only a signed assertion counts (S-4); `true` for a gateway that sends the plain headers. Without
+   * one the headers are anyone's words (INV-1543).
+   */
+  behindGateway: boolean | KeyObject
 ): Caller {
-  if (!allowedByToken || !behindGateway) return { userId: undefined, role: undefined };
+  if (!allowedByToken || behindGateway === false) return { userId: undefined, role: undefined };
   const first = (name: string): string | undefined => {
     const value = headers[name];
     return Array.isArray(value) ? value[0] : value;
   };
-  const claimedRole = first(ROLE_HEADER);
+  const signed = behindGateway === true ? undefined : verifyIdentity(behindGateway, first(IDENTITY_HEADER));
+  if (behindGateway !== true && signed === undefined) return { userId: undefined, role: undefined };
+  const claimedRole = signed !== undefined ? signed.role : first(ROLE_HEADER);
   // Three cases, and conflating the last two is a privilege escalation. Absent means nobody
   // is asserting anything — reported as `undefined`, for the caller to decide about.
   // Present and recognised is what the gateway sends, translated into our vocabulary.
@@ -116,7 +122,7 @@ export function callerOf(
     claimedRole === undefined
       ? undefined
       : (GATEWAY_ROLES[claimedRole as GatewayRole] ?? "viewer");
-  return { userId: first(USER_HEADER), role };
+  return { userId: signed !== undefined ? signed.userId : first(USER_HEADER), role };
 }
 
 /**

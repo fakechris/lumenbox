@@ -27,6 +27,7 @@ import { type BoxAllocator, DEFAULT_RELAY_PROVIDER, StaticAllocator } from "./al
 import { Collector, meterTenants } from "./collector.ts";
 import { ComposeAllocator } from "./compose.ts";
 import { Gateway, type IdentityProvider, PasswordListIdentity } from "./gateway.ts";
+import { loadGatewayIdentityKey, publicKeyText } from "../web/gateway-identity.ts";
 import { type KubeApi, kubeApiFromEnvironment } from "./kube-client.ts";
 import { DEFAULT_NAMESPACE, KubernetesAllocator } from "./kubernetes.ts";
 import { HealthNotifier, webhookDelivery } from "./notify.ts";
@@ -109,13 +110,20 @@ export async function startControlPlane(
   // The gateway is a door people reach, held to the installation's rule (docs/106 §5 R1, docs/10
   // S-2): on a bind other machines can reach it is private, and private without HTTPS in front —
   // an https:// public address, or AGENTBOX_SECURE_COOKIES=1 — refuses here, before anything starts.
+  // At public it also asks that no password on the list is in clear and none is generated (S-3), and
+  // that the proxies X-Forwarded-For is believed from are named.
+  const listed = options.users !== undefined && options.users.trim() !== "" ? PasswordListIdentity.parse(options.users) : undefined;
   const exposure = resolveExposure({
     host: options.host, port: options.port, declared: options.exposure ?? process.env.AGENTBOX_EXPOSURE,
     publicUrl: options.publicUrl, tlsInFront: options.secureCookies === true,
+    trustedProxies: (process.env.AGENTBOX_TRUSTED_PROXIES ?? "").trim() !== "", passwords: { plain: listed?.plain ?? 0, generated: listed === undefined },
   });
   const proxies = trustedProxies(process.env.AGENTBOX_TRUSTED_PROXIES);
   const home = options.statePath ?? join(agentboxHome(), "control");
   mkdirSync(home, { recursive: true });
+  // Who a proxied request is, signed; every box this plane makes is told the public half (docs/10 S-4).
+  const identityKey = loadGatewayIdentityKey(join(home, "identity-key"));
+  const gatewayIdentityKey = publicKeyText(identityKey);
 
   const store = new SqliteControlStore({ path: join(home, "control.db") });
 
@@ -159,6 +167,7 @@ export async function startControlPlane(
         storage: process.env.AGENTBOX_K8S_STORAGE,
       }),
       controlUrl: process.env.AGENTBOX_K8S_CONTROL_URL ?? `${controlService}:${CONTROL_SERVICE_PORT}`,
+      gatewayIdentityKey,
       ...(options.relay === true
         ? {
             relayUrl:
@@ -174,6 +183,7 @@ export async function startControlPlane(
       onOutput: line => out(`  ${line}`),
       // The same address rule as the relay: as the container reaches this process.
       controlUrl: `http://host.docker.internal:${options.port}`,
+      gatewayIdentityKey,
       ...(options.relay === true
         ? {
             // As the *container* reaches it, not as this process does. The two differ, and using
@@ -252,8 +262,9 @@ export async function startControlPlane(
   }
 
   let identity: IdentityProvider;
-  if (options.users !== undefined && options.users.trim() !== "") {
-    identity = PasswordListIdentity.parse(options.users);
+  if (listed !== undefined) {
+    identity = listed;
+    if (listed.plain > 0) out(`  ${listed.plain} password(s) on AGENTBOX_CONTROL_USERS are in clear; \`agentbox control hash-password\` prints what to put instead (a public gateway refuses them).`);
   } else {
     // Generated rather than defaulted to something blank or guessable, and printed once. The
     // alternative — a control plane that starts with no credential — is how a demo becomes an
@@ -274,6 +285,7 @@ export async function startControlPlane(
     allocator,
     identity,
     sessionSecret: loadSessionSecret(join(home, "session-secret")),
+    identityKey,
     image: options.image,
     // Whatever this process was told about a provider is what a box is told. When the relay exists
     // this becomes a relay address and a per-box token instead of a key.

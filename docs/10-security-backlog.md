@@ -2,7 +2,7 @@
      title: Security backlog
      family: decision
      status: current
-     updated: 2026-11-19
+     updated: 2026-11-28
 -->
 # Security backlog
 
@@ -95,6 +95,13 @@ no rotation, and no second factor. It is a placeholder that makes the rest of th
 the seam for a real provider exists (`IdentityProvider`). It should be replaced before anyone who is
 not the operator signs in.
 
+**Closed for the public level, 2026-11-28 (INV-2217; `src/control/passwords.ts`).** A password on
+the list is a scrypt hash (`agentbox control hash-password` prints one), checked at the same cost
+for a user who is not there; wrong tries wait and are recorded by the gateway's sign-in limits
+(R4, since 2026-11-27), which is the lockout. A public gateway does not start with a password in
+clear or a generated one. **What remains:** no second factor, and rotation is the operator
+editing the list; below public a list may still hold passwords in clear, and says how many.
+
 ## S-4 — The box trusts the gateway's identity headers completely
 
 `X-Agentbox-User` and `X-Agentbox-Role` are believed because they arrive with a valid UI token
@@ -153,6 +160,18 @@ Closed, in this order of importance:
 Not closed: anything that reaches the box is readable there, because `box` has passwordless sudo.
 The box's own command log (snoopy) records argv verbatim and cannot redact it. The answer is the
 one above: this machine's credential never enters the box.
+
+**2026-11-28: a signed assertion, for boxes behind the gateway (INV-2217;
+`src/web/gateway-identity.ts`).** The better shape named above. The gateway signs who a proxied
+request is with an Ed25519 key only it holds (`X-Agentbox-Identity`: person, role, expiry); the
+boxes it makes are told the public half and, once told, believe no identity that is not signed
+with it. The UI token in a tenant box's environment — readable by anything with sudo there — no
+longer names a person. A public box behind the gateway does not start without the key.
+**What remains:** holding the UI token still makes a caller the operator (an unasserted caller),
+as before; the gateway holds every box's token and the signing key, so a compromised gateway is
+still every box; an assertion lasts as long as the session it came from (twelve hours) and is not
+bound to one request, so one seen on the wire inside the cluster can be replayed to that box until
+then. Boxes made before this believe the plain headers until re-created.
 
 ## S-5 — Budget enforcement is inside the box, so it is advisory
 
@@ -306,8 +325,8 @@ that landed for other reasons, two changed shape, and four are open with a named
 |---|---|---|
 | **S-1** secrets in the transcript | **partly closed** | The browser path is gone (INV-402: `browser_fill_secret` types a vault value into a page; the model never sees it). `scan-records` (docs/15) answers "is a value I hold in the records", comparing without printing. **Open:** a `RunOnHost` command whose *output* contains a credential still lands verbatim. The shape stays detection-plus-marker, not silent removal — the transcript's value is that it is unedited. **Narrowed further, 2026-10-21 (INV-1309):** the way out is gated as well as the way in. A turn that resolved a vault value is tainted, and from then on a call that would leave the box for a host outside the box's egress allow list asks a person, once-only, whatever the mode (docs/04 §15). What it does not cover: a turn whose private material came from a chat or a memory, because nothing marks those as private yet. **Widened, 2026-10-27 (INV-1366):** a turn that read outside content (a page, a search, a connector or a memory-polluting MCP server's result) is tainted too, with a narrower rule: its first call to an MCP server or connector it has not used yet in that turn asks a person once, read or write, because even a read sends arguments the outside text may have chosen. Servers used before the read, and browsing on, are unaffected; the egress rule stays the vault's. **Narrowed again, 2026-10-26 (INV-1360):** a held vault value that a tool printed is now scrubbed to `[vault:NAME]` on every `text` and `interim` event, in the reply a channel delivers, and in the Stop hook's `last_message` — in clear and base64/base64url/percent-encoded forms, values of 12+ characters only (`src/host/redact-outbound.ts`). The model still sees the output it was given; the record keeps `recordAs`. Trace spans carry ids, model and token counts, never prose, so there was nothing to scrub there. |
 | **S-2** no TLS, cookie is the session | **closed in code, 2026-09-16 (INV-578)** | Unchanged in code, and the installation's own web changed underneath it: a sign-in now issues a per-person session rather than handing out the installation token (2026-09-15), so the cookie is no longer *the* credential — but on a plain-HTTP path it is still somebody's session. **Done**: a non-loopback bind with no `https://` public URL refuses to start and names the two ways forward; `AGENTBOX_INSECURE=1` is the deliberate escape and says so **on every start**, because a warning nobody sees again is a warning nobody acted on; the session cookie carries `Secure` when the address is https. **2026-11-27 (INV-2204):** the escape is gone — `AGENTBOX_INSECURE=1` no longer starts a published server — the same check now holds the control plane's gateway, HSTS is sent, and the installation token is no longer a person's way in off local; see S-2 above for what remains. |
-| **S-3** identity is a password list | **open, unchanged** | `PasswordListIdentity` (`src/control/gateway.ts:67`) still compares plaintext, with no KDF, lockout or rotation. It is the control plane's, not an installation's — an installation signs people in through a door's OAuth or an invite code. Next step: replace it before anybody who is not the operator signs into a *gateway*. |
-| **S-4** the box believes the gateway's headers | **narrowed; used on a desktop 2026-11-02 and closed there (INV-1543)** | Still believed, still one trust dependency rather than two. What changed (INV-537): an absent role header no longer means owner, the gateway's vocabulary is translated in exactly one function, and a web session's authority comes from the roster rather than from the header. The seam for a signed assertion is where it always was — `callerOf`. |
+| **S-3** identity is a password list | **closed for public, 2026-11-28 (INV-2217)**: hashed passwords, the R4 limiter as lockout; no second factor. Before that: **open, unchanged** | `PasswordListIdentity` (`src/control/gateway.ts:67`) still compares plaintext, with no KDF, lockout or rotation. It is the control plane's, not an installation's — an installation signs people in through a door's OAuth or an invite code. Next step: replace it before anybody who is not the operator signs into a *gateway*. |
+| **S-4** the box believes the gateway's headers | **closed for public, 2026-11-28 (INV-2217)**: the gateway signs, the box checks; see S-4 above for what remains. Before that: **narrowed; used on a desktop 2026-11-02 and closed there (INV-1543)** | Still believed, still one trust dependency rather than two. What changed (INV-537): an absent role header no longer means owner, the gateway's vocabulary is translated in exactly one function, and a web session's authority comes from the roster rather than from the header. The seam for a signed assertion is where it always was — `callerOf`. |
 | **S-5** budget is enforced inside the box | **closed, 2026-09-16 (INV-580)** | The relay now refuses past a configured ceiling, before the request is forwarded — so the refusal costs nothing and the provider never sees it. The in-box gate is kept as the one that can explain itself to an agent. Money or tokens, per tenant (`quota.relay`) or deployment-wide (`AGENTBOX_RELAY_LIMIT_*`); absent means unchanged behaviour; an unpriced model fails a money ceiling **closed** and names the model, because otherwise it is a hole straight through it. |
 | **S-6** control key beside the database | **closed for the packaged deployment, 2026-09-16 (INV-579)** | The Kubernetes manifest now requires an `agentbox-control-key` Secret — not optional, because a key cannot be corrected after the tokens are encrypted with the wrong one — and `agentbox control key` mints one with the `kubectl` line. A local `control up` still mints a file beside the database, and now **says so on every start** and in `control status` rather than leaving an operator to assume otherwise. |
 | **S-7** "private" invites the wrong assumption | **closed, by removing the word's basis** | Per-agent `visibility` no longer decides anything (INV-540, docs/22 §3), the boundary is a box's `members` (INV-538), and the label a person reads is **derived from that set** rather than typed (`membersLabel`). There is no longer a UI string that could describe an agent as private while the filesystem says otherwise. |

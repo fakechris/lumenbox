@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const KEYS = ["AGENTBOX_HOME", "AGENTBOX_TRUSTED_PROXIES", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUST_GATEWAY_IDENTITY"] as const;
+const KEYS = ["AGENTBOX_HOME", "AGENTBOX_TRUSTED_PROXIES", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUST_GATEWAY_IDENTITY", "AGENTBOX_GATEWAY_IDENTITY_KEY"] as const;
 type Env = Partial<Record<(typeof KEYS)[number], string>>;
 const ORIGINAL = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
 const restore = () => { for (const key of KEYS) { if (ORIGINAL[key] === undefined) delete process.env[key]; else process.env[key] = ORIGINAL[key]; } };
@@ -97,7 +97,19 @@ test("the level is the bind address unless the operator says otherwise, and a we
 
   const behindTls = at("0.0.0.0", { publicUrl: "https://box.example.test" });
   assert.deepEqual([behindTls.level, behindTls.source, behindTls.secureCookies, behindTls.hsts], ["private", "derived", true, true]);
-  assert.equal(at("0.0.0.0", { declared: "public", publicUrl: "https://box.example.test" }).level, "public");
+
+  // Public holds what private does and R9 (docs/10 S-3, S-4) and R4's address; each refusal names what to set.
+  const pub = (more: Record<string, unknown> = {}) => at("0.0.0.0", { declared: "public", publicUrl: "https://box.example.test", ...more });
+  assert.throws(() => pub(), error => /Refusing to serve 0\.0\.0\.0:7777: AGENTBOX_EXPOSURE=public/.test(String(error)) && /AGENTBOX_TRUSTED_PROXIES/.test(String(error)), "the proxies X-Forwarded-For is believed from");
+  assert.equal(pub({ trustedProxies: true }).level, "public");
+  assert.match(pub({ trustedProxies: true }).notes.join("\n"), /R10 is a person's: an outside security review.*SECURITY\.md.*third-party-licenses\.txt/);
+  assert.throws(() => at("0.0.0.0", { declared: "public", behindGateway: true }), /AGENTBOX_GATEWAY_IDENTITY_KEY.*S-4/, "a box behind a gateway that does not sign");
+  assert.equal(at("0.0.0.0", { declared: "public", behindGateway: true, gatewaySigned: true }).level, "public", "a box behind the gateway needs no proxy list: the gateway is its only caller");
+  assert.throws(() => pub({ trustedProxies: true, passwords: { plain: 2, generated: false } }), /2 password\(s\) in clear \(docs\/10 S-3\)/);
+  assert.throws(() => pub({ trustedProxies: true, passwords: { plain: 0, generated: true } }), /generated for this start/);
+  assert.equal(pub({ trustedProxies: true, passwords: { plain: 0, generated: false } }).level, "public");
+  assert.throws(() => pub({ publicUrl: "http://box.example.test" }), error => /without TLS/.test(String(error)) && /AGENTBOX_TRUSTED_PROXIES/.test(String(error)), "and everything missing is said at once");
+  assert.equal(at("0.0.0.0", { publicUrl: "https://box.example.test", passwords: { plain: 2, generated: true } }).level, "private", "below public none of it is asked");
 
   // The operator's statement that only this machine reaches a wide bind: it starts, and says what was claimed, every time.
   const claimed = at("0.0.0.0", { declared: "local", insecure: true });
@@ -160,15 +172,18 @@ test("a tenant's box behind the control plane's gateway still answers the gatewa
   const { StaticAllocator } = await import("../control/allocator.ts");
   const { Gateway, PasswordListIdentity } = await import("../control/gateway.ts");
   const { createServer } = await import("node:http");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { publicKeyText } = await import("./gateway-identity.ts");
   const TOKEN = "tenant-b0x-t0ken";
-  // What the Kubernetes allocator gives a tenant's pod (src/control/kubernetes.ts): a wide bind, plain HTTP for the one hop, the gateway believed.
-  const box = await serve(t, { host: "0.0.0.0", token: TOKEN }, { AGENTBOX_INSECURE: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "1" });
+  const signing = generateKeyPairSync("ed25519");
+  // What the Kubernetes allocator gives a tenant's pod (src/control/kubernetes.ts): a wide bind, plain HTTP for the one hop, the gateway believed — what it signed (S-4).
+  const box = await serve(t, { host: "0.0.0.0", token: TOKEN }, { AGENTBOX_INSECURE: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "1", AGENTBOX_GATEWAY_IDENTITY_KEY: publicKeyText(signing.privateKey) });
 
   const dir = mkdtempSync(join(tmpdir(), "agentbox-exposure-gateway-"));
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const gateway = new Gateway({
     store, allocator: new StaticAllocator(store, { boxdUrl: "http://127.0.0.1:1", uiUrl: box.base, tokens: { box: "unused", ui: TOKEN } }),
-    identity: PasswordListIdentity.parse("alice:secret:acme"), sessionSecret: Buffer.from("b".repeat(32)), image: "agentbox/box:test", secureCookies: true, hsts: true,
+    identity: PasswordListIdentity.parse("alice:secret:acme"), sessionSecret: Buffer.from("b".repeat(32)), image: "agentbox/box:test", secureCookies: true, hsts: true, identityKey: signing.privateKey,
   });
   const front = createServer((req, res) => { void gateway.handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); }); });
   await new Promise<void>(resolve => front.listen(0, "127.0.0.1", resolve));
@@ -184,6 +199,11 @@ test("a tenant's box behind the control plane's gateway still answers the gatewa
   // A browser's request, as a TLS terminator in front of the gateway hands it over, reaches the box's API.
   const through = await fetch(`${url}/api/me`, { headers: { cookie: session, "x-forwarded-for": "203.0.113.9" } });
   assert.equal(through.status, 200, "the gateway's bearer header and identity headers open the tenant's box");
+  const alice = (await through.json() as { identity: string | null }).identity;
+  assert.ok(alice !== null, "as the person the gateway signed");
+  // The UI token, read out of the pod's environment, with the headers the gateway used to be believed for: the operator, never Alice.
+  const forged = await box.get("/api/me", { authorization: `Bearer ${TOKEN}`, "x-agentbox-user": alice, "x-agentbox-role": "owner" });
+  assert.equal((await forged.json() as { identity: string | null }).identity, null, "plain identity headers name nobody on a box that was told the key");
 
   // Reaching the pod without the gateway's header opens nothing, however the token is offered.
   assert.equal((await box.get(`/api/me?token=${TOKEN}`)).status, 401);
@@ -220,6 +240,20 @@ test("the organisation manifest starts with the settings it ships, and the contr
     /Refusing to serve 0\.0\.0\.0:0 without TLS/,
     "the gateway on every interface with no HTTPS in front does not start"
   );
+  // Public: the gateway's password list in clear does not start, said before any password is printed (S-3).
+  const said: string[] = [];
+  process.env.AGENTBOX_TRUSTED_PROXIES = "10.42.0.0/16";
+  await assert.rejects(
+    () => startControlPlane({ port: 0, host: "0.0.0.0", allocator: "static", image: "agentbox/box:test", statePath: home, sweepSeconds: 0, exposure: "public", publicUrl: "https://gw.example.test", users: "alice:secret:acme", out: line => said.push(line) }),
+    /1 password\(s\) in clear/
+  );
+  assert.deepEqual(said, [], "nothing was printed on the way to the refusal");
+  // And the installation's server at public, without the proxy list, names it.
+  delete process.env.AGENTBOX_TRUSTED_PROXIES;
+  await assert.rejects(() => serve(t, { host: "0.0.0.0" }, { AGENTBOX_EXPOSURE: "public", AGENTBOX_PUBLIC_URL: "https://box.example.test" }), /AGENTBOX_TRUSTED_PROXIES/);
+  const open = await serve(t, { host: "0.0.0.0" }, { AGENTBOX_EXPOSURE: "public", AGENTBOX_PUBLIC_URL: "https://box.example.test", AGENTBOX_TRUSTED_PROXIES: "10.42.0.0/16" });
+  assert.equal((await open.get("/login")).status, 200, "with it, public starts");
+  assert.ok(open.logs.some(line => /R10 is a person's/.test(line)), "and says what is left to a person, every start");
 });
 
 /** The first line of the answer to a socket upgrade — with the refusal's one word after it when asked — or "closed" when the server just hung up. */

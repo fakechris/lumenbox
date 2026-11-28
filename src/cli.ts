@@ -34,7 +34,7 @@ import {
 import { describePreflight, isQuiet, preflight, verifyBox } from "./box/preflight.ts";
 import { DockerBoxProvisioner } from "./box/provisioner.ts";
 import { applyConfigEnv, boxBackendFromEnvironment, ensureConfigFile, loadConfig } from "./config.ts"; import { startsWithStarterTeam } from "./web/installation-box-here.ts";
-import { describeControlPlane, startControlPlane } from "./control/main.ts";
+import { describeControlPlane, startControlPlane } from "./control/main.ts"; import { hashPasswordFrom } from "./control/passwords.ts";
 import { deprecationsInUse } from "./deprecations.ts";
 import { HOME_REFUSED_EXIT, HomeFormatError, openHome, opensHome } from "./home-format.ts";
 import { startEgressRelay } from "./egress/relay.ts";
@@ -1062,8 +1062,9 @@ async function cmdControl(argv: string[]): Promise<number> {
     for (const line of mintControlKey()) out(line);
     return 0;
   }
+  if (sub === "hash-password") { out(await hashPasswordFrom(process.stdin)); return 0; } // a password on stdin, its hash for AGENTBOX_CONTROL_USERS (docs/10 S-3)
   if (sub !== "up") {
-    err(`Unknown control command: ${sub}. Try \`up\`, \`status\` or \`key\`.`);
+    err(`Unknown control command: ${sub}. Try \`up\`, \`status\`, \`key\` or \`hash-password\`.`);
     return 1;
   }
 
@@ -1071,12 +1072,7 @@ async function cmdControl(argv: string[]): Promise<number> {
   const allocatorFlag = flags.get("--allocator");
   const allocator =
     allocatorFlag === "static" || allocatorFlag === "kubernetes" ? allocatorFlag : "compose";
-  if (
-    allocatorFlag !== undefined &&
-    allocatorFlag !== "static" &&
-    allocatorFlag !== "compose" &&
-    allocatorFlag !== "kubernetes"
-  ) {
+  if (allocatorFlag !== undefined && allocatorFlag !== "static" && allocatorFlag !== "compose" && allocatorFlag !== "kubernetes") {
     err(`Unknown allocator: ${String(allocatorFlag)}. Use compose, kubernetes or static.`);
     return 1;
   }
@@ -1422,9 +1418,11 @@ Control plane (many people, one box each):
   control key               Mint a token key and print it once, with the
                             kubectl line — so it lives in a Secret rather than
                             beside the database it encrypts
+  control hash-password     Read a password on stdin and print its hash, for
+                            AGENTBOX_CONTROL_USERS (a public gateway needs it)
 
-  There is no TLS here. The session cookie is the whole session, so put a TLS
-  terminator in front of it before anyone signs in over a network.
+  There is no TLS here: off loopback it refuses to start without a TLS
+  terminator in front and AGENTBOX_PUBLIC_URL=https://… (docs/106 §5).
 
   Without --relay, every box carries a provider key in its environment, and \`box\`
   has passwordless sudo — so an agent that goes looking finds it. With --relay the

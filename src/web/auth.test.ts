@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { gatewayTrust, publicKeyText, signIdentity } from "./gateway-identity.ts";
 import {
 COOKIE_NAME, authorize, isLoopback, parseCookies,
   boxSideRefusal,
@@ -106,7 +108,23 @@ test("without a gateway in front, identity headers are nobody's word: a box hold
   // x-agentbox-user and x-agentbox-role: owner and was believed, as admin.
   const claimed = { "x-agentbox-user": "someone-else", "x-agentbox-role": "owner" };
   assert.deepEqual(callerOf(claimed, true, false), { userId: undefined, role: undefined });
-  assert.deepEqual(callerOf(claimed, true, true), { userId: "someone-else", role: "admin" }, "behind the gateway, as before");
+  assert.deepEqual(callerOf(claimed, true, true), { userId: "someone-else", role: "admin" }, "behind a gateway that sends plain headers, as before");
+
+  // Behind a gateway that signs (docs/10 S-4): the UI token in the box's environment no longer names anyone.
+  const gateway = generateKeyPairSync("ed25519"), other = generateKeyPairSync("ed25519");
+  const signed = (key: KeyObject, who: { userId: string; role: string }, exp = Date.now() + 60_000) => ({ "x-agentbox-identity": signIdentity(key, who, exp) });
+  assert.deepEqual(callerOf(claimed, true, gateway.publicKey), { userId: undefined, role: undefined }, "plain headers are nobody's word once the box has the key");
+  assert.deepEqual(callerOf({ ...claimed, ...signed(gateway.privateKey, { userId: "u-ana", role: "member" }) }, true, gateway.publicKey), { userId: "u-ana", role: "driver" }, "what was signed, not what was written beside it");
+  assert.deepEqual(callerOf(signed(other.privateKey, { userId: "u-ana", role: "owner" }), true, gateway.publicKey), { userId: undefined, role: undefined }, "another key");
+  assert.deepEqual(callerOf(signed(gateway.privateKey, { userId: "u-ana", role: "owner" }, Date.now() - 1), true, gateway.publicKey), { userId: undefined, role: undefined }, "expired");
+  assert.deepEqual(callerOf(signed(gateway.privateKey, { userId: "u-ana", role: "owner" }), false, gateway.publicKey), { userId: undefined, role: undefined }, "and never without the token");
+  const tampered = signed(gateway.privateKey, { userId: "u-ana", role: "viewer" })["x-agentbox-identity"].split(".");
+  tampered[1] = Buffer.from(JSON.stringify({ u: "u-ana", r: "owner", exp: Date.now() + 60_000 })).toString("base64url");
+  assert.deepEqual(callerOf({ "x-agentbox-identity": tampered.join(".") }, true, gateway.publicKey).role, undefined, "an edited role breaks the signature");
+  assert.throws(() => gatewayTrust(true, "bm90IGEga2V5"), /AGENTBOX_GATEWAY_IDENTITY_KEY is not a public key/, "a box told a key it cannot read does not start believing everyone");
+  assert.equal(gatewayTrust(false, publicKeyText(gateway.privateKey)), false, "no gateway in front, no key matters");
+  assert.equal(gatewayTrust(true, undefined), true);
+  assert.equal((gatewayTrust(true, publicKeyText(gateway.privateKey)) as KeyObject).equals(gateway.publicKey), true);
 });
 
 test("the gateway's words are translated here and nowhere else; an absent role asserts nothing (INV-537)", () => {

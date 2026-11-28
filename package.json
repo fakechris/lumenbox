@@ -8,7 +8,8 @@
     "agentbox": "./dist/cli.js"
   },
   "scripts": {
-    "build": "npm run build:cli && npm run build:boxd && npm run build:vendor",
+    "build": "npm run build:cli && npm run build:boxd && npm run build:vendor && npm run build:licenses",
+    "build:licenses": "node scripts/third-party-licenses.mjs",
     "build:vendor": "node scripts/build-vendor.mjs",
     "build:hostd": "node scripts/build-hostd.mjs",
     "build:cli": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/cli.js && node scripts/copy-catalog-data.mjs",
@@ -80,6 +81,7 @@
       "src/**",
       "assets/**",
       "vendor/**",
+      "dist/third-party-licenses.txt",
       "package.json",
       "!src/**/*.test.ts"
     ],

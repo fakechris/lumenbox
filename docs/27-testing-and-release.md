@@ -98,12 +98,18 @@ installers with three packages in node_modules and every new user's first launch
    The app pins its pull at the package version — an app published before its tag
    exists breaks every fresh install of that version on the first start.
 2. **`npm run release:check`**, which now also refuses to bless a release whose packaged
-   zips do not carry the full production dependency closure, whose dmg is missing beside a
+   zips do not carry the full production dependency closure, whose third-party licence list
+   (`dist/third-party-licenses.txt` and `.json`, written by `npm run build:licenses`, which
+   `npm run build` runs) is missing, for another version or short of a package in that closure or
+   Electron, whose zips do not carry that list, which has no `SECURITY.md` naming a private way to
+   report (docs/106 §5 R10), whose dmg is missing beside a
    zip, whose image carries other engines than the release declares, or whose image tag is absent from Docker Hub or lacks either Linux architecture (skippable with
    `RELEASE_CHECK_SKIP_IMAGE=1`, which CI sets — the gate belongs to the publishing machine).
 3. **Build the app** (`npm run dist:mac`, …), and upload only artifacts the check above
    saw. Overriding `AGENTBOX_DIST_DIR` points the check at a candidate directory. The
-   dist scripts stamp the short commit into the packaged `package.json` (`buildCommit`),
+   dist scripts write the third-party licence list again from the tree being packed, which
+   electron-builder then packs as `dist/third-party-licenses.txt` (publish it beside the
+   installers too), and stamp the short commit into the packaged `package.json` (`buildCommit`),
    which is the version line's only source on a machine with no `.git` (INV-876).
    **Notarized, with `APPLE_KEYCHAIN_PROFILE=lumenbox` set** (INV-1450): electron-builder
    notarizes and staples each `.app`, and `scripts/dist.mjs` submits each signed dmg to the
