@@ -1,0 +1,5 @@
+{
+  "code": "api-idempotency-conflict",
+  "error": "这个 Idempotency-Key 已用于另一个请求。请换一个。",
+  "requestId": "00000000-0000-4000-8000-000000000006"
+}

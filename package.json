@@ -35,6 +35,7 @@
     "eval": "node --experimental-transform-types scripts/eval-report.mjs",
     "check": "npm run typecheck && npm run lint && npm run arch && npm run test:ci",
     "arch": "node scripts/arch-ratchet.mjs",
+    "contract": "node scripts/contract-package.mjs",
     "app": "electron .",
     "dist:app": "node scripts/dist.mjs --dir",
     "dist:mac": "node scripts/dist.mjs --mac",

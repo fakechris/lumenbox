@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
-import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, type Doc } from "./testing/contract-world.test.ts";
+import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
   const box = await server(t, { door: true });
@@ -58,6 +58,7 @@ test("every operation in the document answers its resource — every field docum
       const body = await answer.json();
       assert.equal(answer.status, 200, `${operation.operationId}: ${JSON.stringify(body)}`);
       assert.deepEqual(problemsOf(body, SCHEMAS[operation.response] as Schema), [], `${operation.operationId} answers exactly its documented ${operation.response}`);
+      capture("response", operation.operationId, body);
       assert.match(answer.headers.get("x-request-id") ?? "", /^[0-9a-f-]{36}$/);
       assert.equal(answer.headers.get("etag"), null, `${operation.operationId} changes something: no validator`);
       if (operation.secret === true) assert.equal(answer.headers.get("cache-control"), "no-store", `${operation.operationId} holds a token: stored nowhere on the way`);
@@ -72,6 +73,7 @@ test("every operation in the document answers its resource — every field docum
     const body = await answer.json();
     assert.equal(answer.status, 200, `${operation.operationId}: ${JSON.stringify(body)}`);
     assert.deepEqual(problemsOf(body, SCHEMAS[operation.response] as Schema), [], `${operation.operationId} answers exactly its documented ${operation.response}`);
+    capture("response", operation.operationId, body);
     assert.match(answer.headers.get("x-request-id") ?? "", /^[0-9a-f-]{36}$/);
     const etag = answer.headers.get("etag");
     assert.match(etag ?? "", /^"[A-Za-z0-9_-]{32}"$/, `${operation.operationId} carries a validator`);

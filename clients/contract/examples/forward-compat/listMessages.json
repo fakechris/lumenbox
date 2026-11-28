@@ -1,0 +1,30 @@
+{
+  "items": [
+    {
+      "id": "m_VCqSJep_lJevgYJGkuJu2R",
+      "conversationId": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+      "kind": "added-later",
+      "at": "2026-11-28T10:00:00Z",
+      "text": "The blue one.",
+      "sentIds": [
+        "00000000-0000-4000-8000-000000000038"
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "m_bax1H0tFx0ONfktIE-TN2b",
+      "conversationId": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+      "kind": "added-later",
+      "at": "2026-11-28T10:00:00Z",
+      "text": "Done.",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

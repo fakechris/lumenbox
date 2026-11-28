@@ -1,0 +1,30 @@
+{
+  "id": "dee",
+  "name": "Dee",
+  "role": "added-later",
+  "credential": {
+    "id": "tok_ebceedcb4ee8c376",
+    "kind": "added-later",
+    "label": "script",
+    "scopes": [
+      "added-later",
+      "added-later",
+      "added-later",
+      "added-later",
+      "added-later",
+      "added-later",
+      "added-later",
+      "added-later",
+      "added-later"
+    ],
+    "createdAt": "2026-11-28T10:00:00Z",
+    "expiresAt": "2026-12-28T10:00:00Z",
+    "lastUsedAt": "2026-11-28T09:59:00Z",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "code": "surface-work-unavailable",
+  "error": "卡片操作未执行，也未新建任务：The card's original work is missing, ended or changed. Return to the conversation to give a new instruction explicitly.",
+  "requestId": "00000000-0000-4000-8000-000000000020"
+}

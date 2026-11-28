@@ -1,0 +1,9 @@
+{
+  "items": [
+    {
+      "id": "ding",
+      "type": "dingtalk",
+      "displayName": "钉钉"
+    }
+  ]
+}

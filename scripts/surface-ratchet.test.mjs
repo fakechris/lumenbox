@@ -117,3 +117,20 @@ test("the client API's document is on the surface: a field, a known value or an 
   const preview = copy(); preview.paths["/api/v1/me"].get["x-tier"] = "preview";
   assert.equal(apiItems(preview)["api/op/GET /api/v1/me"], undefined, "a preview operation is no promise");
 });
+
+test("the contract package the apps vendor changes only with its version, and a change fails until it is recorded (INV-2217)", () => {
+  const pkg = (version, files) => surface({ contract: { version, files: Object.entries(files).map(([path, sha256]) => ({ path, sha256 })) } });
+  const held = pkg("1.7.1", { "vectors/mux.json": "aa", "examples/responses/getMe.json": "bb" });
+  assert.deepEqual(verify(held, held).problems, []);
+  const sameNumber = pkg("1.7.1", { "vectors/mux.json": "cc", "examples/responses/getMe.json": "bb" });
+  assert.match(verify(held, sameNumber).problems.join("\n"), /the contract package changed \(contract\/vectors\/mux\.json\) and its version is still 1\.7\.1.*Raise PACKAGE_REVISION/);
+  assert.deepEqual(written(held, sameNumber), held, "--write-baseline does not record other bytes under the same number");
+  const gone = pkg("1.7.1", { "vectors/mux.json": "aa" });
+  assert.match(verify(held, gone).problems.join("\n"), /changed \(contract\/examples\/responses\/getMe\.json\)/, "a file gone is a change too, not a deprecation");
+  const raised = pkg("1.7.2", { "vectors/mux.json": "cc" });
+  assert.match(verify(held, raised).problems.join("\n"), /is at 1\.7\.2, the baseline at 1\.7\.1: record it/, "a raised version still fails until recorded");
+  const next = written(held, raised);
+  assert.deepEqual(verify(next, raised).problems, []);
+  assert.equal(next["contract/examples/responses/getMe.json"], undefined, "recorded whole: what left the package leaves the baseline");
+  assert.match(verify(next, held).problems.join("\n"), /contract\/version went down from 1\.7\.2 to 1\.7\.1/);
+});

@@ -1,0 +1,128 @@
+{
+  "items": [
+    {
+      "id": "dev_eae2fcd334bdb3f1",
+      "name": "Dee's phone",
+      "platform": "added-later",
+      "signInMethod": "added-later",
+      "providerId": "ding",
+      "scopes": [
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "lastUsedAt": "2026-11-28T09:59:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "dev_da3fac18827a4530",
+      "name": "Dee's tablet",
+      "platform": "added-later",
+      "signInMethod": "added-later",
+      "scopes": [
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "dev_ec69f02faf96d229",
+      "name": "Dee's phone",
+      "platform": "added-later",
+      "signInMethod": "added-later",
+      "providerId": "ding",
+      "scopes": [
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "dev_b223511aa57f35c7",
+      "name": "copied phone",
+      "platform": "added-later",
+      "signInMethod": "added-later",
+      "scopes": [
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "createdAt": "2026-11-28T09:58:00Z",
+      "lastUsedAt": "2026-11-28T09:58:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "dev_bb89a86c948c157a",
+      "name": "old phone",
+      "platform": "added-later",
+      "signInMethod": "added-later",
+      "scopes": [
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "createdAt": "2026-10-28T10:00:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

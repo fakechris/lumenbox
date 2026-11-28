@@ -1,0 +1,117 @@
+{
+  "about": "Chunk framing under a fixed key from nonce 0: plaintext chunk kind(1) flags(1) totalLength(u32 BE) streamId(u32 BE) data(<= maxChunkData); wire (u16 BE length || ciphertext)+. flags: 1 first, 2 final. A large plaintext is byte i = i mod 251.",
+  "key": "8888888888888888888888888888888888888888888888888888888888888888",
+  "maxChunkData": 65509,
+  "vectors": [
+    {
+      "name": "empty text record",
+      "kind": 0,
+      "streamId": 1,
+      "firstNonce": 0,
+      "plaintextLength": 0,
+      "plaintext": "",
+      "chunks": [
+        {
+          "flags": 3,
+          "dataLength": 0,
+          "ciphertextLength": 26
+        }
+      ],
+      "wireLength": 28,
+      "wire": "001a566289b08575536005fd113bb3e0eccb2ad38b5ad7dc5edb4a4f",
+      "wireSha256": "12c4294b62488bb628a5e2ffc2fbff52c0dd098e336f35534def5a1bb0b7870e",
+      "wireHead": "001a566289b08575536005fd113bb3e0eccb2ad38b5ad7dc5edb4a4f"
+    },
+    {
+      "name": "short text record",
+      "kind": 0,
+      "streamId": 3,
+      "firstNonce": 0,
+      "plaintextLength": 12,
+      "plaintext": "68656c6c6f2c2070686f6e65",
+      "chunks": [
+        {
+          "flags": 3,
+          "dataLength": 12,
+          "ciphertextLength": 38
+        }
+      ],
+      "wireLength": 40,
+      "wire": "0026566289b08579536005ffb260fd26014e8418984777a9d920432f6aaf7574ccb739c2c7e8d76c",
+      "wireSha256": "3e57c32e81f127ce0af3653f0751625038ce350ec1a3f1be2be151ff816a3b42",
+      "wireHead": "0026566289b08579536005ffb260fd26014e8418984777a9d920432f6aaf7574ccb739c2c7e8d76c"
+    },
+    {
+      "name": "control record on stream 0",
+      "kind": 2,
+      "streamId": 0,
+      "firstNonce": 0,
+      "plaintextLength": 53,
+      "plaintext": "7b2274797065223a2277696e646f775f757064617465222c2273747265616d4964223a352c2264656c74614279746573223a31367d",
+      "chunks": [
+        {
+          "flags": 3,
+          "dataLength": 53,
+          "ciphertextLength": 79
+        }
+      ],
+      "wireLength": 81,
+      "wire": "004f546289b08540536005fca127e5331e078652d25f70a2a7bda1bcc1d03404f0ed4177368c6e627574c605b16ef948706ad1eba5677907ee99ae46c44aa347ce4bf32a44ce8e00e879589accb1875b0e",
+      "wireSha256": "7acc3772e52009c00f5bd128bc77c433d4ab95a969ddaa0aee97d91211635f11",
+      "wireHead": "004f546289b08540536005fca127e5331e078652d25f70a2a7bda1bcc1d03404f0ed4177368c6e627574c605b16ef948706ad1eba5677907ee99ae46c44aa347"
+    },
+    {
+      "name": "one full chunk: 65,509 bytes",
+      "kind": 1,
+      "streamId": 5,
+      "firstNonce": 0,
+      "plaintextLength": 65509,
+      "plaintextPattern": "i mod 251",
+      "chunks": [
+        {
+          "flags": 3,
+          "dataLength": 65509,
+          "ciphertextLength": 65535
+        }
+      ],
+      "wireLength": 65537,
+      "wireSha256": "19188bbc9b58c9ec1c4107321e6371d680575bec0ca0ada9908e6ee169c175fe",
+      "wireHead": "ffff576289b07a90536005f9da0493496a67a26ff82113c7cfdfd8eca4b14276909d754c0ce6000b0c08b553f56de15e786d93a9e13a326ebbc0e51ad641a042"
+    },
+    {
+      "name": "one byte over: 65,510 bytes in two chunks",
+      "kind": 1,
+      "streamId": 7,
+      "firstNonce": 0,
+      "plaintextLength": 65510,
+      "plaintextPattern": "i mod 251",
+      "chunks": [
+        {
+          "flags": 1,
+          "dataLength": 65509,
+          "ciphertextLength": 65535
+        },
+        {
+          "flags": 2,
+          "dataLength": 1,
+          "ciphertextLength": 27
+        }
+      ],
+      "wireLength": 65566,
+      "wireSha256": "2b366f383fa9ce3270637d8e9f095c1244f7979c4733474a5a8cf10a31e644cc",
+      "wireHead": "ffff576089b07a93536005fbda0493496a67a26ff82113c7cfdfd8eca4b14276909d754c0ce6000b0c08b553f56de15e786d93a9e13a326ebbc0e51ad641a042"
+    }
+  ],
+  "refused": [
+    {
+      "name": "the short text record with its tag's last bit flipped",
+      "wire": "0026566289b08579536005ffb260fd26014e8418984777a9d920432f6aaf7574ccb739c2c7e8d76d",
+      "because": "decrypt_failed"
+    },
+    {
+      "name": "the short text record cut after its length prefix",
+      "wire": "0026",
+      "because": "truncated"
+    }
+  ]
+}

@@ -654,6 +654,15 @@ was decided here that docs/110 §5 and INV-2215 left open:
   capability for one app on one phone at the gateway, which rate-limits per recipient; it never appears in
   an answer, a log or a change record.
 
+**The contract package (INV-2217).** The document, a real answer of every operation and every
+error, the forward-compatibility examples and the relay's vectors go to the phone apps as one
+versioned directory, `clients/contract/` (docs/110 §6.1). It sits on the surface ratchet. A change
+to the document fails the suite until the package is rebuilt:
+- `npm run contract -- --write` after a document change;
+- `npm run contract -- --capture` for an operation or a code the package has no real answer for.
+
+Then `node scripts/surface-ratchet.mjs --write-baseline` records the new version.
+
 Step 4 is what a company needs to show the work board to its customers. Steps 5 and 6 can follow
 without changing anything a step-4 client relies on — which is the test of whether the design
 above is right.

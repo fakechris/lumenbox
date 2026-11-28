@@ -1,0 +1,80 @@
+{
+  "items": [
+    {
+      "seq": 2,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "00000000-0000-4000-8000-00000000002e",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "seq": 3,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "00000000-0000-4000-8000-00000000002a",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "seq": 4,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "question:mDa0Hxjb6e",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "seq": 5,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "close-proposal:t1",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "seq": 6,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "outbox:dr-1",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "seq": 7,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "approval:ap-reach",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "seq": 8,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "added-later",
+      "id": "approval:ap-self",
+      "op": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "durableSeq": 9,
+  "hasMore": false,
+  "reset": false,
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -25,6 +25,11 @@
  *     (docs/106 §4.1). The document itself must be what the schema builds: when it is not, the check
  *     fails and `--write-baseline` writes it.
  *
+ *   - **contract/…**: the contract package the phone apps vendor (`clients/contract/manifest.json`,
+ *     scripts/contract-package.mjs): its version and every file's SHA-256. Versioned as a whole, so it
+ *     is the one family that may change in place: any change — a file added, gone or different — fails
+ *     until `contract/version` has risen past the baseline's and `--write-baseline` records the new set.
+ *
  * Three outcomes for an item:
  *
  *   - **added** (measured, not in the baseline): fails until the baseline has it — run
@@ -246,8 +251,12 @@ const revisionOf = version => Number.parseInt(String(version ?? "").split(".")[1
  * The whole surface as `{ item: what it is }`, from the pieces read off the code. Pure, so a test
  * can hand it a copy with a flag, a key or a field taken out.
  */
-export function surfaceItems({ cli = {}, config = {}, env = [], tools = [], capabilities = {}, taskStates = [], incompleteReasons = [], webhookHeaders = {}, skillKeys = [], ruleFields = [], templateFormat, openapi }) {
+export function surfaceItems({ cli = {}, config = {}, env = [], tools = [], capabilities = {}, taskStates = [], incompleteReasons = [], webhookHeaders = {}, skillKeys = [], ruleFields = [], templateFormat, openapi, contract }) {
   const items = { ...apiItems(openapi) };
+  if (contract !== undefined) {
+    items["contract/version"] = contract.version;
+    for (const file of contract.files) items[`contract/${file.path}`] = file.sha256;
+  }
   for (const [command, flags] of Object.entries(cli)) {
     items[`cli/${command}`] = "command";
     for (const flag of flags) items[`cli/${command}/${flag}`] = "flag";
@@ -278,9 +287,31 @@ export function surfaceItems({ cli = {}, config = {}, env = [], tools = [], capa
  * that has come due lets go of. `deprecations` is `src/deprecations.ts`'s list; `version` decides
  * which release line this is.
  */
+/** The contract package's items, split off: versioned as a whole, so they change together with the version. */
+const isContract = item => item.startsWith("contract/");
+const versionParts = version => String(version ?? "").split(".").map(part => Number.parseInt(part, 10) || 0);
+const versionAbove = (a, b) => { const [x, y] = [versionParts(a), versionParts(b)]; for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
+const contractChanged = (baseline, measured) => {
+  const keys = new Set([...Object.keys(baseline), ...Object.keys(measured)].filter(isContract));
+  return [...keys].filter(item => item !== "contract/version" && baseline[item] !== measured[item]);
+};
+
+function contractProblems(baseline, measured) {
+  const [was, now] = [baseline["contract/version"], measured["contract/version"]];
+  const changed = contractChanged(baseline, measured);
+  if (was !== undefined && now !== undefined && versionAbove(was, now)) return [`contract/version went down from ${was} to ${now}: a package version is never reused (PACKAGE_REVISION in scripts/contract-package.mjs)`];
+  if (changed.length === 0 && was === now) return [];
+  if (was !== undefined && !versionAbove(now, was)) {
+    return [`the contract package changed (${changed.slice(0, 5).join(", ")}${changed.length > 5 ? `, and ${changed.length - 5} more` : ""}) and its version is still ${was}: an app pinned to ${was} would read other bytes under the same number. Raise PACKAGE_REVISION in scripts/contract-package.mjs, run node scripts/contract-package.mjs --write, then node scripts/surface-ratchet.mjs --write-baseline`];
+  }
+  return [`the contract package is at ${now}${was === undefined ? "" : `, the baseline at ${was}`}: record it with \`node scripts/surface-ratchet.mjs --write-baseline\` and say in the release notes what the apps get`];
+}
+
 export function verify(baseline, measured, deprecations = [], version = "0.0.0") {
-  const problems = [];
+  const problems = contractProblems(baseline, measured);
   const due = [];
+  baseline = Object.fromEntries(Object.entries(baseline).filter(([item]) => !isContract(item)));
+  measured = Object.fromEntries(Object.entries(measured).filter(([item]) => !isContract(item)));
   // The client API's revision is the one item that changes in place: up, and with every addition (docs/106 §4.1).
   const [was, now] = [baseline["api/revision"], measured["api/revision"]];
   if (was !== undefined && now !== undefined && revisionOf(now) < revisionOf(was)) problems.push(`api/revision went down from ${was} to ${now}: it only rises (API_REVISION in src/web/client-api/schema.ts)`);
@@ -312,12 +343,17 @@ export function verify(baseline, measured, deprecations = [], version = "0.0.0")
 export function written(baseline, measured, deprecations = [], version = "0.0.0") {
   const { due } = verify(baseline, measured, deprecations, version);
   const next = { ...baseline };
+  // The package is recorded whole, and only at a higher version than the baseline's (or the first time).
+  if (measured["contract/version"] !== undefined && (baseline["contract/version"] === undefined || versionAbove(measured["contract/version"], baseline["contract/version"]))) {
+    for (const item of Object.keys(next)) if (isContract(item)) delete next[item];
+    for (const [item, what] of Object.entries(measured)) if (isContract(item)) next[item] = what;
+  }
   if (measured["api/revision"] !== undefined && (next["api/revision"] === undefined || revisionOf(measured["api/revision"]) > revisionOf(next["api/revision"]))) next["api/revision"] = measured["api/revision"];
   for (const item of due) {
     if (measured[item] === undefined) delete next[item];
     else next[item] = measured[item];
   }
-  for (const [item, what] of Object.entries(measured)) if (next[item] === undefined) next[item] = what;
+  for (const [item, what] of Object.entries(measured)) if (next[item] === undefined && !isContract(item)) next[item] = what;
   return Object.fromEntries(Object.entries(next).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
@@ -362,6 +398,7 @@ async function readSurface() {
     ruleFields: RULE_FIELDS,
     templateFormat: TEMPLATE_FORMAT,
     openapi: openApiDocument(),
+    contract: JSON.parse(text("clients/contract/manifest.json")),
   });
   return { items, deprecations: DEPRECATIONS, version: JSON.parse(text("package.json")).version, openapi: openApiText() };
 }

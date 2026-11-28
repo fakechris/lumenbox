@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "id": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "agentName": "Writer",
+      "kind": "main",
+      "title": "Writer",
+      "updatedAt": "2026-11-28T10:00:00Z",
+      "running": false,
+      "canWrite": true
+    }
+  ]
+}

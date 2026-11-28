@@ -1,0 +1,8 @@
+{
+  "seq": 6,
+  "itemId": "outbox:dr-1",
+  "kind": "outbox",
+  "title": "Writer: message to the newsletter list",
+  "body": "The December issue is out.",
+  "at": "2026-11-28T10:00:00Z"
+}
