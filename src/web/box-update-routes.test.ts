@@ -26,6 +26,14 @@ test("an update backs the volumes up only when asked: one default, sent to both 
   assert.equal(service(0).view().backupByDefault, false, "the pages read the default from the server");
   const asked: { backup: boolean }[] = [];
   const fake = { view: () => ({ checkedAt: 1 }), check: async () => {}, start: (options: { backup: boolean }) => { asked.push(options); return true; } } as unknown as BoxUpdateService;
-  for (const body of [{}, { backup: true }, { backup: false }]) await boxUpdateRoute("POST /api/box/image/update", fake, { readJson: async () => body, refusedAdmin: () => false });
+  for (const body of [{}, { backup: true }, { backup: false }]) await boxUpdateRoute("POST /api/box/image/update", fake, { readJson: async () => body, refusedAdmin: () => false, record: () => {} });
   assert.deepEqual(asked.map(options => options.backup), [false, true, false]);
+  // An update, a reset and a CPU ceiling are an Admin's acts: written first, and not started when they cannot be (INV-2313).
+  const acts: string[] = [];
+  await boxUpdateRoute("POST /api/box/image/update", fake, { readJson: async () => ({}), refusedAdmin: () => false, record: act => { acts.push(act.act); } });
+  const unwritten = await boxUpdateRoute("POST /api/box/image/update", fake, { readJson: async () => ({}), refusedAdmin: () => false, record: () => { throw new Error("disk full"); } });
+  assert.deepEqual([unwritten?.status, (unwritten?.body as { code: string }).code], [503, "admin-ledger-failed"]);
+  const reset = await boxUpdateRoute("POST /api/box/reset", fake, { readJson: async () => ({ confirm: "x" }), refusedAdmin: () => false, record: () => { throw new Error("disk full"); } });
+  assert.equal(reset?.status, 503, "a reset is not started either");
+  assert.deepEqual([acts, asked.length], [["box.image-update"], 4], "one more update started, the refused one not");
 });

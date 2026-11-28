@@ -7,6 +7,8 @@
  * and drops a stop file. Nothing here returns a key, a token, or a key's value.
  */
 
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +27,8 @@ export interface SupervisionRouteDeps {
   readJson: () => Promise<Record<string, unknown>>;
   /** Refuses (and answers) when the caller lacks the role; true means stop here. */
   refused: (role: "driver" | "admin") => boolean;
+  /** The administration ledger: the supervisor's settings and its key (by name) are written first (INV-2313). */
+  record: WriteAdminAct;
   logFile?: string;
   /** Tests stand in for the model and the config file. */
   testAsk?: typeof supervisorModel;
@@ -78,6 +82,7 @@ export async function supervisionRoute(route: string, deps: SupervisionRouteDeps
     if (deps.refused("admin")) return { status: 0, body: null };
     const next = supervisionFromBody(await deps.readJson(), readSupervisionConfig(deps.configPath));
     if ("error" in next) return { status: 400, body: next };
+    const refused = unrecorded(deps.record, { act: "supervision.settings" }); if (refused) return refused;
     const raw = existsSync(deps.configPath) ? (JSON.parse(readFileSync(deps.configPath, "utf8")) as Record<string, unknown>) : {};
     writeFileSync(`${deps.configPath}.partial`, `${JSON.stringify({ ...raw, supervision: next }, null, 2)}\n`, { mode: 0o600 });
     renameSync(`${deps.configPath}.partial`, deps.configPath);
@@ -97,6 +102,7 @@ export async function supervisionRoute(route: string, deps: SupervisionRouteDeps
     if (!providerNames().includes(provider) || provider === "custom") return { status: 400, body: apiError("supervision-provider-unknown", { provider }) };
     if (key === "" || /\s/.test(key)) return { status: 400, body: apiError("key-one-line") };
     const keyEnv = resolveProvider(provider).keyEnv;
+    const refused = unrecorded(deps.record, { act: "supervision.key", subject: keyEnv }); if (refused) return refused; // the variable's name, never the key
     // The key alone: the default provider the agents use is not changed by setting up the supervisor.
     (deps.saveKey ?? ((name: string, value: string) => { saveConfig({ env: { [name]: value } }); applyConfigEnv(loadConfig()); }))(keyEnv, key);
     return { status: 200, body: { saved: keyEnv } };

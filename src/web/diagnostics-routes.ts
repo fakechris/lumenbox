@@ -12,6 +12,8 @@
  *   so it is written only when asked and the answer says where it is and how to remove it.
  */
 
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -19,6 +21,8 @@ import { getHeapSpaceStatistics, writeHeapSnapshot } from "node:v8";
 
 export interface DiagnosticsDeps {
   refusedAdmin: () => boolean;
+  /** A heap snapshot holds everything the process holds, secrets included: who took one is written first (INV-2313). */
+  record: WriteAdminAct;
   agents: () => { id: string; name: string }[];
   activeTurns: (agentId: string) => number;
   queued: (agentId: string) => number;
@@ -108,5 +112,6 @@ export async function diagnosticsRoute(route: string, deps: DiagnosticsDeps): Pr
   if (route !== "GET /api/diagnostics/resources" && route !== "POST /api/diagnostics/heap-snapshot") return undefined;
   if (deps.refusedAdmin()) return { status: 0, body: null };
   if (route === "GET /api/diagnostics/resources") return { status: 200, body: await resources(deps) };
+  const refused = unrecorded(deps.record, { act: "diagnostics.heap-snapshot" }); if (refused) return refused;
   return { status: 200, body: heapSnapshot(deps.home, deps.now?.()) };
 }

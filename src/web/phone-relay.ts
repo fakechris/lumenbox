@@ -76,6 +76,8 @@ export interface PhoneRelayDeps {
   /** The server itself, for a read-only desktop: the upgrade on this socket is answered by its own desktop gate. */
   connection(socket: Duplex): void;
   record(record: TokenRecord): void;
+  /** A pairing code's line before it is shown; throws when it cannot be written (INV-2313). */
+  recordMint(record: TokenRecord): void;
   log(line: string): void;
   /** How long to wait before connecting again, after the `attempt`th failure in a row. */
   retryMs?(attempt: number): number;
@@ -256,7 +258,9 @@ export function startPhoneRelay(deps: PhoneRelayDeps): PhoneRelay {
       if (running === undefined) return apiError("phone-relay-offline", { relay: deps.relayUrl });
       const offer = offers.mintOffer({ hostPublicKey: identity.keypair.publicKey, relayUrl: deps.relayUrl, routeId: identity.routeId, holder: pairing });
       if (Buffer.byteLength(offer.uri) > QR_MAX_BYTES) return apiError("phone-relay-too-long", { bytes: QR_MAX_BYTES });
-      deps.record({ at: new Date().toISOString(), event: "pairing-shown", kind: "device", for: pairing.principalId, by, expiresAt: offer.expiresAt, ...(pairing.signedInAt !== undefined ? { signedInAt: pairing.signedInAt } : {}) });
+      try {
+        deps.recordMint({ at: new Date().toISOString(), event: "pairing-shown", kind: "device", for: pairing.principalId, by, expiresAt: offer.expiresAt, ...(pairing.signedInAt !== undefined ? { signedInAt: pairing.signedInAt } : {}) });
+      } catch { return apiError("admin-ledger-failed"); } // never shown when unwritten (INV-2313)
       return { link: offer.uri, expiresAt: offer.expiresAt, qrSvg: qrSvg(offer.uri) };
     },
     sleeping(reason) {

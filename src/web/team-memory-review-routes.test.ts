@@ -21,7 +21,7 @@ test("admin only; the switch saves; what waits is listed with its writer; a deci
     let admin = false;
     let body: Record<string, unknown> = {};
     let me: string | undefined;
-    const call = (route: string) => teamMemoryReviewRoute(route, { registry, readJson: async () => body, refusedAdmin: () => !admin, by: () => "Chris", log: () => {}, mayReadAgent: id => mayEnterBox(registry.boxOf(id), me) });
+    const call = (route: string) => teamMemoryReviewRoute(route, { registry, readJson: async () => body, refusedAdmin: () => !admin, record: () => {}, by: () => "Chris", log: () => {}, mayReadAgent: id => mayEnterBox(registry.boxOf(id), me) });
 
     assert.deepEqual(await call("GET /api/memory/team-review"), { status: 0, body: null }, "a non-admin is refused");
     assert.equal(await call("GET /api/memory/agent"), undefined, "other memory routes are not this module's");

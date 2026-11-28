@@ -65,6 +65,8 @@ export function mountClientApi(server: {
   onTask(listener: (task: Task) => void): void;
   /** `tokens.jsonl` (token-ledger.ts): every device signed in, rotated and ended goes there with who. */
   recordToken(record: TokenRecord): void;
+  /** A credential's line before it exists (a device signed in, a pairing code shown); throws when it cannot be written, and none is made (INV-2313). */
+  recordMint(record: TokenRecord): void;
   /** The doors a person signs in through on the web now, and the installation's public address (sign-in.ts). */
   doors(): readonly { id: string; name: string; type: string }[];
   publicUrl(): string | undefined;
@@ -149,7 +151,7 @@ export function mountClientApi(server: {
     noteAgents,
   };
   const attempt = (req: IncomingMessage) => server.attemptFrom(req, "client-api");
-  const devices = new DeviceStore(join(server.home, DEVICES_FILE), server.log, server.recordToken);
+  const devices = new DeviceStore(join(server.home, DEVICES_FILE), server.log, server.recordToken, undefined, server.recordMint);
   const signIns = new DeviceSignIns();
   /** A device's sign-in is its person's while they are on the roster and, made from a sign-in, that sign-in is still one of theirs. */
   const holds = (holder: { principalId: string; identity: string; via: "sign-in" | "person" }): boolean => {
@@ -299,8 +301,8 @@ export function mountClientApi(server: {
     /** The page's half (device-routes.ts): a pairing code to show, a person's devices, and ending one. */
     devices: {
       showPairing: (pairing: PairingFor, by: string) => {
-        const shown = signIns.showPairing(pairing);
-        server.recordToken({
+        const shown = signIns.showPairing(pairing); // made, but nobody has it until it is shown: its line first, or it never is
+        server.recordMint({
           at: new Date().toISOString(), event: "pairing-shown", kind: "device", for: pairing.principalId, by, expiresAt: new Date(shown.expiresAt).toISOString(),
           ...(pairing.signedInAt !== undefined ? { signedInAt: pairing.signedInAt } : {}),
         });

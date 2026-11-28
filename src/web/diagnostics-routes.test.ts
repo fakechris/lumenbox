@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, openSync, readSync, closeSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, openSync, readSync, closeSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diagnosticsRoute, heapSnapshot, type DiagnosticsDeps } from "./diagnostics-routes.ts";
@@ -12,7 +12,7 @@ const CGROUP = "3957321728\n---lumenbox-section---\n4294967296\n---lumenbox-sect
 function deps(over: Partial<DiagnosticsDeps> = {}): DiagnosticsDeps {
   const commands: string[] = [];
   return {
-    refusedAdmin: () => false,
+    refusedAdmin: () => false, record: () => {},
     agents: () => [{ id: "a1", name: "Vic" }, { id: "a2", name: "Ada" }],
     activeTurns: id => (id === "a1" ? 2 : 0),
     queued: id => (id === "a1" ? 5 : 1),
@@ -30,6 +30,13 @@ test("only an admin reads it; anyone else is refused before anything is measured
   assert.deepEqual(refused, { status: 0, body: null }, "status 0: the refusal was already sent");
   assert.equal(measured, false);
   assert.deepEqual(await diagnosticsRoute("POST /api/diagnostics/heap-snapshot", deps({ refusedAdmin: () => true })), { status: 0, body: null });
+  // A snapshot holds every secret the process holds: who took one is written first, and none is taken when it cannot be (INV-2313).
+  const home = mkdtempSync(join(tmpdir(), "agentbox-diag-unwritten-"));
+  try {
+    const unwritten = await diagnosticsRoute("POST /api/diagnostics/heap-snapshot", deps({ home, record: () => { throw new Error("disk full"); } }));
+    assert.deepEqual([unwritten?.status, (unwritten?.body as { code: string }).code], [503, "admin-ledger-failed"]);
+    assert.equal(existsSync(join(home, "diagnostics")), false, "no snapshot was written");
+  } finally { rmSync(home, { recursive: true, force: true }); }
   assert.equal(await diagnosticsRoute("GET /api/elsewhere", deps()), undefined, "not its route");
 });
 

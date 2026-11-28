@@ -116,7 +116,7 @@ test("the fallback setting: admin only, presets only, at most three; the last da
   const now = Date.parse("2026-11-05T02:00:00Z");
   const row = (at: string, provider: string, fallbackFor: string | undefined, input: number) => ({ seq: 1, at, agentId: "a", agentName: "Ada", provider, model: "m", round: 1, inputTokens: input, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, ...(fallbackFor ? { fallbackFor } : {}) });
   const deps = (body: Record<string, unknown>, admin = true) => ({
-    refusedAdmin: () => !admin, readJson: async () => body, names: () => saved, save: (names: string[]) => { saved = names; },
+    refusedAdmin: () => !admin, record: () => {}, readJson: async () => body, names: () => saved, save: (names: string[]) => { saved = names; },
     presets: () => ["deepseek", "kimi", "glm", "anthropic"].map(name => ({ name, label: name, model: "m", hasKey: name !== "glm" })),
     usage: () => [row("2026-11-05T01:00:00Z", "deepseek", "MiniMax (China)", 100), row("2026-11-05T01:30:00Z", "deepseek", "MiniMax (China)", 50), row("2026-11-03T01:00:00Z", "deepseek", "MiniMax (China)", 999), row("2026-11-05T01:40:00Z", "MiniMax (China)", undefined, 7)] as never,
     now: () => now,

@@ -16,6 +16,8 @@
  * the box says its commands run under the OS sandbox (INV-1700, `confinement` in its health).
  */
 
+import type { TokenRecord } from "./token-ledger.ts";
+import { unrecordedMint } from "./admin-act.ts";
 import type { BoxEntry } from "../box/boxes.ts";
 import type { ConnectCodeStore, Registration } from "../box/connect-codes.ts";
 import { apiError } from "./api-error.ts";
@@ -28,6 +30,9 @@ export const NODE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 export interface NodeRouteDeps {
   readJson: () => Promise<Record<string, unknown>>;
   refusedAdmin: () => boolean;
+  /** A node's credential, minted: its `tokens.jsonl` line first, and it throws when it cannot be written (INV-2313). Revoked: said after. */
+  recordMint: (record: TokenRecord) => void;
+  recordToken: (record: TokenRecord) => void;
   /** The signed-in person, or undefined for the installation's own credential. */
   person: () => string | undefined;
   installationMode: () => "single-machine" | "organisation";
@@ -69,6 +74,8 @@ export async function nodeRoute(route: string, deps: NodeRouteDeps): Promise<Rep
     if (person === undefined) return { status: 403, body: apiError("node-enrol-person-needed") };
     const name = String(body.name ?? "").trim();
     if (!NODE_NAME.test(name)) return { status: 400, body: apiError("node-name-invalid") };
+    const unwritten = unrecordedMint(() => deps.recordMint({ at: new Date().toISOString(), event: "minted", kind: "node", label: name, by: person }));
+    if (unwritten) return unwritten;
     const enrolled = connectCodes.enrolNode({ name, by: person });
     if (!enrolled.ok) return { status: 409, body: apiError("node-name-revoked", { name }) };
     log(`nodes: ${name} (${enrolled.node.id}) enrolled by ${person}`);
@@ -79,6 +86,7 @@ export async function nodeRoute(route: string, deps: NodeRouteDeps): Promise<Rep
     const boxes = connectCodes.revokeNode(which, deps.person() ?? "operator");
     if (boxes === undefined) return { status: 404, body: apiError("node-named-unknown", { node: which }) };
     for (const id of boxes) deps.revokeBox(id);
+    deps.recordToken({ at: new Date().toISOString(), event: "revoked", kind: "node", label: which, by: deps.person() ?? "operator", boxes });
     log(`nodes: ${which} revoked by ${deps.person() ?? "operator"}; ${boxes.length} box(es) cut off`);
     return { status: 200, body: { revoked: which, boxes } };
   }

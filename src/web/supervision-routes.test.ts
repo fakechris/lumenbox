@@ -16,7 +16,7 @@ function setup() {
   writeFileSync(configPath, JSON.stringify({ provider: "minimax", env: { OPENAI_API_KEY: "sk-secret-value-123456789" } }));
   let body: Record<string, unknown> = {};
   let refusedRole: string | undefined;
-  const deps = { home, configPath, agents: () => ["Ada", "Ops"], readJson: async () => body, refused: (role: "driver" | "admin") => role === refusedRole, logFile: join(home, "supervision.log") };
+  const deps = { home, configPath, agents: () => ["Ada", "Ops"], readJson: async () => body, record: () => {}, refused: (role: "driver" | "admin") => role === refusedRole, logFile: join(home, "supervision.log") };
   return { home, configPath, deps, setBody: (next: Record<string, unknown>) => { body = next; }, refuse: (role?: string) => { refusedRole = role; }, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
 
