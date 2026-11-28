@@ -245,7 +245,7 @@ import { FollowUpBudget, type FollowUpItem } from "../host/follow-up-budget.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionsFor } from "./decisions.ts"; import { type ApprovalAnswerDeps, answerApproval } from "./approval-answer.ts";
 import { type SecretAnswerDeps, type SecretRequest, answerSecret, dismissSecret } from "./secret-requests.ts"; import { personActions } from "./person-actions.ts"; import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
-import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts"; import { mobileRelayAddress } from "../config.ts"; // a personal installation's phones (INV-2327)
+import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts"; import { mobileRelayAddress, pushGatewayUrl } from "../config.ts"; // a personal installation's phones (INV-2327)
 import { leavesNoAdmin, peopleRoute } from "./people-routes.ts"; import { InviteStore } from "./invite-store.ts";
 import { Directories } from "../host/directory.ts"; import { Activations, activationRole } from "../host/activations.ts"; import { admission, activationRoute, joinRequestWords } from "./activation-routes.ts";
 import { directoryHelpers } from "../channels/directory-sources.ts";
@@ -3019,7 +3019,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.policy.stop(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
-    deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)) });
+    deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)), pushGatewayUrl: pushGatewayUrl() }); // phones woken (INV-2326)
   tellClients = v1.live;
 
   const phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, log, // phones through the relay (INV-2327)

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.6",
+    "version": "1.7",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -2839,7 +2839,7 @@
             }
           },
           "403": {
-            "description": "`device-credential-needed`: Only a device credential signs itself out; a personal or service token is revoked on the page.",
+            "description": "`device-credential-needed`: Only a device credential signs itself out or asks to be woken; a personal or service token is revoked on the page, and is never woken.",
             "x-error-codes": [
               "device-credential-needed"
             ],
@@ -3118,7 +3118,7 @@
       "delete": {
         "operationId": "deleteDevice",
         "summary": "Sign one of the person's devices out",
-        "description": "Ends the device: its tokens stop at once, its open streams and desktops close, and it is told `access-removed`. Another person's device answers 404.\n\nScope `devices:manage`.",
+        "description": "Ends the device: its tokens stop at once, its open streams and desktops close, its push token is forgotten, and it is told `access-removed`. Another person's device answers 404.\n\nScope `devices:manage`.",
         "tags": [
           "stable"
         ],
@@ -3231,6 +3231,321 @@
             "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
             "x-error-codes": [
               "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/self/push": {
+      "put": {
+        "operationId": "setDevicePush",
+        "summary": "Wake this device",
+        "description": "The calling device is woken by the push gateway when something waits on the person, and with `needs-you-and-completions` when work they asked for ends: the gateway is sent `{ to, connId, seq }` and nothing else, and the app asks `GET /notifications/{seq}` for the words. Not during quiet hours. A device credential only. Forgotten when the device ends, and when the gateway says the app is no longer on the phone.\n\nScope `devices:manage`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "devices:manage",
+        "x-tier": "stable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePushRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How this device is woken, as the server keeps it. Never the push token.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePush"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`device-credential-needed`: Only a device credential signs itself out or asks to be woken; a personal or service token is revoked on the page, and is never woken.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "device-credential-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearDevicePush",
+        "summary": "Stop waking this device",
+        "description": "The calling device's push token is forgotten: nothing wakes it until it says again. A device credential only.\n\nScope `devices:manage`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "devices:manage",
+        "x-tier": "stable",
+        "responses": {
+          "200": {
+            "description": "This device is no longer woken.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePushRemoved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`device-credential-needed`: Only a device credential signs itself out or asks to be woken; a personal or service token is revoked on the page, and is never woken.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "device-credential-needed"
             ],
             "headers": {
               "X-Request-Id": {
@@ -4207,7 +4522,7 @@
       "get": {
         "operationId": "getNotification",
         "summary": "The words for a wake-only push",
-        "description": "For a phone's notification handler: the item the change at `seq` is about, if it still waits on the person. Gone, or not theirs: 404, and the generic banner stays.\n\nScope `work:decide`.",
+        "description": "For a phone's notification handler: what the change at `seq` is about, while it still concerns the person — an item still waiting on them, or work they asked for still ended. Gone, answered, reopened or not theirs: 404, and the generic banner stays.\n\nScope `work:decide`.",
         "tags": [
           "stable"
         ],
@@ -4242,7 +4557,7 @@
         ],
         "responses": {
           "200": {
-            "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them.",
+            "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them. Discriminated by `kind`: an inbox item's kind, or `work` (work the person asked for reached its end), whose `work` says which and how.",
             "headers": {
               "X-Request-Id": {
                 "description": "Names this request in the server's log.",
@@ -7802,6 +8117,10 @@
           "stepUpKey": {
             "type": "boolean",
             "description": "Whether it registered a step-up signing key."
+          },
+          "push": {
+            "type": "boolean",
+            "description": "Whether it is woken when something waits on the person (`PUT /devices/self/push`)."
           }
         },
         "required": [
@@ -8309,7 +8628,7 @@
       },
       "Notification": {
         "type": "object",
-        "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them.",
+        "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them. Discriminated by `kind`: an inbox item's kind, or `work` (work the person asked for reached its end), whose `work` says which and how.",
         "properties": {
           "seq": {
             "type": "integer",
@@ -8318,7 +8637,7 @@
           },
           "itemId": {
             "type": "string",
-            "description": "The inbox item."
+            "description": "The inbox item; for `work`, the work's id."
           },
           "kind": {
             "type": "string",
@@ -8339,7 +8658,8 @@
               "undeliverable",
               "unanswered",
               "verification",
-              "org-knowledge"
+              "org-knowledge",
+              "work"
             ]
           },
           "title": {
@@ -8354,6 +8674,9 @@
             "type": "string",
             "format": "date-time",
             "description": "When it arrived."
+          },
+          "work": {
+            "$ref": "#/components/schemas/NotificationWork"
           }
         },
         "required": [
@@ -8363,6 +8686,28 @@
           "title",
           "body",
           "at"
+        ]
+      },
+      "NotificationWork": {
+        "type": "object",
+        "description": "Work the person asked for that reached its end (kind `work`).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The work: what `GET /work/{id}` names."
+          },
+          "state": {
+            "type": "string",
+            "description": "Where it ended.",
+            "x-extensible-enum": [
+              "done",
+              "dropped"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state"
         ]
       },
       "Conversation": {
@@ -9034,6 +9379,113 @@
         "required": [
           "id",
           "endedAt"
+        ]
+      },
+      "DevicePushRequest": {
+        "type": "object",
+        "description": "How this device is woken (docs/110 §5): the gateway's capability for it, its own handle, and what for. Replaces what it said before.",
+        "properties": {
+          "pushToken": {
+            "type": "string",
+            "description": "What the push gateway gave this app for this phone: `LumenPushToken[…]`. Kept here, sent only to the gateway.",
+            "pattern": "^LumenPushToken\\[[0-9A-Za-z]{22}\\]$"
+          },
+          "connId": {
+            "type": "string",
+            "description": "The app's own name for this connection, which the wake carries back to it so it knows whom to ask.",
+            "pattern": "^[A-Za-z0-9._:-]{4,128}$"
+          },
+          "level": {
+            "type": "string",
+            "description": "What it is woken for: `needs-you` (the default), or `needs-you-and-completions`.",
+            "x-extensible-enum": [
+              "needs-you",
+              "needs-you-and-completions"
+            ]
+          },
+          "quietFrom": {
+            "type": "string",
+            "description": "Quiet hours start, local time `HH:MM`: nothing wakes it from then until `quietUntil`. With `quietUntil` and `timeZone`.",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "quietUntil": {
+            "type": "string",
+            "description": "Quiet hours end, local time `HH:MM`.",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "The IANA time zone quiet hours are in (`Asia/Shanghai`).",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "pushToken",
+          "connId"
+        ],
+        "additionalProperties": false
+      },
+      "DevicePush": {
+        "type": "object",
+        "description": "How this device is woken, as the server keeps it. Never the push token.",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "The device."
+          },
+          "connId": {
+            "type": "string",
+            "description": "Its handle, as given."
+          },
+          "level": {
+            "type": "string",
+            "description": "What it is woken for.",
+            "x-extensible-enum": [
+              "needs-you",
+              "needs-you-and-completions"
+            ]
+          },
+          "quietFrom": {
+            "type": "string",
+            "description": "Quiet hours start, `HH:MM`, when it has them."
+          },
+          "quietUntil": {
+            "type": "string",
+            "description": "Quiet hours end."
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "Their time zone."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was said."
+          }
+        },
+        "required": [
+          "deviceId",
+          "connId",
+          "level",
+          "updatedAt"
+        ]
+      },
+      "DevicePushRemoved": {
+        "type": "object",
+        "description": "This device is no longer woken.",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "The device."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "Whether it was woken before this."
+          }
+        },
+        "required": [
+          "deviceId",
+          "removed"
         ]
       }
     }

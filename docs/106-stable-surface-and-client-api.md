@@ -496,7 +496,7 @@ all `work:decide`. What was decided here:
   operation, so its `Idempotency-Key` replay is memory-only and the replay file keeps no digest of it.
 - **The inbox in the change record**: type `inbox`, routed by the item's agent or the person who asked
   (never its words); `GET /notifications/{seq}` answers the words for an `upsert` only while the item
-  still waits on the caller. The push itself is INV-2215's.
+  still waits on the caller. The push itself: **Push (INV-2326)** below.
 - A question its person answered no longer waits, on the page or here, before the sweep settles it; it is
   settled once the answer is in the agent's queue, so an answer refused on the way leaves it waiting.
 - A paused chain is shown to whoever reaches either of its agents (the page too); a secret is saved only
@@ -600,6 +600,44 @@ the socket's gate is the server's upgrade handler calling the API's (`clientDesk
   credential works (a device: not ended, its sign-in still its person's) and its person may still enter the box,
   and closes at once otherwise — measured: deleting the device closes its open desktop (`results.test.ts`). It is
   recorded in `desktop-sessions.jsonl` with `via: device:<id>`, and closed after fifteen minutes with nothing moving.
+
+**Push (INV-2326).** `client-api/push.ts` (the operations, the words, the waker), the device store
+(`device-credentials.ts`: how each device is woken), `push-gateway/host-dispatch.ts` (what is sent to the
+gateway) and `push-gateway/gateway-url.ts` (`AGENTBOX_PUSH_GATEWAY_URL`, read in `config.ts`). Operations:
+`PUT /devices/self/push` and `DELETE /devices/self/push` (`devices:manage`, a device credential only:
+`device-credential-needed` otherwise); `Device.push` says which of the person's devices are woken. What
+was decided here that docs/110 §5 and INV-2215 left open:
+
+- **One home for each part.** INV-2215 had built a second device store (`device-pushes.json`) and a second
+  notification ledger (`wake-notifications.json`, holding each wake's title and body) beside a route of its
+  own; none was ever mounted or written by a release. They are gone. How a device is woken is a field of
+  the device in `devices.json`, so every end of a device — removed, signed out, its person's access ended,
+  a refresh token reused — takes it away; and a wake's `seq` is the change record's (`changes.jsonl`),
+  so `GET /notifications/{seq}` has one implementation, which works out the words when the phone asks.
+- **What wakes a phone**: a new `inbox` record (the page's own "waiting on you", web/decisions.ts, the same
+  source `/inbox` reads), and a `work` record of work reaching `done` or `dropped` — once, until it is
+  reopened; work already ended when the server starts wakes nobody. A device is woken only when
+  `GET /notifications/{seq}` would answer it: an item in its person's inbox, or work its person asked for,
+  still ended and readable. Nobody is woken for what they could not read.
+- **What is sent**: `[{ to, connId, seq }]` to `<gateway>/v1/push/send`, at most a hundred a request, and
+  nothing else — no title, no text, no server address, no name. A gateway that fails is logged
+  (`push: change <seq> woke nobody`) and not retried: the phone catches up from `/changes` when it opens.
+- **Preferences**, per device, replaced whole by each `PUT`: `level` `needs-you` (the default) or
+  `needs-you-and-completions`; quiet hours `quietFrom`/`quietUntil` (`HH:MM`) in `timeZone` (IANA, checked
+  when it is set), together or not at all. In quiet hours a wake is dropped, not held: what waits is still
+  in `/inbox` afterwards. Turning push off is `DELETE`; there is no `off` level.
+- **Cleanup**: a `DeviceNotRegistered` ticket forgets that capability, on whichever device held it; the
+  same capability given by a second device moves to it (one app on one phone); a person removed from the
+  roster is woken no more at once (their sign-in no longer holds) and their devices end.
+- **The gateway**: `AGENTBOX_PUSH_GATEWAY_URL` (environment or `config.json` `env`), LumenBox's own
+  (`https://push.lumenbox.com`) when unset. `https://` only — a wake carries the phone's capability — or
+  `http://` to this machine. A value that is neither turns push off and says so in the log; the server
+  still starts.
+- **`Notification.kind` gains `work`**, with `work: { id, state }` and `itemId` the work's id; its words are
+  the work's title and its last report (or the state's words in the request's language). Additive: 1.7.
+- **The push token is kept as given**, in `devices.json` (0600): it is what a wake is sent to. It is a
+  capability for one app on one phone at the gateway, which rate-limits per recipient; it never appears in
+  an answer, a log or a change record.
 
 Step 4 is what a company needs to show the work board to its customers. Steps 5 and 6 can follow
 without changing anything a step-4 client relies on — which is the test of whether the design

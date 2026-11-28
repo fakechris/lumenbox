@@ -1,6 +1,6 @@
 /**
  * The client API's one schema source (docs/106 §4.1, S10): every resource, operation, scope and
- * error of `/api/v1` is declared here once. The OpenAPI document (`openapi.ts`, written to
+ * error of `/api/v1` is declared here once (the errors in `errors.ts`, re-exported here). The OpenAPI document (`openapi.ts`, written to
  * `docs/api/v1.openapi.json`), the route table and request validation (`routes.ts`), the surface
  * ratchet's items (`scripts/surface-ratchet.mjs`) and the contract tests all read this file and
  * nothing else; a handler builds the resource this file names and never returns an internal object.
@@ -16,10 +16,10 @@
  * - no object says `additionalProperties: false`, so a decoder ignores the fields it does not know.
  */
 
-import type { ErrorCode } from "../../i18n/server-errors.ts";
+import { ERRORS, type ApiErrorCode } from "./errors.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 6;
+export const API_REVISION = 7;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -134,55 +134,14 @@ export const PROVIDER_TYPES = ["dingtalk", "feishu"] as const;
 export const SIGN_IN_STATUSES = ["authenticated", "asked_to_join"] as const;
 export const DEVICE_PLATFORMS = ["ios", "android", "macos", "windows", "linux"] as const;
 export const DEVICE_SIGN_IN_METHODS = ["oauth", "pairing"] as const;
+/** What a device is woken for (docs/110 §5): what waits on the person, and with it work they asked for ending. */ export const PUSH_LEVELS = ["needs-you", "needs-you-and-completions"] as const;
+/** What a notification is about: what waits on the person (an `InboxItem.kind`), or `work` they asked for that reached its end. */
+export const NOTIFICATION_KINDS = [...INBOX_KINDS, "work"] as const;
+/** Where work ends: the states a completion is woken for. */ export const ENDED_WORK_STATES = ["done", "dropped"] as const;
 
-// --- errors -----------------------------------------------------------------------------------
+// --- errors: errors.ts, re-exported here ----------------------------------------------------
 
-/** Every code `/api/v1` answers with, and its status. The words are `err.<code>` in `src/i18n/server-errors.ts`. */
-export const ERRORS = {
-  "api-operation-unknown": { status: 404, meaning: "No operation has this method and path." },
-  "api-method-not-allowed": { status: 405, meaning: "The path exists and does not take this method; `Allow` names those it takes." },
-  "api-credential-needed": { status: 401, meaning: "The operation needs `Authorization: Bearer <token>`." },
-  "api-credential-invalid": { status: 401, meaning: "The token is not one this installation issued, or it was revoked." },
-  "api-credential-expired": { status: 401, meaning: "The token's lifetime is over." },
-  "access-removed": { status: 401, meaning: "The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation." },
-  "api-scope-needed": { status: 403, meaning: "The token does not carry the scope the operation needs." },
-  "api-param-invalid": { status: 400, meaning: "A parameter has a value the operation does not take." },
-  "api-param-unknown": { status: 400, meaning: "The operation takes no parameter of this name." },
-  "api-cursor-invalid": { status: 400, meaning: "The cursor is not one this list gave, or was given for other filters. Start the list again without it." },
-  "api-not-found": { status: 404, meaning: "No such resource, or none the credential may read: the two are one answer." },
-  "api-idempotency-key-invalid": { status: 400, meaning: "`Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`." },
-  "api-idempotency-conflict": { status: 409, meaning: "This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long)." },
-  "api-rate-limited": { status: 429, meaning: "Too many requests; wait the seconds `Retry-After` names." },
-  "sign-in-limited": { status: 429, meaning: "Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names." },
-  "api-internal": { status: 500, meaning: "The server failed; `requestId` names the failure in its log." },
-  "auth-provider-unknown": { status: 400, meaning: "No sign-in channel of this id signs a device in here; `GET /auth/providers` lists those that do." },
-  "auth-redirect-invalid": { status: 400, meaning: "`redirectUri` is not an app's own address: a `lumenbox:` address, or for a desktop client `http://127.0.0.1:<port>/…`." },
-  "auth-code-invalid": { status: 400, meaning: "The code is not one this server gave, was used, is over a minute old, or `codeVerifier` does not match the challenge. Start the sign-in again." },
-  "pairing-code-invalid": { status: 400, meaning: "The pairing code is not one this server showed, was used, or is over two minutes old. Show a new one on the page." },
-  "refresh-superseded": {
-    status: 409,
-    meaning: "This refresh token was used in the last 30 seconds, and nothing was ended: the device holds the new pair where it keeps them, and a retry with the first request's `Idempotency-Key` answers it again.",
-  },
-  "device-credential-needed": { status: 403, meaning: "Only a device credential signs itself out; a personal or service token is revoked on the page." },
-  "api-role-needed": { status: 403, meaning: "The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin." },
-  "approval-always-refused": { status: 403, meaning: "`always` is not granted through v1: a standing grant is made on the page. Answer `once` or `session`." },
-  "step-up-required": { status: 403, meaning: "Allowing this needs a step-up proof (`stepUp`) from a device that registered a step-up key; a token without one cannot allow it." },
-  "step-up-invalid": { status: 403, meaning: "The step-up proof is not this device's registered key's signature over this decision." },
-  "inbox-answer-invalid": { status: 400, meaning: "The answer does not fit this item: `INBOX_ACTIONS` it takes are in its `actions`." },
-  "decision-refused": { status: 409, meaning: "The board refused this decision for the work as it is now (for example done work cannot be put off); `error` says why." },
-  "console-context-command": { status: 409, meaning: "A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat." },
-  "model-not-configured": { status: 409, meaning: "No model is set up for this agent: an Owner or Admin chooses one on the page." },
-  "surface-work-unavailable": { status: 409, meaning: "The card's work has ended or changed, so the press did nothing and made no new work; `error` says why." },
-  "box-not-running": { status: 503, meaning: "The agent's sandbox is not running, so a file cannot be put there now." },
-  "upload-too-large": { status: 413, meaning: "Larger than this kind of file may be: an image 10 MB, a voice note or another file 20 MB." },
-  "upload-type-refused": { status: 415, meaning: "`Content-Type` is not one taken here, or an image's bytes are not the image type it names." },
-  "upload-unknown": { status: 400, meaning: "An `attachmentIds` entry is not an upload this person made to this conversation in the last 24 hours." },
-  "link-expired": { status: 410, meaning: "This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` for a new one." },
-  "deliverable-missing": { status: 409, meaning: "The deliverable is on the record but its kept copy is missing or does not match its digest." },
-  "desktop-control-refused": { status: 403, meaning: "Driving a desktop is not offered through v1: a ticket is `view` only." },
-  "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
-} as const satisfies Record<string, { status: number; meaning: string }>;
-export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
+export { ERRORS, type ApiErrorCode };
 
 // --- resources --------------------------------------------------------------------------------
 
@@ -394,6 +353,7 @@ export const SCHEMAS = {
     lastUsedAt: time("When it was last used, to the minute."),
     current: flag("Whether it is the device making this request."),
     stepUpKey: flag("Whether it registered a step-up signing key."),
+    push: flag("Whether it is woken when something waits on the person (`PUT /devices/self/push`)."),
   }, ["id", "name", "platform", "signInMethod", "scopes", "createdAt", "current", "stepUpKey"]),
   DevicePage: object("A page of the person's devices, newest first.", {
     items: list(ref("Device"), "The devices on this page."),
@@ -491,14 +451,22 @@ export const SCHEMAS = {
     outcome: known("What happened.", DECISION_OUTCOMES),
     at: time("When."),
   }, ["id", "outcome", "at"]),
-  Notification: object("What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them.", {
+  Notification: object([
+    "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them.",
+    "Discriminated by `kind`: an inbox item's kind, or `work` (work the person asked for reached its end), whose `work` says which and how.",
+  ].join(" "), {
     seq: { type: "integer", format: "int64", description: "The position in the change record the push named." },
-    itemId: text("The inbox item."),
-    kind: known("Its kind.", INBOX_KINDS),
+    itemId: text("The inbox item; for `work`, the work's id."),
+    kind: known("Its kind.", NOTIFICATION_KINDS),
     title: text("A line for the notification's title."),
     body: text("A line for its body."),
     at: time("When it arrived."),
+    work: ref("NotificationWork"),
   }, ["seq", "itemId", "kind", "title", "body", "at"]),
+  NotificationWork: object("Work the person asked for that reached its end (kind `work`).", {
+    id: text("The work: what `GET /work/{id}` names."),
+    state: known("Where it ended.", ENDED_WORK_STATES),
+  }, ["id", "state"]),
   Conversation: object("A conversation with an agent the caller may reach, as the page's chat lists it. A service token reads none unless its view includes conversation text.", {
     id: text("The conversation: what `/conversations/{id}/…` names. Opaque."),
     agentId: text("The agent it is with."),
@@ -633,6 +601,27 @@ export const SCHEMAS = {
     id: text("The device."),
     endedAt: time("When."),
   }, ["id", "endedAt"]),
+  DevicePushRequest: request("How this device is woken (docs/110 §5): the gateway's capability for it, its own handle, and what for. Replaces what it said before.", {
+    pushToken: text("What the push gateway gave this app for this phone: `LumenPushToken[…]`. Kept here, sent only to the gateway.", { pattern: "^LumenPushToken\\[[0-9A-Za-z]{22}\\]$" }),
+    connId: text("The app's own name for this connection, which the wake carries back to it so it knows whom to ask.", { pattern: "^[A-Za-z0-9._:-]{4,128}$" }),
+    level: known("What it is woken for: `needs-you` (the default), or `needs-you-and-completions`.", PUSH_LEVELS),
+    quietFrom: text("Quiet hours start, local time `HH:MM`: nothing wakes it from then until `quietUntil`. With `quietUntil` and `timeZone`.", { pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }),
+    quietUntil: text("Quiet hours end, local time `HH:MM`.", { pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }),
+    timeZone: text("The IANA time zone quiet hours are in (`Asia/Shanghai`).", { maxLength: 64 }),
+  }, ["pushToken", "connId"]),
+  DevicePush: object("How this device is woken, as the server keeps it. Never the push token.", {
+    deviceId: text("The device."),
+    connId: text("Its handle, as given."),
+    level: known("What it is woken for.", PUSH_LEVELS),
+    quietFrom: text("Quiet hours start, `HH:MM`, when it has them."),
+    quietUntil: text("Quiet hours end."),
+    timeZone: text("Their time zone."),
+    updatedAt: time("When it was said."),
+  }, ["deviceId", "connId", "level", "updatedAt"]),
+  DevicePushRemoved: object("This device is no longer woken.", {
+    deviceId: text("The device."),
+    removed: flag("Whether it was woken before this."),
+  }, ["deviceId", "removed"]),
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -666,7 +655,7 @@ export interface Operation {
   pathParams?: Param[];
   query?: Param[];
   response: SchemaName;
-  /** A `POST`'s body: a resource of `SCHEMAS`, checked before the handler runs (routes.ts `readBody`). */
+  /** A `POST`'s or `PUT`'s body: a resource of `SCHEMAS`, checked before the handler runs (routes.ts `readBody`). */
   requestBody?: SchemaName;
   /**
    * The answer or the request holds a secret (a token; a secret's value for the vault): it is sent with
@@ -837,7 +826,23 @@ export const OPERATIONS = [
     operationId: "deleteDevice", method: "DELETE", path: "/devices/{id}", auth: "credential", scope: "devices:manage", tier: "stable", response: "DeviceEnded",
     pathParams: [idParam("device")], errors: ["api-not-found"],
     summary: "Sign one of the person's devices out",
-    description: "Ends the device: its tokens stop at once, its open streams and desktops close, and it is told `access-removed`. Another person's device answers 404.",
+    description: "Ends the device: its tokens stop at once, its open streams and desktops close, its push token is forgotten, and it is told `access-removed`. Another person's device answers 404.",
+  },
+  {
+    operationId: "setDevicePush", method: "PUT", path: "/devices/self/push", auth: "credential", scope: "devices:manage", tier: "stable", response: "DevicePush", requestBody: "DevicePushRequest",
+    errors: ["device-credential-needed"],
+    summary: "Wake this device",
+    description: [
+      "The calling device is woken by the push gateway when something waits on the person, and with `needs-you-and-completions` when work they asked for ends:",
+      "the gateway is sent `{ to, connId, seq }` and nothing else, and the app asks `GET /notifications/{seq}` for the words. Not during quiet hours. A device credential only.",
+      "Forgotten when the device ends, and when the gateway says the app is no longer on the phone.",
+    ].join(" "),
+  },
+  {
+    operationId: "clearDevicePush", method: "DELETE", path: "/devices/self/push", auth: "credential", scope: "devices:manage", tier: "stable", response: "DevicePushRemoved",
+    errors: ["device-credential-needed"],
+    summary: "Stop waking this device",
+    description: "The calling device's push token is forgotten: nothing wakes it until it says again. A device credential only.",
   },
   {
     operationId: "listInbox", method: "GET", path: "/inbox", auth: "credential", scope: "work:decide", tier: "stable", response: "InboxPage",
@@ -881,7 +886,10 @@ export const OPERATIONS = [
     operationId: "getNotification", method: "GET", path: "/notifications/{seq}", auth: "credential", scope: "work:decide", tier: "stable", response: "Notification",
     pathParams: [{ name: "seq", description: "The `seq` the push carried.", schema: { type: "integer", minimum: 1, format: "int64" } }], errors: ["api-not-found"],
     summary: "The words for a wake-only push",
-    description: "For a phone's notification handler: the item the change at `seq` is about, if it still waits on the person. Gone, or not theirs: 404, and the generic banner stays.",
+    description: [
+      "For a phone's notification handler: what the change at `seq` is about, while it still concerns the person — an item still waiting on them,",
+      "or work they asked for still ended. Gone, answered, reopened or not theirs: 404, and the generic banner stays.",
+    ].join(" "),
   },
   {
     operationId: "listConversations", method: "GET", path: "/conversations", auth: "credential", scope: "chat:read", tier: "stable", response: "ConversationPage",
@@ -983,7 +991,7 @@ export function commonErrors(operation: Operation): ApiErrorCode[] {
   if (operation.auth === "credential") codes.push("api-credential-needed", "api-credential-invalid", "api-credential-expired", "access-removed", "sign-in-limited");
   if (operation.scope !== undefined) codes.push("api-scope-needed");
   // Every POST reads a body, and a body that is not a JSON object (or not JSON) is refused with this code.
-  if ((operation.query ?? []).length > 0 || (operation.pathParams ?? []).length > 0 || operation.method === "POST") codes.push("api-param-invalid");
+  if ((operation.query ?? []).length > 0 || (operation.pathParams ?? []).length > 0 || operation.method === "POST" || operation.requestBody !== undefined) codes.push("api-param-invalid");
   codes.push("api-param-unknown", "api-rate-limited", "api-internal");
   // A conflict is the same key on another body: an operation that takes no body cannot have one.
   if (operation.method === "POST") codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));

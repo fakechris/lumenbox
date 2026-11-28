@@ -135,6 +135,21 @@ final class ForwardCompatibilityTests: XCTestCase {
         XCTAssertEqual(ticket.expiresInSeconds, 60)
     }
 
+    // Push (INV-2326): a notification's words for work that ended a way this client does not know, and a wake level added later.
+    func testANotificationAboutWorkThatEndedAWayThisClientDoesNotKnow() async throws {
+        let notification = try await client(.ok, "notification.json").getNotification(path: .init(seq: 41)).ok.body.json
+        XCTAssertEqual(notification.kind, "work")
+        XCTAssertEqual(notification.work?.state, "archived", "an end added later arrives as itself")
+        XCTAssertEqual(notification.title, "Find a photographer")
+    }
+
+    func testAWakeLevelThisClientDoesNotKnow() async throws {
+        let body = Components.Schemas.DevicePushRequest(pushToken: "LumenPushToken[AAAAAAAAAAAAAAAAAAAAAA]", connId: "conn_org_a")
+        let push = try await client(.ok, "device-push.json").setDevicePush(body: .json(body)).ok.body.json
+        XCTAssertEqual(push.level, "everything")
+        XCTAssertEqual(push.timeZone, "Asia/Shanghai")
+    }
+
     func testAnErrorWithAnUnknownCode() async throws {
         let answer = try await client(.unauthorized, "error.json").getMe()
         guard case .unauthorized(let refusal) = answer else { return XCTFail("401 is the documented refusal: \(answer)") }

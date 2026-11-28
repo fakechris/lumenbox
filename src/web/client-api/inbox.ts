@@ -68,7 +68,7 @@ function itemIdOf(item: AttentionItem): string {
 }
 
 /** The person's inbox, built field by field: never an internal record passed through. */
-async function inboxOf(call: Call): Promise<Built[]> {
+export async function inboxOf(call: Call): Promise<Built[]> {
   const { person } = call.caller!;
   const found = await call.deps.decisions.inbox(person);
   const approvals = new Map(found.approvals.map(item => [item.id, item]));
@@ -254,18 +254,6 @@ export async function decideWork(call: Call) {
   const result = await call.deps.decisions.work(person, id, decision, body.until, body.note);
   if (!result.ok) return refuse("decision-refused", { why: result.why });
   return { id, outcome: decision === "keep-open" ? "kept-open" : decision === "stop" ? "stopped" : decision, at: now() };
-}
-
-export async function getNotification(call: Call) {
-  const seq = Number(call.params.seq);
-  await call.deps.decisions.noteInbox();
-  const found = call.deps.world.changes.after(seq - 1);
-  const line = found.reset ? undefined : found.lines.find(entry => entry.seq === seq);
-  if (line === undefined || line.type !== "inbox" || line.op !== "upsert") return refuse("api-not-found");
-  // The words, only if it still waits on this person: a push for somebody else's item, or one already answered, says nothing.
-  const item = (await inboxOf(call)).find(entry => entry.id === line.id);
-  if (item === undefined) return refuse("api-not-found");
-  return { seq, itemId: item.id, kind: item.kind, title: item.title, body: item.detail, at: apiTime(line.at) };
 }
 
 /**

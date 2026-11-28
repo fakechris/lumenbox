@@ -7,13 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  HostDevicePushStore,
+  DEFAULT_PUSH_GATEWAY_URL,
   ProviderTokenCache,
   PushDeviceStore,
-  WakePushDispatcher,
-  handleV1DevicePushRoute,
+  isWithinQuietHours,
   parseLumenPushToken,
-  resolvePushGatewayUrl,
+  parsePushGatewayUrl,
+  sendWakes,
   signApnsJwt,
   signFcmServiceAccountAssertion,
   startPushGatewayServer,
@@ -174,7 +174,7 @@ test("PushDeviceStore preserves token across updates, supersedes stale install o
   }
 });
 
-test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes enforce zero plaintext, rate limits, preferences, pull privacy, and DeviceNotRegistered cleanup", async () => {
+test("End-to-end: the gateway and the host's sendWakes carry zero plaintext, limit per recipient, and report DeviceNotRegistered (the server's half: client-api/push.test.ts)", async () => {
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "lumenbox-push-e2e-"));
   const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const ecPrivPem = ec.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -233,26 +233,6 @@ test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes 
     },
   });
 
-  // Spin up minimal host server mounting handleV1DevicePushRoute
-  const hostStore = new HostDevicePushStore(tmpHome);
-  const hostServer = http.createServer(async (req, res) => {
-    const principalId = String(req.headers["x-principal"] ?? "person_alice");
-    const deviceId = String(req.headers["x-device"] ?? "dev_ios_1");
-    const handled = await handleV1DevicePushRoute(
-      req,
-      res,
-      { principalId, deviceId, requestId: "req_test_1" },
-      hostStore,
-    );
-    if (!handled) {
-      res.writeHead(404);
-      res.end();
-    }
-  });
-  await new Promise<void>((resolve) => hostServer.listen(0, "127.0.0.1", resolve));
-  const hostPort = (hostServer.address() as net.AddressInfo).port;
-  const hostUrl = `http://127.0.0.1:${hostPort}`;
-
   try {
     // 1. Disallowed appId is rejected with 403 APP_NOT_ALLOWED
     const badAppRes = await fetch(`${gateway.url}/v1/devices/register`, {
@@ -309,59 +289,14 @@ test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes 
     });
     assert.equal(leakAttempt.status, 400);
 
-    // 4. Both devices register their LumenPushToken + preferences on the host via PUT /api/v1/devices/self/push
-    //    - iOS sets mode: "needs-you"
-    //    - Android sets mode: "all"
-    const putIos = await fetch(`${hostUrl}/api/v1/devices/self/push`, {
-      method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        "x-principal": "person_alice",
-        "x-device": "dev_ios_1",
-      },
-      body: JSON.stringify({
-        pushToken: iosReg.token,
-        connId: "conn_alice_org",
-        preferences: { mode: "needs-you" },
-      }),
-    });
-    assert.equal(putIos.status, 200);
-
-    const putAndroid = await fetch(`${hostUrl}/api/v1/devices/self/push`, {
-      method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        "x-principal": "person_alice",
-        "x-device": "dev_and_1",
-      },
-      body: JSON.stringify({
-        pushToken: androidReg.token,
-        connId: "conn_alice_org",
-        preferences: { mode: "all" },
-      }),
-    });
-    assert.equal(putAndroid.status, 200);
-
-    // 5. Override gateway URL via AGENTBOX_PUSH_GATEWAY_URL resolution
-    const resolvedGateway = resolvePushGatewayUrl({ envUrl: gateway.url });
-    const dispatcher = new WakePushDispatcher({
-      store: hostStore,
-      gatewayUrl: resolvedGateway,
-      redactOnLockScreen: true,
-    });
-
-    // Event 1: "task-completed" -> only Android ("all") is woken; iOS ("needs-you") is filtered out!
-    const r1 = await dispatcher.dispatchEvent({
-      principalId: "person_alice",
-      kind: "task-completed",
-      title: "季度财报分析已完成",
-      body: "交付物 report.pdf 已生成",
-    });
-    assert.equal(r1.seq, 1);
-    assert.equal(r1.sent, 1);
+    // 4. The host wakes: one request of { to, connId, seq } per phone, through the gateway; nothing else is sent.
+    const gatewayUrl = parsePushGatewayUrl(gateway.url);
+    assert.ok("url" in gatewayUrl, JSON.stringify(gatewayUrl));
+    const androidOnly = await sendWakes(gatewayUrl.url, [{ token: androidReg.token, connId: "conn_alice_org" }], 1);
+    assert.deepEqual(androidOnly, { sent: 1, gone: [] });
     assert.equal(capturedApnsCalls.length, 0);
     assert.equal(capturedFcmCalls.length, 1);
-    // Verify FCM payload has ZERO plaintext title/body — only { kind: "wake", connId, seq: "1" }!
+    // The FCM payload has no title or body — only { kind: "wake", connId, seq }.
     assert.deepEqual(capturedFcmCalls[0]?.body, {
       message: {
         token: "fcm_registration_token_example_1234567890",
@@ -370,16 +305,9 @@ test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes 
       },
     });
 
-    // Event 2: "needs-you" -> wakes BOTH iOS (mutable-content: 1, apns-priority: 10) and Android!
-    const r2 = await dispatcher.dispatchEvent({
-      principalId: "person_alice",
-      kind: "needs-you",
-      title: "审批请求：执行生产迁移",
-      body: "Agent operator 请求运行 migrate.sh",
-      ref: "apr_99",
-    });
-    assert.equal(r2.seq, 2);
-    assert.equal(r2.sent, 2);
+    // 5. Both phones for one change: iOS gets an alert with mutable-content and the generic words, never the server's.
+    const both = await sendWakes(gatewayUrl.url, [{ token: iosReg.token, connId: "conn_alice_org" }, { token: androidReg.token, connId: "conn_alice_org" }], 2);
+    assert.deepEqual(both, { sent: 2, gone: [] });
     assert.equal(capturedApnsCalls.length, 1);
     assert.equal(capturedApnsCalls[0]?.headers.get("apns-priority"), "10");
     assert.equal(capturedApnsCalls[0]?.headers.get("apns-push-type"), "alert");
@@ -392,27 +320,6 @@ test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes 
       },
       body: { connId: "conn_alice_org", seq: 2 },
     });
-
-    // 6. Phone NotificationServiceExtension pulls real summary directly from host via GET /api/v1/notifications/2
-    const pullAlice = await fetch(`${hostUrl}/api/v1/notifications/2`, {
-      headers: { "x-principal": "person_alice", "x-device": "dev_ios_1" },
-    });
-    assert.equal(pullAlice.status, 200);
-    const pulledJson = (await pullAlice.json()) as {
-      seq: number;
-      title: string;
-      body: string;
-      redactOnLockScreen: boolean;
-    };
-    assert.equal(pulledJson.seq, 2);
-    assert.equal(pulledJson.title, "审批请求：执行生产迁移");
-    assert.equal(pulledJson.redactOnLockScreen, true);
-
-    // Principal B querying Alice's notification seq receives 404 (not 403)!
-    const pullBob = await fetch(`${hostUrl}/api/v1/notifications/2`, {
-      headers: { "x-principal": "person_bob", "x-device": "dev_bob_1" },
-    });
-    assert.equal(pullBob.status, 404);
 
     // 7. Per-recipient rate limit: Android already received 2 sends in this minute (limit=2),
     //    while iOS received 1. Sending to both now throttles Android ONLY while iOS succeeds!
@@ -432,8 +339,8 @@ test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes 
     assert.equal(batchTickets.data[1]?.status, "error");
     assert.equal(batchTickets.data[1]?.details?.error, "MessageRateExceeded");
 
-    // 8. Automatic DeviceNotRegistered cleanup: register a fresh iOS device, simulate APNs 410 Unregistered,
-    //    and verify WakePushDispatcher automatically prunes it from device-pushes.json!
+    // 8. DeviceNotRegistered: register a fresh iOS device, simulate APNs 410 Unregistered, and the host is told
+    //    which capability is gone (the device store forgets it: client-api/push.test.ts).
     const iosDeadReg = (await (
       await fetch(`${gateway.url}/v1/devices/register`, {
         method: "POST",
@@ -447,32 +354,41 @@ test("End-to-end: Wake-Only Push Gateway + HostDevicePushStore + /api/v1 routes 
       })
     ).json()) as { token: string };
 
-    await fetch(`${hostUrl}/api/v1/devices/self/push`, {
-      method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        "x-principal": "person_carol",
-        "x-device": "dev_carol_old",
-      },
-      body: JSON.stringify({
-        pushToken: iosDeadReg.token,
-        connId: "conn_carol",
-      }),
-    });
-    assert.equal(hostStore.listForPrincipal("person_carol").length, 1);
-
     apnsShouldReturnUnregistered = true;
-    const rDead = await dispatcher.dispatchEvent({
-      principalId: "person_carol",
-      kind: "needs-you",
-      title: "待确认",
-      body: "测试卸载自动清理",
-    });
-    assert.equal(rDead.pruned, 1);
-    assert.equal(hostStore.listForPrincipal("person_carol").length, 0);
+    const told: string[] = [];
+    const dead = await sendWakes(gatewayUrl.url, [{ token: iosDeadReg.token, connId: "conn_carol" }], 3, { gone: token => told.push(token) });
+    assert.deepEqual(dead, { sent: 0, gone: [iosDeadReg.token] }, "the app is gone from that phone: the host is told which capability to forget");
+    assert.deepEqual(told, [iosDeadReg.token], "as its batch is answered, so a later batch that fails loses nothing");
   } finally {
-    await new Promise<void>((resolve) => hostServer.close(() => resolve()));
     await gateway.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+test("where wakes go: LumenBox's gateway unless AGENTBOX_PUSH_GATEWAY_URL says, https only (http on this machine), never where it redirects; quiet hours in their own zone, across midnight", async () => {
+  assert.deepEqual(parsePushGatewayUrl(undefined), { url: DEFAULT_PUSH_GATEWAY_URL });
+  assert.deepEqual(parsePushGatewayUrl("  "), { url: DEFAULT_PUSH_GATEWAY_URL });
+  assert.deepEqual(parsePushGatewayUrl("https://push.example.com/some/path"), { url: "https://push.example.com" });
+  assert.deepEqual(parsePushGatewayUrl("http://127.0.0.1:8123"), { url: "http://127.0.0.1:8123" });
+  assert.ok("error" in parsePushGatewayUrl("http://push.example.com"), "a phone's capability is not sent in the clear");
+  assert.ok("error" in parsePushGatewayUrl("not a url"));
+  // A gateway that redirects: the capabilities are not carried on to where it points, checked by nobody.
+  const elsewhere: string[] = [];
+  const target = http.createServer((req, res) => { elsewhere.push(String(req.url)); res.end("{}"); });
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const redirecting = http.createServer((_req, res) => { res.writeHead(307, { location: `http://127.0.0.1:${(target.address() as net.AddressInfo).port}/v1/push/send` }); res.end(); });
+  await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+  try {
+    await assert.rejects(sendWakes(`http://127.0.0.1:${(redirecting.address() as net.AddressInfo).port}`, [{ token: "LumenPushToken[AAAAAAAAAAAAAAAAAAAAAA]", connId: "c1" }], 1));
+    assert.deepEqual(elsewhere, [], "nothing reached the address it redirected to");
+  } finally {
+    redirecting.close();
+    target.close();
+  }
+  const at = new Date("2026-11-28T15:30:00Z"); // 23:30 in Shanghai
+  assert.equal(isWithinQuietHours({ from: "22:00", until: "07:00", timeZone: "Asia/Shanghai" }, at), true);
+  assert.equal(isWithinQuietHours({ from: "22:00", until: "07:00", timeZone: "UTC" }, at), false);
+  assert.equal(isWithinQuietHours({ from: "15:00", until: "16:00", timeZone: "UTC" }, at), true);
+  assert.equal(isWithinQuietHours({ from: "15:31", until: "16:00", timeZone: "UTC" }, at), false, "to the minute");
+  assert.equal(isWithinQuietHours(undefined, at), false);
 });

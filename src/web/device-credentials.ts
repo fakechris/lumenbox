@@ -21,7 +21,9 @@
  *
  * Kept: `<home>/devices.json`, 0600, replaced whole on every change, holding for each device who it
  * acts for, the sign-in it came from, its name and platform, its scopes, and the SHA-256 of every
- * token it holds — never a token. A spent refresh token is kept as the first 128 bits of its hash and
+ * token it holds — never one of its tokens. The one thing kept as given is the push gateway's
+ * capability for the phone (`LumenPushToken[…]`, docs/110 §5), because it is what a wake is sent to; it
+ * goes when the device ends, however it ends, and when the gateway says the app is gone (INV-2326). A spent refresh token is kept as the first 128 bits of its hash and
  * when, for 30 days — the longest an unspent one lives — so a reuse is recognised however often the
  * device refreshed; a removed device is kept until its last token's time is over, so a phone that calls later is told `access-removed` (wipe what you cached) rather than
  * "unknown token". Every sign-in, rotation, family revoke and removal is a line of `tokens.jsonl`
@@ -56,6 +58,16 @@ export const REFRESH_PREFIX = "lbxr_";
 /** Why a device stopped: removed by its person or an Admin, signed out from itself, its person's access ended, or its refresh token used twice. */
 export type DeviceEnd = "removed" | "signed-out" | "access-ended" | "refresh-reuse";
 
+/** How a device is woken (`PUT /api/v1/devices/self/push`): the gateway's capability for it, the app's handle, and what for. */
+export interface DevicePush {
+  token: string;
+  connId: string;
+  level: "needs-you" | "needs-you-and-completions";
+  /** Quiet hours, local `HH:MM` in `timeZone`: nothing wakes it from `from` until `until`. */
+  quiet?: { from: string; until: string; timeZone: string };
+  updatedAt: string;
+}
+
 interface StoredDevice {
   id: string;
   /** The roster person it acts for. */
@@ -78,6 +90,8 @@ interface StoredDevice {
   stepUpKey?: { id: string; publicKey: string };
   /** Paired through the relay (personal mode, src/web/phone-relay.ts): the phone's X25519 static key it reconnects with (base64url), and its push handle. */
   relay?: { publicKey: string; connId: string };
+  /** Woken by push, while it lives (INV-2326). */
+  push?: DevicePush;
   access: { hash: string; expiresAt: string }[];
   /** Refresh tokens not yet spent. */
   refresh: { hash: string; issuedAt: string; expiresAt: string }[];
@@ -100,6 +114,8 @@ export interface DeviceView {
   createdAt: string;
   lastUsedAt?: string;
   hasStepUpKey: boolean;
+  /** Whether it asked to be woken. */
+  push: boolean;
 }
 
 /** Who a device acts for and the sign-in it came from: what `holds` is asked about. */
@@ -121,7 +137,11 @@ const at = (ms: number) => new Date(ms).toISOString();
 const viewOf = (device: StoredDevice): DeviceView => ({
   id: device.id, principalId: device.principalId, name: device.name, platform: device.platform, method: device.method,
   ...(device.providerId !== undefined ? { providerId: device.providerId } : {}), scopes: [...device.scopes], createdAt: device.createdAt,
-  ...(device.lastUsedAt !== undefined ? { lastUsedAt: device.lastUsedAt } : {}), hasStepUpKey: device.stepUpKey !== undefined,
+  ...(device.lastUsedAt !== undefined ? { lastUsedAt: device.lastUsedAt } : {}), hasStepUpKey: device.stepUpKey !== undefined, push: device.push !== undefined,
+});
+const credentialOf = (device: StoredDevice, expiresAt: string): ClientCredential => ({
+  id: device.id, kind: "device", principalId: device.principalId, label: device.name, scopes: [...device.scopes], createdAt: device.createdAt, expiresAt,
+  ...(device.lastUsedAt !== undefined ? { lastUsedAt: device.lastUsedAt } : {}),
 });
 
 export interface DeviceSignInInput {
@@ -215,10 +235,7 @@ export class DeviceStore {
     if (device.endedAt !== undefined || !holds(device)) return { refused: "removed" };
     const token = device.access.find(entry => same(entry.hash, hashOf(presented)))!;
     if (Date.parse(token.expiresAt) <= this.now().getTime()) return { refused: "expired" };
-    return { credential: {
-      id: device.id, kind: "device", principalId: device.principalId, label: device.name, scopes: [...device.scopes], createdAt: device.createdAt, expiresAt: token.expiresAt,
-      ...(device.lastUsedAt !== undefined ? { lastUsedAt: device.lastUsedAt } : {}),
-    } };
+    return { credential: credentialOf(device, token.expiresAt) };
   }
 
   /**
@@ -299,7 +316,50 @@ export class DeviceStore {
     return this.devices.find(entry => entry.id === id && entry.endedAt === undefined)?.stepUpKey;
   }
 
+  /** How live device `id` is to be woken from now on; undefined when there is no such device. */
+  setPush(id: string, push: Omit<DevicePush, "updatedAt">): DevicePush | undefined {
+    const device = this.devices.find(entry => entry.id === id && entry.endedAt === undefined);
+    if (device === undefined || this.readOnly) return undefined;
+    // One phone, one installation of the app: the same capability on another device of this store is that device's no longer.
+    for (const other of this.devices) if (other !== device && other.push?.token === push.token) delete other.push;
+    device.push = { ...push, updatedAt: at(this.now().getTime()) };
+    this.save();
+    return device.push;
+  }
+
+  /** Device `id` is woken no more. Whether it was. */
+  clearPush(id: string): boolean {
+    const device = this.devices.find(entry => entry.id === id);
+    if (device?.push === undefined) return false;
+    const before = device.push;
+    delete device.push;
+    // Not written, not cleared: a retry finds it still there, and so does a restart.
+    try { this.save(); } catch (error) { device.push = before; throw error; }
+    return true;
+  }
+
+  /** The gateway said the app behind this capability is gone (`DeviceNotRegistered`): whichever device held it is woken no more. */
+  dropPushToken(token: string): number {
+    const holding = this.devices.filter(device => device.push?.token === token);
+    for (const device of holding) delete device.push;
+    if (holding.length > 0) this.save();
+    return holding.length;
+  }
+
+  /**
+   * Every device that may be woken now — live, its sign-in still its person's, and holding a token it can still read with or
+   * refresh (one idle past its refresh token's thirty days signs in again, as a new device) — as the credential a call on its behalf is made with.
+   */
+  pushTargets(holds: (device: DeviceHolder) => boolean): { credential: ClientCredential; push: DevicePush }[] {
+    const now = this.now().getTime();
+    const usable = (device: StoredDevice) => [...device.access, ...device.refresh].some(token => Date.parse(token.expiresAt) > now);
+    return this.devices.filter(device => device.push !== undefined && device.endedAt === undefined && Date.parse(device.familyExpiresAt) > now && usable(device) && holds(device))
+      .map(device => ({ credential: credentialOf(device, device.familyExpiresAt), push: device.push! }));
+  }
+
   private end(device: StoredDevice, why: DeviceEnd, by: string): void {
+    // An ended device is woken no more: its push token goes with it, whoever ended it and why.
+    delete device.push;
     device.endedAt = at(this.now().getTime());
     device.endedBy = by;
     device.endedWhy = why;

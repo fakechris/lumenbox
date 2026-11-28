@@ -8,6 +8,7 @@
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemsOf } from "../routes.ts";
@@ -21,8 +22,30 @@ import assert from "node:assert/strict";
 
 export const KEYS = [
   "AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES",
-  "AGENTBOX_PROVIDER", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY",
+  "AGENTBOX_PROVIDER", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY", "AGENTBOX_PUSH_GATEWAY_URL",
 ] as const;
+
+/**
+ * A stand-in push gateway on loopback — never LumenBox's own: every body it was sent, and which capabilities it answers
+ * `DeviceNotRegistered` for (`gone`), as gateway-server.ts answers `POST /v1/push/send`.
+ */
+export async function standInGateway(t: TestContext) {
+  const sent: unknown[] = [];
+  const gone = new Set<string>();
+  const gateway = createServer((req, res) => {
+    let raw = "";
+    req.on("data", chunk => { raw += String(chunk); });
+    req.on("end", () => {
+      const body = JSON.parse(raw) as { to: string }[];
+      sent.push(body);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: body.map(item => (gone.has(item.to) ? { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } } : { status: "ok", id: "ticket" })) }));
+    });
+  });
+  await new Promise<void>(resolve => gateway.listen(0, "127.0.0.1", resolve));
+  t.after(() => { gateway.close(); });
+  return { url: `http://127.0.0.1:${(gateway.address() as { port: number }).port}`, sent, gone };
+}
 
 export type Doc = { paths: Record<string, Record<string, { operationId: string; responses: Record<string, { "x-error-codes"?: ApiErrorCode[] }> }>> };
 
@@ -43,8 +66,10 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   // The agents' model and sandbox, on loopback (testing/fakes.ts): a turn a message starts runs and ends, and a file has somewhere to go.
-  const model = await scriptedModel(t), sandbox = await fakeBox(t);
-  Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "https://box.example.test", AGENTBOX_PROVIDER: "custom", AGENTBOX_BASE_URL: model.url, AGENTBOX_API_KEY: "fixture-not-real" });
+  const model = await scriptedModel(t), sandbox = await fakeBox(t), gateway = await standInGateway(t);
+  Object.assign(process.env, {
+    AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "https://box.example.test", AGENTBOX_PROVIDER: "custom", AGENTBOX_BASE_URL: model.url, AGENTBOX_API_KEY: "fixture-not-real", AGENTBOX_PUSH_GATEWAY_URL: gateway.url,
+  });
   mkdirSync(join(home, "agents"), { recursive: true });
   // An organisation's DingTalk door: what a phone signs in through (INV-2214), faked below as the vendor.
   if (options.door === true) {
@@ -229,7 +254,7 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
     assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
     return line.seq;
   };
-  return { base, home, logs, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model };
+  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model };
 }
 
 /** A body each operation that takes one accepts as well-formed (what it then finds in it is another matter). */
@@ -247,6 +272,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   sendMessage: { clientMessageId: "contract-message-0001", text: "hello" },
   sendCardAction: { clientMessageId: "contract-press-0001", surfaceId: "no-such-card", action: "go" },
   issueDesktopTicket: { mode: "view" },
+  setDevicePush: { pushToken: `LumenPushToken[${"A".repeat(22)}]`, connId: "conn_contract" },
 };
 /** An image's first bytes: what `/uploads` checks an image by. */
 export const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
@@ -278,6 +304,9 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   stopTurn: (box, token) => box.call(box.op("stopTurn"), { token }),
   uploadFile: (box, token) => box.upload(token, PNG, "image/png"),
   issueDesktopTicket: (box, token) => box.call(box.op("issueDesktopTicket"), { token, body: WELL_FORMED.issueDesktopTicket }),
+  // Only a device is woken: a phone signed in for the purpose.
+  setDevicePush: async box => box.call(box.op("setDevicePush"), { token: (await box.phone()).tokens.accessToken, body: { ...WELL_FORMED.setDevicePush, level: "needs-you-and-completions", quietFrom: "22:00", quietUntil: "07:00", timeZone: "Asia/Shanghai" } }),
+  clearDevicePush: async box => box.call(box.op("clearDevicePush"), { token: (await box.phone()).tokens.accessToken }),
 };
 
 /** An error answer is the documented shape, with the code asked for and the request id of its header. */

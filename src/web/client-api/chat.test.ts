@@ -30,7 +30,7 @@ async function api(t: TestContext, chat: Partial<ChatAccess>, decisions: Partial
     person: id => (id === "dee" ? { id, name: "Dee", role: "driver" } : undefined),
     installationMode: () => "organisation", version: "0.0.0", homeAgentOf: () => undefined,
     signIns: { blocked: () => undefined, failed: () => {}, succeeded: () => {} }, address: () => "127.0.0.1", devices: {} as never,
-    chat: { conversations: () => [{ id: "main" }], kindOf: () => "main", ...chat } as ChatAccess, decisions: decisions as DecisionAccess, files: {} as never, desktops: {} as never,
+    chat: { conversations: () => [{ id: "main" }], kindOf: () => "main", ...chat } as ChatAccess, decisions: decisions as DecisionAccess, files: {} as never, desktops: {} as never, push: {} as never,
     idempotency: new IdempotencyStore({ ttlMs: 60_000 }), secretIdempotency: new IdempotencyStore({ ttlMs: 30_000 }), log: () => {},
   });
   const server = createServer((req, res) => { void frame.handle(req, res, new URL(req.url ?? "/", "http://localhost")); });

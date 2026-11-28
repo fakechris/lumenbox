@@ -33,7 +33,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
-    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode",
+    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", setDevicePush: "connId",
   };
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
   const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
@@ -113,6 +113,9 @@ test("every error the document lists for an operation is provoked on it, and an 
       "api-param-invalid": () => box.call(box.op("getNotification"), { token: dee, id: "zero" }),
       "api-param-unknown": () => box.call(box.op("getNotification"), { token: dee, id: "1", query: "?nope=1" }),
     },
+    // Only a device is woken: a personal token is refused, before its body is looked at.
+    setDevicePush: { "device-credential-needed": () => box.call(box.op("setDevicePush"), { token: dee, body: WELL_FORMED.setDevicePush }) },
+    clearDevicePush: { "device-credential-needed": () => box.call(box.op("clearDevicePush"), { token: dee }) },
     pairDevice: {
       "access-removed": async () => {
         const { code } = await box.pairingCode("ding:ivy-staff");
