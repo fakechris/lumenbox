@@ -12,9 +12,10 @@ import { createServer, type Server } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { SqliteControlStore } from "./store.ts";
 import { StaticAllocator, type BoxAllocator, type BoxHandle, type BoxSpec } from "./allocator.ts";
+import { signIdentity, verifyIdentity } from "../web/gateway-identity.ts";
 import { forwardableCookies, Gateway, PasswordListIdentity, routeOf, SESSION_COOKIE, SessionSigner, stripIdentityHeaders } from "./gateway.ts";
 import { safeNext } from "../web/auth.ts";
 
@@ -40,6 +41,7 @@ async function fakeBoxUi(expectedToken: string): Promise<{ url: string; close: (
           authorization,
           user: req.headers["x-agentbox-user"] ?? null,
           role: req.headers["x-agentbox-role"] ?? null,
+          identity: req.headers["x-agentbox-identity"] ?? null,
         },
       })
     );
@@ -159,6 +161,21 @@ test("the password list refuses a wrong password and an unknown user alike", asy
   assert.equal(await identity.authenticate("", ""), undefined);
   // A malformed entry is skipped rather than becoming a user with an empty password.
   assert.equal(await PasswordListIdentity.parse("broken").authenticate("broken", ""), undefined);
+  assert.equal(identity.plain, 2, "and it says how many passwords it holds in clear (docs/10 S-3)");
+
+  // A hashed entry (what `agentbox control hash-password` prints) holds no password, and still signs in.
+  const { hashPassword, hashPasswordFrom } = await import("./passwords.ts");
+  const hashed = await hashPassword("correct horse", 10);
+  assert.doesNotMatch(hashed, /correct/);
+  const mixed = PasswordListIdentity.parse(`carol:${hashed}:gamma, bob:hunter2:beta`);
+  assert.equal(await mixed.authenticate("carol", "correct horse"), "gamma");
+  assert.equal(await mixed.authenticate("carol", "correct hors"), undefined);
+  assert.equal(await mixed.authenticate("carol", hashed), undefined, "the hash is not itself a password");
+  assert.equal(await mixed.authenticate("nobody", "correct horse"), undefined);
+  assert.equal(mixed.plain, 1);
+  assert.notEqual(await hashPassword("correct horse", 10), hashed, "salted: the same password never hashes the same twice");
+  const piped = await hashPasswordFrom((async function* () { yield Buffer.from("correct horse\n"); })());
+  assert.equal(await PasswordListIdentity.parse(`carol:${piped}:gamma`).authenticate("carol", "correct horse"), "gamma", "the trailing newline of a piped password is not part of it");
 });
 
 test("signing in reaches the box, and the box's token never reaches the browser", async () => {
@@ -482,6 +499,7 @@ test("the box is told who is asking, and cannot be lied to about it", async () =
     const user = store.upsertUser({ username: "alice" });
     store.putMembership(user.id, tenant.id, "viewer");
     const signer = new SessionSigner(Buffer.from("f".repeat(32)));
+    const signing = generateKeyPairSync("ed25519");
     const gateway = new Gateway({
       store,
       allocator: new StaticAllocator(store, {
@@ -491,6 +509,7 @@ test("the box is told who is asking, and cannot be lied to about it", async () =
       }),
       identity: PasswordListIdentity.parse("alice:secret:acme"),
       sessionSecret: Buffer.from("f".repeat(32)),
+      identityKey: signing.privateKey,
       image: "agentbox/box:test",
     });
     const server = await serve(gateway);
@@ -507,11 +526,15 @@ test("the box is told who is asking, and cannot be lied to about it", async () =
           // Both attempts at asserting an identity, which must reach the box as neither.
           "x-agentbox-user": "somebody-else",
           "x-agentbox-role": "owner",
+          // And a signed one copied from another request: the gateway's own replaces it.
+          "x-agentbox-identity": signIdentity(signing.privateKey, { userId: "somebody-else", role: "owner" }, Date.now() + 60_000),
         },
       });
-      const body = (await response.json()) as { saw: { user: string; role: string } };
+      const body = (await response.json()) as { saw: { user: string; role: string; identity: string } };
       assert.equal(body.saw.user, user.id, "the session decides who, not the request");
       assert.equal(body.saw.role, "viewer", "and what — the claimed owner did not survive");
+      // A box told the gateway's public key reads the same person from what the gateway signed (docs/10 S-4).
+      assert.deepEqual(verifyIdentity(signing.publicKey, body.saw.identity), { userId: user.id, role: "viewer" });
     } finally {
       server.close();
     }

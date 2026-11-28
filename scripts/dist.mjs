@@ -26,6 +26,7 @@
  *
  * Usage: node scripts/dist.mjs --mac | --win | --linux | --dir   (args pass through)
  */
+import { writeThirdPartyLicenses } from "./third-party-licenses.mjs";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -118,6 +119,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (mac && skipSigning) console.warn(UNCHECKED_SIGNATURE);
   if (mac && credentials === undefined) console.warn(UNNOTARIZED);
   if (commit !== "") args.push(`-c.extraMetadata.buildCommit=${commit}`);
+  // The list of what the app carries goes in it, made from the tree being packed (docs/106 §5 R10).
+  const listed = writeThirdPartyLicenses(fileURLToPath(new URL("..", import.meta.url)));
+  console.log(`[dist] ${listed.count} third-party components listed in dist/third-party-licenses.txt`);
   execFileSync("electron-builder", args, { stdio: "inherit" });
 
   if (mac) {

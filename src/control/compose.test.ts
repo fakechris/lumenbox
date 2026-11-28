@@ -88,13 +88,14 @@ function fakeEngine(existing: Record<string, ContainerState> = {}) {
   return { factory, calls, state, ports };
 }
 
-function fixture(existing?: Record<string, ContainerState>) {
+function fixture(existing?: Record<string, ContainerState>, extra: { gatewayIdentityKey?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "agentbox-compose-"));
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const engine = fakeEngine(existing);
   const removed: string[] = [];
   const allocator = new ComposeAllocator(store, {
     image: "agentbox/box:test",
+    ...extra,
     managerFactory: engine.factory,
     removeVolume: async name => {
       removed.push(name);
@@ -293,18 +294,20 @@ test("restarting a box keeps its volumes and says so in the audit", async () => 
 });
 
 test("provider configuration reaches the box as environment", async () => {
-  const { store, allocator, engine, cleanup } = fixture();
+  const { store, allocator, engine, cleanup } = fixture(undefined, { gatewayIdentityKey: "the-gateway-public-key" });
   try {
     const acme = store.upsertTenant({ name: "acme" });
     await allocator.allocate(acme.id, {
       image: "agentbox/box:test",
-      // A spec may not turn the gateway's trust off (INV-1543): the key is dropped, not passed on.
-      env: { AGENTBOX_PROVIDER: "minimax", AGENTBOX_COMPACT_AT_TOKENS: "40000", AGENTBOX_TRUST_GATEWAY_IDENTITY: "0" },
+      // A spec may not turn the gateway's trust off (INV-1543), nor name the key it checks against (S-4): both are dropped.
+      env: { AGENTBOX_PROVIDER: "minimax", AGENTBOX_COMPACT_AT_TOKENS: "40000", AGENTBOX_TRUST_GATEWAY_IDENTITY: "0", AGENTBOX_GATEWAY_IDENTITY_KEY: "a-key-somebody-else-holds" },
     });
     const up = engine.calls.find(call => call.action === "up");
     assert.deepEqual(up?.env, [
       "--env",
       "AGENTBOX_TRUST_GATEWAY_IDENTITY=1", // behind the gateway (INV-1543)
+      "--env",
+      "AGENTBOX_GATEWAY_IDENTITY_KEY=the-gateway-public-key", // and only what it signed counts (docs/10 S-4)
       "--env",
       "AGENTBOX_PROVIDER=minimax",
       "--env",

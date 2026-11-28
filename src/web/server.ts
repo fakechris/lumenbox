@@ -66,6 +66,7 @@ import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken,
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts"; import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts";
 import { classifyBox, auditNotice } from "../box/access.ts";
 import { boxBackendFromEnvironment, configPath, envNumber } from "../config.ts"; import { SharedBoxStart } from "./shared-box-start.ts"; import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
+import { gatewayTrust } from "./gateway-identity.ts"; import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says a person is (S-4)
 import { JEV_SETTINGS_JS, jevSettings, jevSettingsChange } from "./jev-settings.ts";
 import { defaultSupervisionLog, supervisionRoute } from "./supervision-routes.ts"; import { calibrationRoute } from "./calibration-routes.ts"; // Settings → Supervision → calibration (INV-1773)
 import { SUPERVISION_JS } from "./supervision-ui.ts";
@@ -3256,7 +3257,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // code for. Both are only read on an authorised request, and the second is signed
       // by a key derived from the token that authorised it.
       principals.reload();
-      const gatewayCaller = callerOf(req.headers, decision.allow, trustsGatewayIdentity());
+      const gatewayCaller = callerOf(req.headers, decision.allow, gatewayTrust(trustsGatewayIdentity(), gatewayIdentityKey()));
       const webSession = decision.allow ? readSession(parseCookies(req.headers.cookie).get(SESSION_COOKIE), sessionSecret) : undefined, webIdentity = webSession?.identity;
       // Minting a token or pairing a phone asks for a recent sign-in, read from the session's signed time (INV-2318).
       const freshSignIn = () => recentSignIn(exposure?.level ?? "local", gatewayCaller.userId !== undefined ? { via: "gateway" }
@@ -6577,7 +6578,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       if (!decision.allow) return 401;
       // And the role, not only the token: this socket is bidirectional, so authorising it as though
       // it only carried pixels is what let someone who may only watch drive the desktop instead.
-      const gateway = callerOf(req.headers, decision.allow, trustsGatewayIdentity());
+      const gateway = callerOf(req.headers, decision.allow, gatewayTrust(trustsGatewayIdentity(), gatewayIdentityKey()));
       // A person signed in here is who the roster says, whatever a header does or does not say (INV-2228).
       const session = readSession(parseCookies(req.headers.cookie).get(SESSION_COOKIE), sessionSecret)?.identity;
       principals.reload();
@@ -6741,6 +6742,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   exposure = resolveExposure({
     host, port: options.port, declared: process.env.AGENTBOX_EXPOSURE, publicUrl: process.env.AGENTBOX_PUBLIC_URL,
     behindGateway: trustsGatewayIdentity(), insecure: process.env.AGENTBOX_INSECURE === "1", noToken: process.env.AGENTBOX_NO_TOKEN === "1",
+    trustedProxies: (process.env.AGENTBOX_TRUSTED_PROXIES ?? "").trim() !== "", gatewaySigned: gatewayIdentityKey() !== undefined,
   });
   for (const note of exposure.notes) log(note);
   const configured = options.token ?? process.env.AGENTBOX_UI_TOKEN;

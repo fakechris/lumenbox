@@ -2,7 +2,7 @@
      title: Deployment
      family: guide
      status: current
-     updated: 2026-11-27
+     updated: 2026-11-28
 -->
 # Deployment
 
@@ -608,6 +608,34 @@ not rotated automatically on attach or detach.
 
 Every token minted, revoked or rotated goes to `<home>/tokens.jsonl` (who, for whom, which
 box; never the token), and `audit export` includes it.
+
+### What public adds (INV-2217, 2026-11-28)
+
+`AGENTBOX_EXPOSURE=public` holds everything private does, and three more things at start; a
+missing one stops the start with what to set, all of them at once (docs/106 §5 R9):
+
+- **`AGENTBOX_TRUSTED_PROXIES`** names the TLS terminator's addresses or ranges
+  (`10.42.0.0/16, 192.0.2.10`). The sign-in limits count by the last `X-Forwarded-For` entry; on
+  the Internet anyone who reaches the port can write that header, so at public it is believed only
+  from the proxies named. Not asked of a tenant's box behind the gateway, whose only caller is the
+  gateway.
+- **A box behind the gateway believes only what the gateway signed** (docs/10 S-4). The control
+  plane keeps an Ed25519 key beside its session secret (`<state>/control/identity-key`, minted on
+  the first start) and signs who each proxied request is in `X-Agentbox-Identity`; every box it
+  makes is told the public half as `AGENTBOX_GATEWAY_IDENTITY_KEY` and from then on ignores the
+  plain `X-Agentbox-User` and `X-Agentbox-Role`. A box made before this keeps believing them until
+  it is re-created; a public box without the key does not start. A Kubernetes box's launch digest
+  changes with the new variable, so each one reads as drifted once. Changing the key means
+  re-creating the boxes.
+- **No password in clear on the gateway's list** (docs/10 S-3). Each password in
+  `AGENTBOX_CONTROL_USERS` is replaced by what `printf '%s' "$PASSWORD" | agentbox control
+  hash-password` prints (`alice:scrypt.15.…:acme`); a public gateway refuses a list with any
+  password in clear, and refuses to generate one. Below public a list may mix the two, and the
+  start says how many are in clear.
+
+R10 is not a start-up check: an outside security review of the remote surface before a public
+deployment is sold, the contact in `SECURITY.md` for reports, and the release's third-party list
+(`dist/third-party-licenses.txt`, inside the app). A public start says so in its log every time.
 
 ## The token key belongs outside the directory it protects (INV-579, 2026-09-16)
 

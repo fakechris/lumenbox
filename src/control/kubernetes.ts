@@ -48,6 +48,7 @@ import { KubernetesError } from "./kube-client.ts";
 import type { AllocationPolicy } from "./policy.ts";
 import { staticPolicy } from "./policy.ts";
 import type { BoxState, ControlStore } from "./store.ts";
+import { GATEWAY_IDENTITY_KEY_ENV } from "../web/gateway-identity.ts";
 
 export interface KubernetesAllocatorOptions {
   /**
@@ -75,6 +76,8 @@ export interface KubernetesAllocatorOptions {
   relayUrl?: string;
   /** The control plane, as a box reaches it. Plain env: an address is not a credential. */
   controlUrl?: string;
+  /** The gateway's public key, so a box believes only the identity it signed (docs/10 S-4). */
+  gatewayIdentityKey?: string;
   relayProvider?: string;
   policy?: AllocationPolicy;
   /** How long to wait for a pod to report Ready. Pulling the image dominates; five minutes. */
@@ -168,6 +171,7 @@ export class KubernetesAllocator extends StoreBackedAllocator {
         // flag is the control plane's to set, never a spec's to unset (INV-1543).
         AGENTBOX_TRUST_GATEWAY_IDENTITY: "1",
         ...(options.controlUrl !== undefined ? { AGENTBOX_CONTROL_URL: options.controlUrl } : {}),
+        ...(options.gatewayIdentityKey !== undefined ? { [GATEWAY_IDENTITY_KEY_ENV]: options.gatewayIdentityKey } : {}),
       },
       ...(options.startTimeoutMs !== undefined ? { startTimeoutMs: options.startTimeoutMs } : {}),
       ...(options.pollIntervalMs !== undefined ? { pollIntervalMs: options.pollIntervalMs } : {}),

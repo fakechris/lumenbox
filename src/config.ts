@@ -643,12 +643,12 @@ export function chosenBoxCpus(env: NodeJS.ProcessEnv = process.env): string | un
 }
 
 /**
- * Whether identity headers on a request are a gateway's word (INV-1543). The control plane sets
- * AGENTBOX_TRUST_GATEWAY_IDENTITY=1 on the boxes it runs behind its gateway; nothing else does.
- * Off, `x-agentbox-user` and `x-agentbox-role` are ignored: on a desktop the UI token is the
- * operator's own, and a box that reached it could otherwise claim to be anyone, as admin.
+ * Whether identity on a request is a gateway's word (INV-1543). The control plane sets AGENTBOX_TRUST_GATEWAY_IDENTITY=1
+ * on the boxes it runs behind its gateway, and tells them its public key, under which only what it signed counts (S-4,
+ * web/gateway-identity.ts); nothing else does. Off, identity headers are ignored: on a desktop the UI token is the operator's own.
  */
 export function trustsGatewayIdentity(env: NodeJS.ProcessEnv = process.env): boolean { return env.AGENTBOX_TRUST_GATEWAY_IDENTITY === "1"; }
+export const gatewayIdentityKey = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.AGENTBOX_GATEWAY_IDENTITY_KEY?.trim() || undefined;
 
 /** An eval run (docs/105), set by the benchmark adapter: see host/missing-tools.ts. */ export const evalMode = (env: NodeJS.ProcessEnv = process.env): boolean => env.AGENTBOX_EVAL === "1";
 /** Where phones are woken from (docs/110 §5); parsed in push-gateway/gateway-url.ts. */ export const pushGatewayUrl = (env = process.env): string | undefined => env.AGENTBOX_PUSH_GATEWAY_URL ?? loadConfig().env?.AGENTBOX_PUSH_GATEWAY_URL;

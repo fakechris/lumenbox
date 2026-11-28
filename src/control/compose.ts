@@ -33,6 +33,7 @@ import { BoxManager, DockerError, defaultBoxConfig, defaultBoxImage } from "../b
 import type { AllocatorKind, BoxHandle, BoxSpec, BoxTokens } from "./allocator.ts";
 import { DEFAULT_RELAY_PROVIDER, StoreBackedAllocator } from "./allocator.ts";
 import type { BoxState, ControlStore } from "./store.ts";
+import { GATEWAY_IDENTITY_KEY_ENV } from "../web/gateway-identity.ts";
 
 export interface ComposeAllocatorOptions {
   image?: string;
@@ -56,6 +57,8 @@ export interface ComposeAllocatorOptions {
    * Set, a box is told where to publish templates to (docs/29 §6 B), with its own token.
    */
   controlUrl?: string;
+  /** The gateway's public key, so a box believes only the identity it signed (docs/10 S-4). */
+  gatewayIdentityKey?: string;
   /**
    * Which provider's capabilities a relayed box should assume.
    *
@@ -198,7 +201,8 @@ export class ComposeAllocator extends StoreBackedAllocator {
           ...(this.options.controlUrl !== undefined
             ? ["--env", `AGENTBOX_CONTROL_URL=${this.options.controlUrl}`, "--add-host", "host.docker.internal:host-gateway"]
             : []),
-          ...Object.entries(spec.env ?? {}).filter(([key]) => key !== "AGENTBOX_TRUST_GATEWAY_IDENTITY").flatMap(([key, value]) => [
+          ...(this.options.gatewayIdentityKey !== undefined ? ["--env", `${GATEWAY_IDENTITY_KEY_ENV}=${this.options.gatewayIdentityKey}`] : []),
+          ...Object.entries(spec.env ?? {}).filter(([key]) => key !== "AGENTBOX_TRUST_GATEWAY_IDENTITY" && key !== GATEWAY_IDENTITY_KEY_ENV).flatMap(([key, value]) => [
             "--env",
             `${key}=${value}`,
           ]),
