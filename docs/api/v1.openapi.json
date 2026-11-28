@@ -7106,7 +7106,7 @@
           },
           "conversationId": {
             "type": "string",
-            "description": "The conversation it was asked in, when there is one."
+            "description": "The conversation it was asked in: what `/conversations/{id}` takes. Present when the caller may read that conversation: `chat:read`, the agent within reach, and for a service token a view with conversation text."
           },
           "waitsOnMe": {
             "type": "boolean",

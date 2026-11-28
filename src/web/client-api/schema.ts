@@ -259,7 +259,10 @@ export const SCHEMAS = {
     parentId: text("The work this was made for, when it was made for another."),
     agentId: text("The agent doing it, when one is and the caller may read that agent."),
     agentName: text("That agent's name."),
-    conversationId: text("The conversation it was asked in, when there is one."),
+    conversationId: text([
+      "The conversation it was asked in: what `/conversations/{id}` takes.",
+      "Present when the caller may read that conversation: `chat:read`, the agent within reach, and for a service token a view with conversation text.",
+    ].join(" ")),
     waitsOnMe: flag("Whether the person owes something on it now: an answer, a review, a decision. The same mark the page puts on its row."),
     waitKind: known("What the person owes, when `waitsOnMe`.", WAIT_KINDS),
     summary: text("The newest thing said about what was done (the result so far), cut to 700 characters."),

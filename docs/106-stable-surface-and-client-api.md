@@ -526,6 +526,12 @@ all `work:decide`. What was decided here:
 - **A service token reads no conversation** unless its view has `conversationText` (the list is empty, a
   conversation is `api-not-found`, and no change record of one is told), and never writes: it has no
   `chat:write`.
+- **`Work.conversationId` is this id** (INV-2328), the one `/conversations/{id}/…` takes: the work's
+  agent and the thread it was asked in. It is given only when the caller could open it — `chat:read`, the
+  agent within reach, a service token's view with `conversationText`, and the thread still there — and is
+  absent otherwise. Until then the field held the thread's internal name (`main`), which no v1 operation
+  accepts; this is a correction of a value no client could use, not a change of meaning, so v1 keeps the
+  field and its name. No client had relied on it: the mobile apps were not released.
 - **A message goes through the page's own path**: the same refusals (a context command, a model not set up,
   a card's ended work), the same turn, and in a conversation of an outside chat the same echo there marked as
   from the console, with the agent's reply after it. Writing takes a driver and reach; a viewer instructs nobody.

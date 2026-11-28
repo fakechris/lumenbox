@@ -195,7 +195,7 @@ test("agents, work and the board show what the page shows this person: their box
     return body;
   };
   type Page<T> = { items: T[]; nextCursor?: string };
-  type Work = { id: string; state: string; topLevelId: string; parentId?: string; agentId?: string; waitsOnMe: boolean; waitKind?: string; description?: string; summary?: string };
+  type Work = { id: string; state: string; topLevelId: string; parentId?: string; agentId?: string; waitsOnMe: boolean; waitKind?: string; description?: string; summary?: string; conversationId?: string };
   const dee = (await box.mint({ principalId: "dee", label: "dee", scopes: SCOPE_NAMES })).token;
 
   // Agents: the boxes Dee is in; the hidden one is not listed and still readable; Pat's is not there at all.
@@ -216,6 +216,9 @@ test("agents, work and the board show what the page shows this person: their box
   const planned = work.items.find(item => item.id === ids.t1)!;
   assert.deepEqual([planned.waitsOnMe, planned.waitKind], [true, "close-proposal"], "the writer proposes closing what Dee asked for: it waits on Dee");
   assert.equal(planned.description, "Draft the plan for the December issue.");
+  // The conversation it was asked in, as the id `/conversations/{id}` takes (INV-2328): it opens.
+  assert.ok(planned.conversationId?.startsWith("c_"), String(planned.conversationId));
+  assert.equal((await box.call(op("listMessages"), { token: dee, id: planned.conversationId! })).status, 200, "the work's conversation opens");
   // Filters, each against what it names.
   const only = async (query: string) => (await read<Page<Work>>("listWork", dee, { query })).items.map(item => item.id).sort();
   assert.deepEqual(await only("?state=blocked"), [ids.t2]);
@@ -253,7 +256,7 @@ test("agents, work and the board show what the page shows this person: their box
   assert.deepEqual((await read<Page<{ name: string }>>("listAgents", everything)).items.map(agent => agent.name), ["Writer"], "every agent Ann may reach: not Pat's");
   const held = await read<Page<Work>>("listWork", everything);
   assert.deepEqual(held.items.map(item => item.id).sort(), [ids.t1, ids.t2].sort(), "all work the view's agents hold: none nobody holds, none in Pat's box");
-  assert.ok(held.items.every(item => item.description === undefined), "no conversation text unless the view says so");
+  assert.ok(held.items.every(item => item.description === undefined && item.conversationId === undefined), "no conversation text, nor a conversation to open, unless the view says so");
   assert.ok((await read<Page<{ note?: string }>>("listWorkHistory", everything, { id: ids.t2 })).items.every(change => change.note === undefined));
   const named = await service({ workIds: [ids.t1] });
   const namedWork = await read<Page<Work>>("listWork", named);
