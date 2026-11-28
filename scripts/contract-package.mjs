@@ -86,7 +86,7 @@ export function problems(doc, schema, value, strict, at = "$") {
     if (schema.minimum !== undefined && value < schema.minimum) out.push(`${at}: below ${schema.minimum}`);
     if (schema.maximum !== undefined && value > schema.maximum) out.push(`${at}: above ${schema.maximum}`);
   }
-  if (type === "array" && schema.items !== undefined) value.forEach((item, i) => out.push(...problems(doc, schema.items, item, strict, `${at}[${i}]`)));
+  if (type === "array" && schema.items !== undefined) value.forEach((item, i) => { out.push(...problems(doc, schema.items, item, strict, `${at}[${i}]`)); });
   if (type === "object") {
     for (const name of schema.required ?? []) if (!(name in value)) out.push(`${at}.${name}: missing`);
     for (const [name, item] of Object.entries(value)) {
@@ -129,7 +129,7 @@ export function stabiliser() {
   };
   const rules = [
     [/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, raw => (raw.includes(".") ? time(raw) : time(raw).replace(/\.\d+Z$/, "Z"))],
-    [/\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z/g, raw => time(raw.replace(" ", "T").replace("Z", ":00Z")).replace("T", " ").slice(0, 16) + "Z"],
+    [/\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z/g, raw => `${time(raw.replace(" ", "T").replace("Z", ":00Z")).replace("T", " ").slice(0, 16)}Z`],
     [/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, raw => stand(raw, n => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`)],
     [/https?:\/\/(?:127\.0\.0\.1|localhost):\d+/g, () => "https://lumenbox.example"],
     // Opaque ids and secrets: a run of 10 or more id characters with at least two digits and two letters, its prefix kept.
