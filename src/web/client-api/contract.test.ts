@@ -35,6 +35,9 @@ test("every operation in the document answers its resource — every field docum
       const file = await fetch(`${box.base}${url}`);
       assert.equal(file.status, 200);
       assert.equal(file.headers.get("x-content-sha256"), sha256);
+      // The type it is sent as is one the document names: a generated client refuses any other.
+      const documented = Object.keys((doc.paths[`/api/v1${operation.path}`]!.get as unknown as { responses: { 200: { content: Record<string, unknown> } } }).responses[200].content);
+      assert.ok(documented.includes((file.headers.get("content-type") ?? "").split(";")[0]!), `${file.headers.get("content-type")} is in ${documented.join(", ")}`);
       assert.match(file.headers.get("x-request-id") ?? "", /^[0-9a-f-]{36}$/);
       assert.equal(file.headers.get("etag"), null);
       await file.body?.cancel();

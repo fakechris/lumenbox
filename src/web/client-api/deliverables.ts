@@ -20,7 +20,7 @@ import { sightOf } from "./visibility.ts";
 /** How long a download link works. */
 export const LINK_TTL_MS = 5 * 60_000;
 
-export interface DeliverableLink { secret: string; deliverableId: string; credentialId: string; personId: string; expiresAt: number }
+export interface DeliverableLink { secret: string; deliverableId: string; credentialId: string; personId: string; expiresAt: number; service: boolean }
 
 /** What the deliverable operations read (mount.ts wires it). */
 export interface FileAccess {
@@ -58,7 +58,10 @@ export function getDeliverable(call: Call) {
   // The same link while it has more than a minute left, so asking again answers the same (and `If-None-Match` works); then a new one.
   const kept = call.deps.files.links.find(call.caller!.credential.id, id);
   const link: DeliverableLink = kept !== undefined && kept.expiresAt - Date.now() > 60_000 ? kept
-    : { secret: randomBytes(32).toString("base64url"), deliverableId: id, credentialId: call.caller!.credential.id, personId: call.caller!.person.id, expiresAt: Date.now() + LINK_TTL_MS };
+    : {
+      secret: randomBytes(32).toString("base64url"), deliverableId: id, credentialId: call.caller!.credential.id, personId: call.caller!.person.id,
+      expiresAt: Date.now() + LINK_TTL_MS, service: call.caller!.credential.kind === "service",
+    };
   if (link !== kept) call.deps.files.links.put(link);
   return {
     id, workId: task.id, name: item.name, mimeType: inlineTypeOf(item.name) ?? "application/octet-stream", sizeBytes: item.size, sha256: item.sha256,
@@ -75,7 +78,9 @@ export function downloadDeliverable(call: Call) {
   if (found === undefined) return refuse("api-not-found");
   // Asked again at every use: the link is the caller's, for as long as the caller may read the work.
   const person = call.deps.person(link.personId);
-  if (link.expiresAt <= Date.now() || person === undefined || !call.deps.files.live(link.credentialId) || !call.deps.world.reachOf(person).task(found.task)) return refuse("link-expired");
+  // A service token reads for its Admin while they are one, here as at the frame (frame.ts `authenticate`).
+  const holds = person !== undefined && !(link.service && person.role !== "admin");
+  if (link.expiresAt <= Date.now() || !holds || !call.deps.files.live(link.credentialId) || !call.deps.world.reachOf(person).task(found.task)) return refuse("link-expired");
   const bytes = call.deps.files.bytes(found.task, found.item);
   if (bytes === undefined) return refuse("deliverable-missing");
   const { item } = found, inline = inlineTypeOf(item.name), ascii = item.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");

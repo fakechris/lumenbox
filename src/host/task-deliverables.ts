@@ -129,5 +129,9 @@ const INLINE: Record<string, string> = {
 };
 /** The type a deliverable may be shown under by its name (the page's card, a phone's viewer), or undefined: then it is only downloaded. */
 export function inlineTypeOf(name: string): string | undefined {
-  return INLINE[name.split(".").pop()?.toLowerCase() ?? ""];
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  return Object.hasOwn(INLINE, extension) ? INLINE[extension] : undefined;
 }
+
+/** Every type a deliverable may be sent as: the inline ones, and a download. */
+export const DELIVERABLE_TYPES: readonly string[] = [...new Set([...Object.values(INLINE), "application/octet-stream"])];

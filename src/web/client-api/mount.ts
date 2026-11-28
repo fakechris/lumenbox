@@ -269,6 +269,8 @@ export function mountClientApi(server: {
     ...api,
     /** Everything the page is sent, as it happens: a conversation's live stream, and what its change records are written from. */
     live: chat.live,
+    /** A credential was ended outside this module (a token revoked on the page): what it had open lets go now. */
+    ended: () => ended(),
     /** A desktop socket that came with a client's ticket, or through the relay: what it is let into, or why not; undefined for the page's own. */
     desktopUpgrade: (pathname: string, search: string, remoteAddress: string) =>
       tickets.admit(pathname, search, remoteAddress.startsWith("relay:") ? remoteAddress.slice("relay:".length) : undefined, mayWatch, registry.box.id),

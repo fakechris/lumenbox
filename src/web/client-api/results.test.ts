@@ -113,7 +113,7 @@ test("a deliverable is read where its work may be, and its link answers the kept
   // For this file only: the same secret under another deliverable's id is nothing.
   const other = found.url.replace(encodeURIComponent(id), encodeURIComponent(deliverableIdOf(box.mine.id, box.broken.id)));
   assert.equal((await fetch(`${box.base()}${other}`)).status, 404);
-  assert.equal((await box.call("getDeliverable", { token: dee.token, id: deliverableIdOf(box.patBot.id, box.hidden.id) })).status, 404);
+  assert.equal((await box.call("getDeliverable", { token: dee.token, id: deliverableIdOf(box.theirs.id, box.hidden.id) })).status, 404, "Pat's own deliverable, out of Dee's reach");
   assert.equal((await box.call("getDeliverable", { token: dee.token, id: deliverableIdOf(box.mine.id.replace(/./, "x"), box.hidden.id) })).status, 404);
   // A copy that no longer matches its digest is said, not served.
   const brokenLink = await box.read<{ url: string }>("getDeliverable", { token: dee.token, id: deliverableIdOf(box.mine.id, box.broken.id) });
@@ -137,7 +137,13 @@ test("a deliverable is read where its work may be, and its link answers the kept
   assert.ok(!(await box.read<{ items: { type: string }[] }>("getChanges", { token: narrow.token, query: "?since=0" })).items.some(item => item.type === "deliverable"), "files:read is needed");
   // A service token reads deliverables of the work its view names.
   const viewer = await box.mint({ kind: "service", principalId: "ann", scopes: ["files:read"], view: { workIds: [box.mine.id] } });
-  await box.read("getDeliverable", { token: viewer.token, id });
+  const viewed = await box.read<{ url: string }>("getDeliverable", { token: viewer.token, id });
+  // Its link reads for its Admin while they are one: Ann demoted, the link ends with her role.
+  const { Principals } = await import("../../host/principals.ts");
+  const people = new Principals(), roster = people.list();
+  people.save(roster.map(person => (person.id === "ann" ? { ...person, role: "driver" as const } : person)));
+  assert.equal((await fetch(`${box.base()}${viewed.url}`)).status, 410);
+  people.save(roster);
   const blind = await box.mint({ kind: "service", principalId: "ann", scopes: ["files:read"], view: { allAgents: true } });
   assert.equal((await box.call("getDeliverable", { token: blind.token, id })).status, 404, "work its view does not name");
 });
@@ -160,11 +166,21 @@ test("a desktop ticket opens the view-only stream once, for its device, on the r
   assert.doesNotMatch(relayed.status, /^HTTP\/1\.1 101 /);
   relayed.socket.destroy();
 
+  // A personal token's desktop closes the moment the token is revoked on the page.
+  const script = await box.mint({ principalId: "dee", scopes: ["desktop:view"] });
+  const scripted = await box.socketTo((await box.read<{ path: string }>("issueDesktopTicket", { token: script.token, id: box.writer.id, body: {} })).path);
+  assert.match(scripted.status, /^HTTP\/1\.1 101 /);
+  const scriptClosed = new Promise<void>(resolve => scripted.socket.once("close", () => resolve()));
+  assert.equal((await fetch(`${box.base()}/api/client-tokens/revoke`, { method: "POST", headers: box.operator, body: JSON.stringify({ id: script.credential.id }) })).status, 200);
+  await scriptClosed;
+
   const closed = new Promise<void>(resolve => opened.socket.once("close", () => resolve()));
   assert.equal((await fetch(`${box.base()}/api/devices/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ id: tokens.deviceId }) })).status, 200);
   await closed; // ended at once by open-desktops.ts's recheck, not at the next ping or an idle limit
   const records = readFileSync(join(box.home, "desktop-sessions.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
   assert.deepEqual(records.map(record => [record.event, record.person, record.mode, record.by, record.via, record.reason ?? "-"]), [
-    ["opened", "dee", "view", "ticket", `device:${tokens.deviceId}`, "-"], ["closed", "dee", "view", "ticket", `device:${tokens.deviceId}`, "revoked"],
+    ["opened", "dee", "view", "ticket", `device:${tokens.deviceId}`, "-"],
+    ["opened", "dee", "view", "ticket", `token:${script.credential.id}`, "-"], ["closed", "dee", "view", "ticket", `token:${script.credential.id}`, "revoked"],
+    ["closed", "dee", "view", "ticket", `device:${tokens.deviceId}`, "revoked"],
   ]);
 });

@@ -7,6 +7,8 @@
 
 import { API_PREFIX, API_VERSION, ERRORS, OPERATIONS, SCHEMAS, SCOPES, commonErrors, type ApiErrorCode, type Operation, type Param } from "./schema.ts";
 
+import { DELIVERABLE_TYPES } from "../../host/task-deliverables.ts";
+
 type Json = Record<string, unknown>;
 
 /** The conventions every client relies on (docs/106 §4.1), as the OpenAPI document states them. */
@@ -91,7 +93,8 @@ function operationOf(operation: Operation): Json {
       200: operation.download === true ? {
         description: "The file's bytes.",
         headers: { ...requestIdHeader, "X-Content-SHA256": { description: "The SHA-256 of the bytes, hex.", schema: { type: "string" } } },
-        content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+        // Each type it may be sent as (task-deliverables.ts): a generated client refuses a `Content-Type` the document does not name.
+        content: Object.fromEntries(DELIVERABLE_TYPES.map(type => [type.split(";")[0]!, { schema: { type: "string", format: "binary" } }])),
       } : operation.stream === true ? {
         description: operation.response === "ChangeRecord" ? `Server-sent events; each \`change\` event's data is a \`${operation.response}\`.` : `Server-sent events; each event's data is a \`${operation.response}\`.`,
         headers: requestIdHeader,

@@ -4460,7 +4460,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // The bridges to other people's tools: what is running, and how much of every
         // agent's prompt each one is spending.
         const clientTokens = await clientTokenRoute(route, { readJson: () => readJson(req), userId: caller.userId, role: callerRole, principals, tokens: mcpTokens, freshSignIn });
-        if (clientTokens !== undefined) { send(res, clientTokens.status, clientTokens.body); return; } // personal and service tokens for /api/v1
+        if (clientTokens !== undefined) { if (route === "POST /api/client-tokens/revoke") v1.ended(); send(res, clientTokens.status, clientTokens.body); return; } // tokens for /api/v1; a revoked one's streams and desktops close
         const devicesReply = await deviceRoute(route, { readJson: () => readJson(req), userId: caller.userId, role: callerRole, principals, devices: v1.devices, freshSignIn, publicUrl: configuredPublicUrl,
           relay: pairingRelay(phoneRelay, principals.installation().mode) }); // personal: through the relay (INV-2327)
         if (devicesReply !== undefined) { send(res, devicesReply.status, devicesReply.body); return; } // a person's phones (INV-2214)
@@ -6635,7 +6635,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     const open: StreamOpen = { person: admitted.personId, box: admitted.boxId, display: admitted.display, agent: admitted.agentId, mode: "view", by: "ticket", via: admitted.via };
     void (async () => {
       if (await orchestrator.ensureAgentDesktop(admitted.agentId) === undefined) { clientSocket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"); return; }
-      if (!clientSocket.destroyed) await openUpgrade(req, clientSocket, head, admitted.upstream, admitted.boxId === registry.box.id ? undefined : admitted.boxId, { held, open });
+      // Asked again after each wait: a holder whose access ended meanwhile gets no connection to the box (and openUpgrade asks once more).
+      if (!clientSocket.destroyed && admitted.mayStay()) await openUpgrade(req, clientSocket, head, admitted.upstream, admitted.boxId === registry.box.id ? undefined : admitted.boxId, { held, open, mayStay: admitted.mayStay });
+      else clientSocket.destroy();
     })().catch(() => clientSocket.destroy());
     return true;
   }
@@ -6648,10 +6650,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     upstreamPath: string,
     boxId?: string,
     /** Who this stream is for, and where its holder is kept so whoever ends it can say why (desktop-streams.ts). */
-    watching?: { held: { stream?: HeldStream }; open: StreamOpen }
+    watching?: { held: { stream?: HeldStream }; open: StreamOpen; mayStay?: () => boolean }
   ): Promise<void> {
     const origin = await resolveBoxdOrigin(false, boxId);
-    if (!origin) {
+    if (!origin || watching?.mayStay?.() === false) {
       clientSocket.destroy();
       return;
     }
