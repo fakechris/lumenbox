@@ -1,0 +1,111 @@
+{
+  "about": "A phone's and a host's multiplexer over the IK session of noise-relay.json (each direction's transport cipher from nonce 0), window 16 bytes: every wire record in the order sent, and what it decrypts to.",
+  "windowBytes": 16,
+  "records": [
+    {
+      "from": "phone",
+      "wire": "009bafeba2d012682963be76f8bea0dec683b1f9c0ad23738bc5480572ef96ab77e1eb01edbc0bcc5d69be8a5fe4a9bb12c29d49f69665bb1bd5fd7138fb5fb5440dd07b3952bed3cc57f930cbf2a5e6b2f154852cb792090e49702f55a58760337367632538d9cd8029269452c5ab44d1c94b48c1c648f751fbfc3e38629f7fe97e21a82835f67c9854e5e4e425c49f969a538d9f04d386dcaad97e81",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"http_request\",\"streamId\":1,\"method\":\"GET\",\"path\":\"/api/v1/meta\",\"headers\":{\"accept\":\"application/json\"},\"hasBody\":false}"
+    },
+    {
+      "from": "host",
+      "wire": "0089c9fd9b1083b5c069355417cb6449dea25f55c1b880370cec7955685c7667de855165d185f3ec9eccb9b64296e5507270f4d18e27af7226022dd066659362b558500185726730fee1e2e44d565227500b795683e233693a91b0bf1900ca880c1ba9ed40171c04a761f16e999f6792b50190efcd2c7fd8376b9a3f2ad52f33d438a3b5058d19643e2ac5",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"http_response\",\"streamId\":1,\"status\":200,\"headers\":{\"content-type\":\"application/json\"},\"hasBody\":true}"
+    },
+    {
+      "from": "host",
+      "wire": "002590740e1304cb33f93b45a1afec2d382a52c0f1c47fdbc5fdf7f70f0d5711d8503cb4722c1e",
+      "kind": 1,
+      "streamId": 1,
+      "data": "7b226f6b223a747275657d"
+    },
+    {
+      "from": "host",
+      "wire": "003c9ab04a1e40fcf4a7ae83759a81db9a3418fcf35cc87fc31f2a335811c58a3038a468ea257d629de79aef1ce98e96d85e7566a784412dbf03d300ace5",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"stream_end\",\"streamId\":1}"
+    },
+    {
+      "from": "phone",
+      "wire": "004f85cef15e409fd871f3381151f5d9973feb52e20ae3e6480f0ff28d9c3ba9a58dd3d890ca478a8d848ea9c4ce0ecbb77ca0154c70295dae9c54f01697438d54a2a9231d8754e080b2ed9d14af3e7af2",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"window_update\",\"streamId\":1,\"deltaBytes\":11}"
+    },
+    {
+      "from": "phone",
+      "wire": "00675abaeb5a92a4251b0ebacdee56f22592cb611a205b162902a9e1db1188c7506b3c74e0eb943940b45009d7504ef27ed3c90efa653b6ad717169ded743311507b8ba68d719719afd54718ce3ca9517300113cd614ea43fef01de8ac1ae62d7b94bf79a7ee777626",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"stream_open\",\"streamId\":3,\"target\":\"events\",\"path\":\"/api/v1/events\"}"
+    },
+    {
+      "from": "host",
+      "wire": "003f87c82de53ddbcac6585e6a1e16b8c1176359873e05bdeaf6c9e120b836a25b636173388aa128e9ba74128d1987f15509c9f5cd9f5146c4132b5583e245b0df",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"stream_opened\",\"streamId\":3}"
+    },
+    {
+      "from": "host",
+      "wire": "002a8b3d16d596bb683248ac7acebde4e773af460cecd4a3d9e3a2f919137c8616c0bcc076b79f18cbb16c34",
+      "kind": 1,
+      "streamId": 3,
+      "data": "000102030405060708090a0b0c0d0e0f"
+    },
+    {
+      "from": "phone",
+      "wire": "004f00afe6dc3b0ed59fd104e7f1db33964bdeeacf72d35fc7e7b6c836f612cac18c3dc62f5d8e87be5ccbfe1ca9767e572f17ddcf4c46c7a1214ba95422d47308c80db8bf50a13e0a3666f2bd6cf359c6",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"window_update\",\"streamId\":3,\"deltaBytes\":16}"
+    },
+    {
+      "from": "host",
+      "wire": "002a3e6a2eb1ca862ef85716c6adebbe86867d03b376267183f04cf436e539011704039a11e93ae601cb5e4a",
+      "kind": 1,
+      "streamId": 3,
+      "data": "101112131415161718191a1b1c1d1e1f"
+    },
+    {
+      "from": "phone",
+      "wire": "004f76320dd92059a780318e7487e37f64aaa3f6d30ff91420fd3b05f46b22556fbb48f7de627aaa50242b537f135d6c2ded9f1917e425e68a87d2bb264989754cd8f96a3193fdacafd988cfdbd395a66c",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"window_update\",\"streamId\":3,\"deltaBytes\":16}"
+    },
+    {
+      "from": "host",
+      "wire": "0022532c6b0e15829b32c80fdd49b9e550ad133132214a9ceb23aaf196765ffac596faf6",
+      "kind": 1,
+      "streamId": 3,
+      "data": "2021222324252627"
+    },
+    {
+      "from": "host",
+      "wire": "003c3592022b86a040caac92c7d3b688a259729f565fadfee5aec8e83236bf2bf61149dd782aabbf1a850759e330bdc242390e546e56a7369d14da057b99",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"stream_end\",\"streamId\":3}"
+    },
+    {
+      "from": "phone",
+      "wire": "004ebe0f2dd47201be2b5263efb4137b4f1b047271639c771483619830c89c535cd3f3b035ad74fdc8031b48052453d4af9160250c8ef8dc1150ba409acb74f4a44e0a66f10ba51ad099999a7b07bfaf",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"window_update\",\"streamId\":3,\"deltaBytes\":8}"
+    },
+    {
+      "from": "host",
+      "wire": "00654dc129bda027d2336dd93726b45df7fff39ff9a1bdfbf4c6d1bbe561125a3f5a0cab8171ad4c0bb9c4cb6f3bb4c708ed4953a5e1a04d6fbe4c5b813620880f652f2bedf976f1d47504790002f66a09b729c6a7dfca33e716452ecf6cd99c1ee074f6402fa0",
+      "kind": 2,
+      "streamId": 0,
+      "control": "{\"type\":\"host_sleeping\",\"at\":\"2026-11-28T10:00:00.000Z\",\"reason\":\"suspend\"}"
+    }
+  ]
+}

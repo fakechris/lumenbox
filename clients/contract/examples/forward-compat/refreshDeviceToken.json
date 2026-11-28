@@ -1,0 +1,22 @@
+{
+  "deviceId": "dev_eae2fcd334bdb3f1",
+  "tokenType": "added-later",
+  "accessToken": "lbxd_d15f05727aef638e83d83a18747f539301233806f5998f26c1a92f8cf549c1b6",
+  "expiresInSeconds": 900,
+  "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
+  "refreshToken": "lbxr_5e7c5a93d0a6fc228b8486d14b1bc2b10f5914e165f2b8d2d33284a7485af87f",
+  "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
+  "scopes": [
+    "added-later",
+    "added-later",
+    "added-later",
+    "added-later",
+    "added-later",
+    "added-later",
+    "added-later",
+    "added-later"
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -1,0 +1,992 @@
+{
+  "name": "lumenbox-contract",
+  "version": "1.7.1",
+  "api": "1.7",
+  "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
+  "files": [
+    {
+      "path": "openapi/v1.openapi.json",
+      "role": "openapi",
+      "sha256": "56f81532b2c27185933fd0fd753cb1b1559bcb1561f8202f516dd38421ace008",
+      "bytes": 331341
+    },
+    {
+      "path": "examples/responses/answerInboxItem.json",
+      "role": "response",
+      "operationId": "answerInboxItem",
+      "schema": "DecisionAck",
+      "source": "contract test",
+      "sha256": "5332a08d9325ead20f3ca43fb64ff1854c20cc5b5685b8f8997605eec2cc7265",
+      "bytes": 91
+    },
+    {
+      "path": "examples/forward-compat/answerInboxItem.json",
+      "role": "forward-compat",
+      "operationId": "answerInboxItem",
+      "schema": "DecisionAck",
+      "source": "examples/responses/answerInboxItem.json, as a newer server",
+      "sha256": "1066d138fedfb0c8408753e5fa42646dd3208a6905e768aefac7fb1e59ddca34",
+      "bytes": 188
+    },
+    {
+      "path": "examples/responses/clearDevicePush.json",
+      "role": "response",
+      "operationId": "clearDevicePush",
+      "schema": "DevicePushRemoved",
+      "source": "contract test",
+      "sha256": "e3f60ed1812f1f761d040c00014a96278303414a3f197133b89ac827114a3fd2",
+      "bytes": 61
+    },
+    {
+      "path": "examples/forward-compat/clearDevicePush.json",
+      "role": "forward-compat",
+      "operationId": "clearDevicePush",
+      "schema": "DevicePushRemoved",
+      "source": "examples/responses/clearDevicePush.json, as a newer server",
+      "sha256": "df1bede010b807d7c5f4b508393862943dbc879289da9fcadc4db054fee6cfc8",
+      "bytes": 155
+    },
+    {
+      "path": "examples/responses/decideApproval.json",
+      "role": "response",
+      "operationId": "decideApproval",
+      "schema": "DecisionAck",
+      "source": "contract test",
+      "sha256": "3f725fe1f243e74619b7e7689ffce0d0ff24b28e2016164200fd143beb81a6cd",
+      "bytes": 77
+    },
+    {
+      "path": "examples/forward-compat/decideApproval.json",
+      "role": "forward-compat",
+      "operationId": "decideApproval",
+      "schema": "DecisionAck",
+      "source": "examples/responses/decideApproval.json, as a newer server",
+      "sha256": "917f297fec6bc0745f8802ab22cdf1614a312675e6d3de17231d33390f99ae4e",
+      "bytes": 176
+    },
+    {
+      "path": "examples/responses/decideWork.json",
+      "role": "response",
+      "operationId": "decideWork",
+      "schema": "DecisionAck",
+      "source": "contract test",
+      "sha256": "c0f90717df410e1dffaf9c45899040c5404144b880dd2b76a7a7f2dff4bf3055",
+      "bytes": 75
+    },
+    {
+      "path": "examples/forward-compat/decideWork.json",
+      "role": "forward-compat",
+      "operationId": "decideWork",
+      "schema": "DecisionAck",
+      "source": "examples/responses/decideWork.json, as a newer server",
+      "sha256": "578fa3aba20ca82bb3a7a5b64a1bce9bd8d7f0cf07762107ce0e0f9ebfec1514",
+      "bytes": 171
+    },
+    {
+      "path": "examples/responses/deleteDevice.json",
+      "role": "response",
+      "operationId": "deleteDevice",
+      "schema": "DeviceEnded",
+      "source": "contract test",
+      "sha256": "97e0243be7dbca8e3bc5d15625b88bc462f4713b3e030e2f2139e02a57d2ecab",
+      "bytes": 72
+    },
+    {
+      "path": "examples/forward-compat/deleteDevice.json",
+      "role": "forward-compat",
+      "operationId": "deleteDevice",
+      "schema": "DeviceEnded",
+      "source": "examples/responses/deleteDevice.json, as a newer server",
+      "sha256": "5901cf957be10f116654a6ba2b2daed36c205ea3e3054c5f8b1a2a9586c6d563",
+      "bytes": 166
+    },
+    {
+      "path": "examples/responses/exchangeOAuthCode.json",
+      "role": "response",
+      "operationId": "exchangeOAuthCode",
+      "schema": "DeviceSignIn",
+      "source": "contract test",
+      "sha256": "eb9adb4c2b7ff8975af5886c9b8c0ec0fbc32d49c75eae6aea1a5c2c1005709a",
+      "bytes": 1106
+    },
+    {
+      "path": "examples/forward-compat/exchangeOAuthCode.json",
+      "role": "forward-compat",
+      "operationId": "exchangeOAuthCode",
+      "schema": "DeviceSignIn",
+      "source": "examples/responses/exchangeOAuthCode.json, as a newer server",
+      "sha256": "17af91fef8b6bf41ee1e2b1fc8e67f257f075fd091d01bcae886e08a1f1ef9c8",
+      "bytes": 1523
+    },
+    {
+      "path": "examples/responses/getAgent.json",
+      "role": "response",
+      "operationId": "getAgent",
+      "schema": "Agent",
+      "source": "contract test",
+      "sha256": "6a640885ea759c7792e911dc2ba7a79ec40264be5709addc4e0825489e8445e8",
+      "bytes": 310
+    },
+    {
+      "path": "examples/forward-compat/getAgent.json",
+      "role": "forward-compat",
+      "operationId": "getAgent",
+      "schema": "Agent",
+      "source": "examples/responses/getAgent.json, as a newer server",
+      "sha256": "a50cca6fe4afb967cbaab30176b7d2c888e031549169efc783be0e808daa8d08",
+      "bytes": 411
+    },
+    {
+      "path": "examples/responses/getBoard.json",
+      "role": "response",
+      "operationId": "getBoard",
+      "schema": "Board",
+      "source": "contract test",
+      "sha256": "593a9772c920c03e8daf77da5c49057e6fb23729d3588addbf93fc9b1f235a2e",
+      "bytes": 2301
+    },
+    {
+      "path": "examples/forward-compat/getBoard.json",
+      "role": "forward-compat",
+      "operationId": "getBoard",
+      "schema": "Board",
+      "source": "examples/responses/getBoard.json, as a newer server",
+      "sha256": "d098b77842f06eaaed3e4eccaa867f98a6f7d61afee179f648fcd858004d07d1",
+      "bytes": 3563
+    },
+    {
+      "path": "examples/responses/getChanges.json",
+      "role": "response",
+      "operationId": "getChanges",
+      "schema": "Changes",
+      "source": "contract test",
+      "sha256": "9da1e2d0ed1353c939ebd0d6ded3b113c1e7bd30bb6a98bcff725141b392e702",
+      "bytes": 1104
+    },
+    {
+      "path": "examples/forward-compat/getChanges.json",
+      "role": "forward-compat",
+      "operationId": "getChanges",
+      "schema": "Changes",
+      "source": "examples/responses/getChanges.json, as a newer server",
+      "sha256": "7dd2cdd819a5b015264e31fec962ddfff853011a11c46362c3d4d63960ff9d18",
+      "bytes": 2017
+    },
+    {
+      "path": "examples/responses/getDeliverable.json",
+      "role": "response",
+      "operationId": "getDeliverable",
+      "schema": "Deliverable",
+      "source": "contract test",
+      "sha256": "1382064ef28a9bdd13ab784be17e0b5ebb0742978991a899be501ce4e9fe85ac",
+      "bytes": 403
+    },
+    {
+      "path": "examples/forward-compat/getDeliverable.json",
+      "role": "forward-compat",
+      "operationId": "getDeliverable",
+      "schema": "Deliverable",
+      "source": "examples/responses/getDeliverable.json, as a newer server",
+      "sha256": "5d223561b62cd99a660a1ada14042cf327d703a703f169e4b1b920c7c5cbed53",
+      "bytes": 497
+    },
+    {
+      "path": "examples/responses/getMe.json",
+      "role": "response",
+      "operationId": "getMe",
+      "schema": "Me",
+      "source": "contract test",
+      "sha256": "8de10824757ec709314300bd9d2346850e27a4dfa5ce81673b3143b142c2df67",
+      "bytes": 495
+    },
+    {
+      "path": "examples/forward-compat/getMe.json",
+      "role": "forward-compat",
+      "operationId": "getMe",
+      "schema": "Me",
+      "source": "examples/responses/getMe.json, as a newer server",
+      "sha256": "7b8bb063c9b71797d51deeab1707fd1ee6ba3ae1f031cd8d4ad34466f9655946",
+      "bytes": 695
+    },
+    {
+      "path": "examples/responses/getMeta.json",
+      "role": "response",
+      "operationId": "getMeta",
+      "schema": "Meta",
+      "source": "contract test",
+      "sha256": "9f1a7c78ecfc37a67f5a93afa4d2892b63479015d319380ff2e0c765a226a25a",
+      "bytes": 844
+    },
+    {
+      "path": "examples/forward-compat/getMeta.json",
+      "role": "forward-compat",
+      "operationId": "getMeta",
+      "schema": "Meta",
+      "source": "examples/responses/getMeta.json, as a newer server",
+      "sha256": "4c035188483e45a7db530d2b767fabee68e6d0bf05fabd0f48d43c8c7372d7a3",
+      "bytes": 1037
+    },
+    {
+      "path": "examples/responses/getNotification.json",
+      "role": "response",
+      "operationId": "getNotification",
+      "schema": "Notification",
+      "source": "contract test",
+      "sha256": "522b4168eafcd7e74b6cd3f7e25a000f822453b14162e668ebdbcecf28eef064",
+      "bytes": 187
+    },
+    {
+      "path": "examples/forward-compat/getNotification.json",
+      "role": "forward-compat",
+      "operationId": "getNotification",
+      "schema": "Notification",
+      "source": "examples/responses/getNotification.json, as a newer server",
+      "sha256": "51f62261cab6f6e315b6849ed69a9176de0ca55c93ff9ac0889565e5d25d2df1",
+      "bytes": 286
+    },
+    {
+      "path": "examples/responses/getWork.json",
+      "role": "response",
+      "operationId": "getWork",
+      "schema": "Work",
+      "source": "contract test",
+      "sha256": "04b0c4e827e0479de49dff6d4c8ce52d432fae0c72ceeb26e242a036df3ee6cb",
+      "bytes": 691
+    },
+    {
+      "path": "examples/forward-compat/getWork.json",
+      "role": "forward-compat",
+      "operationId": "getWork",
+      "schema": "Work",
+      "source": "examples/responses/getWork.json, as a newer server",
+      "sha256": "20935bc4a6a985d9632ddcaa857e57d249384fffb067ebc70d1db0bb7ef18b69",
+      "bytes": 895
+    },
+    {
+      "path": "examples/responses/issueDesktopTicket.json",
+      "role": "response",
+      "operationId": "issueDesktopTicket",
+      "schema": "DesktopTicket",
+      "source": "contract test",
+      "sha256": "4a26c2a47c82a29364fc4879325d3c015d0047ddaa2122bb513311ab62a74c2e",
+      "bytes": 303
+    },
+    {
+      "path": "examples/forward-compat/issueDesktopTicket.json",
+      "role": "forward-compat",
+      "operationId": "issueDesktopTicket",
+      "schema": "DesktopTicket",
+      "source": "examples/responses/issueDesktopTicket.json, as a newer server",
+      "sha256": "c7ea674142500d80d37733e84e820d4fd64ab8a54cbfdfd73596139772969c71",
+      "bytes": 404
+    },
+    {
+      "path": "examples/responses/listAgents.json",
+      "role": "response",
+      "operationId": "listAgents",
+      "schema": "AgentPage",
+      "source": "contract test",
+      "sha256": "470e12f9502c240062ec48dcc44ce9f6485338594e534a8a473d4586bfc6b739",
+      "bytes": 387
+    },
+    {
+      "path": "examples/forward-compat/listAgents.json",
+      "role": "forward-compat",
+      "operationId": "listAgents",
+      "schema": "AgentPage",
+      "source": "examples/responses/listAgents.json, as a newer server",
+      "sha256": "4ecbbe0a762da638101c759f263486f70abc38903bcdacce02ef4f7653ec7133",
+      "bytes": 594
+    },
+    {
+      "path": "examples/responses/listAuthProviders.json",
+      "role": "response",
+      "operationId": "listAuthProviders",
+      "schema": "AuthProviderList",
+      "source": "contract test",
+      "sha256": "ca97c06999535423ed7d2909543a55fb2bfcfc0292129d8b580bd8d15a1e4b1a",
+      "bytes": 109
+    },
+    {
+      "path": "examples/forward-compat/listAuthProviders.json",
+      "role": "forward-compat",
+      "operationId": "listAuthProviders",
+      "schema": "AuthProviderList",
+      "source": "examples/responses/listAuthProviders.json, as a newer server",
+      "sha256": "6ddcf92a4d7383e53fc9476213950a754bbc93c74ed759f8a0402aa84ea2e413",
+      "bytes": 312
+    },
+    {
+      "path": "examples/responses/listConversations.json",
+      "role": "response",
+      "operationId": "listConversations",
+      "schema": "ConversationPage",
+      "source": "contract test",
+      "sha256": "02e5a102ffe49abe3e47bd0200749572d9af8791ebfae35643c6c1eced22faf0",
+      "bytes": 329
+    },
+    {
+      "path": "examples/forward-compat/listConversations.json",
+      "role": "forward-compat",
+      "operationId": "listConversations",
+      "schema": "ConversationPage",
+      "source": "examples/responses/listConversations.json, as a newer server",
+      "sha256": "5bf6202da071869460ae00c2745fd3c0fa7d209337b777b92b89db6930956206",
+      "bytes": 536
+    },
+    {
+      "path": "examples/responses/listDevices.json",
+      "role": "response",
+      "operationId": "listDevices",
+      "schema": "DevicePage",
+      "source": "contract test",
+      "sha256": "7e208ea1db16cd2beb015dd4922621f1c914cad13cb5586e2e708061de96c5bf",
+      "bytes": 2507
+    },
+    {
+      "path": "examples/forward-compat/listDevices.json",
+      "role": "forward-compat",
+      "operationId": "listDevices",
+      "schema": "DevicePage",
+      "source": "examples/responses/listDevices.json, as a newer server",
+      "sha256": "595e3812c7ecea40cbf8ef4ff1dfcfcb20ef7e441aaa3fc437a37fe302064b52",
+      "bytes": 3189
+    },
+    {
+      "path": "examples/responses/listInbox.json",
+      "role": "response",
+      "operationId": "listInbox",
+      "schema": "InboxPage",
+      "source": "contract test",
+      "sha256": "509f6845d5f2896c9bb724dffb217a051edd1f4d1a02934d681a06705dad3e6b",
+      "bytes": 3172
+    },
+    {
+      "path": "examples/forward-compat/listInbox.json",
+      "role": "forward-compat",
+      "operationId": "listInbox",
+      "schema": "InboxPage",
+      "source": "examples/responses/listInbox.json, as a newer server",
+      "sha256": "a8e97a42a29912a8f16dc3b2b7d3ccd1b5fa381b771a9ec4ce211a1bdc412c56",
+      "bytes": 4462
+    },
+    {
+      "path": "examples/responses/listMessages.json",
+      "role": "response",
+      "operationId": "listMessages",
+      "schema": "MessagePage",
+      "source": "contract test",
+      "sha256": "d0a6b37e6462c02ce7d8cb46c73328cdc9ff61dd9161399bbcb50680758975ad",
+      "bytes": 542
+    },
+    {
+      "path": "examples/forward-compat/listMessages.json",
+      "role": "forward-compat",
+      "operationId": "listMessages",
+      "schema": "MessagePage",
+      "source": "examples/responses/listMessages.json, as a newer server",
+      "sha256": "ea1d3744b040efc91dc7fb1c9ce4a32863b084730653bb9b391d67c0db9ae54a",
+      "bytes": 859
+    },
+    {
+      "path": "examples/responses/listWork.json",
+      "role": "response",
+      "operationId": "listWork",
+      "schema": "WorkPage",
+      "source": "contract test",
+      "sha256": "a1b59bc26ad1006983c4c0427577519b74f3437bdc23f2dd37ff7e37f977d03e",
+      "bytes": 1495
+    },
+    {
+      "path": "examples/forward-compat/listWork.json",
+      "role": "forward-compat",
+      "operationId": "listWork",
+      "schema": "WorkPage",
+      "source": "examples/responses/listWork.json, as a newer server",
+      "sha256": "b4d49b0a44aef26bff295f3f7f1965aae1eb3949377ca53df50cfaf89dd3e398",
+      "bytes": 2040
+    },
+    {
+      "path": "examples/responses/listWorkHistory.json",
+      "role": "response",
+      "operationId": "listWorkHistory",
+      "schema": "WorkChangePage",
+      "source": "contract test",
+      "sha256": "04af824cb25283ea67c88ac4289a4bce92ff041b82fd04b067e39a4d3c3dd896",
+      "bytes": 734
+    },
+    {
+      "path": "examples/forward-compat/listWorkHistory.json",
+      "role": "forward-compat",
+      "operationId": "listWorkHistory",
+      "schema": "WorkChangePage",
+      "source": "examples/responses/listWorkHistory.json, as a newer server",
+      "sha256": "5e394c0598880891b0d8f55d588299eb004417a59f9b3274ab41565aa231b905",
+      "bytes": 1170
+    },
+    {
+      "path": "examples/responses/pairDevice.json",
+      "role": "response",
+      "operationId": "pairDevice",
+      "schema": "DeviceSignIn",
+      "source": "contract test",
+      "sha256": "f4127bac4f2e96bc2b446bc6242c9702ddf1a8a709e27b75ad4191deaf04c6b5",
+      "bytes": 1107
+    },
+    {
+      "path": "examples/forward-compat/pairDevice.json",
+      "role": "forward-compat",
+      "operationId": "pairDevice",
+      "schema": "DeviceSignIn",
+      "source": "examples/responses/pairDevice.json, as a newer server",
+      "sha256": "9de3dfe086e0281775086febb75be9ab25cd348afecc75a916a21f3d4bd143e9",
+      "bytes": 1524
+    },
+    {
+      "path": "examples/responses/refreshDeviceToken.json",
+      "role": "response",
+      "operationId": "refreshDeviceToken",
+      "schema": "DeviceTokens",
+      "source": "contract test",
+      "sha256": "05afe7cab79dab8e289390eaad13accd5635197b6181414781844086a6ef89ec",
+      "bytes": 543
+    },
+    {
+      "path": "examples/forward-compat/refreshDeviceToken.json",
+      "role": "forward-compat",
+      "operationId": "refreshDeviceToken",
+      "schema": "DeviceTokens",
+      "source": "examples/responses/refreshDeviceToken.json, as a newer server",
+      "sha256": "07ca1051cf72a0575063736d3d2e31e6ef020e7506edd8dbe29959feb133b25d",
+      "bytes": 644
+    },
+    {
+      "path": "examples/responses/sendCardAction.json",
+      "role": "response",
+      "operationId": "sendCardAction",
+      "schema": "MessageSent",
+      "source": "contract test",
+      "sha256": "574c8b7c0775e52d2d07a1b9000f88f34efa0032f1c7488295bdfb811c7d8b95",
+      "bytes": 230
+    },
+    {
+      "path": "examples/forward-compat/sendCardAction.json",
+      "role": "forward-compat",
+      "operationId": "sendCardAction",
+      "schema": "MessageSent",
+      "source": "examples/responses/sendCardAction.json, as a newer server",
+      "sha256": "87ba2b276729de2da77cdb83da8bb7e864ff4cf3032daf82dbaea38ef38f69cc",
+      "bytes": 324
+    },
+    {
+      "path": "examples/responses/sendMessage.json",
+      "role": "response",
+      "operationId": "sendMessage",
+      "schema": "MessageSent",
+      "source": "contract test",
+      "sha256": "bdd83c28c96372f33492c62224873b9babfdd5801347c2f52bcd2dbc3654e2c3",
+      "bytes": 229
+    },
+    {
+      "path": "examples/forward-compat/sendMessage.json",
+      "role": "forward-compat",
+      "operationId": "sendMessage",
+      "schema": "MessageSent",
+      "source": "examples/responses/sendMessage.json, as a newer server",
+      "sha256": "1f8ae3ad727025df8283f54ce9aa02a30596ba2225f2998744d92e05bcbd0aab",
+      "bytes": 323
+    },
+    {
+      "path": "examples/responses/setDevicePush.json",
+      "role": "response",
+      "operationId": "setDevicePush",
+      "schema": "DevicePush",
+      "source": "contract test",
+      "sha256": "5fca1f8c8235e4eeaaec657a1117a8ea1bcfc17a6e8bb8e3f4b2aa7974543523",
+      "bytes": 229
+    },
+    {
+      "path": "examples/forward-compat/setDevicePush.json",
+      "role": "forward-compat",
+      "operationId": "setDevicePush",
+      "schema": "DevicePush",
+      "source": "examples/responses/setDevicePush.json, as a newer server",
+      "sha256": "657ff9a315cbb26f146d22be85dd5d426426a5e609e58e90d5038ba9a265aa1b",
+      "bytes": 309
+    },
+    {
+      "path": "examples/responses/signOutDevice.json",
+      "role": "response",
+      "operationId": "signOutDevice",
+      "schema": "DeviceEnded",
+      "source": "contract test",
+      "sha256": "6c1d3fb896fe860e7fe655a28013cfa3de45d949fedea51c86154cff26728e96",
+      "bytes": 72
+    },
+    {
+      "path": "examples/forward-compat/signOutDevice.json",
+      "role": "forward-compat",
+      "operationId": "signOutDevice",
+      "schema": "DeviceEnded",
+      "source": "examples/responses/signOutDevice.json, as a newer server",
+      "sha256": "8e02de7060e11972e96969685947ed564802792944a46cb46b49b8f59a2a64ff",
+      "bytes": 166
+    },
+    {
+      "path": "examples/responses/startOAuth.json",
+      "role": "response",
+      "operationId": "startOAuth",
+      "schema": "OAuthStarted",
+      "source": "contract test",
+      "sha256": "27412a23dce5629231e5d42bb6f1b41e3de62a3b910f3d990c47c556d7f818de",
+      "bytes": 158
+    },
+    {
+      "path": "examples/forward-compat/startOAuth.json",
+      "role": "forward-compat",
+      "operationId": "startOAuth",
+      "schema": "OAuthStarted",
+      "source": "examples/responses/startOAuth.json, as a newer server",
+      "sha256": "aa03703678317ba0bdbda2e7d40ebdaa0ef5565e6817613e968d0c3895c7705f",
+      "bytes": 252
+    },
+    {
+      "path": "examples/responses/stopTurn.json",
+      "role": "response",
+      "operationId": "stopTurn",
+      "schema": "TurnStop",
+      "source": "contract test",
+      "sha256": "216a27f67a4904afd6394f64b2abce74287a175a4d801ab00b9b6ff3ab8114d9",
+      "bytes": 135
+    },
+    {
+      "path": "examples/forward-compat/stopTurn.json",
+      "role": "forward-compat",
+      "operationId": "stopTurn",
+      "schema": "TurnStop",
+      "source": "examples/responses/stopTurn.json, as a newer server",
+      "sha256": "c0de521a3b8144d66b7f6a4ccae047f27eafa2e074b02263ae0df29b7cef1d63",
+      "bytes": 229
+    },
+    {
+      "path": "examples/responses/uploadFile.json",
+      "role": "response",
+      "operationId": "uploadFile",
+      "schema": "Upload",
+      "source": "contract test",
+      "sha256": "7bc41286d4cbc6fa46ce8c5b6c8496465749cf22e192c11da683235d652c077a",
+      "bytes": 258
+    },
+    {
+      "path": "examples/forward-compat/uploadFile.json",
+      "role": "forward-compat",
+      "operationId": "uploadFile",
+      "schema": "Upload",
+      "source": "examples/responses/uploadFile.json, as a newer server",
+      "sha256": "9d0a0024fe09fa49ec3cb8ed9ce4844bfe23fff4f97fc859309cc932be2aaaab",
+      "bytes": 358
+    },
+    {
+      "path": "examples/errors/access-removed.json",
+      "role": "error",
+      "code": "access-removed",
+      "status": 401,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "084a8851cd1ed044ae99d2a051c3bf3828ece21962f532a255aef047a64341c4",
+      "bytes": 152
+    },
+    {
+      "path": "examples/errors/api-credential-expired.json",
+      "role": "error",
+      "code": "api-credential-expired",
+      "status": 401,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "19264af77483c94a95ec895d867bb3b48ab7806da4ba9b1cc94d2d8f29dd9445",
+      "bytes": 176
+    },
+    {
+      "path": "examples/errors/api-credential-invalid.json",
+      "role": "error",
+      "code": "api-credential-invalid",
+      "status": 401,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "732d0ba9fd504a3b8c4390cba3d396be8bfc83d857b758ca5e4eec740bc03dba",
+      "bytes": 175
+    },
+    {
+      "path": "examples/errors/api-credential-needed.json",
+      "role": "error",
+      "code": "api-credential-needed",
+      "status": 401,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "94522c7dd4df29b3c103eb4dccdcd0b804c6d886321563c71ed4ef6bafe46e41",
+      "bytes": 191
+    },
+    {
+      "path": "examples/errors/api-cursor-invalid.json",
+      "role": "error",
+      "code": "api-cursor-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "dbeabe83bcfce2c867050907c53ca5e7bb4d77102b7f9c2036f943fe65c07f19",
+      "bytes": 207
+    },
+    {
+      "path": "examples/errors/api-idempotency-conflict.json",
+      "role": "error",
+      "code": "api-idempotency-conflict",
+      "status": 409,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "d8f80df78e772d9c903cac4c3b56fb483fda9ddb42f2fa4887a293ae91bd53ae",
+      "bytes": 176
+    },
+    {
+      "path": "examples/errors/api-idempotency-key-invalid.json",
+      "role": "error",
+      "code": "api-idempotency-key-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "3d69829974a5c5108bdc0c25eb77eccfedea0186c3476b288ae6a92c8067f921",
+      "bytes": 186
+    },
+    {
+      "path": "examples/errors/api-internal.json",
+      "role": "error",
+      "code": "api-internal",
+      "status": 500,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "acadc384305e9768e99b32fd6b90ac190f7288db41365ba1e483391ee2c35045",
+      "bytes": 167
+    },
+    {
+      "path": "examples/errors/api-not-found.json",
+      "role": "error",
+      "code": "api-not-found",
+      "status": 404,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "a8e9e4fdb1aa083e37ee9bf92d806b9f2cab5907cc64e23c2f37c64067896b5d",
+      "bytes": 115
+    },
+    {
+      "path": "examples/errors/api-param-invalid.json",
+      "role": "error",
+      "code": "api-param-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "adc074cbd820cb8f6e2f0518e2ddb31d339cade5c1d5cfdccbec28781aa42e13",
+      "bytes": 158
+    },
+    {
+      "path": "examples/errors/api-param-unknown.json",
+      "role": "error",
+      "code": "api-param-unknown",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "fc161bf8cb59b072383d63447d961538e1452a959a3975704b91a1c4a65b2c48",
+      "bytes": 146
+    },
+    {
+      "path": "examples/errors/api-rate-limited.json",
+      "role": "error",
+      "code": "api-rate-limited",
+      "status": 429,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "18aa2853998d8cffb3fdf455763968bf547dbaac29bc603acb38888d70505b3a",
+      "bytes": 140
+    },
+    {
+      "path": "examples/errors/api-role-needed.json",
+      "role": "error",
+      "code": "api-role-needed",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "babddafdd4db4d9134dd40f592aaf23343efc5e67182dc5c534d04d5f369ba09",
+      "bytes": 228
+    },
+    {
+      "path": "examples/errors/api-scope-needed.json",
+      "role": "error",
+      "code": "api-scope-needed",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "99527433f49d139e3a78ad85eef5a01b8a2c5e5fb859acd5db7825eb7ff7b53c",
+      "bytes": 149
+    },
+    {
+      "path": "examples/errors/approval-always-refused.json",
+      "role": "error",
+      "code": "approval-always-refused",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "ff9f0eef334903c9f6bfa69625a49fc88350927e985319adb4c8c8e4e9703d36",
+      "bytes": 245
+    },
+    {
+      "path": "examples/errors/auth-code-invalid.json",
+      "role": "error",
+      "code": "auth-code-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "706b19364e98e144fa0a4fe823593b802d4843d77f684fba127efb30a01944b0",
+      "bytes": 179
+    },
+    {
+      "path": "examples/errors/auth-provider-unknown.json",
+      "role": "error",
+      "code": "auth-provider-unknown",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "5a16129750357784f02919ee3f23e5f2b238bbe10802088802d99b041789d162",
+      "bytes": 195
+    },
+    {
+      "path": "examples/errors/auth-redirect-invalid.json",
+      "role": "error",
+      "code": "auth-redirect-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "a07b78150eb5ec50ed81c0b08efd968fa947959daeab6d67d27e0d52d68ac666",
+      "bytes": 220
+    },
+    {
+      "path": "examples/errors/box-not-running.json",
+      "role": "error",
+      "code": "box-not-running",
+      "status": 503,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "08b5c47f21edfa47346e0c1ba13d31b870aaf8a7634a5d3edc5675df8c99ae40",
+      "bytes": 129
+    },
+    {
+      "path": "examples/errors/console-context-command.json",
+      "role": "error",
+      "code": "console-context-command",
+      "status": 409,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "1f0c17e42cc139e3d85566b09d9ea40095d8ff6dfd44ccd92cce8424e448730e",
+      "bytes": 257
+    },
+    {
+      "path": "examples/errors/decision-refused.json",
+      "role": "error",
+      "code": "decision-refused",
+      "status": 409,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "7579ec8f4f8027fbf0ca5855d6512d5e193f37fd897e3de6ccb25d1a7d49ee82",
+      "bytes": 174
+    },
+    {
+      "path": "examples/errors/deliverable-missing.json",
+      "role": "error",
+      "code": "deliverable-missing",
+      "status": 409,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "64e4734828f5c9f4cbd870b5d8656b7a8e72500b5d192ede54807847796d7473",
+      "bytes": 198
+    },
+    {
+      "path": "examples/errors/desktop-control-refused.json",
+      "role": "error",
+      "code": "desktop-control-refused",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "228e695f55cd3760800ee6dbe259607ca58bdf5fbd74b8055e8bd0a1c67dcb15",
+      "bytes": 152
+    },
+    {
+      "path": "examples/errors/desktop-unavailable.json",
+      "role": "error",
+      "code": "desktop-unavailable",
+      "status": 409,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "9cf0a6819fc4d4be23d4112cc459b3163f4e69cc660b2ce468b86519f0200ec8",
+      "bytes": 163
+    },
+    {
+      "path": "examples/errors/device-credential-needed.json",
+      "role": "error",
+      "code": "device-credential-needed",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "29baff0a66be56107c91a5f86ce1541a940dcb046aa642c79126f4b65ea16cf4",
+      "bytes": 246
+    },
+    {
+      "path": "examples/errors/inbox-answer-invalid.json",
+      "role": "error",
+      "code": "inbox-answer-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "dd5855c67cded60e1a4dfab4b9fe687c9e0ef5062b33e81809f694deafc6d87e",
+      "bytes": 167
+    },
+    {
+      "path": "examples/errors/link-expired.json",
+      "role": "error",
+      "code": "link-expired",
+      "status": 410,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "1ba314a36aadfc8e882c5ac086af333a0f49167a358b967498a80b67f32753a5",
+      "bytes": 216
+    },
+    {
+      "path": "examples/errors/model-not-configured.json",
+      "role": "error",
+      "code": "model-not-configured",
+      "status": 409,
+      "schema": "Error",
+      "source": "the error table (not provoked from outside)",
+      "sha256": "5b37ca470085f93313741aedfd39d5a0e1b4f00ae33a39e1e23f724c12a668f3",
+      "bytes": 194
+    },
+    {
+      "path": "examples/errors/pairing-code-invalid.json",
+      "role": "error",
+      "code": "pairing-code-invalid",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "467bad60409aeb0aa36c1ba7b8da9497d38ae9cd74cddcae0bfd64c136a5b579",
+      "bytes": 203
+    },
+    {
+      "path": "examples/errors/refresh-superseded.json",
+      "role": "error",
+      "code": "refresh-superseded",
+      "status": 409,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "abea836e0d1b726d11ea19182b9d9d07748beb2507d11d2ad3bf5d2f7e0bd6e3",
+      "bytes": 203
+    },
+    {
+      "path": "examples/errors/sign-in-limited.json",
+      "role": "error",
+      "code": "sign-in-limited",
+      "status": 429,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "5d8a18a5c72a1443d9678c65f2844541911b9e9d25b02f77256c2931185b0dc0",
+      "bytes": 144
+    },
+    {
+      "path": "examples/errors/step-up-invalid.json",
+      "role": "error",
+      "code": "step-up-invalid",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "c31a6a707d91f4f056008242565de2e1212c5c62ee730f68bc355f8138b777f9",
+      "bytes": 177
+    },
+    {
+      "path": "examples/errors/step-up-required.json",
+      "role": "error",
+      "code": "step-up-required",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "b3c87962d06466896d4fdab17db38ca0ca2f59771fe8e4b51a9cf8ba5fdc87fc",
+      "bytes": 223
+    },
+    {
+      "path": "examples/errors/surface-work-unavailable.json",
+      "role": "error",
+      "code": "surface-work-unavailable",
+      "status": 409,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "adf354b705ef9a3bf34c59d205cd8203c592786a6c51de20b4eb4d9d76b495e7",
+      "bytes": 275
+    },
+    {
+      "path": "examples/errors/upload-too-large.json",
+      "role": "error",
+      "code": "upload-too-large",
+      "status": 413,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "a48e7cde68ea9618d49b67100e68994409c5f9068bf666f21b6490323772ab74",
+      "bytes": 173
+    },
+    {
+      "path": "examples/errors/upload-type-refused.json",
+      "role": "error",
+      "code": "upload-type-refused",
+      "status": 415,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "6844ae019e705f9e1f5c1dfded3a3bdd1ddaa4988989c8b7371de78d9af7e3e4",
+      "bytes": 184
+    },
+    {
+      "path": "examples/errors/upload-unknown.json",
+      "role": "error",
+      "code": "upload-unknown",
+      "status": 400,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "f9a1c4e473186080b4ced501d181077f6d832ccbd76a151b3cfc49a553e7ce69",
+      "bytes": 181
+    },
+    {
+      "path": "examples/forward-compat/error.json",
+      "role": "forward-compat",
+      "schema": "Error",
+      "source": "examples/errors/api-not-found.json, a code this version does not know",
+      "sha256": "6f273c99249adea16822a491d6bbaafe9be547e05e22708525baeeb577e51b87",
+      "bytes": 207
+    },
+    {
+      "path": "vectors/noise-cacophony.json",
+      "role": "vectors",
+      "sha256": "ed4be0b068b9910b1f671802bcbc43b6e97ab36cfd12143c10b367032a20e70d",
+      "bytes": 3936
+    },
+    {
+      "path": "vectors/noise-relay.json",
+      "role": "vectors",
+      "sha256": "342ab7c51db71ad8e3f0852d56b61b685367c12ef3cfee22dbade1b361f7ba35",
+      "bytes": 5224
+    },
+    {
+      "path": "vectors/records.json",
+      "role": "vectors",
+      "sha256": "3e8ce7ed9091d6360f2c63ee8f52ed8dae8c97ede30038128b70a26897a9dc71",
+      "bytes": 4069
+    },
+    {
+      "path": "vectors/mux.json",
+      "role": "vectors",
+      "sha256": "9eae0022e7e166fe96d1e11fe112d0daf6fea48fae6437de6bc1403ac12bddc3",
+      "bytes": 5202
+    }
+  ]
+}

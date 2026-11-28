@@ -1,0 +1,5 @@
+{
+  "code": "api-idempotency-key-invalid",
+  "error": "Idempotency-Key 应为 8 到 128 个字母、数字或 _ . : - 字符。",
+  "requestId": "00000000-0000-4000-8000-000000000007"
+}

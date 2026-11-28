@@ -7,7 +7,7 @@
  */
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -312,6 +312,18 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   clearDevicePush: async box => box.call(box.op("clearDevicePush"), { token: (await box.phone()).tokens.accessToken }),
 };
 
+/**
+ * Keeps a real answer for the contract package's examples (scripts/contract-package.mjs `--capture`, INV-2217): only when
+ * `AGENTBOX_TEST_CONTRACT_CAPTURE` names a directory, the first answer of each operation and of each error code, as sent.
+ */
+export function capture(kind: "response" | "error", name: string, body: unknown): void {
+  const dir = process.env.AGENTBOX_TEST_CONTRACT_CAPTURE;
+  if (dir === undefined || dir === "") return;
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${kind}--${name}.json`);
+  if (!existsSync(path)) writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`);
+}
+
 /** An error answer is the documented shape, with the code asked for and the request id of its header. */
 export async function assertRefusal(answer: Response, code: ApiErrorCode, what: string): Promise<Record<string, unknown>> {
   const body = await answer.json() as Record<string, unknown>;
@@ -319,5 +331,6 @@ export async function assertRefusal(answer: Response, code: ApiErrorCode, what: 
   assert.equal(body.code, code, what);
   assert.deepEqual(problemsOf(body, SCHEMAS.Error as Schema), [], what);
   assert.equal(body.requestId, answer.headers.get("x-request-id"), `${what}: the body names the request its header names`);
+  capture("error", code, body);
   return body;
 }

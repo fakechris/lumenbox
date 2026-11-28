@@ -1,0 +1,5 @@
+{
+  "code": "model-not-configured",
+  "error": "The model is not configured. Open Settings → Model to add credentials before sending.",
+  "requestId": "00000000-0000-4000-8000-000000000000"
+}

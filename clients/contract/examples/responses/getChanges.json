@@ -1,0 +1,56 @@
+{
+  "items": [
+    {
+      "seq": 2,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "agent",
+      "id": "00000000-0000-4000-8000-00000000002e",
+      "op": "upsert"
+    },
+    {
+      "seq": 3,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "agent",
+      "id": "00000000-0000-4000-8000-00000000002a",
+      "op": "upsert"
+    },
+    {
+      "seq": 4,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "inbox",
+      "id": "question:mDa0Hxjb6e",
+      "op": "upsert"
+    },
+    {
+      "seq": 5,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "inbox",
+      "id": "close-proposal:t1",
+      "op": "upsert"
+    },
+    {
+      "seq": 6,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "inbox",
+      "id": "outbox:dr-1",
+      "op": "upsert"
+    },
+    {
+      "seq": 7,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "inbox",
+      "id": "approval:ap-reach",
+      "op": "upsert"
+    },
+    {
+      "seq": 8,
+      "at": "2026-11-28T10:00:00Z",
+      "type": "inbox",
+      "id": "approval:ap-self",
+      "op": "upsert"
+    }
+  ],
+  "durableSeq": 9,
+  "hasMore": false,
+  "reset": false
+}

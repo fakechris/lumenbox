@@ -1,0 +1,5 @@
+{
+  "code": "auth-redirect-invalid",
+  "error": "redirectUri 必须是应用自己的地址：lumenbox: 开头，或桌面客户端的 http://127.0.0.1:端口。",
+  "requestId": "00000000-0000-4000-8000-000000000013"
+}

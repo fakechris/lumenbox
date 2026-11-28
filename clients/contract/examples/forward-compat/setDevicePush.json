@@ -1,0 +1,12 @@
+{
+  "deviceId": "dev_089efe5cce520e2e",
+  "connId": "conn_contract",
+  "level": "added-later",
+  "quietFrom": "22:00",
+  "quietUntil": "07:00",
+  "timeZone": "Asia/Shanghai",
+  "updatedAt": "2026-11-28T10:00:00Z",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "id": "ding",
+      "type": "added-later",
+      "displayName": "钉钉",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

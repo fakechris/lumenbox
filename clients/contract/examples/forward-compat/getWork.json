@@ -1,0 +1,33 @@
+{
+  "id": "t1",
+  "title": "Plan the issue",
+  "state": "added-later",
+  "topLevelId": "t1",
+  "agentId": "00000000-0000-4000-8000-00000000002a",
+  "agentName": "Writer",
+  "conversationId": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+  "waitsOnMe": true,
+  "waitKind": "added-later",
+  "summary": "delivered plan.md — the plan",
+  "description": "Draft the plan for the December issue.",
+  "deliverableIds": [
+    "d1"
+  ],
+  "deliverables": [
+    {
+      "id": "dl_dDEKZDE",
+      "name": "plan.md",
+      "sizeBytes": 23,
+      "note": "the plan",
+      "at": "2026-11-28T10:00:00Z",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "createdAt": "2026-11-25T10:00:00Z",
+  "updatedAt": "2026-11-28T10:00:00Z",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

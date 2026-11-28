@@ -1,0 +1,110 @@
+{
+  "items": [
+    {
+      "id": "dev_eae2fcd334bdb3f1",
+      "name": "Dee's phone",
+      "platform": "ios",
+      "signInMethod": "oauth",
+      "providerId": "ding",
+      "scopes": [
+        "agents:read",
+        "work:read",
+        "work:decide",
+        "chat:read",
+        "chat:write",
+        "files:read",
+        "devices:manage",
+        "desktop:view"
+      ],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "lastUsedAt": "2026-11-28T09:59:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false
+    },
+    {
+      "id": "dev_da3fac18827a4530",
+      "name": "Dee's tablet",
+      "platform": "ios",
+      "signInMethod": "pairing",
+      "scopes": [
+        "agents:read",
+        "work:read",
+        "work:decide",
+        "chat:read",
+        "chat:write",
+        "files:read",
+        "devices:manage",
+        "desktop:view"
+      ],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false
+    },
+    {
+      "id": "dev_ec69f02faf96d229",
+      "name": "Dee's phone",
+      "platform": "android",
+      "signInMethod": "oauth",
+      "providerId": "ding",
+      "scopes": [
+        "agents:read",
+        "work:read",
+        "work:decide",
+        "chat:read",
+        "chat:write",
+        "files:read",
+        "devices:manage",
+        "desktop:view"
+      ],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false
+    },
+    {
+      "id": "dev_b223511aa57f35c7",
+      "name": "copied phone",
+      "platform": "android",
+      "signInMethod": "pairing",
+      "scopes": [
+        "agents:read",
+        "work:read",
+        "work:decide",
+        "chat:read",
+        "chat:write",
+        "files:read",
+        "devices:manage",
+        "desktop:view",
+        "desktop:control"
+      ],
+      "createdAt": "2026-11-28T09:58:00Z",
+      "lastUsedAt": "2026-11-28T09:58:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false
+    },
+    {
+      "id": "dev_bb89a86c948c157a",
+      "name": "old phone",
+      "platform": "ios",
+      "signInMethod": "pairing",
+      "scopes": [
+        "agents:read",
+        "work:read",
+        "work:decide",
+        "chat:read",
+        "chat:write",
+        "files:read",
+        "devices:manage",
+        "desktop:view",
+        "desktop:control"
+      ],
+      "createdAt": "2026-10-28T10:00:00Z",
+      "current": false,
+      "stepUpKey": false,
+      "push": false
+    }
+  ]
+}

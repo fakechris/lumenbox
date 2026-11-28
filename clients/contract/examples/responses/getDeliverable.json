@@ -1,0 +1,12 @@
+{
+  "id": "dl_dDEKZDE",
+  "workId": "t1",
+  "name": "plan.md",
+  "mimeType": "text/plain; charset=utf-8",
+  "sizeBytes": 23,
+  "sha256": "2d65c8f432d48e5186024e1a879e156898f558f6032a7bc6de85468803f6d22b",
+  "note": "the plan",
+  "at": "2026-11-28T10:00:00Z",
+  "url": "/api/v1/deliverables/dl_dDEKZDE/content?link=mVgEm7-Vp1YH9LMnn7N3e_utCiPgeES5tC77P5-OIuj",
+  "urlExpiresAt": "2026-11-28T10:05:00Z"
+}

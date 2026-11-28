@@ -365,4 +365,51 @@ server-side and infrastructure prerequisites in order:
    `Noise_NK` pairing + `Noise_IK` session transport with multiplexed streams, LAN/tailnet direct
    probing, `paired-devices.json` revocation, and Electron three-tier sleep handling; INV-2216),
    followed by the public remote-access review items (docs/106 §5 R9–R10) and exported protocol
-   fixtures for `lumenbox-ios` and `lumenbox-android` (INV-2217).
+   fixtures for `lumenbox-ios` and `lumenbox-android` (INV-2217; the package is §6.1).
+
+### 6.1 The contract package, as built (INV-2217)
+
+**What it is.** `clients/contract/` in this repository, made by `scripts/contract-package.mjs`
+and checked by the suite (`scripts/contract-package.test.mjs`):
+
+- `openapi/v1.openapi.json`: the document.
+- `examples/responses/<operationId>.json`: a real answer of every JSON operation, taken from
+  the contract tests (`--capture` runs them and keeps the first answer of each operation).
+- `examples/errors/<code>.json`: a real refusal for every documented code. Four codes the tests
+  cannot provoke from outside (`api-internal`, `box-not-running`, `deliverable-missing`,
+  `model-not-configured`) are built from the error table, and the manifest says so.
+- `examples/forward-compat/<operationId>.json`: each answer as a newer server would send it. A
+  field is added to every object and every open enumeration gets a value this version does not
+  list: an inbox kind, a change type, an error code (`error.json`). An app decodes each without
+  failing and shows `.other(raw)`.
+- `vectors/`:
+  - the Noise specification's NK and IK vectors;
+  - this relay's NK pairing and IK reconnect from fixed keys with prologue `lumenbox-relay/1`
+    and the payloads `connectors.ts` sends;
+  - chunk framing at the boundary: 65,509 bytes is one full chunk (65,535 − 16-byte tag −
+    10-byte header), 65,510 is two;
+  - two records to refuse;
+  - a whole multiplexed exchange whose 16-byte window runs out.
+- `manifest.json`: the version and every file's role, schema and SHA-256.
+
+What varies between captures (ids, tokens, times, ports) is replaced by stand-ins of the same
+shape, so a second capture of an unchanged server is byte for byte the first.
+
+**What holds it.**
+
+- Every response and error example is checked strictly against the document; every
+  forward-compatibility example is checked leniently and must carry what a newer server adds.
+- The checker reads the document itself, not the server's own checker.
+- Every vector is replayed through `src/mobile-relay/`.
+- The package must be what the tree builds.
+- The surface ratchet holds the version and every file's digest (`contract/…`). Any change fails
+  until the version rises (`API_REVISION`, or `PACKAGE_REVISION` in the script) and
+  `--write-baseline` records it. A version is never reused.
+
+**How the apps take it.** Each app vendors a copy of `clients/contract/` from a release tag of this
+repository (`v<version>`) into its own tree, for example `Vendor/lumenbox-contract/`, and commits it.
+Its CI decodes every example with the generated client, replays every vector through its own Noise
+and framing code, and checks the files against `manifest.json`'s digests. Moving to a newer server
+is a pull request in the app that replaces the directory: the manifest's `version` is the pin. A tag
+is used rather than a separate release asset because the package changes only with the server, and
+the tag already names both.

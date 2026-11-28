@@ -1,0 +1,5 @@
+{
+  "code": "deliverable-missing",
+  "error": "The deliverable is on the record, but its kept copy is missing or does not match its digest.",
+  "requestId": "00000000-0000-4000-8000-000000000000"
+}

@@ -1,0 +1,146 @@
+{
+  "items": [
+    {
+      "kind": "added-later",
+      "title": "Writer: message to the newsletter list",
+      "detail": "The December issue is out.",
+      "decision": true,
+      "agentName": "Writer",
+      "id": "outbox:dr-1",
+      "actions": [
+        "added-later",
+        "added-later",
+        "added-later"
+      ],
+      "stepUpRequired": true,
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "draft": {
+        "kind": "added-later",
+        "target": "the newsletter list",
+        "body": "The December issue is out.",
+        "why": "The issue is ready",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "kind": "added-later",
+      "title": "Writer wants to send a message outside the box",
+      "detail": "post the issue to the newsletter list · asked 2026-11-28 09:59Z",
+      "decision": true,
+      "agentName": "Writer",
+      "id": "approval:ap-reach",
+      "actions": [
+        "added-later",
+        "added-later"
+      ],
+      "stepUpRequired": true,
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "approval": {
+        "id": "ap-reach",
+        "description": "post the issue to the newsletter list",
+        "action": "send a message outside the box",
+        "tier": "added-later",
+        "scopes": [
+          "added-later",
+          "added-later"
+        ],
+        "requestedAt": "2026-11-28T10:00:00Z",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "kind": "added-later",
+      "title": "Writer needs your consent",
+      "detail": "rename draft.md to issue.md · asked 2026-11-28 09:59Z",
+      "decision": true,
+      "agentName": "Writer",
+      "id": "approval:ap-self",
+      "actions": [
+        "added-later",
+        "added-later"
+      ],
+      "stepUpRequired": false,
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "approval": {
+        "id": "ap-self",
+        "description": "rename draft.md to issue.md",
+        "tier": "added-later",
+        "scopes": [
+          "added-later",
+          "added-later"
+        ],
+        "requestedAt": "2026-11-28T10:00:00Z",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "kind": "added-later",
+      "title": "Which cover, the red or the blue?",
+      "detail": "Writer is waiting; with no answer it decides and says which way",
+      "decision": true,
+      "deadline": "2026-11-28T11:00:00Z",
+      "agentName": "Writer",
+      "id": "question:mDa0Hxjb6e",
+      "actions": [
+        "added-later"
+      ],
+      "stepUpRequired": false,
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "conversationId": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+      "question": {
+        "conversation": "main",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "kind": "added-later",
+      "title": "Plan the issue",
+      "detail": "Writer proposes closing it: the plan is in the shared folder. Say nothing and it closes.",
+      "decision": true,
+      "deadline": "2026-11-30T10:00:00Z",
+      "agentName": "Writer",
+      "id": "close-proposal:t1",
+      "actions": [
+        "added-later",
+        "added-later"
+      ],
+      "stepUpRequired": false,
+      "workId": "t1",
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "closeProposal": {
+        "by": "Writer",
+        "reason": "the plan is in the shared folder",
+        "decideBy": "2026-11-30T10:00:00Z",
+        "fieldAddedLater": {
+          "note": "A field this version of the document does not have."
+        }
+      },
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "items": [
+    {
+      "id": "t1",
+      "title": "Plan the issue",
+      "state": "open",
+      "topLevelId": "t1",
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "agentName": "Writer",
+      "conversationId": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+      "waitsOnMe": true,
+      "waitKind": "close-proposal",
+      "summary": "delivered plan.md — the plan",
+      "description": "Draft the plan for the December issue.",
+      "deliverableIds": [
+        "d1"
+      ],
+      "deliverables": [
+        {
+          "id": "dl_dDEKZDE",
+          "name": "plan.md",
+          "sizeBytes": 23,
+          "note": "the plan",
+          "at": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "createdAt": "2026-11-25T10:00:00Z",
+      "updatedAt": "2026-11-28T10:00:00Z"
+    },
+    {
+      "id": "t4",
+      "title": "Find a photographer",
+      "state": "open",
+      "topLevelId": "t4",
+      "waitsOnMe": false,
+      "deliverableIds": [],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "updatedAt": "2026-11-28T10:00:00Z"
+    },
+    {
+      "id": "t2",
+      "title": "Write the lead story",
+      "state": "blocked",
+      "topLevelId": "t1",
+      "parentId": "t1",
+      "agentId": "00000000-0000-4000-8000-00000000002a",
+      "agentName": "Writer",
+      "waitsOnMe": false,
+      "summary": "Halfway through the draft.",
+      "deliverableIds": [],
+      "createdAt": "2026-11-28T10:00:00Z",
+      "updatedAt": "2026-11-28T10:00:00Z"
+    }
+  ]
+}

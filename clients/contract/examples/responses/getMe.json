@@ -1,0 +1,24 @@
+{
+  "id": "dee",
+  "name": "Dee",
+  "role": "driver",
+  "credential": {
+    "id": "tok_ebceedcb4ee8c376",
+    "kind": "personal",
+    "label": "script",
+    "scopes": [
+      "agents:read",
+      "work:read",
+      "work:decide",
+      "chat:read",
+      "chat:write",
+      "files:read",
+      "devices:manage",
+      "desktop:view",
+      "desktop:control"
+    ],
+    "createdAt": "2026-11-28T10:00:00Z",
+    "expiresAt": "2026-12-28T10:00:00Z",
+    "lastUsedAt": "2026-11-28T09:59:00Z"
+  }
+}
