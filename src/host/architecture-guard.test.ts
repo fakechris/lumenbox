@@ -321,3 +321,147 @@ test("the client API builds documented resources: client-api/ imports no interna
   assert.deepEqual(apiFiles.filter(file => file.path !== "web/client-api/schema.ts" && declares.test(file.text)).map(file => file.path), [], "a resource declared outside schema.ts: declare it there once");
   assert.deepEqual(sources().filter(file => !file.path.startsWith("web/client-api/") && /x-extensible-enum/.test(file.text)).map(file => file.path), [], "a second schema of the client API outside client-api/");
 });
+
+/**
+ * Every Admin route that changes state says what it leaves behind (docs/111 §3, §7; INV-2313).
+ *
+ * The routes are found, not listed by hand: an inline route in server.ts whose block asks `refusedRole("admin")`,
+ * and every route a module serves when the module takes an Admin check (`refusedAdmin`, `refused("admin")`) or writes
+ * the administration ledger. Each must be in ADMIN_ROUTES, and the table says which of four things it is:
+ * - `acts`: written to administration.jsonl before it takes effect; the handler (its server.ts block, its module, or
+ *   the module named by `via`) names each act, and a server.ts block writes through the request's `adminAct`.
+ *   That it is written first and refused on a failed write is proved by the route's own test (people-routes.test.ts,
+ *   personal-box-routes.test.ts), not here.
+ * - `ledger`: an audit act recorded in its own ledger, which the audit export carries.
+ * - `not`: not an audit act — it changes nobody's authority and reaches into nobody's box — and why.
+ * - `pending`: an audit act not yet written (INV-2313 PR 2). This list only shrinks.
+ * A new Admin route fails here until somebody decides which it is.
+ */
+type AdminRouteRecord = { acts: string[]; via?: string } | { ledger: string } | { not: string } | { pending: string };
+
+const PR2 = "INV-2313 PR 2";
+const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
+  "POST /api/principals": { acts: ["people.add", "people.role", "people.sign-in-link", "people.sign-in-revoke"], via: "web/people-routes.ts" },
+  "POST /api/principals/remove": { acts: ["people.remove"] },
+  "POST /api/principals/logout": { acts: ["people.sign-out"] },
+  "POST /api/principals/revoke-sign-in": { acts: ["people.sign-in-revoke"] },
+  "POST /api/channels/invite": { ledger: "tokens.jsonl" },
+  "POST /api/personal-boxes/admin": { acts: ["personal-box."] },
+  "POST /api/personal-boxes/admin-cleanup": { acts: ["personal-box.cleanup"] },
+  "POST /api/personal-boxes/": { not: "a member's own computers: create, remove, answer a hand-over (the answer is written as personal-box.transfer)" },
+  "POST /api/boxes/connect-codes": { ledger: "tokens.jsonl" },
+  "POST /api/boxes/rotate-token": { ledger: "tokens.jsonl" },
+  "POST /api/activations/person": { ledger: "activations.jsonl" },
+  "POST /api/activations/department": { ledger: "activations.jsonl" },
+  "POST /api/activations/dismiss": { ledger: "activations.jsonl" },
+  "POST /api/activations/held/confirm": { ledger: "activations.jsonl" },
+  "POST /api/activations/held/dismiss": { ledger: "activations.jsonl" },
+  "POST /api/activations/retry-boxes": { ledger: "activations.jsonl" },
+  "POST /api/activations/tell": { ledger: "activations.jsonl" },
+  "POST /api/directories/sync": { ledger: "activations.jsonl" },
+  "POST /api/org-skills/publish": { ledger: "org-skills.jsonl" },
+  "POST /api/org-skills/require": { ledger: "org-skills.jsonl" },
+  "POST /api/org-skills/withdraw": { ledger: "org-skills.jsonl" },
+  "POST /api/org-skills/offers/decide": { ledger: "org-skills.jsonl" },
+  "POST /api/org-skills/sync": { ledger: "org-skill-setup.jsonl" },
+  "POST /api/org-skills/consent": { not: "a member's own yes or no for their box (org-skill-setup.jsonl)" },
+  "POST /api/org-skills/offer": { not: "a member offering a skill; deciding it is the Admin's act" },
+  "POST /api/org-knowledge/": { ledger: "org-knowledge.jsonl" },
+  "POST /api/org-knowledge/promote": { ledger: "org-knowledge.jsonl" },
+  "POST /api/org-knowledge/review/decide": { ledger: "org-knowledge.jsonl" },
+  "POST /api/agents/spend-limits": { ledger: "spend-limits.jsonl" },
+  "POST /api/rules/reload": { ledger: "policy.jsonl" },
+  "POST /api/memory/team-review/decide": { ledger: "memory-audit.jsonl" },
+  "POST /api/box/image/check": { not: "asks whether a newer image exists; changes nothing" },
+  "POST /api/config/test": { not: "tries a connection with what was typed; saves nothing" },
+  "POST /api/teaching-drafts/clarify": { not: "a question about a draft; changes nothing" },
+  "POST /api/teaching-drafts/dryrun": { not: "a trial of a draft; changes nothing" },
+  "POST /api/provider/rests/retry": { not: "tries a rested provider again now" },
+  "POST /api/calibration/label": { not: "labels a judge's sample" },
+  "POST /api/tasks/archive": { not: "files finished work away" },
+  "POST /api/teams/rename": { not: "a team's name" },
+  "POST /api/restart": { not: "restarts the server; changes nobody's authority" },
+  "POST /api/supervision/test": { not: "tries the supervisor's connection" },
+  "POST /api/supervision/runs": { not: "starts a supervision run" },
+  "POST /api/supervision/onboarding": { not: "the supervisor's first-run questions" },
+  ...Object.fromEntries([
+    "POST /api/channels/records", "POST /api/channels/records/remove", "POST /api/channels/public-url", "POST /api/channels/approve", "POST /api/channels/dismiss",
+    "POST /api/connectors/begin", "POST /api/connectors/connect", "POST /api/quotas", "POST /api/config", "POST /api/provider/fallbacks", "POST /api/supervision/key",
+    "POST /api/supervision/settings", "POST /api/agents/pause", "POST /api/agents/resume", "POST /api/agents/push-budget", "POST /api/long-work", "POST /api/jev",
+    "POST /api/scopes", "POST /api/bundles/attach", "POST /api/hooks/rotate", "POST /api/hooks/revoke-previous", "POST /api/vault", "POST /api/vault/remove",
+    "POST /api/secrets/requests/answer", "POST /api/secrets/requests/dismiss", "POST /api/prompt-parts", "POST /api/teaching-drafts/approve",
+    "POST /api/teaching-drafts/reject", "POST /api/teaching-drafts/rollback", "POST /api/box/up", "POST /api/box/image/update", "POST /api/box/limits",
+    "POST /api/box/reset", "POST /api/boxes/attach", "POST /api/boxes/detach", "POST /api/boxes/revoke", "POST /api/boxes/update", "POST /api/boxes/stranded/delete",
+    "POST /api/nodes", "POST /api/nodes/enrol", "POST /api/nodes/revoke", "POST /api/installation/merge", "POST /api/diagnostics/heap-snapshot",
+    "POST /api/memory/team-review", "POST /api/memory/team-review/setting", "POST /api/guests", "POST /api/guests/answers", "POST /api/guests/audit/approve",
+    "POST /api/guests/audit/discard", "POST /api/guests/cap", "POST /api/guests/collections", "POST /api/guests/collections/remove", "POST /api/guests/collections/rename",
+    "POST /api/guests/hold", "POST /api/guests/knowledge", "POST /api/guests/knowledge/remove", "POST /api/guests/ticks", "POST /api/guests/window",
+  ].map(route => [route, { pending: PR2 }])),
+};
+
+/** The Admin routes that change state, each with the text that handles it. */
+function adminRoutes(files: readonly { path: string; text: string }[]): Map<string, { path: string; text: string }> {
+  const MUTATING = /"((?:POST|DELETE|PUT|PATCH) \/api\/[^"]*)"/g;
+  const found = new Map<string, { path: string; text: string }>();
+  // The handler's block, counting braces outside strings and comments: a quoted "}" does not end it.
+  const blockAt = (text: string, at: number): string => {
+    let depth = 0;
+    for (let i = text.indexOf("{", at); i >= 0 && i < text.length; i++) {
+      const c = text[i]!;
+      if (c === '"' || c === "'" || c === "`") { for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++; }
+      else if (c === "/" && text[i + 1] === "/") i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+      else if (c === "/" && text[i + 1] === "*") i = text.indexOf("*/", i) < 0 ? text.length : text.indexOf("*/", i) + 1;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) return text.slice(at, i + 1);
+    }
+    return text.slice(at);
+  };
+  for (const file of files) {
+    if (file.path === "web/server.ts") {
+      for (const head of file.text.matchAll(/if \((route === "[A-Z]+ \/[^"]*"(?: \|\| route === "[A-Z]+ \/[^"]*")*)\) \{/g)) {
+        const block = blockAt(file.text, head.index);
+        if (!/refusedRole\("admin"/.test(block)) continue;
+        for (const route of head[1]!.matchAll(MUTATING)) found.set(route[1]!, { path: file.path, text: block });
+      }
+    } else if (file.path.startsWith("web/") && !file.path.startsWith("web/client-api/") && /refusedAdmin|refused\("admin"\)|admin-ledger\.ts/.test(file.text)) {
+      for (const route of file.text.matchAll(MUTATING)) if (!found.has(route[1]!)) found.set(route[1]!, file);
+    }
+  }
+  return found;
+}
+
+function adminRouteProblems(files: readonly { path: string; text: string }[], table: Record<string, AdminRouteRecord>): string[] {
+  const problems: string[] = [];
+  for (const [route, handler] of adminRoutes(files)) {
+    const entry = table[route];
+    if (entry === undefined) { problems.push(`${route} (${handler.path}): an Admin route that changes state and says nothing about its record`); continue; }
+    if (!("acts" in entry)) continue;
+    const text = handler.text + (entry.via === undefined ? "" : files.find(file => file.path === entry.via)?.text ?? "");
+    // An act is a whole literal; one ending in "." is a family written from a template (`personal-box.${action}`).
+    const literal = (act: string) => new RegExp(`["'\`]${act.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${act.endsWith(".") ? "" : "[\"'\`]"}`);
+    for (const act of entry.acts) if (!literal(act).test(text)) problems.push(`${route} (${handler.path}): never writes ${act}`);
+    if (handler.path === "web/server.ts" && !/\badminAct\b/.test(handler.text)) problems.push(`${route} (${handler.path}): does not write through the request's adminAct`);
+  }
+  return problems;
+}
+
+test("every Admin route that changes state writes the administration ledger first, or says which ledger or why not (docs/111 §3, INV-2313)", () => {
+  const files = sources();
+  assert.deepEqual(adminRouteProblems(files, ADMIN_ROUTES), [], "record the act (src/host/admin-ledger.ts) before it takes effect, then add the route to ADMIN_ROUTES");
+  const found = adminRoutes(files);
+  assert.deepEqual(Object.keys(ADMIN_ROUTES).filter(route => !found.has(route)), [], "a route in ADMIN_ROUTES that no longer exists: take it out");
+  assert.ok(Object.values(ADMIN_ROUTES).filter(entry => "pending" in entry).length <= 58, "the routes still to be recorded only fall");
+
+  // The guard itself: a new Admin route that changes state without the writer fails, and so does one that stops writing.
+  const server = (body: string) => [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  if (refusedRole("admin")) return;\n  ${body}\n}` }];
+  assert.deepEqual(adminRouteProblems(server("thing.change();"), {}), ["POST /api/new-thing (web/server.ts): an Admin route that changes state and says nothing about its record"]);
+  assert.deepEqual(adminRouteProblems(server("thing.change();"), { "POST /api/new-thing": { acts: ["thing.change"] } }), [
+    "POST /api/new-thing (web/server.ts): never writes thing.change", "POST /api/new-thing (web/server.ts): does not write through the request's adminAct",
+  ]);
+  assert.deepEqual(adminRouteProblems(server(`if (!recorded(adminAct, { act: "thing.change" })) return; thing.change();`), { "POST /api/new-thing": { acts: ["thing.change"] } }), []);
+  assert.deepEqual(adminRouteProblems(server(`if (!recorded(adminAct, { act: "thing.changed" })) return;`), { "POST /api/new-thing": { acts: ["thing.change"] } }), [
+    "POST /api/new-thing (web/server.ts): never writes thing.change",
+  ], "another act's name is not this one");
+  const quoted = [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  const marker = "}"; // }\n  if (refusedRole("admin")) return;\n  thing.change();\n}` }];
+  assert.equal(adminRouteProblems(quoted, {}).length, 1, "a brace in a string or a comment does not end the handler");
+});

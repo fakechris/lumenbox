@@ -5,7 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
@@ -112,7 +112,7 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
       },
       signOut: () => 0, usableSignIns: person => person.identities, retiredSignIn: () => false,
       planRemoval: () => async () => {}, boxesOf: () => ({ held: 0, quota: null }),
-      lastActive: () => new Map(), doorType: () => undefined, log() {}, freshSignIn: () => ({ ok: true }), recordInvite: () => {}, signInEnded: () => {},
+      lastActive: () => new Map(), doorType: () => undefined, log() {}, freshSignIn: () => ({ ok: true }), recordInvite: () => {}, signInEnded: () => {}, record: () => {},
     });
     assert.equal(authorityChecks, 2);
     assert.equal(pendingRevocation?.status, 0);
@@ -230,6 +230,56 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     const remainingAdmin = (await people()).people.find(row => row.id === ada.id)!;
     assert.deepEqual(remainingAdmin.identities, []);
     assert.equal(remainingAdmin.lastAdmin, true, "revoking the only recorded identity does not remove the admin");
+
+    // INV-2313: every act above that changed who may do what has its line, written before it took effect, and the refused
+    // ones (the last admin's removal, demotion and sign-out) have none. Who, at which role, from where; never a credential.
+    const ledger = join(home, "administration.jsonl");
+    const lines = () => readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, string>);
+    const acts = lines().map(line => [line.act, line.person, line.subject ?? line.after ?? ""]);
+    assert.ok(!acts.some(([act, person]) => person === ada.id && (act === "people.remove" || act === "people.role" || act === "people.sign-out")), "a refused act writes nothing");
+    assert.deepEqual(acts.filter(([act]) => act === "people.remove"), [["people.remove", bob.id, ""]]);
+    assert.ok(acts.some(([act, person, subject]) => act === "people.sign-in-revoke" && person === bob.id && subject === laptopIdentity), "the laptop's sign-in, by name");
+    assert.ok(acts.some(([act, person, subject]) => act === "people.sign-in-link" && person === ada.id && subject === feishuIdentity), "a sign-in a roster save linked");
+    for (const line of lines()) {
+      assert.ok(line.at && line.act && line.by && line.role && line.address, `who, at which role, from where: ${JSON.stringify(line)}`);
+      assert.ok(line.act.startsWith("people."));
+    }
+    assert.equal(lines().find(line => line.act === "people.sign-in-revoke" && line.subject === adaLaptop)?.by, ada.id, "a session's act names its person");
+    assert.equal(lines().find(line => line.act === "people.remove")?.by, "operator", "the installation's own credential names nobody");
+    const written = readFileSync(ledger, "utf8");
+    for (const secret of ["t0k", sideDoor.token, adaDoor.token, forAda.code, forBob.code, bobAgain.code, pending.code, adaCookie, "fixture-secret"])
+      assert.ok(!written.includes(secret), "no credential in any line");
+
+    // A line that cannot be written refuses the act, and nothing changes (docs/111 §7).
+    const cleo = (await (await post("/api/channels/invite", { role: "driver" })).json()) as Code;
+    const cleoCookie = await login(cleo.code, "Cleo"), cleoId = (await people()).people.find(row => row.name === "Cleo")!.id;
+    const withPhone = new Principals().list().map(person => person.id === cleoId ? { ...person, identities: [...person.identities, "web:cleo-phone"] } : person);
+    assert.equal((await post("/api/principals", { principals: withPhone })).status, 200);
+    // A sign-in given to two people would be dropped from the second without a word, so the ledger would say a link that never was.
+    const linesBefore = lines().length;
+    const twice = await post("/api/principals", { principals: withPhone.map(person => person.id === ada.id ? { ...person, identities: [...person.identities, " web:cleo-phone"] } : person) });
+    assert.deepEqual([twice.status, ((await twice.json()) as { code: string }).code], [409, "principals-identity-twice"]);
+    assert.equal(lines().length, linesBefore, "a refused save writes nothing");
+    rmSync(ledger); mkdirSync(ledger); // appending to a directory fails, as a full or read-only disk does
+    const cleoRow = () => new Principals().byId(cleoId)!;
+    const refusedAct = async (path: string, body: unknown) => {
+      const reply = await post(path, body);
+      assert.deepEqual([reply.status, ((await reply.json()) as { code: string }).code], [503, "admin-ledger-failed"], path);
+    };
+    await refusedAct("/api/principals", { principals: new Principals().list().map(person => person.id === cleoId ? { ...person, role: "admin" } : person) });
+    assert.equal(cleoRow().role, "driver", "not promoted");
+    await refusedAct("/api/principals/logout", { principalId: cleoId });
+    await refusedAct("/api/principals/revoke-sign-in", { principalId: cleoId, identity: "web:cleo-phone" });
+    await refusedAct("/api/principals/remove", { principalId: cleoId });
+    assert.equal((await fetch(`${BASE}/api/me`, { headers: { cookie: cleoCookie } })).status, 200, "still signed in, still on the roster");
+    assert.equal(cleoRow().identities.length, 2, "the phone's sign-in is still hers");
+    rmSync(ledger, { recursive: true });
+    // An invite's record is tokens.jsonl's: when that cannot be written, no code is made.
+    const tokens = join(home, "tokens.jsonl"), invitesBefore = (await people()).invites.length;
+    rmSync(tokens, { force: true }); mkdirSync(tokens);
+    await refusedAct("/api/channels/invite", { role: "viewer" });
+    assert.equal((await people()).invites.length, invitesBefore, "no code was made");
+    rmSync(tokens, { recursive: true });
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;

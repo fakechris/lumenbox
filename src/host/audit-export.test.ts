@@ -78,6 +78,7 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     const administer = administrationLedger(root, () => new Date("2026-09-10T00:03:00Z"));
     administer({ act: "personal-box.transfer", by: "admin", box: registry.box.id, boxName: "own", from: "ann", to: "bea", reason: "Ann left" });
     administer({ act: "personal-box.keep", by: "admin", box: grokId, boxName: "grok", from: "bob" });
+    administer({ act: "people.role", by: "admin", role: "admin", address: "192.0.2.7", person: "bea", before: "driver", after: "admin" });
     const held = heldValues(root);
     assert.deepEqual([...held.keys()].sort(), ["config.channels.feishu.appSecret", "vault:SHOP_PASSWORD", "vault:short"]);
     const manifest = exportAudit({ home: root, registry, box: registry.box.name, from: "2026-09-01T00:00:00Z", to: "2026-09-30T00:00:00Z", out, held, now: () => new Date("2026-09-11T00:00:00Z") });
@@ -93,7 +94,7 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     assert.equal(manifest.files["turns.jsonl"], 1);
     assert.equal(manifest.files["org-skill-setup.jsonl"], 1, "this box's consent, not the other's");
     assert.equal(manifest.files["org-skills.jsonl"], 1, "who published which version; a member's offer is not this box's record");
-    assert.deepEqual(readFileSync(join(out, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line).act), ["personal-box.transfer"], "this box's hand-over, not the other's keep");
+    assert.deepEqual(readFileSync(join(out, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line).act), ["personal-box.transfer", "people.role"], "this box's hand-over, not the other's keep; a role is the installation's");
     assert.equal(manifest.files["activations.jsonl"], 1, "who was let in and told is the installation's, placed by time alone");
     assert.equal(manifest.files[join("transcripts", ada, "main.jsonl")], 2);
     assert.equal(manifest.files[join("transcripts", ada, "side-1.jsonl")], 1);
@@ -122,7 +123,7 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     assert.equal(other.files["network-events.jsonl"], 1);
     assert.equal(other.files["vault-audit.jsonl"], 1);
     assert.equal(other.files["org-skill-setup.jsonl"], 1);
-    assert.equal(other.files["administration.jsonl"], 1);
+    assert.equal(other.files["administration.jsonl"], 2, "its own keep, and the role every box's export carries");
     assert.throws(() => exportAudit({ home: root, registry, box: "nowhere", from: "2026-09-01T00:00:00Z", to: "2026-09-30T00:00:00Z", out: join(root, "x") }), /no box nowhere; known: /);
     assert.throws(() => exportAudit({ home: root, registry, box: grokId, from: "2026-09-30T00:00:00Z", to: "2026-09-01T00:00:00Z", out: join(root, "x") }), /not two instants in order/);
   } finally {

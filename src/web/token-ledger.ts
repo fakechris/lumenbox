@@ -14,7 +14,7 @@
  * Sign-ins are in `sign-ins.jsonl` (sign-in-limits.ts), desktop sessions in
  * `desktop-sessions.jsonl` (desktop-streams.ts), decisions on approvals in `policy.jsonl`.
  */
-import { appendLine } from "../host/jsonl.ts";
+import { appendLine, appendLineDurably } from "../host/jsonl.ts";
 import type { ClientTokenKind, Scope, ServiceView } from "./client-api/schema.ts";
 
 export const TOKENS_LEDGER = "tokens.jsonl";
@@ -41,4 +41,12 @@ export function tokenLedger(path: string, log: (line: string) => void): (record:
   return record => {
     try { appendLine(path, JSON.stringify(record)); } catch (error) { log(`tokens: could not record a ${record.event} ${record.kind} token: ${error instanceof Error ? error.message : String(error)}`); }
   };
+}
+
+/**
+ * Appends one record durably and throws when it cannot: for a credential an Admin is about to make, which is then not
+ * made (docs/111 §7, INV-2313). A revocation keeps `tokenLedger`'s said-not-thrown write: refusing it would keep the credential alive.
+ */
+export function appendTokenRecord(path: string, record: TokenRecord): void {
+  appendLineDurably(path, JSON.stringify(record));
 }
