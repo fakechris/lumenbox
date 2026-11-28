@@ -8,6 +8,8 @@
  * has to name the box.
  */
 
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import { BACKUP_BY_DEFAULT, type ImageState, applyUpdate, dockerUpdateDeps, imageState, resetBox } from "../box/box-update.ts";
 import { BoxManager, defaultBoxConfig } from "../box/docker.ts";
 import { cpuLimitOf, defaultCpusFor, engineCpus, setCpuLimit } from "../box/box-cpus.ts";
@@ -132,7 +134,7 @@ export class BoxUpdateService {
 }
 
 /** The routes; undefined when the route is not one of them. `refusedAdmin` answers itself and returns true. */
-export async function boxUpdateRoute(route: string, service: BoxUpdateService, deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean }): Promise<{ status: number; body: unknown } | undefined> {
+export async function boxUpdateRoute(route: string, service: BoxUpdateService, deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; record: WriteAdminAct }): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/box/image") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
     if (service.view().checkedAt === null) await service.check();
@@ -146,6 +148,7 @@ export async function boxUpdateRoute(route: string, service: BoxUpdateService, d
   if (route === "POST /api/box/image/update") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
     const body = await deps.readJson();
+    const refused = unrecorded(deps.record, { act: "box.image-update", after: body.interrupt === true ? "interrupt" : "when idle" }); if (refused) return refused;
     const started = service.start({ whenIdle: body.whenIdle !== false, backup: typeof body.backup === "boolean" ? body.backup : BACKUP_BY_DEFAULT, interrupt: body.interrupt === true });
     return started ? { status: 202, body: { started: true } } : { status: 409, body: apiError("update-running") };
   }
@@ -164,6 +167,7 @@ export async function boxUpdateRoute(route: string, service: BoxUpdateService, d
       if (wanted !== undefined && (!Number.isFinite(wanted) || (engine !== undefined && wanted > engine))) {
         return { status: 400, body: apiError("cpus-out-of-range", { max: engine ?? "the engine's" }) };
       }
+      const refused = unrecorded(deps.record, { act: "box.limits", after: wanted === undefined ? "default" : String(wanted) }); if (refused) return refused;
       saveConfig({ boxCpus: wanted === undefined ? null : String(wanted) });
       const apply = wanted !== undefined ? String(wanted) : engine !== undefined ? defaultCpusFor(engine) : undefined;
       if (apply !== undefined) await setCpuLimit(container, apply).catch((error: unknown) => { notApplied = `Saved; the running box did not take it (${error instanceof Error ? error.message : String(error)}). It applies when the box is next created.`; });
@@ -177,7 +181,9 @@ export async function boxUpdateRoute(route: string, service: BoxUpdateService, d
   }
   if (route === "POST /api/box/reset") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
-    const answer = service.reset(String((await deps.readJson()).confirm ?? ""));
+    const confirm = String((await deps.readJson()).confirm ?? "");
+    const refused = unrecorded(deps.record, { act: "box.reset" }); if (refused) return refused; // a reset the box then refuses (wrong name, busy) keeps its line
+    const answer = service.reset(confirm);
     return { status: answer.started ? 202 : 400, body: answer };
   }
   return undefined;

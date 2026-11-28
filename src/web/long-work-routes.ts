@@ -5,6 +5,8 @@
  * How far is theirs to say, for the whole installation: this reads and writes `longWork` in the
  * config file. Reading is anybody's; changing it is an admin's.
  */
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import { loadConfig, saveConfig } from "../config.ts";
 import { EFFORT_LIMITS, effortOf, longRequestLimits } from "../host/long-request.ts";
 import { apiError } from "./api-error.ts";
@@ -14,7 +16,7 @@ const whole = (value: unknown, min: number, max: number): number | undefined =>
 
 export async function longWorkRoute(
   route: string,
-  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean }
+  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; record: WriteAdminAct }
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route !== "GET /api/long-work" && route !== "POST /api/long-work") return undefined;
   const view = () => {
@@ -26,9 +28,12 @@ export async function longWorkRoute(
   if (deps.refusedAdmin()) return { status: 0, body: null };
   const body = await deps.readJson();
   // Choosing a level is the whole setting: it clears numbers written by hand, so the level means what it says.
-  if (body.effort === "lean" || body.effort === "standard" || body.effort === "open") { saveConfig({ effort: body.effort, longWork: null }); return { status: 200, body: view() }; }
+  if (body.effort === "lean" || body.effort === "standard" || body.effort === "open") {
+    const refused = unrecorded(deps.record, { act: "spend.long-work", after: body.effort }); if (refused) return refused;
+    saveConfig({ effort: body.effort, longWork: null }); return { status: 200, body: view() }; }
   const continuations = whole(body.continuations, 0, 1000), activeHours = whole(body.activeHours, 1, 168);
   if (continuations === undefined || activeHours === undefined) return { status: 400, body: apiError("long-work-range") };
+  const refused = unrecorded(deps.record, { act: "spend.long-work", after: `${continuations} continuations, ${activeHours} h` }); if (refused) return refused;
   saveConfig({ longWork: { continuations, activeHours } });
   return { status: 200, body: view() };
 }

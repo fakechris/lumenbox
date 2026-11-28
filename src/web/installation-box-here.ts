@@ -13,6 +13,8 @@
  * (`strandedAgentsRoute`), which archives their records as deleting any agent does.
  */
 
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { apiError } from "./api-error.ts";
 
@@ -49,6 +51,7 @@ interface StrandedDeps {
   readJson(): Promise<Record<string, unknown>>;
   refusedAdmin(): boolean;
   log(line: string): void;
+  record: WriteAdminAct;
 }
 
 /** The agents in the box that cannot run here, for the Admins: read, and delete with their records archived. */
@@ -62,6 +65,7 @@ export async function strandedAgentsRoute(route: string, deps: StrandedDeps): Pr
   if (chosen.length === 0) return { status: 404, body: apiError("agent-unknown", { agent: ids.join(", ") }) };
   if (chosen.some(agent => deps.busy().includes(agent.id))) return { status: 409, body: apiError("agent-busy") };
   if (chosen.length >= deps.registry.list().length) return { status: 400, body: apiError("agent-last") };
+  const refused = unrecorded(deps.record, ...chosen.map(agent => ({ act: "agent.delete", subject: agent.id, ...(box !== undefined ? { box } : {}), reason: "its box cannot run here" }))); if (refused) return refused;
   for (const agent of chosen) {
     const { archivedTo } = deps.registry.remove(agent.id, { archive: true });
     deps.log(`deleted agent ${agent.profile.name} from the box that cannot run here; records archived to ${archivedTo}`);

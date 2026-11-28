@@ -34,6 +34,12 @@ export type TokenRecord =
   | { at: string; event: "minted"; kind: "invite"; for?: string; role: string; expiresAt: string; by: string; signedInAt?: string }
   | { at: string; event: "minted"; kind: "connect-code"; expiresAt: string; by: string; signedInAt?: string }
   | { at: string; event: "rotated"; kind: "box"; box: string; boxName: string; by: string; confirmed: boolean; overlapUntil?: string }
+  // A webhook's secret (INV-2313): rotated, its line first; the previous one revoked. Named by the hook's id and slug, never the secret.
+  | { at: string; event: "rotated"; kind: "webhook"; id: string; label: string; by: string }
+  | { at: string; event: "revoked"; kind: "webhook"; id: string; label: string; by: string; reason: "revoked" }
+  // A node's credential (INV-2313): enrolled, its line first; revoked, with the boxes it cut off.
+  | { at: string; event: "minted"; kind: "node"; label: string; by: string }
+  | { at: string; event: "revoked"; kind: "node"; label: string; by: string; boxes: string[] }
   | { at: string; event: "rotation-refused"; kind: "box"; box: string; boxName: string; by: string; reason: string };
 
 /** Appends to `<home>/tokens.jsonl`; a failed write is said, not thrown: a full disk must not undo a revocation. */

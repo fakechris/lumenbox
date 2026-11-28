@@ -332,50 +332,116 @@ test("the client API builds documented resources: client-api/ imports no interna
  *   the module named by `via`) names each act, and a server.ts block writes through the request's `adminAct`.
  *   That it is written first and refused on a failed write is proved by the route's own test (people-routes.test.ts,
  *   personal-box-routes.test.ts), not here.
- * - `ledger`: an audit act recorded in its own ledger, which the audit export carries.
+ * - `ledger`: an audit act recorded in its own ledger, which the audit export carries; `writer` is the module that
+ *   appends it, and must name the file and append durably.
  * - `not`: not an audit act — it changes nobody's authority and reaches into nobody's box — and why.
- * - `pending`: an audit act not yet written (INV-2313 PR 2). This list only shrinks.
  * A new Admin route fails here until somebody decides which it is.
  */
-type AdminRouteRecord = { acts: string[]; via?: string } | { ledger: string } | { not: string } | { pending: string };
+type AdminRouteRecord = { acts: string[]; via?: string } | { ledger: string; writer: string } | { not: string };
 
-const PR2 = "INV-2313 PR 2";
 const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
+  // People (part 1)
   "POST /api/principals": { acts: ["people.add", "people.role", "people.sign-in-link", "people.sign-in-revoke"], via: "web/people-routes.ts" },
   "POST /api/principals/remove": { acts: ["people.remove"] },
   "POST /api/principals/logout": { acts: ["people.sign-out"] },
   "POST /api/principals/revoke-sign-in": { acts: ["people.sign-in-revoke"] },
-  "POST /api/channels/invite": { ledger: "tokens.jsonl" },
+  "POST /api/channels/approve": { acts: ["people.add"] },
+  "POST /api/channels/dismiss": { not: "puts a knock away; nobody is let in" },
+  "POST /api/installation/merge": { acts: ["installation.merge", "installation.merge-declined"] },
+  // Credentials: their mint's line in tokens.jsonl, first (token-ledger.ts `appendTokenRecord`)
+  "POST /api/channels/invite": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/boxes/connect-codes": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/boxes/rotate-token": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/hooks/rotate": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/hooks/revoke-previous": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/nodes/enrol": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/nodes/revoke": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
+  "POST /api/nodes": { not: "the prefix node-routes.ts matches on; its routes are listed one by one" },
+  // Admission and the organisation's library: their own record ledgers, written first and exported
+  "POST /api/activations/person": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/activations/department": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/activations/dismiss": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/activations/held/confirm": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/activations/held/dismiss": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/activations/tell": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/activations/retry-boxes": { not: "asks again for the computers an activation already wrote down" },
+  "POST /api/directories/sync": { ledger: "activations.jsonl", writer: "host/activations.ts" },
+  "POST /api/org-skills/publish": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
+  "POST /api/org-skills/require": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
+  "POST /api/org-skills/withdraw": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
+  "POST /api/org-skills/offers/decide": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
+  "POST /api/org-skills/sync": { not: "puts every box right to what is already published" },
+  "POST /api/org-skills/consent": { not: "a member's own yes or no for their box (org-skill-setup.jsonl)" },
+  "POST /api/org-skills/offer": { not: "a member offering a skill; deciding it is the Admin's act" },
+  "POST /api/org-knowledge/": { ledger: "org-knowledge.jsonl", writer: "host/org-knowledge.ts" },
+  "POST /api/org-knowledge/promote": { ledger: "org-knowledge.jsonl", writer: "host/org-knowledge.ts" },
+  "POST /api/org-knowledge/review/decide": { ledger: "org-knowledge.jsonl", writer: "host/org-knowledge.ts" },
+  // Computers
   "POST /api/personal-boxes/admin": { acts: ["personal-box."] },
   "POST /api/personal-boxes/admin-cleanup": { acts: ["personal-box.cleanup"] },
   "POST /api/personal-boxes/": { not: "a member's own computers: create, remove, answer a hand-over (the answer is written as personal-box.transfer)" },
-  "POST /api/boxes/connect-codes": { ledger: "tokens.jsonl" },
-  "POST /api/boxes/rotate-token": { ledger: "tokens.jsonl" },
-  "POST /api/activations/person": { ledger: "activations.jsonl" },
-  "POST /api/activations/department": { ledger: "activations.jsonl" },
-  "POST /api/activations/dismiss": { ledger: "activations.jsonl" },
-  "POST /api/activations/held/confirm": { ledger: "activations.jsonl" },
-  "POST /api/activations/held/dismiss": { ledger: "activations.jsonl" },
-  "POST /api/activations/retry-boxes": { ledger: "activations.jsonl" },
-  "POST /api/activations/tell": { ledger: "activations.jsonl" },
-  "POST /api/directories/sync": { ledger: "activations.jsonl" },
-  "POST /api/org-skills/publish": { ledger: "org-skills.jsonl" },
-  "POST /api/org-skills/require": { ledger: "org-skills.jsonl" },
-  "POST /api/org-skills/withdraw": { ledger: "org-skills.jsonl" },
-  "POST /api/org-skills/offers/decide": { ledger: "org-skills.jsonl" },
-  "POST /api/org-skills/sync": { ledger: "org-skill-setup.jsonl" },
-  "POST /api/org-skills/consent": { not: "a member's own yes or no for their box (org-skill-setup.jsonl)" },
-  "POST /api/org-skills/offer": { not: "a member offering a skill; deciding it is the Admin's act" },
-  "POST /api/org-knowledge/": { ledger: "org-knowledge.jsonl" },
-  "POST /api/org-knowledge/promote": { ledger: "org-knowledge.jsonl" },
-  "POST /api/org-knowledge/review/decide": { ledger: "org-knowledge.jsonl" },
-  "POST /api/agents/spend-limits": { ledger: "spend-limits.jsonl" },
-  "POST /api/rules/reload": { ledger: "policy.jsonl" },
-  "POST /api/memory/team-review/decide": { ledger: "memory-audit.jsonl" },
+  "POST /api/boxes/attach": { acts: ["box.attach"] },
+  "POST /api/boxes/detach": { acts: ["box.detach"] },
+  "POST /api/boxes/update": { acts: ["box.update"] },
+  "POST /api/boxes/revoke": { acts: ["box.revoke"] },
+  "POST /api/boxes/stranded/delete": { acts: ["agent.delete"] },
+  "POST /api/box/image/update": { acts: ["box.image-update"] },
+  "POST /api/box/limits": { acts: ["box.limits"] },
+  "POST /api/box/reset": { acts: ["box.reset"] },
+  "POST /api/box/up": { not: "starts the installation's own box; changes nobody's authority" },
   "POST /api/box/image/check": { not: "asks whether a newer image exists; changes nothing" },
-  "POST /api/config/test": { not: "tries a connection with what was typed; saves nothing" },
+  // Doors
+  "POST /api/channels/records": { acts: ["channel.save", "channel.credentials"] },
+  "POST /api/channels/records/remove": { acts: ["channel.remove"] },
+  "POST /api/channels/public-url": { acts: ["channel.public-url"] },
+  "POST /api/connectors/begin": { not: "starts an authorization; the connection is connector.connect's act" },
+  "POST /api/connectors/connect": { acts: ["connector.connect"] },
+  // Models, quotas and spend
+  "POST /api/config": { acts: ["model.settings"] },
+  "POST /api/jev": { acts: ["model.decision-settings"] },
+  "POST /api/provider/fallbacks": { acts: ["model.fallbacks"] },
+  "POST /api/supervision/key": { acts: ["supervision.key"] },
+  "POST /api/supervision/settings": { acts: ["supervision.settings"] },
+  "POST /api/quotas": { acts: ["quota.default", "quota.person", "quota.department"], via: "web/admin-act.ts" },
+  "POST /api/agents/spend-limits": { acts: ["spend.limits"] },
+  "POST /api/agents/push-budget": { acts: ["spend.push-budget"] },
+  "POST /api/long-work": { acts: ["spend.long-work"] },
+  "POST /api/agents/pause": { acts: ["agent.pause"] },
+  "POST /api/agents/resume": { acts: ["agent.resume"] },
+  // Policy, the vault, what agents are told
+  "POST /api/scopes": { acts: ["policy.scope-save", "policy.scope-remove"], via: "web/admin-act.ts" },
+  "POST /api/bundles/attach": { acts: ["policy.bundle-attach"] },
+  "POST /api/rules/reload": { acts: ["policy.rules-reload"] },
+  "POST /api/vault": { acts: ["vault.save"] },
+  "POST /api/vault/remove": { acts: ["vault.remove"] },
+  "POST /api/secrets/requests/answer": { acts: ["vault.answer"] },
+  "POST /api/secrets/requests/dismiss": { not: "puts an agent's request for a secret away; nothing is stored" },
+  "POST /api/prompt-parts": { acts: ["prompt.part"] },
+  "POST /api/teaching-drafts/approve": { acts: ["teaching.approve"] },
+  "POST /api/teaching-drafts/rollback": { acts: ["teaching.rollback"] },
+  "POST /api/teaching-drafts/reject": { not: "sets a draft aside; what the agent is told does not change" },
   "POST /api/teaching-drafts/clarify": { not: "a question about a draft; changes nothing" },
   "POST /api/teaching-drafts/dryrun": { not: "a trial of a draft; changes nothing" },
+  "POST /api/memory/team-review/decide": { acts: ["memory.team-review"] },
+  "POST /api/memory/team-review/setting": { acts: ["memory.team-review-setting"] },
+  "POST /api/memory/team-review": { not: "the prefix team-memory-review-routes.ts matches on" },
+  "POST /api/diagnostics/heap-snapshot": { acts: ["diagnostics.heap-snapshot"] },
+  // Guests (docs/97): who an agent answers in a group chat and what it may tell them
+  "POST /api/guests/answers": { acts: ["guest.answers"] },
+  "POST /api/guests/cap": { acts: ["guest.cap"] },
+  "POST /api/guests/window": { acts: ["guest.window"] },
+  "POST /api/guests/collections": { acts: ["guest.collection-add"] },
+  "POST /api/guests/collections/rename": { acts: ["guest.collection-rename"] },
+  "POST /api/guests/collections/remove": { acts: ["guest.collection-remove"] },
+  "POST /api/guests/ticks": { acts: ["guest.ticks"] },
+  "POST /api/guests/knowledge": { acts: ["guest.knowledge-add"] },
+  "POST /api/guests/knowledge/remove": { acts: ["guest.knowledge-remove"] },
+  "POST /api/guests/hold": { acts: ["guest.hold"] },
+  "POST /api/guests/audit/approve": { acts: ["guest.answer-approve"] },
+  "POST /api/guests/audit/discard": { acts: ["guest.answer-discard"] },
+  "POST /api/guests": { not: "the prefix guest-routes.ts matches on" },
+  // Neither authority nor anybody's box
+  "POST /api/config/test": { not: "tries a connection with what was typed; saves nothing" },
   "POST /api/provider/rests/retry": { not: "tries a rested provider again now" },
   "POST /api/calibration/label": { not: "labels a judge's sample" },
   "POST /api/tasks/archive": { not: "files finished work away" },
@@ -384,19 +450,6 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/supervision/test": { not: "tries the supervisor's connection" },
   "POST /api/supervision/runs": { not: "starts a supervision run" },
   "POST /api/supervision/onboarding": { not: "the supervisor's first-run questions" },
-  ...Object.fromEntries([
-    "POST /api/channels/records", "POST /api/channels/records/remove", "POST /api/channels/public-url", "POST /api/channels/approve", "POST /api/channels/dismiss",
-    "POST /api/connectors/begin", "POST /api/connectors/connect", "POST /api/quotas", "POST /api/config", "POST /api/provider/fallbacks", "POST /api/supervision/key",
-    "POST /api/supervision/settings", "POST /api/agents/pause", "POST /api/agents/resume", "POST /api/agents/push-budget", "POST /api/long-work", "POST /api/jev",
-    "POST /api/scopes", "POST /api/bundles/attach", "POST /api/hooks/rotate", "POST /api/hooks/revoke-previous", "POST /api/vault", "POST /api/vault/remove",
-    "POST /api/secrets/requests/answer", "POST /api/secrets/requests/dismiss", "POST /api/prompt-parts", "POST /api/teaching-drafts/approve",
-    "POST /api/teaching-drafts/reject", "POST /api/teaching-drafts/rollback", "POST /api/box/up", "POST /api/box/image/update", "POST /api/box/limits",
-    "POST /api/box/reset", "POST /api/boxes/attach", "POST /api/boxes/detach", "POST /api/boxes/revoke", "POST /api/boxes/update", "POST /api/boxes/stranded/delete",
-    "POST /api/nodes", "POST /api/nodes/enrol", "POST /api/nodes/revoke", "POST /api/installation/merge", "POST /api/diagnostics/heap-snapshot",
-    "POST /api/memory/team-review", "POST /api/memory/team-review/setting", "POST /api/guests", "POST /api/guests/answers", "POST /api/guests/audit/approve",
-    "POST /api/guests/audit/discard", "POST /api/guests/cap", "POST /api/guests/collections", "POST /api/guests/collections/remove", "POST /api/guests/collections/rename",
-    "POST /api/guests/hold", "POST /api/guests/knowledge", "POST /api/guests/knowledge/remove", "POST /api/guests/ticks", "POST /api/guests/window",
-  ].map(route => [route, { pending: PR2 }])),
 };
 
 /** The Admin routes that change state, each with the text that handles it. */
@@ -435,12 +488,16 @@ function adminRouteProblems(files: readonly { path: string; text: string }[], ta
   for (const [route, handler] of adminRoutes(files)) {
     const entry = table[route];
     if (entry === undefined) { problems.push(`${route} (${handler.path}): an Admin route that changes state and says nothing about its record`); continue; }
+    if ("ledger" in entry) {
+      const writer = files.find(file => file.path === entry.writer)?.text ?? "";
+      if (!writer.includes(entry.ledger) || !/appendLineDurably|appendTokenRecord/.test(writer)) problems.push(`${route}: ${entry.writer} does not append ${entry.ledger} durably`);
+    }
     if (!("acts" in entry)) continue;
     const text = handler.text + (entry.via === undefined ? "" : files.find(file => file.path === entry.via)?.text ?? "");
     // An act is a whole literal; one ending in "." is a family written from a template (`personal-box.${action}`).
     const literal = (act: string) => new RegExp(`["'\`]${act.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${act.endsWith(".") ? "" : "[\"'\`]"}`);
     for (const act of entry.acts) if (!literal(act).test(text)) problems.push(`${route} (${handler.path}): never writes ${act}`);
-    if (handler.path === "web/server.ts" && !/\badminAct\b/.test(handler.text)) problems.push(`${route} (${handler.path}): does not write through the request's adminAct`);
+    if (handler.path === "web/server.ts" && !/\badminAct(?:Refused)?\b/.test(handler.text)) problems.push(`${route} (${handler.path}): does not write through the request's adminAct`);
   }
   return problems;
 }
@@ -450,7 +507,6 @@ test("every Admin route that changes state writes the administration ledger firs
   assert.deepEqual(adminRouteProblems(files, ADMIN_ROUTES), [], "record the act (src/host/admin-ledger.ts) before it takes effect, then add the route to ADMIN_ROUTES");
   const found = adminRoutes(files);
   assert.deepEqual(Object.keys(ADMIN_ROUTES).filter(route => !found.has(route)), [], "a route in ADMIN_ROUTES that no longer exists: take it out");
-  assert.ok(Object.values(ADMIN_ROUTES).filter(entry => "pending" in entry).length <= 58, "the routes still to be recorded only fall");
 
   // The guard itself: a new Admin route that changes state without the writer fails, and so does one that stops writing.
   const server = (body: string) => [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  if (refusedRole("admin")) return;\n  ${body}\n}` }];

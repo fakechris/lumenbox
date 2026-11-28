@@ -1,12 +1,14 @@
 /** Each agent's spend lines and today's spend, read and set from the page (INV-1615): admin only, like the roster. */
 
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import type { SpendLimitConfig, SpendLimits, SpendToday } from "../host/spend-limits.ts";
 import { apiError } from "./api-error.ts";
 
 export async function spendLimitRoute(
   route: string,
   limits: SpendLimits,
-  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[] }
+  deps: { readJson: () => Promise<Record<string, unknown>>; refusedAdmin: () => boolean; agentIds: () => string[]; record: WriteAdminAct }
 ): Promise<{ status: number; body: unknown } | undefined> {
   if (route === "GET /api/agents/spend-limits") {
     if (deps.refusedAdmin()) return { status: 0, body: null };
@@ -25,6 +27,8 @@ export async function spendLimitRoute(
     if (raw === undefined || raw === null || raw === "") continue;
     asked[key] = Number(raw);
   }
+  const reset = body.limits === null || Object.keys(asked).length === 0;
+  const refused = unrecorded(deps.record, { act: "spend.limits", subject: id, after: reset ? "default" : JSON.stringify(asked) }); if (refused) return refused;
   try {
     limits.setLimits(id, body.limits === null || Object.keys(asked).length === 0 ? null : asked);
   } catch (error) {

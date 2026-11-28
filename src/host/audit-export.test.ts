@@ -47,11 +47,17 @@ function home(): { root: string; registry: AgentRegistry; ada: string; bob: stri
   writeFileSync(join(root, "auto-review.jsonl"), line({ at: "2026-09-10T10:01:00Z", agent: "Ada", tool: "bash", verdict: "ALLOW", reason: `curl -H 'Authorization: Bearer ${SECRET}'` }));
   writeFileSync(join(root, "answer-review.jsonl"), line({ at: "2026-09-10T10:01:30Z", agent: "Ada", messageId: "m1", category: "PASS", reason: "direct" }));
   writeFileSync(join(root, "vault-audit.jsonl"), line({ at: "2026-09-10T10:02:00Z", secretId: "SHOP_PASSWORD", agentId: ada, allowed: true }) + line({ at: "2026-09-10T10:02:00Z", secretId: "X", agentId: bob, allowed: false }));
+  // The generation a rotation moved aside (egress/events.ts): read before the live file (INV-2313).
+  writeFileSync(join(root, "network-events.jsonl.1"), line({ at: "2026-09-10T09:03:00Z", box: registry.box.id, host: "rotated.example", port: 443, allowed: true }));
+  // An edit of Ada's memory and one of Bob's (memory-admin.ts): each box's export carries its own agents'.
+  writeFileSync(join(root, "memory-audit.jsonl"), line({ at: "2026-09-10T10:05:00Z", by: "p-admin", agentId: ada, scope: "own", action: "withdraw", key: "k1", fromVersion: "v1", before: "old" })
+    + line({ at: "2026-09-10T10:05:00Z", by: "p-admin", agentId: bob, scope: "own", action: "edit", key: "k2", fromVersion: "v2", before: "a", after: "b" }));
   writeFileSync(join(root, "network-events.jsonl"), line({ at: "2026-09-10T10:03:00Z", box: registry.box.id, host: "api.github.com", port: 443, allowed: true }) + line({ at: "2026-09-10T10:03:00Z", box: grok.id, host: "x.test", port: 443, allowed: false }));
   writeFileSync(join(root, "turns.jsonl"), line({ id: "t1", event: "begin", agentId: ada, at: "2026-09-10T10:00:00Z", attempt: 1 }));
   // What an organisation skill was allowed to run, per box (INV-2222): each box's own answers travel with that box only.
   writeFileSync(join(root, "org-skill-setup.jsonl"), line({ kind: "consent", at: "2026-09-10T10:04:00Z", box: registry.box.id, slug: "hello", digest: "d1", version: 1, agreed: true, by: "p-ann", via: "chat" }) + line({ kind: "consent", at: "2026-09-10T10:04:00Z", box: grok.id, slug: "hello", digest: "d1", version: 1, agreed: false, by: "p-bo", via: "page" }));
-  writeFileSync(join(root, "org-skills.jsonl"), line({ at: "2026-09-10T09:00:00Z", act: "publish", slug: "hello", by: "p-admin", version: 1 }) + line({ at: "2026-09-10T09:30:00Z", act: "offer", slug: "x", by: "p-ann" }));
+  writeFileSync(join(root, "org-skills.jsonl"), line({ at: "2026-09-10T09:00:00Z", act: "publish", slug: "hello", by: "p-admin", version: 1 }) + line({ at: "2026-09-10T09:30:00Z", act: "offer", slug: "x", by: "p-ann" })
+    + line({ at: "2026-09-10T09:40:00Z", act: "decide", slug: "x", by: "p-admin", offer: "o1", decision: "declined", reason: "duplicate" }));
   writeFileSync(join(root, "activations.jsonl"), line({ type: "told", at: "2026-09-10T10:04:00Z", by: "activation", subject: "p01", principalId: "ding:p01", delivered: false, why: "never opened a chat" })
     + line({ type: "told", at: "2026-08-01T10:04:00Z", by: "activation", subject: "p02", principalId: "ding:p02", delivered: true }));
   writeFileSync(join(root, "vault.json"), JSON.stringify({ secrets: [{ id: "SHOP_PASSWORD", value: PASSWORD, grants: [] }, { id: "short", value: "abc", grants: [] }] }));
@@ -90,10 +96,12 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     assert.equal(manifest.files["auto-review.jsonl"], 1);
     assert.equal(manifest.files["answer-review.jsonl"], 1);
     assert.equal(manifest.files["vault-audit.jsonl"], 1);
-    assert.equal(manifest.files["network-events.jsonl"], 1);
+    assert.equal(manifest.files["network-events.jsonl"], 2, "the rotated generation and the live file");
+    assert.match(readFileSync(join(out, "network-events.jsonl"), "utf8"), /rotated\.example[\s\S]*api\.github\.com/, "older generation first");
+    assert.equal(manifest.files["memory-audit.jsonl"], 1, "Ada's memory edit; Bob's is his box's");
     assert.equal(manifest.files["turns.jsonl"], 1);
     assert.equal(manifest.files["org-skill-setup.jsonl"], 1, "this box's consent, not the other's");
-    assert.equal(manifest.files["org-skills.jsonl"], 1, "who published which version; a member's offer is not this box's record");
+    assert.equal(manifest.files["org-skills.jsonl"], 2, "who published which version and the Admin's decision on an offer; a member's offer is not this box's record");
     assert.deepEqual(readFileSync(join(out, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line).act), ["personal-box.transfer", "people.role"], "this box's hand-over, not the other's keep; a role is the installation's");
     assert.equal(manifest.files["activations.jsonl"], 1, "who was let in and told is the installation's, placed by time alone");
     assert.equal(manifest.files[join("transcripts", ada, "main.jsonl")], 2);
@@ -121,6 +129,7 @@ test("an export is one box's ledgers inside the window, secrets redacted, and re
     assert.deepEqual(other.agents.map(a => a.name), ["Bob"]);
     assert.equal(other.files["usage.jsonl"], 1);
     assert.equal(other.files["network-events.jsonl"], 1);
+    assert.equal(other.files["memory-audit.jsonl"], 1);
     assert.equal(other.files["vault-audit.jsonl"], 1);
     assert.equal(other.files["org-skill-setup.jsonl"], 1);
     assert.equal(other.files["administration.jsonl"], 2, "its own keep, and the role every box's export carries");
@@ -280,7 +289,7 @@ test("network events carry the agent, turn and tool call the relay attributed th
     const out = join(root, "attributed-export");
     exportAudit({ home: root, registry, box: registry.box.id, from: "2026-09-10T00:00:00Z", to: "2026-09-11T00:00:00Z", out });
     const events = readAuditExport(out).records["network-events.jsonl"]!;
-    assert.equal(events.length, 2, "the box's own event and the one attributed to its agent");
+    assert.equal(events.length, 3, "the box's own events (live and rotated) and the one attributed to its agent");
     const attributed = events.find(event => event.host === "vendor.test")!;
     assert.deepEqual(
       [attributed.attribution, attributed.agentId, attributed.turnId, attributed.toolUseId, attributed.jobId],

@@ -165,7 +165,11 @@ export class DeviceStore {
   private devices: StoredDevice[] = [];
   private readOnly = false;
 
-  constructor(private readonly path?: string, warn: (line: string) => void = () => {}, private readonly record: (record: TokenRecord) => void = () => {}, private readonly now: () => Date = () => new Date()) {
+  constructor(
+    private readonly path?: string, warn: (line: string) => void = () => {}, private readonly record: (record: TokenRecord) => void = () => {}, private readonly now: () => Date = () => new Date(),
+    /** A sign-in's line, before the device exists; throws when it cannot be written, and no device is made (docs/111 §7, INV-2313). */
+    private readonly recordMint: (record: TokenRecord) => void = record,
+  ) {
     if (path === undefined || !existsSync(path)) return;
     try {
       this.devices = ((JSON.parse(readFileSync(path, "utf8")) as { devices?: StoredDevice[] }).devices ?? []).filter(device => typeof device.id === "string" && Array.isArray(device.refresh));
@@ -208,14 +212,14 @@ export class DeviceStore {
       scopes: [...new Set(input.scopes)], createdAt: at(now), familyId: `fam_${randomBytes(8).toString("hex")}`, familyExpiresAt: at(now + FAMILY_TTL_MS),
       ...(input.stepUpKey !== undefined ? { stepUpKey: input.stepUpKey } : {}), ...(input.relay !== undefined ? { relay: input.relay } : {}), access: [], refresh: [],
     };
-    const tokens = this.mintPair(device, now);
-    this.devices.push(device);
-    this.save();
-    this.record({
+    this.recordMint({
       at: device.createdAt, event: "minted", kind: "device", id: device.id, for: device.principalId, label: device.name, scopes: device.scopes, expiresAt: device.familyExpiresAt,
       method: device.method, ...(device.providerId !== undefined ? { provider: device.providerId } : {}), family: device.familyId, by: input.by,
       ...(input.signedInAt !== undefined ? { signedInAt: input.signedInAt } : {}),
     });
+    const tokens = this.mintPair(device, now);
+    this.devices.push(device);
+    this.save();
     return { device: viewOf(device), tokens };
   }
 

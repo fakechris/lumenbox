@@ -4,6 +4,8 @@
  * and the manual page that says how to work with others. There is no conversion route: a
  * personal installation is never turned into an organisation.
  */
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import { apiError } from "./api-error.ts";
@@ -34,7 +36,7 @@ export function routeErrorReply(error: unknown, locale: Locale): { status?: numb
  */
 export async function mergeRoute(route: string, deps: {
   paths: () => MergePaths; desktop: boolean; doorType: (door: string) => string | undefined;
-  refusedAdmin: () => boolean; readJson: () => Promise<Record<string, unknown>>; by: () => string; log: (line: string) => void;
+  refusedAdmin: () => boolean; readJson: () => Promise<Record<string, unknown>>; by: () => string; log: (line: string) => void; record: WriteAdminAct;
 }): Promise<{ status: number; body: unknown } | undefined> {
   if (route !== "GET /api/installation/merge" && route !== "POST /api/installation/merge") return undefined;
   if (deps.refusedAdmin()) return { status: 0, body: undefined };
@@ -46,6 +48,7 @@ export async function mergeRoute(route: string, deps: {
   const body = await deps.readJson();
   const declining = body.decline === true;
   if ((body.confirm === true) === declining || typeof body.digest !== "string") return { status: 400, body: apiError("merge-confirm-needed") };
+  const refused = unrecorded(deps.record, { act: declining ? "installation.merge-declined" : "installation.merge", subject: body.digest }); if (refused) return refused;
   try {
     if (declining) {
       declineMerge(deps.paths(), { digest: body.digest, by: deps.by(), desktop: deps.desktop });

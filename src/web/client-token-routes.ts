@@ -92,9 +92,12 @@ export async function clientTokenRoute(route: string, deps: ClientTokenDeps): Pr
   if (typeof view === "string") return refused(view);
   if (kind === "personal" && body.view !== undefined) return refused("only a service token has a view");
   const now = (deps.now ?? (() => new Date()))();
-  const minted = deps.tokens.mintClient({
-    kind, principalId: holder, label: String(body.label ?? ""), scopes: scopes as Scope[], expiresAt: new Date(now.getTime() + days * DAY_MS), by, now,
-    ...(view !== undefined ? { view } : {}), ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}),
-  });
+  let minted: ReturnType<typeof deps.tokens.mintClient>;
+  try { // its line in tokens.jsonl first: a token whose minting could not be written is not made (INV-2313)
+    minted = deps.tokens.mintClient({
+      kind, principalId: holder, label: String(body.label ?? ""), scopes: scopes as Scope[], expiresAt: new Date(now.getTime() + days * DAY_MS), by, now,
+      ...(view !== undefined ? { view } : {}), ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}),
+    });
+  } catch { return { status: 503, body: apiError("admin-ledger-failed") }; }
   return { status: 200, body: { token: minted.token, credential: minted.credential } };
 }

@@ -15,7 +15,8 @@ import { soleAdmin, type Principal, type Principals, type Role } from "../host/p
 import type { Invite } from "../host/invite-redeem.ts";
 import { doorOfIdentity } from "../host/self-merge.ts";
 import type { InviteStore } from "./invite-store.ts";
-import { recorded, type AdminAct, type WriteAdminAct } from "../host/admin-ledger.ts";
+import type { AdminAct, WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded, unrecordedMint } from "./admin-act.ts";
 
 /** A live code: who it admits (or links), what the admin wrote it is for, and until when. */
 export interface PendingInvite extends Invite { note?: string }
@@ -97,9 +98,6 @@ export interface PeopleDeps {
 
 type Reply = { status: number; body: unknown };
 
-/** What an act that could not be written answers: nothing was done (docs/111 §7). */
-const NOT_RECORDED: Reply = { status: 503, body: apiError("admin-ledger-failed") };
-
 export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Reply | undefined> {
   const removing = route === "POST /api/principals/remove";
   const revoking = route === "POST /api/principals/revoke-sign-in";
@@ -156,7 +154,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
         if (soleAdmin(roster) === person.id && !liveHere && !deps.usableSignIns({ ...person, identities }).length)
           return { status: 409, body: apiError("sign-in-last-admin") };
       }
-      if (!recorded(deps.record, { act: "people.sign-in-revoke", person: person.id, subject: identity })) return NOT_RECORDED;
+      const refused = unrecorded(deps.record, { act: "people.sign-in-revoke", person: person.id, subject: identity }); if (refused) return refused;
       principals.save(roster.map(entry => entry.id === person.id ? { ...entry, identities } : entry));
       deps.signInEnded(identity);
       return { status: 200, body: { principals: principals.list() } };
@@ -164,7 +162,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     const kept = roster.filter(entry => entry.id !== person.id);
     if (leavesNoAdmin(roster, kept)) return { status: 409, body: apiError("last-admin") };
     // The removal is written first; what becomes of their computers is written by the plan, before anything moves.
-    if (!recorded(deps.record, { act: "people.remove", person: person.id, before: person.role })) return NOT_RECORDED;
+    const refused = unrecorded(deps.record, { act: "people.remove", person: person.id, before: person.role }); if (refused) return refused;
     let dispose: () => Promise<void>;
     try { dispose = deps.planRemoval(person, kept, body.disposition); }
     catch (error) { return { status: 409, body: { error: (error as Error).message } }; }
@@ -184,7 +182,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     const principalId = String(body.principalId ?? "").trim(), roster = principals.list(), person = roster.find(entry => entry.id === principalId);
     if (person === undefined) return { status: 404, body: apiError("person-unknown", { person: principalId }) };
     if (leavesNoAdmin(roster, roster.filter(entry => entry.id !== person.id))) return { status: 409, body: apiError("last-admin") };
-    if (!recorded(deps.record, { act: "people.sign-out", person: person.id })) return NOT_RECORDED;
+    const refused = unrecorded(deps.record, { act: "people.sign-out", person: person.id }); if (refused) return refused;
     const epoch = deps.signOut(person.id);
     deps.log(`signed out everywhere: ${person.name} (generation ${epoch})`);
     return { status: 200, body: { name: person.name, epoch } };
@@ -203,8 +201,8 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
   const minutes = inviteMinutes(body.minutes);
   const invite: PendingInvite = { role, ...(person ? { principalId: person.id } : {}), ...(note ? { note } : {}), expiresAt: now + minutes * 60_000 };
   // An invite is a credential, so its record is tokens.jsonl's (token-ledger.ts), written before the code exists (INV-2313).
-  try { deps.recordInvite({ ...(person ? { for: person.id } : {}), role, expiresAt: new Date(invite.expiresAt).toISOString(), ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}) }); }
-  catch { return NOT_RECORDED; }
+  const unwritten = unrecordedMint(() => deps.recordInvite({ ...(person ? { for: person.id } : {}), role, expiresAt: new Date(invite.expiresAt).toISOString(), ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}) }));
+  if (unwritten) return unwritten;
   const code = deps.newCode();
   invites.set(code, invite);
   deps.log(`channel invite: ${person ? `for ${person.name}` : role}, ${minutes} min, created`); // never the code: a log reader could redeem it
