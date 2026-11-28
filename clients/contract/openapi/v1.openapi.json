@@ -7789,7 +7789,7 @@
           },
           "redirectUri": {
             "type": "string",
-            "description": "Where the browser goes back to the app: a `lumenbox:` address, or for a desktop client `http://127.0.0.1:<port>/…`. The code and `state` are added to it.",
+            "description": "Back to the app: an https app link registered in `AGENTBOX_APP_REDIRECTS` (exactly), a `lumenbox:` address, or a desktop client's `http://127.0.0.1:<port>/…`. `code` and `state` are added.",
             "maxLength": 512
           },
           "state": {
