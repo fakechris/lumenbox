@@ -403,11 +403,16 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
 function adminRoutes(files: readonly { path: string; text: string }[]): Map<string, { path: string; text: string }> {
   const MUTATING = /"((?:POST|DELETE|PUT|PATCH) \/api\/[^"]*)"/g;
   const found = new Map<string, { path: string; text: string }>();
+  // The handler's block, counting braces outside strings and comments: a quoted "}" does not end it.
   const blockAt = (text: string, at: number): string => {
     let depth = 0;
     for (let i = text.indexOf("{", at); i >= 0 && i < text.length; i++) {
-      if (text[i] === "{") depth++;
-      else if (text[i] === "}" && --depth === 0) return text.slice(at, i + 1);
+      const c = text[i]!;
+      if (c === '"' || c === "'" || c === "`") { for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++; }
+      else if (c === "/" && text[i + 1] === "/") i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+      else if (c === "/" && text[i + 1] === "*") i = text.indexOf("*/", i) < 0 ? text.length : text.indexOf("*/", i) + 1;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) return text.slice(at, i + 1);
     }
     return text.slice(at);
   };
@@ -432,7 +437,9 @@ function adminRouteProblems(files: readonly { path: string; text: string }[], ta
     if (entry === undefined) { problems.push(`${route} (${handler.path}): an Admin route that changes state and says nothing about its record`); continue; }
     if (!("acts" in entry)) continue;
     const text = handler.text + (entry.via === undefined ? "" : files.find(file => file.path === entry.via)?.text ?? "");
-    for (const act of entry.acts) if (!new RegExp(`["'\`]${act.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(text)) problems.push(`${route} (${handler.path}): never writes ${act}`);
+    // An act is a whole literal; one ending in "." is a family written from a template (`personal-box.${action}`).
+    const literal = (act: string) => new RegExp(`["'\`]${act.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${act.endsWith(".") ? "" : "[\"'\`]"}`);
+    for (const act of entry.acts) if (!literal(act).test(text)) problems.push(`${route} (${handler.path}): never writes ${act}`);
     if (handler.path === "web/server.ts" && !/\badminAct\b/.test(handler.text)) problems.push(`${route} (${handler.path}): does not write through the request's adminAct`);
   }
   return problems;
@@ -452,4 +459,9 @@ test("every Admin route that changes state writes the administration ledger firs
     "POST /api/new-thing (web/server.ts): never writes thing.change", "POST /api/new-thing (web/server.ts): does not write through the request's adminAct",
   ]);
   assert.deepEqual(adminRouteProblems(server(`if (!recorded(adminAct, { act: "thing.change" })) return; thing.change();`), { "POST /api/new-thing": { acts: ["thing.change"] } }), []);
+  assert.deepEqual(adminRouteProblems(server(`if (!recorded(adminAct, { act: "thing.changed" })) return;`), { "POST /api/new-thing": { acts: ["thing.change"] } }), [
+    "POST /api/new-thing (web/server.ts): never writes thing.change",
+  ], "another act's name is not this one");
+  const quoted = [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  const marker = "}"; // }\n  if (refusedRole("admin")) return;\n  thing.change();\n}` }];
+  assert.equal(adminRouteProblems(quoted, {}).length, 1, "a brace in a string or a comment does not end the handler");
 });

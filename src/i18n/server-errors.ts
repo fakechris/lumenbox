@@ -221,6 +221,7 @@ export const SERVER_ERRORS = {
   "err.group-messages": ["groupMessages 必须是 \"all\" 或 \"addressed\"。", "groupMessages must be \"all\" or \"addressed\"."],
   "err.knock-unknown": ["没有这个 id 的人在等待。", "Nobody with that id is waiting."],
   "err.principals-array": ["principals 必须是数组", "principals must be an array"],
+  "err.principals-identity-twice": ["同一个登录方式不能同时属于两个人：先从其中一人那里去掉。", "One sign-in can't belong to two people: take it off one of them first."],
   "err.principals-use-remove": ["请使用成员移除操作，不要从名单中省略成员。", "Use the member removal action instead of omitting a member from the roster."],
   "err.person-unknown": ["没有这个人：{person}", "No such person: {person}"],
   "err.sign-in-unknown": ["此成员已没有这个登录身份。", "This member no longer has that sign-in."],

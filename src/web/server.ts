@@ -246,7 +246,7 @@ import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionsFor } from "./decisions.ts"; import { type ApprovalAnswerDeps, answerApproval } from "./approval-answer.ts";
 import { type SecretAnswerDeps, type SecretRequest, answerSecret, dismissSecret } from "./secret-requests.ts"; import { personActions } from "./person-actions.ts"; import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts"; import { mobileRelayAddress, pushGatewayUrl } from "../config.ts"; // a personal installation's phones (INV-2327)
-import { leavesNoAdmin, peopleRoute, rosterActs } from "./people-routes.ts"; import { InviteStore } from "./invite-store.ts";
+import { claimedTwice, leavesNoAdmin, peopleRoute, rosterActs } from "./people-routes.ts"; import { InviteStore } from "./invite-store.ts";
 import { Directories } from "../host/directory.ts"; import { Activations, activationRole } from "../host/activations.ts"; import { admission, activationRoute, joinRequestWords } from "./activation-routes.ts";
 import { directoryHelpers } from "../channels/directory-sources.ts";
 import { mayReadScopedEvent } from "./event-visibility.ts";
@@ -4875,6 +4875,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (previous.some(person => !roster.some(next => next.id === person.id))) {
             send(res, 409, apiError("principals-use-remove")); return;
           }
+          if (claimedTwice(roster)) { send(res, 409, apiError("principals-identity-twice")); return; }
           if (!recorded(adminAct, ...rosterActs(previous, roster))) { send(res, 503, apiError("admin-ledger-failed")); return; } // written before it changes (INV-2313)
           principals.save(roster);
           const dropped = previous.flatMap(person => person.identities.filter(identity => !(roster.find(next => next.id === person.id)?.identities ?? []).includes(identity)));

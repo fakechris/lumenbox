@@ -62,7 +62,7 @@ Three rules follow, and every capability in §2 is checked against them:
 | An Admin may not | Enforced by | State |
 |---|---|---|
 | Enter a personal box, read its conversations, files or memory | `mayEnterBox`, `mayReadBox`, `mayReadAgent` | Holds on the main routes. **Broken** in three places: promoting a memory by version, task receipts, the team-memory review list (INV-2297) |
-| Make a personal box theirs | — | **Broken**: transfer accepts the Admin as recipient and records nothing (INV-2298) |
+| Make a personal box theirs | `personal-box-routes.ts` refuses the Admin as recipient (`personal-box-transfer-self`); a box whose owner can still sign in moves only on their yes | Holds (INV-2298); every act is written first |
 | Run anything in a person's box | No exec route; organisation skills ask the owner (INV-2222, in review) | Holds once #868 merges |
 | See a secret's value | `Vault.list()` omits values; export redacts | Holds |
 | Act as another person | No impersonation route; tokens are minted for the caller | Holds |
@@ -80,7 +80,7 @@ process.
 |---|---|---|---|
 | `sign-ins.jsonl` | Sign-ins that worked and that failed or were limited, with address and peer | Yes | **No** |
 | `desktop-sessions.jsonl` | Who watched or drove which desktop, how long, whether input was sent | Yes | **No** |
-| `administration.jsonl` | Every other Admin act (§2.1), written before it takes effect: who, at which role, what, to whom or what, when, from which address and door (`src/host/admin-ledger.ts`) | Yes: a box's acts with that box, the rest with every box | **No** |
+| `administration.jsonl` | The people acts (a person added, a role, a sign-in linked or taken, a removal, a sign-out) and the personal-box acts, written before they take effect: who, at which role, what, to whom or what, when, from which address and door (`src/host/admin-ledger.ts`). The acts §2.1 still calls log only come here next (§8) | Yes: a box's acts with that box, the rest with every box | **No** |
 | `tokens.jsonl` | Credentials minted, revoked, rotated: side-door and client tokens, devices, invites, connection codes, box tokens | Yes | **No** |
 | `activations.jsonl` | Activations, requests, enrolment, boxes asked for, leaving, held syncs | Yes | **No** (the route exists) |
 | `org-skills.jsonl` | Publish, update, withdraw, require (and, with #868, members' consent) | Yes | **No** (the route exists) |
@@ -162,7 +162,7 @@ machine — the export is the way out.
 | # | Gap | Item |
 |---|---|---|
 | 1 | An Admin can read a member's agent's memory by promoting it; receipts and the team-memory review are not filtered by box | INV-2297 (bug) |
-| 2 | An Admin can transfer a personal box to themselves; personal-box acts record nothing | INV-2298 (bug) |
+| 2 | ~~An Admin can transfer a personal box to themselves; personal-box acts record nothing~~ | Closed by INV-2298 |
 | 3 | Channels, quotas, keys, scopes, bundles, hooks, vault changes and the rest of the box acts are log only (people and personal boxes are written first; the guard's `pending` list names the rest) | INV-2313 PR 2 |
 | 4 | `memory-audit` is not in the export; `network-events.1` is not read | INV-2313 PR 2 |
 | 5 | The export is per box, CLI only, with no role | To propose: an organisation-wide export, Admin-only, from the page as well |

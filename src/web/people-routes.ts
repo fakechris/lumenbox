@@ -39,14 +39,26 @@ export function leavesNoAdmin(before: readonly Pick<Principal, "role">[], after:
  */
 export function rosterActs(before: readonly Principal[], after: readonly Principal[]): AdminAct[] {
   return after.flatMap((next): AdminAct[] => {
-    const was = before.find(person => person.id === next.id);
+    const was = before.find(person => person.id === next.id), identities = signInsOf(next);
     if (was === undefined) return [{ act: "people.add", person: next.id, after: next.role }];
     return [
       ...(was.role !== next.role ? [{ act: "people.role", person: next.id, before: was.role, after: next.role }] : []),
-      ...next.identities.filter(identity => !was.identities.includes(identity)).map(subject => ({ act: "people.sign-in-link", person: next.id, subject })),
-      ...was.identities.filter(identity => !next.identities.includes(identity)).map(subject => ({ act: "people.sign-in-revoke", person: next.id, subject })),
+      ...identities.filter(identity => !was.identities.includes(identity)).map(subject => ({ act: "people.sign-in-link", person: next.id, subject })),
+      ...was.identities.filter(identity => !identities.includes(identity)).map(subject => ({ act: "people.sign-in-revoke", person: next.id, subject })),
     ];
   });
+}
+
+/** A person's sign-ins as the roster keeps them: trimmed, each once. */
+const signInsOf = (person: Pick<Principal, "identities">) => [...new Set(person.identities.map(identity => identity.trim()).filter(Boolean))];
+
+/**
+ * Whether a roster gives one sign-in to two people. The roster would keep the first and drop the second without a word, so
+ * the ledger would say a sign-in was linked that never was: such a save is refused before anything is written (INV-2313).
+ */
+export function claimedTwice(roster: readonly Pick<Principal, "identities">[]): boolean {
+  const all = roster.flatMap(signInsOf);
+  return new Set(all).size !== all.length;
 }
 
 export interface PeopleDeps {

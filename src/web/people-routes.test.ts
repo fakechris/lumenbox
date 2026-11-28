@@ -255,6 +255,11 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     const cleoCookie = await login(cleo.code, "Cleo"), cleoId = (await people()).people.find(row => row.name === "Cleo")!.id;
     const withPhone = new Principals().list().map(person => person.id === cleoId ? { ...person, identities: [...person.identities, "web:cleo-phone"] } : person);
     assert.equal((await post("/api/principals", { principals: withPhone })).status, 200);
+    // A sign-in given to two people would be dropped from the second without a word, so the ledger would say a link that never was.
+    const linesBefore = lines().length;
+    const twice = await post("/api/principals", { principals: withPhone.map(person => person.id === ada.id ? { ...person, identities: [...person.identities, " web:cleo-phone"] } : person) });
+    assert.deepEqual([twice.status, ((await twice.json()) as { code: string }).code], [409, "principals-identity-twice"]);
+    assert.equal(lines().length, linesBefore, "a refused save writes nothing");
     rmSync(ledger); mkdirSync(ledger); // appending to a directory fails, as a full or read-only disk does
     const cleoRow = () => new Principals().byId(cleoId)!;
     const refusedAct = async (path: string, body: unknown) => {
