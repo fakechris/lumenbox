@@ -292,7 +292,7 @@ export const SCHEMAS = {
     provider: text("An `AuthProvider.id`.", { maxLength: 200 }),
     codeChallenge: text("BASE64URL(SHA-256(code verifier)), without padding: 43 characters.", { pattern: "^[A-Za-z0-9_-]{43}$" }),
     codeChallengeMethod: known("`S256`; nothing else is accepted.", ["S256"]),
-    redirectUri: text("Where the browser goes back to the app: a `lumenbox:` address, or for a desktop client `http://127.0.0.1:<port>/…`. The code and `state` are added to it.", { maxLength: 512 }),
+    redirectUri: text("Back to the app: an https app link registered in `AGENTBOX_APP_REDIRECTS` (exactly), a `lumenbox:` address, or a desktop client's `http://127.0.0.1:<port>/…`. `code` and `state` are added.", { maxLength: 512 }),
     state: text("Given back unchanged on `redirectUri`: the app checks it is its own.", { maxLength: 512 }),
   }, ["provider", "codeChallenge", "codeChallengeMethod", "redirectUri"]),
   OAuthStarted: object("Where to send the person: open `authorizationUrl` in the system's authentication browser.", {

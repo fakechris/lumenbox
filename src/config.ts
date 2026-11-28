@@ -649,9 +649,9 @@ export function chosenBoxCpus(env: NodeJS.ProcessEnv = process.env): string | un
  */
 export function trustsGatewayIdentity(env: NodeJS.ProcessEnv = process.env): boolean { return env.AGENTBOX_TRUST_GATEWAY_IDENTITY === "1"; }
 export const gatewayIdentityKey = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.AGENTBOX_GATEWAY_IDENTITY_KEY?.trim() || undefined;
-
 /** An eval run (docs/105), set by the benchmark adapter: see host/missing-tools.ts. */ export const evalMode = (env: NodeJS.ProcessEnv = process.env): boolean => env.AGENTBOX_EVAL === "1";
 /** Where phones are woken from (docs/110 §5); parsed in push-gateway/gateway-url.ts. */ export const pushGatewayUrl = (env = process.env): string | undefined => env.AGENTBOX_PUSH_GATEWAY_URL ?? loadConfig().env?.AGENTBOX_PUSH_GATEWAY_URL;
+/** https app links a device sign-in's code may go to (docs/110 §4.4); parsed in web/app-redirects.ts. */ export const appRedirects = (env = process.env) => env.AGENTBOX_APP_REDIRECTS ?? loadConfig().env?.AGENTBOX_APP_REDIRECTS;
 /** The phone relay (docs/110 §3); unset, phone access is off. */ export const mobileRelayAddress = (env = process.env): string | undefined => (env.AGENTBOX_MOBILE_RELAY ?? loadConfig().env?.AGENTBOX_MOBILE_RELAY)?.trim() || undefined;
 
 /**

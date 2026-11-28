@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
-import { server, REDIRECT, SUCCEED, assertRefusal, type Doc } from "./testing/contract-world.test.ts";
+import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
   const box = await server(t, { door: true });
@@ -414,6 +414,17 @@ test("a phone signs in through the organisation's door with PKCE or a page's pai
   await assertRefusal(await exchange(other.code, other.verifier, "lumenbox://oauth/elsewhere"), "auth-code-invalid", "another redirectUri spends the code and gets nothing");
   await assertRefusal(await exchange(first.code, randomBytes(32).toString("base64url")), "auth-code-invalid", "a verifier that is not the challenge's");
   await assertRefusal(await exchange(first.code, first.verifier), "auth-code-invalid", "and the code is spent by the wrong try: it works once");
+  // A registered https app link is sent the code as the scheme is, and only it exchanges it; an unregistered one is refused at the start.
+  const linked = await box.doorCode("union-dee", { redirectUri: APP_LINK });
+  assert.deepEqual([linked.location.origin + linked.location.pathname, linked.location.searchParams.get("state")], [APP_LINK, "app-state"]);
+  await assertRefusal(await exchange(linked.code, linked.verifier, REDIRECT), "auth-code-invalid", "the scheme's address does not exchange an app link's code");
+  const relinked = await box.doorCode("union-dee", { redirectUri: APP_LINK });
+  const viaLink = await json<{ tokens: Tokens }>(exchange(relinked.code, relinked.verifier, APP_LINK));
+  await json(box.call(op("signOutDevice"), { token: viaLink.tokens.accessToken }));
+  for (const redirectUri of [`${APP_LINK}/`, APP_LINK.replace("https://app.", "https://sub.app."), APP_LINK.replace("https:", "http:")]) {
+    await assertRefusal(await post("startOAuth", { ...WELL_FORMED.startOAuth, redirectUri }), "auth-redirect-invalid", redirectUri);
+  }
+  assert.ok(box.logs.some(line => line.includes("AGENTBOX_APP_REDIRECTS: not an address is left out")), "the entry left out is named when the server starts");
   const opened = await fetch(`${box.base}${new URL(first.authorizationUrl).pathname}${new URL(first.authorizationUrl).search}`, { redirect: "manual" });
   assert.equal(opened.status, 400, "the start's address works once too");
   await opened.body?.cancel();

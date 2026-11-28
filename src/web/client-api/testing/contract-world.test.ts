@@ -22,7 +22,7 @@ import assert from "node:assert/strict";
 
 export const KEYS = [
   "AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES",
-  "AGENTBOX_PROVIDER", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY", "AGENTBOX_PUSH_GATEWAY_URL",
+  "AGENTBOX_PROVIDER", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY", "AGENTBOX_PUSH_GATEWAY_URL", "AGENTBOX_APP_REDIRECTS",
 ] as const;
 
 /**
@@ -69,6 +69,7 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   const model = await scriptedModel(t), sandbox = await fakeBox(t), gateway = await standInGateway(t);
   Object.assign(process.env, {
     AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "https://box.example.test", AGENTBOX_PROVIDER: "custom", AGENTBOX_BASE_URL: model.url, AGENTBOX_API_KEY: "fixture-not-real", AGENTBOX_PUSH_GATEWAY_URL: gateway.url,
+    AGENTBOX_APP_REDIRECTS: `${APP_LINK},not an address`, // an app's verified https link, and an entry the server leaves out and names
   });
   mkdirSync(join(home, "agents"), { recursive: true });
   // An organisation's DingTalk door: what a phone signs in through (INV-2214), faked below as the vendor.
@@ -261,6 +262,8 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
 export const VERIFIER = "v".repeat(43);
 /** The app's own address every sign-in in these tests starts with, and so must finish with (RFC 6749 §4.1.3). */
 export const REDIRECT = "lumenbox://oauth/callback";
+/** The https app link the contract world registers (AGENTBOX_APP_REDIRECTS, docs/110 §4.4). */
+export const APP_LINK = "https://app.example.test/auth/callback";
 export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   startOAuth: { provider: "ding", codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "s" },
   exchangeOAuthCode: { code: "no-such-code", codeVerifier: VERIFIER, redirectUri: "lumenbox://oauth/callback", deviceName: "Phone", platform: "ios" },

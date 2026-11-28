@@ -8,8 +8,9 @@
  * takes the start (once), hands the person to the vendor, and on the way back asks `finish` where to
  * send the browser: the app's `redirectUri` with a code that works once, for a minute, and only with the
  * verifier whose hash is the challenge. Only an app's own address is accepted as `redirectUri` (a
- * `lumenbox:` address, or a loopback one for a desktop client): a web address would let somebody start a
- * sign-in, send its link to a colleague, and collect the colleague's code.
+ * `lumenbox:` address, a loopback one for a desktop client, or an https app link the operator registered):
+ * any other web address would let somebody start a sign-in, send its link to a colleague, and collect the
+ * colleague's code.
  *
  * **With a pairing code.** A signed-in page — after a sign-in in the last ten minutes (recent-sign-in.ts)
  * — shows a QR code holding a code that works once, for two minutes, and signs the device in as that
@@ -47,13 +48,16 @@ const secret = () => randomBytes(32).toString("base64url");
 
 /**
  * Whether an address is an app's own, to be sent a code: a `lumenbox:` address (the iOS and Android apps'
- * scheme), or `http` on the loopback address with a port (RFC 8252 §7.3, a desktop client). Never a fragment.
+ * scheme), `http` on the loopback address with a port (RFC 8252 §7.3, a desktop client), or an https app link
+ * registered in `AGENTBOX_APP_REDIRECTS` (`registered`, app-redirects.ts) — exactly that one, after URL parsing:
+ * not a subdomain, a longer path, another port, a query or a trailing slash it does not have. Never a fragment.
  */
-export function isAppRedirect(value: string): boolean {
+export function isAppRedirect(value: string, registered: ReadonlySet<string> = new Set()): boolean {
   let url: URL;
   try { url = new URL(value); } catch { return false; }
   if (url.hash !== "" || url.username !== "" || url.password !== "") return false;
   if (url.protocol === "lumenbox:") return true;
+  if (url.protocol === "https:") return registered.has(url.href);
   return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "[::1]") && url.port !== "";
 }
 

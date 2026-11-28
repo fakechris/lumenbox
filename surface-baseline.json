@@ -1476,6 +1476,7 @@
   "config/tellGapMinutes": "number, optional",
   "config/turnBudget": "{ calls?: number; repeats?: number }, optional",
   "config/upgradeHour": "number, optional",
+  "env/AGENTBOX_APP_REDIRECTS": "listed by agentbox help",
   "env/AGENTBOX_BASE_URL": "listed by agentbox help",
   "env/AGENTBOX_BOX_HOST": "listed by agentbox help",
   "env/AGENTBOX_CACHING": "listed by agentbox help",

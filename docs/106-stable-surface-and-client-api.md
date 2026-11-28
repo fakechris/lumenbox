@@ -409,12 +409,13 @@ that §4 and docs/110 left open:
   person back to this server, which holds the vendor's secret. The app is then sent a code of ours:
   one use, one minute, only with the verifier and the exact `redirectUri` the sign-in started with
   (RFC 6749 §4.1.3). The vendor's own code never reaches the phone.
-- **Only an app's own address is sent a code**: a `lumenbox:` address, or `http://127.0.0.1:<port>`
-  / `[::1]` for a desktop client (RFC 8252). A web address would let somebody start a sign-in, send its
-  link to a colleague, and collect the colleague's code — PKCE does not stop the one who made the
-  challenge. A white-label app's own scheme needs a config key, which is not added here. A custom
-  scheme can be claimed by another app on the same phone; docs/110 §4 asks the apps to move to
-  verified https app links before general availability.
+- **Only an app's own address is sent a code**: a `lumenbox:` address, `http://127.0.0.1:<port>`
+  / `[::1]` for a desktop client (RFC 8252), or an https app link registered in `AGENTBOX_APP_REDIRECTS`
+  (INV-2332), matched exactly after URL parsing. Any other web address would let somebody start a
+  sign-in, send its link to a colleague, and collect the colleague's code — PKCE does not stop the one
+  who made the challenge. A custom scheme can be claimed by another app on the same phone; docs/110
+  §4.4 asks the apps to move to verified https app links before general availability, and says how an
+  operator registers the official or a white-label app's link. Nothing is registered by default.
 - **Not let in is an answer, not an error**: `200 { status: "asked_to_join", message }` (docs/110's
   word), with no credential; their request is with the Admins as on the page. Outside the
   organisation, not linked, or the vendor failing: the browser goes back to the app with

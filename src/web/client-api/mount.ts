@@ -35,6 +35,7 @@ import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
 import { wakeDevices } from "./push.ts";
 import { parsePushGatewayUrl } from "../../push-gateway/gateway-url.ts";
+import { parseAppRedirects } from "../app-redirects.ts";
 
 export const CLIENT_API_IDEMPOTENCY = "client-api-idempotency.jsonl";
 /** Devices' credentials, as hashes (device-credentials.ts). */
@@ -84,6 +85,8 @@ export function mountClientApi(server: {
   /** A deliverable's kept copy (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
   deliverableBytes(task: Task, item: TaskDeliverable): Buffer | undefined;
   desktopReady(agentId: string): boolean;
+  /** `AGENTBOX_APP_REDIRECTS` as given (config.ts): the https app links a sign-in's code may go to (docs/110 §4.4). */
+  appRedirects?: string | undefined;
   /** `AGENTBOX_PUSH_GATEWAY_URL` as given (config.ts): where phones are woken from; unset, LumenBox's own gateway (docs/110 §5). */
   pushGatewayUrl?: string | undefined;
 }) {
@@ -154,7 +157,11 @@ export function mountClientApi(server: {
     if (principals.byId(holder.principalId) === undefined) return false;
     return holder.via === "person" || (principals.isKnown(holder.identity) && principals.resolve(holder.identity).id === holder.principalId);
   };
+  // An entry that is not an app link is left out — that app cannot sign in, nothing else can — and the log names it.
+  const appRedirects = parseAppRedirects(server.appRedirects);
+  for (const line of appRedirects.refused) server.log(line);
   const deviceAuth: DeviceAuth = {
+    appRedirects: appRedirects.addresses,
     providers: locale => server.doors().map(door => ({
       id: door.id, type: door.type, displayName: door.name.toLowerCase() === door.type ? tr(`page.bootstrap.vendor-${door.type}`, locale) : door.name,
     })),
