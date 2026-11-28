@@ -829,8 +829,11 @@ scopes, sign-in method, its step-up key's public half, and the SHA-256 — never
 live access tokens and unspent refresh tokens, and of each spent refresh token the first 128 bits of
 its hash and when it was spent — for 30 days, the longest an unspent one lives (at most 3,200 per
 device), so a reuse is recognised. An ended device stays, marked with when, by whom and why, until its last
-token's time is over, so a phone that calls later is told `access-removed`. Not in `audit export`:
-`tokens.jsonl` says the same, with who.
+token's time is over, so a phone that calls later is told `access-removed`. A device that asked to be
+woken (INV-2326, docs/110 §5.1) also holds `push`: the push gateway's capability for the phone
+(`LumenPushToken[…]`, kept as given — it is what a wake is sent to), the app's `connId`, its `level`, quiet
+hours and when it was said; it goes when the device ends, and when the gateway answers
+`DeviceNotRegistered`. Not in `audit export`: `tokens.jsonl` says the same, with who.
 
 Two more files the host keeps for its boxes are state, not records: `box-pins.json` — for each
 box reached over HTTPS with a certificate no authority vouches for, the SHA-256 of the public key

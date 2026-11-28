@@ -16,6 +16,8 @@ import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.Upload
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
+import com.lumenopen.lumenbox.generated.models.DevicePush
+import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.generated.models.Error as ApiError
 import java.io.File
 import kotlin.test.Test
@@ -116,6 +118,19 @@ class ForwardCompatibilityTest {
     @Test fun aDesktopTicketOfAModeThisClientDoesNotKnow() {
         val ticket = json.decodeFromString(DesktopTicket.serializer(), fixture("desktop-ticket.json"))
         assertEquals("annotate", ticket.mode)
+    }
+
+    @Test fun aNotificationAboutWorkThatEndedAWayThisClientDoesNotKnow() {
+        val notification = json.decodeFromString(Notification.serializer(), fixture("notification.json"))
+        assertEquals("work", notification.kind)
+        assertEquals("archived", notification.work?.state)
+        assertEquals("Find a photographer", notification.title)
+    }
+
+    @Test fun aWakeLevelThisClientDoesNotKnow() {
+        val push = json.decodeFromString(DevicePush.serializer(), fixture("device-push.json"))
+        assertEquals("everything", push.level)
+        assertEquals("Asia/Shanghai", push.timeZone)
     }
 
     @Test fun anErrorWithAnUnknownCode() {

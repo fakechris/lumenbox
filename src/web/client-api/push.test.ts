@@ -1,0 +1,113 @@
+/**
+ * Wake-only push on a real server (docs/110 §5, INV-2326), with a stand-in gateway on loopback: a phone asks to be woken,
+ * something comes to wait on its person or work they asked for ends, and the gateway is sent `{ to, connId, seq }` and
+ * nothing else — only for phones whose person it concerns, by their level and quiet hours. The words come from
+ * `GET /notifications/{seq}` while it still concerns them. A capability the gateway says is gone, a device removed and a
+ * person who left are woken no more.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { server } from "./testing/contract-world.test.ts";
+
+const tokenOf = (letter: string) => `LumenPushToken[${letter.repeat(22)}]`;
+/** Quiet hours that hold now, in UTC: an hour either side. */
+const quietNow = () => {
+  const clock = (offset: number) => new Date(Date.now() + offset).toISOString().slice(11, 16);
+  return { quietFrom: clock(-3_600_000), quietUntil: clock(3_600_000), timeZone: "UTC" };
+};
+
+test("a phone is woken with { to, connId, seq } and nothing else, for what concerns its person, by its level and quiet hours; the words while it still concerns them; dead, removed and departed phones are woken no more", async t => {
+  const box = await server(t, { door: true });
+  const { gateway, op, call } = box;
+  const register = async (token: string, body: Record<string, unknown>) => {
+    const answer = await call(op("setDevicePush"), { token, body });
+    const json = await answer.json() as Record<string, unknown>;
+    assert.equal(answer.status, 200, JSON.stringify(json));
+    assert.ok(!JSON.stringify(json).includes("LumenPushToken"), "the answer never repeats the capability");
+    return json;
+  };
+  // Dee: a phone for everything, one for what needs her, one in quiet hours. Ivy: a phone of her own.
+  const [all, needs, quiet] = [await box.phone(), await box.phone(), await box.phone()];
+  const ivy = await box.phone("union-ivy");
+  /** What waits on people, brought up to date: the server looks every few seconds, and at once when a client reads its changes. */
+  const look = () => call(op("getChanges"), { token: all.tokens.accessToken, query: "?since=0&limit=1000" }).then(answer => answer.body?.cancel());
+  // What already waits when the phones ask to be woken is on the record first: it is not news to them.
+  await look();
+  const first = await register(all.tokens.accessToken, { pushToken: tokenOf("A"), connId: "conn_all", level: "needs-you-and-completions" });
+  assert.deepEqual([first.deviceId, first.connId, first.level], [all.tokens.deviceId, "conn_all", "needs-you-and-completions"]);
+  await register(needs.tokens.accessToken, { pushToken: tokenOf("B"), connId: "conn_needs" });
+  assert.equal((await register(quiet.tokens.accessToken, { pushToken: tokenOf("C"), connId: "conn_quiet", level: "needs-you-and-completions", ...quietNow() })).timeZone, "UTC");
+  await register(ivy.tokens.accessToken, { pushToken: tokenOf("I"), connId: "conn_ivy", level: "needs-you-and-completions" });
+  const refused = await call(op("setDevicePush"), { token: needs.tokens.accessToken, body: { pushToken: tokenOf("B"), connId: "conn_needs", quietFrom: "22:00" } });
+  assert.equal(refused.status, 400, "quiet hours come whole: from, until and their zone");
+  await refused.body?.cancel();
+
+  const dee = all.tokens.accessToken;
+  /** The bodies the gateway was sent from here on, once `count` of them have come. */
+  const next = async (count: number, from: number) => {
+    for (let tries = 0; tries < 200 && gateway.sent.length < from + count; tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(gateway.sent.length, from + count, `the gateway was sent ${gateway.sent.length - from} wake(s), not ${count}: ${JSON.stringify(gateway.sent.slice(from))}`);
+    return gateway.sent.slice(from) as { to: string; connId: string; seq: number }[][];
+  };
+  const operator = (body: Record<string, unknown>) => fetch(`${box.base}/api/tasks/update`, { method: "POST", headers: box.operator, body: JSON.stringify(body) }).then(answer => answer.body?.cancel());
+
+  // Something new waits on Dee: she asks the Writer, and the Writer asks her back.
+  let from = gateway.sent.length;
+  await (await call(op("sendMessage"), { token: dee, body: { clientMessageId: "push-ask-0001", text: "Ask me about the font." } })).body?.cancel();
+  for (let tries = 0; tries < 100 && !box.model.requests.some(request => /"tu-ask"/.test(request.last)); tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  await look();
+  // Two things now wait, as the page's "waiting on you" lists them: the Writer's question, shown to everyone who reaches the
+  // Writer (Ivy too), and the work Dee's message made, which is Dee's alone. One wake each, to exactly the phones they concern.
+  const wakes = await next(2, from);
+  const changes = await (await call(op("getChanges"), { token: dee, query: "?since=0&limit=1000" })).json() as { items: { seq: number; type: string; id: string }[] };
+  const about = (seq: number) => changes.items.find(item => item.seq === seq)?.id ?? "";
+  const asked = wakes.find(wake => /^question:task:/.test(about(wake[0]!.seq)))!, question = wakes.find(wake => wake !== asked)!;
+  const seq = asked[0]!.seq;
+  assert.deepEqual(asked, [{ to: tokenOf("A"), connId: "conn_all", seq }, { to: tokenOf("B"), connId: "conn_needs", seq }], "Dee's two phones not in quiet hours; not Ivy's, whom it does not concern");
+  assert.deepEqual(question.map(wake => wake.to), [tokenOf("A"), tokenOf("B"), tokenOf("I")]);
+  for (const wake of wakes.flat()) assert.deepEqual(Object.keys(wake).sort(), ["connId", "seq", "to"], "no title, no text, no address: only who and which change");
+  // The words, on the phone, while it waits on her; to anybody else it is not there.
+  const words = await call(op("getNotification"), { token: dee, id: String(question[0]!.seq) });
+  const said = await words.json() as { kind: string; title: string };
+  assert.equal(words.status, 200, JSON.stringify(said));
+  assert.deepEqual([said.kind, said.title], ["question", "Which font, serif or sans?"]);
+  assert.equal((await call(op("getNotification"), { token: dee, id: String(seq) })).status, 200);
+  assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(seq) })).status, 404);
+
+  // Work Dee asked for ends: only the phone that asked for completions, and the words name the work while it stays ended.
+  from = gateway.sent.length;
+  await operator({ id: box.ids.t4, status: "done" });
+  const [ended] = await next(1, from);
+  const endSeq = ended![0]!.seq;
+  assert.deepEqual(ended, [{ to: tokenOf("A"), connId: "conn_all", seq: endSeq }]);
+  const done = await (await call(op("getNotification"), { token: dee, id: String(endSeq) })).json() as Record<string, unknown>;
+  assert.deepEqual([done.kind, done.itemId, done.title, done.work], ["work", box.ids.t4, "Find a photographer", { id: box.ids.t4, state: "done" }]);
+  await operator({ id: box.ids.t4, status: "open" });
+  assert.equal((await call(op("getNotification"), { token: dee, id: String(endSeq) })).status, 404, "reopened: it no longer concerns her as ended work");
+
+  // The gateway says the app is gone from the first phone: it is woken no more, and Dee's device list says so.
+  gateway.gone.add(tokenOf("A"));
+  from = gateway.sent.length;
+  await operator({ id: box.ids.t4, status: "done" });
+  await next(1, from);
+  const pushOf = async () => {
+    const page = await (await call(op("listDevices"), { token: needs.tokens.accessToken })).json() as { items: { id: string; push?: boolean }[] };
+    return Object.fromEntries(page.items.map(device => [device.id, device.push]));
+  };
+  for (let tries = 0; tries < 100 && (await pushOf())[all.tokens.deviceId] !== false; tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal((await pushOf())[all.tokens.deviceId], false, "DeviceNotRegistered: the capability is forgotten");
+  assert.equal((await pushOf())[needs.tokens.deviceId], true);
+
+  // A phone that says stop, one removed, and one whose person left: none of their capabilities is kept.
+  const stopped = await (await call(op("clearDevicePush"), { token: quiet.tokens.accessToken })).json();
+  assert.deepEqual(stopped, { deviceId: quiet.tokens.deviceId, removed: true });
+  assert.deepEqual(await (await call(op("clearDevicePush"), { token: quiet.tokens.accessToken })).json(), { deviceId: quiet.tokens.deviceId, removed: false });
+  await (await call(op("deleteDevice"), { token: dee, id: needs.tokens.deviceId })).body?.cancel();
+  const left = await fetch(`${box.base}/api/principals/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ principalId: "ivy" }) });
+  assert.equal(left.status, 200, await left.text());
+  const kept = readFileSync(join(box.home, "devices.json"), "utf8");
+  for (const letter of ["A", "B", "C", "I"]) assert.ok(!kept.includes(tokenOf(letter)), `capability ${letter} is gone from devices.json`);
+});

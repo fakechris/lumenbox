@@ -1452,16 +1452,16 @@ Environment:
   AGENTBOX_QUOTA_PAUSE_AT   Same unit as those rates. Unset: do not refuse. AGENTBOX_QUOTA_REMAINS=1 queries MiniMax remains (off by default; the key is never printed)
   AGENTBOX_SESSION_SECRET   Shared by two gateways so sessions survive either
   AGENTBOX_SECURE_COOKIES   1 when TLS terminates in front of the gateway
-  AGENTBOX_EXPOSURE         local | private | public: where \`web\` and \`control up\` are
-                            reachable. Unset: local on a loopback bind, private on
-                            any other. Private and public refuse to start without
-                            HTTPS in front (AGENTBOX_PUBLIC_URL=https://…) and do
-                            not take the installation token from a browser
+  AGENTBOX_EXPOSURE         local | private | public: where \`web\` and \`control up\` are reachable.
+                            Unset: local on a loopback bind, private on any other. Private and
+                            public refuse to start without HTTPS in front (AGENTBOX_PUBLIC_URL=https://…)
+                            and do not take the installation token from a browser
   AGENTBOX_TRUSTED_PROXIES  Addresses and ranges (10.42.0.0/16, 192.0.2.10) of the
                             proxies in front. Set: X-Forwarded-For is believed only
                             from them or from this machine. Unset: from any peer
   AGENTBOX_MOBILE_RELAY     A personal installation's phone relay (wss://…): phones paired in
                             Settings → Mine → Phones reach this Mac through it, end-to-end encrypted
+  AGENTBOX_PUSH_GATEWAY_URL  Where phones are woken from (default https://push.lumenbox.com; https, or http on this machine)
   AGENTBOX_K8S_NAMESPACE    Namespace for kubernetes allocator boxes (default agentbox)
   AGENTBOX_K8S_STORAGE_CLASS  StorageClass for box PVCs (cluster default when unset)
   AGENTBOX_K8S_MEMORY/_STORAGE  Per-box memory and per-PVC size (default 4Gi / 10Gi)

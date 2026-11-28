@@ -1,0 +1,1 @@
+{ "deviceId": "dev_2", "connId": "conn_org_a", "level": "everything", "quietFrom": "22:00", "quietUntil": "07:00", "timeZone": "Asia/Shanghai", "updatedAt": "2026-11-28T10:00:00Z", "badge": true }

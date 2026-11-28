@@ -26,6 +26,7 @@ import type { ChatAccess } from "./conversations.ts";
 import type { FileAccess } from "./deliverables.ts";
 import type { DesktopAccess } from "./desktops.ts";
 import type { DecisionAccess } from "./inbox.ts";
+import type { PushAccess } from "./push.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -92,6 +93,8 @@ export interface ClientApiDeps {
   files: FileAccess;
   /** Desktops and their client tickets (desktops.ts). */
   desktops: DesktopAccess;
+  /** How a device asked to be woken (push.ts; the device store keeps it). */
+  push: PushAccess;
   /** The roster person with this id, now; undefined once they are gone. */
   person(id: string): ClientPerson | undefined;
   installationMode(): "single-machine" | "organisation";
@@ -115,7 +118,7 @@ export interface ClientApiDeps {
 export interface Call {
   operation: Operation;
   params: Record<string, ParamValue>;
-  /** A `POST`'s body, checked against the operation's `requestBody`; empty for any other. */
+  /** A `POST`'s or `PUT`'s body, checked against the operation's `requestBody`; empty for any other. */
   body: Record<string, unknown>;
   /** An `upload` operation's body: the bytes and the `Content-Type` they came with. */
   upload?: { bytes: Buffer; type: string };
@@ -133,6 +136,17 @@ export interface Call {
   signInFailed(reason: string): void;
   /** One that worked, for `account` (a person's id): on the record, and that account's count cleared. */
   signInSucceeded(account: string): void;
+}
+
+/**
+ * A call the server makes on a credential's behalf, outside any request: what a wake asks before it is sent
+ * (push.ts) — would this device be told anything about `seq` — through the same handlers and sight a request uses.
+ */
+export function callAs(deps: ClientApiDeps, caller: Caller, operation: Operation, params: Record<string, ParamValue>, locale: Locale = "en"): Call {
+  return {
+    operation, params, body: {}, caller, deps, requestId: "server", locale, stillValid: () => true, track: () => () => {},
+    signInFailed: () => {}, signInSucceeded: () => {},
+  };
 }
 
 /** What a stream operation's handler answers: it writes the response itself, after the frame has said yes. */
@@ -286,7 +300,7 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       const bytes = operation.upload === true ? await readRawBody(req) : undefined;
       const upload = bytes === undefined ? undefined : { bytes, type: String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() };
       // An upload's request, for a repeat: what it is for and a digest of its bytes.
-      const raw = upload !== undefined ? { query: read.values, type: upload.type, sha256: createHash("sha256").update(upload.bytes).digest("hex") } : operation.method === "POST" ? await readJsonBody(req) : {};
+      const raw = upload !== undefined ? { query: read.values, type: upload.type, sha256: createHash("sha256").update(upload.bytes).digest("hex") } : operation.method === "POST" || operation.method === "PUT" ? await readJsonBody(req) : {};
       const body = upload !== undefined ? { values: {} } : readBody(operation, raw);
       if ("code" in body) throw new Refused(body.code, { name: body.vars.name, why: body.vars.why ?? "" });
       // This request is a use: what it answers already says so.

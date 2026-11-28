@@ -324,6 +324,17 @@ store identity):
    deep-link buttons (`lumenbox://open/…`) inside the organisation's existing DingTalk and Feishu
    cards (docs/109).
 
+### 5.1 As built (INV-2326)
+
+The server's half is wired: `PUT/DELETE /api/v1/devices/self/push` (a device credential, `devices:manage`)
+keeps the capability, `connId`, `level` (`needs-you`, `needs-you-and-completions`) and quiet hours
+(`quietFrom`, `quietUntil`, `timeZone`) on the device in `devices.json`; a new item in the person's
+`inbox`, or work they asked for reaching `done` or `dropped`, sends `{ to, connId, seq }` — `seq` a change
+record's — to the devices it concerns; `GET /api/v1/notifications/{seq}` gives the words while it still
+concerns them (an item still waiting, work still ended), with `kind: work` for work. A device's end, a
+person's removal and a `DeviceNotRegistered` ticket each forget the capability. The decisions are in
+docs/106 §8.1, **Push (INV-2326)**.
+
 ## 6. Build order before client UI work
 
 Both personal and organisation modes ship in the first release of both apps, gated on five

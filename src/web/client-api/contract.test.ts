@@ -173,6 +173,8 @@ test("the generation check's fixtures stand for a newer server: each fits its sc
     ["message-page.json", "MessagePage"], ["conversation-page.json", "ConversationPage"], ["conversation-event.json", "ConversationEvent"], ["upload.json", "Upload"],
     // Desktops (INV-2214): a ticket of a mode added later.
     ["desktop-ticket.json", "DesktopTicket"],
+    // Push (INV-2326): a notification about work that ended a way added later, and a wake level added later.
+    ["notification.json", "Notification"], ["device-push.json", "DevicePush"],
   ];
   for (const [file, name] of fixtures) {
     const body = JSON.parse(readFileSync(new URL(`../../../clients/codegen/fixtures/${file}`, import.meta.url), "utf8")) as unknown;

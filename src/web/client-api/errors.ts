@@ -1,0 +1,54 @@
+/**
+ * Every code `/api/v1` answers with, and its status (docs/106 §4.1): part of the one schema, kept in its own file so
+ * `schema.ts` stays readable; `schema.ts` re-exports it, and nothing else declares a code. The words are `err.<code>`
+ * in `src/i18n/server-errors.ts`. Inside v1 a code is added, never removed or given another status.
+ */
+
+import type { ErrorCode } from "../../i18n/server-errors.ts";
+
+/** Every code `/api/v1` answers with, and its status. The words are `err.<code>` in `src/i18n/server-errors.ts`. */
+export const ERRORS = {
+  "api-operation-unknown": { status: 404, meaning: "No operation has this method and path." },
+  "api-method-not-allowed": { status: 405, meaning: "The path exists and does not take this method; `Allow` names those it takes." },
+  "api-credential-needed": { status: 401, meaning: "The operation needs `Authorization: Bearer <token>`." },
+  "api-credential-invalid": { status: 401, meaning: "The token is not one this installation issued, or it was revoked." },
+  "api-credential-expired": { status: 401, meaning: "The token's lifetime is over." },
+  "access-removed": { status: 401, meaning: "The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation." },
+  "api-scope-needed": { status: 403, meaning: "The token does not carry the scope the operation needs." },
+  "api-param-invalid": { status: 400, meaning: "A parameter has a value the operation does not take." },
+  "api-param-unknown": { status: 400, meaning: "The operation takes no parameter of this name." },
+  "api-cursor-invalid": { status: 400, meaning: "The cursor is not one this list gave, or was given for other filters. Start the list again without it." },
+  "api-not-found": { status: 404, meaning: "No such resource, or none the credential may read: the two are one answer." },
+  "api-idempotency-key-invalid": { status: 400, meaning: "`Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`." },
+  "api-idempotency-conflict": { status: 409, meaning: "This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long)." },
+  "api-rate-limited": { status: 429, meaning: "Too many requests; wait the seconds `Retry-After` names." },
+  "sign-in-limited": { status: 429, meaning: "Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names." },
+  "api-internal": { status: 500, meaning: "The server failed; `requestId` names the failure in its log." },
+  "auth-provider-unknown": { status: 400, meaning: "No sign-in channel of this id signs a device in here; `GET /auth/providers` lists those that do." },
+  "auth-redirect-invalid": { status: 400, meaning: "`redirectUri` is not an app's own address: a `lumenbox:` address, or for a desktop client `http://127.0.0.1:<port>/…`." },
+  "auth-code-invalid": { status: 400, meaning: "The code is not one this server gave, was used, is over a minute old, or `codeVerifier` does not match the challenge. Start the sign-in again." },
+  "pairing-code-invalid": { status: 400, meaning: "The pairing code is not one this server showed, was used, or is over two minutes old. Show a new one on the page." },
+  "refresh-superseded": {
+    status: 409,
+    meaning: "This refresh token was used in the last 30 seconds, and nothing was ended: the device holds the new pair where it keeps them, and a retry with the first request's `Idempotency-Key` answers it again.",
+  },
+  "device-credential-needed": { status: 403, meaning: "Only a device credential signs itself out or asks to be woken; a personal or service token is revoked on the page, and is never woken." },
+  "api-role-needed": { status: 403, meaning: "The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin." },
+  "approval-always-refused": { status: 403, meaning: "`always` is not granted through v1: a standing grant is made on the page. Answer `once` or `session`." },
+  "step-up-required": { status: 403, meaning: "Allowing this needs a step-up proof (`stepUp`) from a device that registered a step-up key; a token without one cannot allow it." },
+  "step-up-invalid": { status: 403, meaning: "The step-up proof is not this device's registered key's signature over this decision." },
+  "inbox-answer-invalid": { status: 400, meaning: "The answer does not fit this item: `INBOX_ACTIONS` it takes are in its `actions`." },
+  "decision-refused": { status: 409, meaning: "The board refused this decision for the work as it is now (for example done work cannot be put off); `error` says why." },
+  "console-context-command": { status: 409, meaning: "A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat." },
+  "model-not-configured": { status: 409, meaning: "No model is set up for this agent: an Owner or Admin chooses one on the page." },
+  "surface-work-unavailable": { status: 409, meaning: "The card's work has ended or changed, so the press did nothing and made no new work; `error` says why." },
+  "box-not-running": { status: 503, meaning: "The agent's sandbox is not running, so a file cannot be put there now." },
+  "upload-too-large": { status: 413, meaning: "Larger than this kind of file may be: an image 10 MB, a voice note or another file 20 MB." },
+  "upload-type-refused": { status: 415, meaning: "`Content-Type` is not one taken here, or an image's bytes are not the image type it names." },
+  "upload-unknown": { status: 400, meaning: "An `attachmentIds` entry is not an upload this person made to this conversation in the last 24 hours." },
+  "link-expired": { status: 410, meaning: "This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` for a new one." },
+  "deliverable-missing": { status: 409, meaning: "The deliverable is on the record but its kept copy is missing or does not match its digest." },
+  "desktop-control-refused": { status: 403, meaning: "Driving a desktop is not offered through v1: a ticket is `view` only." },
+  "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
+} as const satisfies Record<string, { status: number; meaning: string }>;
+export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;

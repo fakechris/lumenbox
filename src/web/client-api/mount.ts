@@ -32,7 +32,9 @@ import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
 import type { TaskDeliverable } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
-import { type ClientWorld, clientApi } from "./frame.ts";
+import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
+import { wakeDevices } from "./push.ts";
+import { parsePushGatewayUrl } from "../../push-gateway/gateway-url.ts";
 
 export const CLIENT_API_IDEMPOTENCY = "client-api-idempotency.jsonl";
 /** Devices' credentials, as hashes (device-credentials.ts). */
@@ -82,6 +84,8 @@ export function mountClientApi(server: {
   /** A deliverable's kept copy (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
   deliverableBytes(task: Task, item: TaskDeliverable): Buffer | undefined;
   desktopReady(agentId: string): boolean;
+  /** `AGENTBOX_PUSH_GATEWAY_URL` as given (config.ts): where phones are woken from; unset, LumenBox's own gateway (docs/110 §5). */
+  pushGatewayUrl?: string | undefined;
 }) {
   const { registry, principals } = server;
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
@@ -231,7 +235,7 @@ export function mountClientApi(server: {
     principals.reload();
     return principals.byId(holder.personId) !== undefined && credentialLive(holder.credentialId) && world.reachOf({ id: holder.personId, name: "", role: "viewer" }).box(holder.boxId);
   };
-  const api = clientApi({
+  const deps: ClientApiDeps = {
     world,
     files,
     desktops,
@@ -259,6 +263,15 @@ export function mountClientApi(server: {
     idempotency: new IdempotencyStore({ ttlMs: 24 * 60 * 60_000, persistTo: join(server.home, CLIENT_API_IDEMPOTENCY) }),
     secretIdempotency: new IdempotencyStore({ ttlMs: 30_000 }),
     log: server.log,
+    push: { set: (id, push) => devices.setPush(id, push), clear: id => devices.clearPush(id) },
+  };
+  const api = clientApi(deps);
+  // Phones woken as the ledger is written (push.ts); a gateway address that cannot be used turns push off, and says so.
+  const gateway = parsePushGatewayUrl(server.pushGatewayUrl);
+  if ("error" in gateway) server.log(`push: off: ${gateway.error}`);
+  const stopWaking = wakeDevices({
+    deps, gateway: "url" in gateway ? gateway.url : undefined, targets: () => devices.pushTargets(holds), log: server.log,
+    gone: token => { if (devices.dropPushToken(token) > 0) server.log("push: the gateway said a phone's app is gone; it is woken no more"); },
   });
   /** A credential ended here or by a person's access ending: what it had open lets go now. */
   function ended(): void {
@@ -301,6 +314,6 @@ export function mountClientApi(server: {
       ended();
     },
     /** When the server stops: no agent diff of an old registry beside a new one, and no stream left open. */
-    close: () => { clearInterval(agentWatch); clearInterval(inboxWatch); chat.close(); changes.close(); },
+    close: () => { clearInterval(agentWatch); clearInterval(inboxWatch); stopWaking(); chat.close(); changes.close(); },
   };
 }

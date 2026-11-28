@@ -147,7 +147,7 @@ export function listDevices(call: Call) {
     items: page.map(device => ({
       id: device.id, name: device.name, platform: device.platform, signInMethod: device.method, ...(device.providerId !== undefined ? { providerId: device.providerId } : {}),
       scopes: [...device.scopes], createdAt: apiTime(device.createdAt), ...(device.lastUsedAt !== undefined ? { lastUsedAt: apiTime(device.lastUsedAt) } : {}),
-      current: credential.kind === "device" && credential.id === device.id, stepUpKey: device.hasStepUpKey,
+      current: credential.kind === "device" && credential.id === device.id, stepUpKey: device.hasStepUpKey, push: device.push,
     })),
     ...(rest.length > page.length ? { nextCursor: encodeCursor(page.at(-1)!.id, "devices") } : {}),
   };
