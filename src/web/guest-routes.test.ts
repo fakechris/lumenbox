@@ -6,7 +6,7 @@ import { GuestDesk } from "../host/guests.ts";
 import { guestRoute } from "./guest-routes.ts";
 
 function deps(mode: "single-machine" | "organisation", body: Record<string, unknown> = {}, admin = true) {
-  return { readJson: async () => body, refusedAdmin: () => !admin, agentIds: () => ["ada"], installationMode: () => mode, by: () => "Chris" };
+  return { readJson: async () => body, refusedAdmin: () => !admin, agentIds: () => ["ada"], installationMode: () => mode, by: () => "Chris", record: () => {} };
 }
 
 test("a personal installation has no guest setting: it reads unavailable and every write is refused", async () => {
@@ -62,6 +62,13 @@ test("collections, ticks, the window and holds are an Admin's; the audit list fi
   const audit = await at("GET /api/guests/audit", {}, { query: () => new URLSearchParams("flagged=1&chat=feishu:oc_g&agent=ada&days=1") });
   assert.deepEqual((audit!.body as { rows: { turnId: string }[] }).rows.map(r => r.turnId), ["t1"]);
   assert.deepEqual(((await at("GET /api/guests/audit", {}, { query: () => new URLSearchParams("agent=bob") }))!.body as { rows: unknown[] }).rows, []);
+  // An answer approved, a collection renamed: written first; with no line, nothing is sent and nothing renamed (INV-2313).
+  const unwritten = { record: () => { throw new Error("disk full"); } };
+  let tried = false;
+  assert.equal(code(await at("POST /api/guests/audit/approve", { turnId: "t1" }, { ...unwritten, send: async () => { tried = true; return { delivered: true }; } })), "admin-ledger-failed");
+  assert.equal(tried, false, "not sent");
+  assert.equal(code(await at("POST /api/guests/collections/rename", { id: sales, name: "Renamed" }, unwritten)), "admin-ledger-failed");
+  assert.ok(desk.collections().some(c => c.id === sales && c.name === "Sales"), "not renamed");
   const sent: string[] = [];
   const failed = await at("POST /api/guests/audit/approve", { turnId: "t1" }, { send: async () => ({ delivered: false, why: "channel down" }) });
   assert.equal(code(failed), "guests-send-failed");

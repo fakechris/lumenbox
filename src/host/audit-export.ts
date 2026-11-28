@@ -187,7 +187,10 @@ export function exportAudit(options: ExportOptions): ExportManifest {
   write("vault-audit.jsonl", select(readLines(join(options.home, "vault-audit.jsonl")), byAgentId));
   // By box, or by the agent the relay attributed the connection to (INV-784): the agent,
   // turn and tool_use ids ride on the line as the relay wrote them.
-  write("network-events.jsonl", select(readLines(join(options.home, "network-events.jsonl")), record => record.box === box.id || record.box === box.name || byAgentId(record)));
+  // The rotated generation first (egress/events.ts keeps one, `.1`), then the live file: before INV-2313 a rotation
+  // took the older half of the window out of every export.
+  const networkEvents = join(options.home, "network-events.jsonl");
+  write("network-events.jsonl", select([...readLines(`${networkEvents}.1`), ...readLines(networkEvents)], record => record.box === box.id || record.box === box.name || byAgentId(record)));
   write("turns.jsonl", select(readRecord(join(options.home, "turns.jsonl")), byAgentId));
   // Every arrival at a door and what became of it (ingress.ts). Taken by time alone: an
   // arrival names no agent, because which agent it reaches is decided after it is written.
@@ -212,7 +215,10 @@ export function exportAudit(options: ExportOptions): ExportManifest {
   // What the organisation's skills were allowed to run in this box: each yes and no from the box's person, each time they were asked
   // or told (org-skill-setup.ts); and who published which version of what (org-skills.ts), which every box holds (INV-2222).
   write("org-skill-setup.jsonl", select(readLines(join(options.home, "org-skill-setup.jsonl")), record => record.box === box.id));
-  write("org-skills.jsonl", select(readLines(join(options.home, "org-skills.jsonl")), record => record.act !== "offer" && record.act !== "decide"));
+  // An Admin's decision on a member's offer is an audit act and goes too (INV-2313); the offer itself is the member's.
+  write("org-skills.jsonl", select(readLines(join(options.home, "org-skills.jsonl")), record => record.act !== "offer"));
+  // Edits and withdrawals of this box's agents' memory, by whom (host/memory-admin.ts): each names its agent.
+  write("memory-audit.jsonl", select(readLines(join(options.home, "memory-audit.jsonl")), byAgentId));
   // Who asked for what and who decided it (policy.ts, INV-812), archives included. A request
   // names its agent; a grant, a denial or a use names only the approval's id, and a revocation
   // only its fingerprint — so those are the box's when the request they answer is. The rules in

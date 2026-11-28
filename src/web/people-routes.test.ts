@@ -242,7 +242,6 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     assert.ok(acts.some(([act, person, subject]) => act === "people.sign-in-link" && person === ada.id && subject === feishuIdentity), "a sign-in a roster save linked");
     for (const line of lines()) {
       assert.ok(line.at && line.act && line.by && line.role && line.address, `who, at which role, from where: ${JSON.stringify(line)}`);
-      assert.ok(line.act.startsWith("people."));
     }
     assert.equal(lines().find(line => line.act === "people.sign-in-revoke" && line.subject === adaLaptop)?.by, ada.id, "a session's act names its person");
     assert.equal(lines().find(line => line.act === "people.remove")?.by, "operator", "the installation's own credential names nobody");

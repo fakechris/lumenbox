@@ -73,7 +73,9 @@ export async function deviceRoute(route: string, deps: DeviceRouteDeps): Promise
   // And one a QR code can hold with the code beside it (43 characters): refused before any code is made.
   const linkOf = (code: string) => `lumenbox://pair#server=${encodeURIComponent(origin)}&code=${code}`;
   if (Buffer.byteLength(linkOf("x".repeat(43))) > QR_MAX_BYTES) return { status: 503, body: apiError("public-url-too-long", { bytes: QR_MAX_BYTES }) };
-  const shown = deps.devices.showPairing(pairing, deps.userId ?? "operator");
+  let shown: { code: string; expiresAt: number };
+  try { shown = deps.devices.showPairing(pairing, deps.userId ?? "operator"); }
+  catch { return { status: 503, body: apiError("admin-ledger-failed") }; } // its line in tokens.jsonl could not be written: the code is never shown (INV-2313)
   const link = linkOf(shown.code);
   return { status: 200, body: { link, expiresAt: new Date(shown.expiresAt).toISOString(), qrSvg: qrSvg(link) } };
 }

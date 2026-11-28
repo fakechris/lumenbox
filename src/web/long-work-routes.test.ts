@@ -15,7 +15,7 @@ test("the ceiling reads as the standard level, refuses a non-admin and a value o
   try {
     let admin = false;
     let body: Record<string, unknown> = {};
-    const call = (route: string) => longWorkRoute(route, { readJson: async () => body, refusedAdmin: () => !admin });
+    const call = (route: string) => longWorkRoute(route, { readJson: async () => body, refusedAdmin: () => !admin, record: () => {} });
     assert.equal(await call("GET /api/config"), undefined, "other routes are not this module's");
     assert.deepEqual((await call("GET /api/long-work"))!.body, { effort: "standard", custom: false, continuations: 30, activeHours: 12, defaults: { continuations: 30, activeHours: 12 } });
     body = { continuations: 60, activeHours: 24 };

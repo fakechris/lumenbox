@@ -6,11 +6,14 @@
  * - POST /api/provider/fallbacks — { names: string[] }: at most three presets, in order. Admin only.
  * An agent's own list (its profile's `fallbackProviders`) wins over this one.
  */
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
 import type { UsageRecord } from "../host/usage.ts";
 import { apiError } from "./api-error.ts";
 
 export interface FallbackRouteDeps {
   refusedAdmin: () => boolean;
+  record: WriteAdminAct;
   readJson: () => Promise<Record<string, unknown>>;
   names: () => string[];
   save: (names: string[]) => void;
@@ -29,6 +32,7 @@ export async function fallbackRoute(route: string, deps: FallbackRouteDeps): Pro
     const names = raw.map(String).map(name => name.trim()).filter(Boolean);
     const unknown = names.filter(name => !known.has(name));
     if (unknown.length > 0) return { status: 400, body: apiError("fallback-unknown", { names: unknown.join(", ") }) };
+    const refused = unrecorded(deps.record, { act: "model.fallbacks", after: names.slice(0, 3).join(", ") }); if (refused) return refused;
     deps.save(names.slice(0, 3));
   }
   const since = (deps.now?.() ?? Date.now()) - 24 * 3_600_000;

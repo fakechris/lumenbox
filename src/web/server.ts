@@ -91,7 +91,7 @@ import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts"; import { apiError, localizedBody } from "./api-error.ts"; import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts"; import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts"; import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
 import { originRefusal, securityHeaders } from "./browser-guard.ts";
-import { appendTokenRecord, TOKENS_LEDGER, tokenLedger } from "./token-ledger.ts"; import { recentSignIn } from "./recent-sign-in.ts"; import { boxTokenRoute } from "./box-token-routes.ts"; // R7, R8 (docs/106 §5)
+import { appendTokenRecord, TOKENS_LEDGER, tokenLedger, type TokenRecord } from "./token-ledger.ts"; import { recentSignIn } from "./recent-sign-in.ts"; import { boxTokenRoute } from "./box-token-routes.ts"; // R7, R8 (docs/106 §5)
 import {
   DESKTOP_IDLE_MS, DESKTOP_SESSIONS_LEDGER, DesktopStreams, DesktopTickets, REVOKED_CLOSE_CODE, closeFrame, desktopSessionLedger, grantedMode, pageAddressWith, ticketIn,
   withReopenNotice, withoutTicket, type HeldStream, type ReopenWords, type StreamEnd, type StreamOpen,
@@ -212,7 +212,7 @@ import { connectorSatisfied } from "../host/mcp-connectors.ts";
 import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
 import { BoxUpdateService, boxUpdateRoute } from "./box-update-routes.ts"; import { personRoute } from "./person-routes.ts"; import { PERSON_JS } from "./person-ui.ts"; import { agentFactsRoute } from "./agent-facts.ts"; import { agentCaseText } from "../host/consent-case.ts"; import { ROW_ORDER_JS } from "./row-order.ts"; import { BOARD_ORDER_JS } from "./board-order.ts"; import { teamMemoryReviewRoute } from "./team-memory-review-routes.ts"; import { outboxRoute } from "./outbox-routes.ts"; import { OUTBOX_JS } from "./outbox-ui.ts"; import { chatTarget } from "../host/outbox-drafts.ts"; import { TEAM_MEMORY_REVIEW_JS } from "./team-memory-review-ui.ts"; import { orgKnowledgeRoute } from "./org-knowledge-routes.ts"; import { orgCorrectionRoute } from "./org-correction-routes.ts"; import { ORG_CORRECTION_JS } from "./org-correction-ui.ts"; import { ORG_KNOWLEDGE_JS } from "./org-knowledge-ui.ts"; import { pendingReviews } from "../host/team-memory-review.ts"; import { CLAIM_ACCOUNT_JS } from "./claim-account-ui.ts"; import { DIGEST_HOUR, heldSection, PushBudget } from "../host/push-budget.ts"; import { pushBudgetRoute } from "./push-budget-routes.ts"; import { PUSH_BUDGET_JS } from "./push-budget-ui.ts"; import { SpendLimits, todaysRows } from "../host/spend-limits.ts"; import { spendLimitRoute } from "./spend-limit-routes.ts"; import { SPEND_LIMIT_JS } from "./spend-limit-ui.ts"; import { configuredRates } from "../host/provider-fallback.ts"; import { BoxKeeper } from "./box-keeper.ts"; import { AgentPauses } from "../host/agent-pause.ts"; import { ProbeKeeper, type ProbeKind } from "../host/boundary-probe.ts"; import { longWorkRoute } from "./long-work-routes.ts"; import { taskArchiveRoute } from "./task-archive-routes.ts"; import { runLaterWords } from "../host/run-later-words.ts"; import type { RunLaterFinding } from "../host/run-later-paths.ts";
 import { agentPauseRoute } from "./agent-pause-routes.ts"; import { reminderRoute } from "./reminder-routes.ts"; import { historySearchRoute } from "./history-search-routes.ts"; import { installationHeld } from "../host/search-history-tool.ts"; import { exceptionRetryDeps, exceptionRoute, noteDelivery } from "./exception-routes.ts"; import { EXCEPTIONS_JS } from "./exceptions-ui.ts"; import { AGENT_PAUSE_JS } from "./agent-pause-ui.ts"; import { diagnosticsRoute } from "./diagnostics-routes.ts"; import { DIAGNOSTICS_JS } from "./diagnostics-ui.ts"; import { providerRests, quotaStatusLine } from "../host/provider-rest.ts"; import { providerRestRoute, restNotice } from "./provider-rest-routes.ts"; import { PROVIDER_REST_JS } from "./provider-rest-ui.ts"; import { fallbackRoute } from "./provider-fallback-routes.ts"; import { PROVIDER_FALLBACK_JS } from "./provider-fallback-ui.ts"; import { routineRunsRoute } from "./routine-runs-routes.ts"; import { ROUTINE_RUNS_JS } from "./routine-runs-ui.ts"; import { deliverableRoute } from "./deliverable-routes.ts"; import { DELIVERABLES_JS } from "./deliverables-ui.ts"; import { DIVISION_JS } from "./division-ui.ts"; import { taskGateRoute } from "./task-gate-routes.ts"; import { TASK_GATE_JS } from "./task-gate-ui.ts"; import { isForkChild } from "../host/pending-work.ts"; import { readToolPermissions, toolPermissionRoute } from "./tool-permission-routes.ts"; import { TOOL_PERMS_JS } from "./tool-permissions-ui.ts"; import { configVersionRoute } from "./config-version-routes.ts"; import { CONFIG_HISTORY_JS } from "./config-history-ui.ts"; import { switchesForTask } from "../agents/config-versions.ts"; import { CredentialWaits } from "../host/credential-waits.ts"; import { secretsNeededBy, taskCredentialEvent, templateCredentialEvent, templateSkillNeeds, type CredentialEvent } from "./credential-routes.ts"; import { CREDENTIALS_JS } from "./credentials-ui.ts"; import { ORGANISATIONS_JS } from "./organisations-ui.ts"; import { INSTALLATIONS_JS } from "./installations-ui.ts"; import { MACHINE_JS } from "./machine-use-ui.ts"; import { GuestDesk } from "../host/guests.ts"; import { answerGuest, guestMessageOf } from "../host/guest-turn.ts"; import { guestAnswerReview } from "../host/answer-review.ts"; import { guestRoute } from "./guest-routes.ts"; import { GUEST_JS } from "./guest-ui.ts"; import { boxRegisterRoute } from "./box-register-routes.ts"; import { nodeMembersRefusal, nodeOfBox, nodeRoute } from "./node-routes.ts"; import { NODES_JS } from "./nodes-ui.ts"; import { blockerProblem, dependencyView, notReady, parseBlockers } from "../host/task-deps.ts"; import { TASK_DEPS_JS } from "./task-deps-ui.ts";
-import { BootstrapAdmins } from "../host/bootstrap.ts"; import { adminActor, administrationLedger, recorded } from "../host/admin-ledger.ts"; import { boxRules } from "./personal-box-routes.ts"; import { boxRegistrationModeAt, openRoster, PERSONAL_ONLY_KEY, PersonalInstallationOnly, roleLabel } from "../host/installation.ts"; import { redeemInvite } from "../host/invite-redeem.ts"; import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts"; import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts"; import { operatorKey } from "../host/person.ts"; import { INSTALLATION_JS } from "./installation-ui.ts";
+import { BootstrapAdmins } from "../host/bootstrap.ts"; import { adminActor, administrationLedger, recorded, type AdminAct } from "../host/admin-ledger.ts"; import { configChangeNames, quotaActs, scopeActs, unrecorded, unrecordedMint } from "./admin-act.ts"; import { boxRules } from "./personal-box-routes.ts"; import { boxRegistrationModeAt, openRoster, PERSONAL_ONLY_KEY, PersonalInstallationOnly, roleLabel } from "../host/installation.ts"; import { redeemInvite } from "../host/invite-redeem.ts"; import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts"; import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts"; import { operatorKey } from "../host/person.ts"; import { INSTALLATION_JS } from "./installation-ui.ts";
 import { Principals, principalsPath, roleAtLeast, soleAdmin, type Principal, type Role } from "../host/principals.ts";
 import type { MandateWorld } from "../host/mandate.ts";
 import { blockedAnnouncement, boardView } from "../channels/board-view.ts";
@@ -241,7 +241,7 @@ import { Vault, type Grant } from "../host/vault.ts";
 import { setRedactionSource, redactText } from "../host/secret-redaction.ts";
 import { OAuthGate } from "../host/oauth.ts";
 import { MemoryAdmin } from "../host/memory-admin.ts";
-import { ConnectCodeStore } from "../box/connect-codes.ts";
+import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
 import { FollowUpBudget, type FollowUpItem } from "../host/follow-up-budget.ts"; import { quietWiring } from "./quiet-wiring.ts"; import { explainIdlePause } from "../host/routine-idle.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionsFor } from "./decisions.ts"; import { type ApprovalAnswerDeps, answerApproval } from "./approval-answer.ts";
@@ -879,7 +879,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // are kept as hashes, because a week-long code must outlive a restart (INV-2082, invite-store.ts).
   // Side-door tokens, one per person per client, kept across restarts as hashes (INV-1520, mcp-tokens.ts).
   const recordToken = tokenLedger(join(agentboxHome(), TOKENS_LEDGER), log); // every credential minted, revoked or rotated (R8)
-  const mcpTokens = new McpTokenStore(join(agentboxHome(), "mcp-tokens.json"), line => log(line), recordToken);
+  const recordMint = (record: TokenRecord) => appendTokenRecord(join(agentboxHome(), TOKENS_LEDGER), record); // a mint's line, first; throws (INV-2313)
+  const mcpTokens = new McpTokenStore(join(agentboxHome(), "mcp-tokens.json"), line => log(line), recordToken, recordMint);
 
   const knocks = new Map<
     string,
@@ -3011,7 +3012,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
-    recordToken, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
+    recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
     desktops: { recheck: () => { openDesktops.recheck(); phoneRelay?.recheck(); } }, // and a removed phone's relay sessions (INV-2327)
     arrived: (id, locale) => { const person = principals.byId(id); if (person) autoBoxes.arrive(person, tr("ui.personal.defaultName", locale, { name: person.name })); },
     decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, // what waits on a person, answered from /api/v1 (INV-2214)
@@ -3026,7 +3027,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     appRedirects: appRedirects() }); // the https app links a sign-in's code may go to (INV-2332)
   tellClients = v1.live;
 
-  const phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, log, // phones through the relay (INV-2327)
+  const phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log, // phones through the relay (INV-2327)
     connection: socket => server.emit("connection", socket) });
   const configuredPublicUrl = (): string | undefined => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL;
   // Admission by an Admin's activation, and "left" after a directory sync (INV-2202, docs/107): activation-routes.ts.
@@ -3286,6 +3287,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // The administration ledger as this request writes it: who, at which role, from where (docs/111 §3, INV-2313).
       const adminAct = adminActor(adminRecord, () => ({ by: caller.userId === undefined ? "operator" : principals.resolve(caller.userId).id, role: currentCallerRole(), ...whereFrom(req),
         ...(gatewayCaller.userId !== undefined ? { door: "gateway" } : webIdentity !== undefined ? { door: doorOfIdentity(webIdentity) } : {}) }));
+      /** Writes the acts first; true, with `503 admin-ledger-failed` answered, when they could not be written (docs/111 §7). */
+      const adminActRefused = (...acts: AdminAct[]): boolean => { const refusal = unrecorded(adminAct, ...acts); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
+      const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
       const refused = (agentId?: string): boolean => {
         // Whoever the session says this is, their authority is the roster's answer —
@@ -3474,7 +3478,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
         // Settings → Supervision (INV-1528): its own script and routes, like the decision model's below.
         if (route === "GET /app/supervision.js") { res.writeHead(200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" }); res.end(localizeScript(WORK_CONTROL_JS + ROW_ORDER_JS + BOARD_ORDER_JS + UI_STYLE_JS + INLINE_ASK_JS + AGENT_PAUSE_JS + EXCEPTIONS_JS + SUPERVISION_JS + SUPERVISION_WIZARD_JS + BOX_UPDATE_JS + DIAGNOSTICS_JS + CLAIM_ACCOUNT_JS + PUSH_BUDGET_JS + SPEND_LIMIT_JS + PROVIDER_REST_JS + TEAM_MEMORY_REVIEW_JS + OUTBOX_JS + ORG_KNOWLEDGE_JS + ORG_CORRECTION_JS + PROVIDER_FALLBACK_JS + PERSON_JS + ROUTINE_RUNS_JS + DELIVERABLES_JS + TOOL_PERMS_JS + CONFIG_HISTORY_JS + CREDENTIALS_JS + DIVISION_JS + TASK_GATE_JS + INSTALLATION_JS + MACHINE_JS + ORGANISATIONS_JS + GUEST_JS + INSTALLATIONS_JS + NODES_JS + TASK_DEPS_JS, localeOf(req, url))); return; } // + Apply update (INV-1538), askInline (INV-1540)
-        const supervised = await supervisionRoute(route, { home: agentboxHome(), configPath: configPath(), agents: () => registry.list().map(agent => agent.profile.name), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: role => refusedRole(role), logFile: defaultSupervisionLog() }); const calibrated = await calibrationRoute(route, { home: agentboxHome(), registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), mayReadAgent, labeller: () => (caller.userId === undefined ? "operator" : principals.resolve(caller.userId).name) }); if (calibrated !== undefined) { if (calibrated.status !== 0) send(res, calibrated.status, calibrated.body); return; } const searched = historySearchRoute(route, url, { registry, mayReadAgent: id => registry.has(id) && mayReadAgent(id), held: installationHeld }); if (searched !== undefined) { send(res, searched.status, searched.body); return; } // every conversation (INV-1751)
+        const supervised = await supervisionRoute(route, { record: adminAct, home: agentboxHome(), configPath: configPath(), agents: () => registry.list().map(agent => agent.profile.name), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: role => refusedRole(role), logFile: defaultSupervisionLog() }); const calibrated = await calibrationRoute(route, { home: agentboxHome(), registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), mayReadAgent, labeller: () => (caller.userId === undefined ? "operator" : principals.resolve(caller.userId).name) }); if (calibrated !== undefined) { if (calibrated.status !== 0) send(res, calibrated.status, calibrated.body); return; } const searched = historySearchRoute(route, url, { registry, mayReadAgent: id => registry.has(id) && mayReadAgent(id), held: installationHeld }); if (searched !== undefined) { send(res, searched.status, searched.body); return; } // every conversation (INV-1751)
         if (supervised !== undefined) { if (supervised.status !== 0) send(res, supervised.status, supervised.body); return; }
         // Settings → Model → Decision model (INV-1412): its own script, its own two routes.
         if (route === "GET /app/jev-settings.js") {
@@ -3490,6 +3494,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               send(res, 400, change);
               return;
             }
+            if (adminActRefused({ act: "model.decision-settings", subject: Object.keys(change.env).join(", ") })) return; // names, never values
             saveConfig({ env: change.env });
             const { locked } = reapplyConfigEnv(loadConfig());
             if (locked.length > 0) log(`decision model settings saved; the shell overrides ${locked.join(", ")}`);
@@ -3789,6 +3794,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               }
               departmentPatch[key] = value as number | null;
             }
+            if (adminActRefused(...quotaActs(body.personalBoxQuota, patch, departmentPatch))) return;
             saveConfig({ ...(body.personalBoxQuota !== undefined ? { personalBoxQuota: body.personalBoxQuota as number | null } : {}), personBoxQuotas: patch, departmentBoxQuotas: departmentPatch });
             log(`Personal-box quotas updated by ${caller.userId ?? "operator"}`);
           }
@@ -3956,6 +3962,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 404, apiError("webhook-unknown", { slug }));
             return;
           }
+          if (adminMintRefused({ at: new Date().toISOString(), event: "rotated", kind: "webhook", id: record.id, label: slug, by: caller.userId ?? "operator" })) return;
           const rotated = webhooks.rotate(record.id);
           log(`webhook ${record.id} (${slug}): secret rotated; the previous one works until ${rotated?.previousUntil}`);
           send(res, 200, { secret: rotated?.secret, previousUntil: rotated?.previousUntil ?? null });
@@ -3973,6 +3980,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           webhooks.revokePrevious(record.id);
+          recordToken({ at: new Date().toISOString(), event: "revoked", kind: "webhook", id: record.id, label: slug, by: caller.userId ?? "operator", reason: "revoked" });
           log(`webhook ${record.id} (${slug}): previous secret revoked`);
           send(res, 200, { ok: true });
           return;
@@ -4107,6 +4115,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return;
           const body = await readJson(req), id = String(body.id ?? "");
           if (route === "POST /api/secrets/requests/dismiss") { send(res, 200, { dismissed: dismissSecret(secretAnswers, id, caller.userId ?? "operator") }); return; }
+          if (typeof body.value === "string" && body.value !== "" && adminActRefused({ act: "vault.answer", subject: id })) return; // the request's id, never the value
           const saved = answerSecret(secretAnswers, id, typeof body.value === "string" ? body.value : "", caller.userId ?? "operator"); // straight to the vault (secret-requests.ts)
           if (saved === "saved") send(res, 200, { saved: true }); else if (saved === "unknown") send(res, 404, apiError("request-not-pending", { id })); else send(res, 400, apiError("value-required"));
           return;
@@ -4249,6 +4258,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               ...(Array.isArray(s.egressHosts) ? { egressHosts: (s.egressHosts as unknown[]).filter((h): h is string => typeof h === "string") } : {}),
               ...(typeof s.filesRoot === "string" ? { filesRoot: s.filesRoot } : {}),
             }));
+          if (adminActRefused(...scopeActs(orchestrator.scopes.list(), scopes))) return;
           orchestrator.scopes.save(scopes);
           log(`scopes updated (${scopes.length})`);
           send(res, 200, { scopes: orchestrator.scopes.list() });
@@ -4281,6 +4291,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                     : {}),
                 }))
             : [];
+          if (adminActRefused({ act: "vault.save", subject: id, after: grants.map(grant => grant.holder).join(", ") })) return; // the name and who may use it, never the value
           vault.setSecret({
             id,
             ...(typeof body.description === "string" ? { description: body.description } : {}),
@@ -4325,6 +4336,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               log(`connectors: ${input.provider} authorization started`);
               send(res, 200, { url: started.url });
             } else {
+              if (adminActRefused({ act: "connector.connect", subject: input.provider, ...(grants[0] ? { to: grants[0].holder } : {}) })) return;
               const done = await oauth.connect(input);
               log(`connectors: ${done.provider} connected`);
               send(res, 200, { connected: oauth.connected() });
@@ -4457,6 +4469,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (route === "POST /api/vault/remove") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
+          if (adminActRefused({ act: "vault.remove", subject: String(body.id ?? "") })) return;
           vault.removeSecret(String(body.id ?? ""));
           send(res, 200, { secrets: vault.list() });
           return;
@@ -4482,7 +4495,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, apiError("token-needs-person", { admins: principals.list().filter(person => person.role === "admin").length }));
             return;
           }
-          const minted = mcpTokens.mint(owner, String(body.label ?? ""), new Date(), caller.userId === undefined ? "person" : "sign-in", caller.userId ?? "operator", fresh.signedInAt);
+          let minted: ReturnType<typeof mcpTokens.mint>; // its line first: none is made when it cannot be written (INV-2313)
+          try { minted = mcpTokens.mint(owner, String(body.label ?? ""), new Date(), caller.userId === undefined ? "person" : "sign-in", caller.userId ?? "operator", fresh.signedInAt); }
+          catch { send(res, 503, apiError("admin-ledger-failed")); return; }
           log(`mcp token issued to ${owner} (${minted.label})`);
           send(res, 200, { token: minted.token, label: minted.label, createdAt: minted.createdAt });
           return;
@@ -4521,6 +4536,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
         if (route === "POST /api/rules/reload") {
           if (refusedRole("admin")) return;
+          if (adminActRefused({ act: "policy.rules-reload" })) return; // policy.jsonl says which rules loaded; this says who asked
           orchestrator.rules.reload();
           send(res, 200, { ok: true, rules: orchestrator.rules.list(), ignored: orchestrator.rules.ignored() });
           return;
@@ -4605,6 +4621,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, apiError("public-url-https"));
             return;
           }
+          if (adminActRefused({ act: "channel.public-url", after: parsed.url ?? "" })) return;
           saveConfig({ env: { AGENTBOX_PUBLIC_URL: parsed.url } });
           reapplyConfigEnv(loadConfig());
           log(`channels: AGENTBOX_PUBLIC_URL ${parsed.url ? `set to ${parsed.url}` : "cleared"}`);
@@ -4659,6 +4676,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const wasKnown = channelRecords.some(record => record.id === id);
+          if (adminActRefused({ act: "channel.save", subject: id, after: type }, ...(appId !== "" ? [{ act: "channel.credentials", subject: id }] : []))) return;
           let updated: ReturnType<typeof upsertChannelRecord> | undefined;
           try {
             updated = upsertChannelRecord(
@@ -4767,6 +4785,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const id = String(body.id ?? "").trim();
           let updated: ReturnType<typeof upsertChannelRecord> | undefined;
           try {
+            if (adminActRefused({ act: "channel.remove", subject: id })) return;
             updated = removeChannelRecord(channelRecordsPath, id, registry.box.id);
           } catch (error) {
             send(res, 400, { error: error instanceof Error ? error.message : String(error) });
@@ -4823,6 +4842,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const role: Role = body.role === "viewer" || body.role === "admin" ? body.role : "driver";
+          if (adminActRefused({ act: "people.add", person: identity, subject: identity, after: role, reason: "a knock approved" })) return;
           const roster = principals.list();
           roster.push({ id: identity, name: knock.senderLabel, role, identities: [identity] });
           principals.save(roster);
@@ -5161,6 +5181,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               send(res, 403, apiError("teach-box-not-yours"));
               return;
             }
+            if (route.endsWith("/approve") && adminActRefused({ act: "teaching.approve", subject: body.id })) return;
             const draft = route.endsWith("/approve")
               ? await orchestrator.approveTeachingDraft(body.id, body.digest, caller.userId ?? "local-operator")
               : orchestrator.teachDrafts.reject(body.id, body.digest);
@@ -5210,6 +5231,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                 send(res, 400, apiError("teach-name-version"));
                 return;
               }
+              if (adminActRefused({ act: "teaching.rollback", subject: body.id, after: String(version) })) return;
               await orchestrator.approveTeachingDraft(body.id, "", caller.userId ?? "local-operator", version);
             }
             send(res, 200, { versions: orchestrator.teachDrafts.versions(body.id) });
@@ -5431,6 +5453,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
 
           const before = loadConfig();
+          if (adminActRefused({ act: "model.settings", subject: configChangeNames(body, envChange) })) return; // what changed, by name: never a key
           const path = saveConfig({
             provider: providerValue === null ? null : field(providerValue)?.toLowerCase(),
             model: body.model === null ? null : field(body.model),
@@ -5488,10 +5511,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // to go find a terminal is the product giving up. The docker output streams to
         // every connected page as events, because an image pull is minutes long and a
         // silent minutes-long button is indistinguishable from a broken one.
-        const boxUpdated = kubernetes ? undefined : await boxUpdateRoute(route, boxUpdate, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") }); // Apply update / reset (INV-1538)
+        // Apply update / reset (INV-1538)
+        const boxUpdated = kubernetes ? undefined : await boxUpdateRoute(route, boxUpdate, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") });
         if (boxUpdated !== undefined) { if (boxUpdated.status !== 0) send(res, boxUpdated.status, boxUpdated.body); return; }
-        const pushRoute = await pushBudgetRoute(route, pushBudget, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }); if (pushRoute !== undefined) { if (pushRoute.status !== 0) send(res, pushRoute.status, pushRoute.body); return; } // INV-1576
-        const teamReview = await teamMemoryReviewRoute(route, { registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log, mayReadAgent }); if (teamReview !== undefined) { if (teamReview.status !== 0) send(res, teamReview.status, teamReview.body); return; } // INV-1581
+        const pushRoute = await pushBudgetRoute(route, pushBudget, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }); if (pushRoute !== undefined) { if (pushRoute.status !== 0) send(res, pushRoute.status, pushRoute.body); return; } // INV-1576
+        const teamReview = await teamMemoryReviewRoute(route, { record: adminAct, registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log, mayReadAgent }); if (teamReview !== undefined) { if (teamReview.status !== 0) send(res, teamReview.status, teamReview.body); return; } // INV-1581
         if (route === "POST /api/outbox/decide" && refused()) return; const outboxAnswer = await outboxRoute(route, { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, readJson: () => readJson(req) as Promise<Record<string, unknown>>, mayAnswer: id => caller.userId === undefined || mayReadAgent(id), answered: (draft, how) => broadcast({ type: "approval_settled", id: draft.approvalId, agentId: draft.agentId, how }), decider: () => deciderOf(caller), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (outboxAnswer !== undefined) { send(res, outboxAnswer.status, outboxAnswer.body); return; } // the Outbox: approve, edit, reject (INV-1739)
         const orgReview = await orgKnowledgeRoute(route, { ledger: orchestrator.orgKnowledge, registry, tasks: () => orchestrator.tasks, receipts: orchestrator.receipts, readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams, refusedAdmin: () => refusedRole("admin"), by: () => caller.userId ?? orchestrator.people.operator, nameOf: id => (principals.byId(id) ?? principals.resolve(id)).name ?? id, log, mayReadAgent, mayReadTask }); if (orgReview !== undefined) { if (orgReview.status !== 0) send(res, orgReview.status, orgReview.body); return; } // promotion and review of the organisation's knowledge (INV-1729)
         const orgSkillAnswer = await orgSkillRoute(route, {
@@ -5505,13 +5529,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         const orgItems = await orgCorrectionRoute(route, { ledger: orchestrator.orgKnowledge, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), principalId: caller.userId === undefined ? undefined : principals.resolve(caller.userId).id, nameOf: id => principals.byId(id)?.name ?? id, boxName: id => registry.listBoxes().find(box => box.id === id)?.name, log }); if (orgItems !== undefined) { if (orgItems.status !== 0) send(res, orgItems.status, orgItems.body); return; } // INV-1730
         const governanceResponse = await governanceRoute(route,url,{service:globalWork,adapter:()=>governanceResources({by:caller.userId ?? "web",host:orchestrator,outbox,pauses:agentPauses,control:workControl,replies:replyRecovery,external:involuteConfig?.agents ?? [],mayReadAgent,mayReadTask,mayReadBox}),refused:()=>refusedRole("admin"),readJson:()=>readJson(req) as Promise<Record<string,unknown>>,by:caller.userId ?? "web"}); if(governanceResponse){if(governanceResponse.status)send(res,governanceResponse.status,governanceResponse.body);return;}
         const workStop = await workControlRoute(route,url,workControl,{host:orchestrator,pauses:agentPauses,mayReadAgent,mayReadTask:id=>{const task=orchestrator.tasks?.get(id);return !!task && mayReadTask(task);},readJson:()=>readJson(req) as Promise<Record<string,unknown>>,refusedAdmin:()=>refusedRole("admin"),by:()=>caller.userId ?? "the operator"}); if(workStop!==undefined){if(workStop.status!==0)send(res,workStop.status,workStop.body);return;}
-        const longWork = await longWorkRoute(route, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") }); if (longWork !== undefined) { if (longWork.status !== 0) send(res, longWork.status, longWork.body); return; } const taskArchive = await taskArchiveRoute(route, { tasks: orchestrator.tasks, audience: (() => { const agents = new Set(registry.list().map(agent => agent.id)), people = new Set(principals.list().flatMap(person => [person.id, ...person.identities])); return (task: Task) => taskAudience(task, agents, people); })(), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") }); if (taskArchive !== undefined) { if (taskArchive.status !== 0) send(res, taskArchive.status, taskArchive.body); return; }
-        const person = await personRoute(route, orchestrator.people, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, caller: () => (caller.userId === undefined ? undefined : { id: caller.userId, name: principals.resolve(caller.userId).name ?? caller.userId }) }); if (person !== undefined) { send(res, person.status, person.body); return; } /* INV-1653 */ const factsRoute = await agentFactsRoute(route, orchestrator.agentFacts.state, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), hasAgent: id => registry.has(id) }); if (factsRoute !== undefined) { if (factsRoute.status !== 0) send(res, factsRoute.status, factsRoute.body); return; } /* INV-1625 */ const pauseRoute = await agentPauseRoute(route, agentPauses, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), caller: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (pauseRoute !== undefined) { if (pauseRoute.status !== 0) send(res, pauseRoute.status, pauseRoute.body); return; } const byName = () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"); const issues = await exceptionRoute(route, { ledger: orchestrator.exceptions, readJson: () => readJson(req) as Promise<Record<string, unknown>>, mayRead: id => id === undefined || mayReadAgent(id), refused: id => (id === undefined ? refusedRole("admin") : refused(id)), by: byName, titleOf: id => orchestrator.tasks?.get(id)?.title, retry: exceptionRetryDeps({ ledger: orchestrator.exceptions, prompt: (id, text, conversation) => orchestrator.prompt(id, text, undefined, { conversation, lane: "user", origin: "host:retry", steerable: false }), boxFor: id => orchestrator.boxFor(id), ownerOf: id => registry.boxOwnerTokenFor(id), watch: job => orchestrator.jobWatch.watch(job), by: byName, redeliver: async chatKey => { const door = channels.adapterFor(chatKey); if (door?.sendToChat === undefined) throw new Error(`no door can send to ${chatKey}`); return outboxSender.retry(chatKey, { sendToChat: (key, text) => door.sendToChat!(key, text) }); }, runRoutine: slug => orchestrator.scheduler.runNow(slug), reconnectBox: () => keeper.tick().then(state => { box = state; return state; }), notReady: id => { const task = orchestrator.tasks?.get(id); return task === undefined || orchestrator.tasks === undefined ? undefined : notReady(task, orchestrator.tasks); } }) }); if (issues !== undefined) { if (issues.status !== 0) send(res, issues.status, issues.body); return; } /* the Issues view (INV-1741) */ const spendRoute = await spendLimitRoute(route, spendLimits, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }); if (spendRoute !== undefined) { if (spendRoute.status !== 0) send(res, spendRoute.status, spendRoute.body); return; } const permRoute = await toolPermissionRoute(route, url, { refused: id => refused(id), agent: id => { const record = registry.tryGet(id); return record === undefined ? undefined : { id, name: record.profile.name, ...(record.profile.toolPermissions !== undefined ? { toolPermissions: record.profile.toolPermissions } : {}) }; }, allTools: ALL_TOOLS, floorContext: () => orchestrator.policy.floorContext() }); if (permRoute !== undefined) { if (permRoute.status !== 0) send(res, permRoute.status, permRoute.body); return; } const versionRoute = await configVersionRoute(route, url, { registry, refused: id => refused(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log }); if (versionRoute !== undefined) { if (versionRoute.status !== 0) send(res, versionRoute.status, versionRoute.body); return; } const guestsRoute = await guestRoute(route, guestDesk, { query: () => url.searchParams, send: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "a guest answer an Admin approved" }), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), installationMode: () => principals.installation().mode, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (guestsRoute !== undefined) { if (guestsRoute.status !== 0) send(res, guestsRoute.status, guestsRoute.body); return; } /* INV-1708 */ const installed = installationRoute(route, { principals }); if (installed !== undefined) { send(res, installed.status, installed.body); return; } const merging = await mergeRoute(route, { paths: mergePaths, desktop: options.desktop === true, doorType: door => channelRecords.find(record => record.id === door)?.type, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name : "the operator"), log }); if (merging !== undefined) { if (merging.status !== 0) send(res, merging.status, merging.body); return; } // "these are all me" (INV-1698) // INV-1554, INV-1615, INV-1664, INV-1669
-        const stranded = await strandedAgentsRoute(route, { hidden: hiddenBox, registry, busy: () => orchestrator.bus.activeAgentIds(), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
+        const longWork = await longWorkRoute(route, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") }); if (longWork !== undefined) { if (longWork.status !== 0) send(res, longWork.status, longWork.body); return; } const taskArchive = await taskArchiveRoute(route, { tasks: orchestrator.tasks, audience: (() => { const agents = new Set(registry.list().map(agent => agent.id)), people = new Set(principals.list().flatMap(person => [person.id, ...person.identities])); return (task: Task) => taskAudience(task, agents, people); })(), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") }); if (taskArchive !== undefined) { if (taskArchive.status !== 0) send(res, taskArchive.status, taskArchive.body); return; }
+        const person = await personRoute(route, orchestrator.people, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, caller: () => (caller.userId === undefined ? undefined : { id: caller.userId, name: principals.resolve(caller.userId).name ?? caller.userId }) }); if (person !== undefined) { send(res, person.status, person.body); return; } /* INV-1653 */ const factsRoute = await agentFactsRoute(route, orchestrator.agentFacts.state, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), hasAgent: id => registry.has(id) }); if (factsRoute !== undefined) { if (factsRoute.status !== 0) send(res, factsRoute.status, factsRoute.body); return; } /* INV-1625 */ const pauseRoute = await agentPauseRoute(route, agentPauses, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), caller: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (pauseRoute !== undefined) { if (pauseRoute.status !== 0) send(res, pauseRoute.status, pauseRoute.body); return; } const byName = () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"); const issues = await exceptionRoute(route, { ledger: orchestrator.exceptions, readJson: () => readJson(req) as Promise<Record<string, unknown>>, mayRead: id => id === undefined || mayReadAgent(id), refused: id => (id === undefined ? refusedRole("admin") : refused(id)), by: byName, titleOf: id => orchestrator.tasks?.get(id)?.title, retry: exceptionRetryDeps({ ledger: orchestrator.exceptions, prompt: (id, text, conversation) => orchestrator.prompt(id, text, undefined, { conversation, lane: "user", origin: "host:retry", steerable: false }), boxFor: id => orchestrator.boxFor(id), ownerOf: id => registry.boxOwnerTokenFor(id), watch: job => orchestrator.jobWatch.watch(job), by: byName, redeliver: async chatKey => { const door = channels.adapterFor(chatKey); if (door?.sendToChat === undefined) throw new Error(`no door can send to ${chatKey}`); return outboxSender.retry(chatKey, { sendToChat: (key, text) => door.sendToChat!(key, text) }); }, runRoutine: slug => orchestrator.scheduler.runNow(slug), reconnectBox: () => keeper.tick().then(state => { box = state; return state; }), notReady: id => { const task = orchestrator.tasks?.get(id); return task === undefined || orchestrator.tasks === undefined ? undefined : notReady(task, orchestrator.tasks); } }) }); if (issues !== undefined) { if (issues.status !== 0) send(res, issues.status, issues.body); return; } /* the Issues view (INV-1741) */ const spendRoute = await spendLimitRoute(route, spendLimits, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }); if (spendRoute !== undefined) { if (spendRoute.status !== 0) send(res, spendRoute.status, spendRoute.body); return; } const permRoute = await toolPermissionRoute(route, url, { refused: id => refused(id), agent: id => { const record = registry.tryGet(id); return record === undefined ? undefined : { id, name: record.profile.name, ...(record.profile.toolPermissions !== undefined ? { toolPermissions: record.profile.toolPermissions } : {}) }; }, allTools: ALL_TOOLS, floorContext: () => orchestrator.policy.floorContext() }); if (permRoute !== undefined) { if (permRoute.status !== 0) send(res, permRoute.status, permRoute.body); return; } const versionRoute = await configVersionRoute(route, url, { registry, refused: id => refused(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log }); if (versionRoute !== undefined) { if (versionRoute.status !== 0) send(res, versionRoute.status, versionRoute.body); return; } const guestsRoute = await guestRoute(route, guestDesk, { record: adminAct, query: () => url.searchParams, send: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "a guest answer an Admin approved" }), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), installationMode: () => principals.installation().mode, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (guestsRoute !== undefined) { if (guestsRoute.status !== 0) send(res, guestsRoute.status, guestsRoute.body); return; } /* INV-1708 */ const installed = installationRoute(route, { principals }); if (installed !== undefined) { send(res, installed.status, installed.body); return; } const merging = await mergeRoute(route, { record: adminAct, paths: mergePaths, desktop: options.desktop === true, doorType: door => channelRecords.find(record => record.id === door)?.type, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name : "the operator"), log }); if (merging !== undefined) { if (merging.status !== 0) send(res, merging.status, merging.body); return; } // "these are all me" (INV-1698) // INV-1554, INV-1615, INV-1664, INV-1669
+        const stranded = await strandedAgentsRoute(route, { record: adminAct, hidden: hiddenBox, registry, busy: () => orchestrator.bus.activeAgentIds(), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           refusedAdmin: () => refusedRole("admin"), log }); if (stranded !== undefined) { if (stranded.status !== 0) send(res, stranded.status, stranded.body); return; } // INV-2310
-        const diagnostics = await diagnosticsRoute(route, { refusedAdmin: () => refusedRole("admin"), agents: () => registry.list().map(agent => ({ id: agent.id, name: agent.profile.name })), activeTurns: id => orchestrator.bus.activeTurnsOf(id), queued: id => orchestrator.bus.pendingCount(id), watchedJobs: id => orchestrator.jobWatch.countFor(id), eventSubscribers: () => events.size, box: () => orchestrator.boxClient(), home: agentboxHome() }); if (diagnostics !== undefined) { if (diagnostics.status !== 0) send(res, diagnostics.status, diagnostics.body); return; } // INV-1559
+        const diagnostics = await diagnosticsRoute(route, { record: adminAct, refusedAdmin: () => refusedRole("admin"), agents: () => registry.list().map(agent => ({ id: agent.id, name: agent.profile.name })), activeTurns: id => orchestrator.bus.activeTurnsOf(id), queued: id => orchestrator.bus.pendingCount(id), watchedJobs: id => orchestrator.jobWatch.countFor(id), eventSubscribers: () => events.size, box: () => orchestrator.boxClient(), home: agentboxHome() }); if (diagnostics !== undefined) { if (diagnostics.status !== 0) send(res, diagnostics.status, diagnostics.body); return; } // INV-1559
         const rest = await providerRestRoute(route, { refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, rests: providerRests, quotaLine: locale => quotaStatusLine(Date.now(), locale), locale: localeOf(req, url) }); if (rest !== undefined) { if (rest.status !== 0) send(res, rest.status, rest.body); return; } // INV-1577
-        const fallbacks = await fallbackRoute(route, {
+        const fallbacks = await fallbackRoute(route, { record: adminAct,
           refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           names: () => loadConfig().fallbackProviders ?? [], save: names => { saveConfig({ fallbackProviders: names }); },
           presets: () => modelPresets(orchestrator.provider).map(({ name, label, model, keyPresent, keySource }) => ({ name, label, model, hasKey: keyPresent, keySource })),
@@ -5849,6 +5873,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const body = await readJson(req);
           const key = String(body.key ?? "") as PartKey, kind = String(body.decision ?? "");
           if (!partViews().some(part => part.key === key) || !["edit", "keep", "default"].includes(kind)) { send(res, 400, apiError("prompt-part-decision")); return; }
+          if (adminActRefused({ act: "prompt.part", subject: key, after: kind })) return;
           const view = decidePart(key, kind === "edit" ? { kind: "edit", text: String(body.text ?? "") } : { kind: kind as "keep" | "default" });
           log(`prompt part ${key}: ${kind}${caller.userId === undefined ? "" : ` by ${caller.userId}`} → ${view.status}`);
           send(res, 200, { part: partIn(view, localeOf(req, url)) }); return;
@@ -5871,7 +5896,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        const nodes = await nodeRoute(route, { readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), person: () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id), installationMode: () => principals.installation().mode, connectCodes, box: id => registry.boxById(id), connected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), revokeBox: id => { connectCodes.revoke(id, caller.userId ?? "operator"); orchestrator.revokeBox(id); }, log }); if (nodes !== undefined) { if (nodes.status !== 0) send(res, nodes.status, nodes.body); return; } // an organisation's nodes (INV-1697)
+        const nodes = await nodeRoute(route, { recordMint, recordToken, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), person: () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id), installationMode: () => principals.installation().mode, connectCodes, box: id => registry.boxById(id), connected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), revokeBox: id => { connectCodes.revoke(id, caller.userId ?? "operator"); orchestrator.revokeBox(id); }, log }); if (nodes !== undefined) { if (nodes.status !== 0) send(res, nodes.status, nodes.body); return; } // an organisation's nodes (INV-1697)
         if (route === "GET /api/boxes") {
           await orchestrator.probeBoxes(1500);
           // Only the boxes this person is in (INV-538). A box somebody is not a member of
@@ -5936,8 +5961,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return; const fresh = freshSignIn(); if (!fresh.ok) { send(res, 403, fresh.error); return; } // a stale session mints no credential (INV-2214)
           if (boxRegistrationModeAt(principalsPath(), options.desktop === true) === "organisation") { send(res, 409, apiError("box-code-organisation")); return; } // an organisation's boxes come from its nodes and its Admins (INV-1697)
           const body = await readJson(req);
+          const codeExpires = new Date(Date.now() + CONNECT_CODE_TTL_MS).toISOString(); // its line first (INV-2313)
+          const codeBy = caller.userId ?? "operator";
+          if (adminMintRefused({ at: new Date().toISOString(), event: "minted", kind: "connect-code", expiresAt: codeExpires, by: codeBy, ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}) })) return;
           const minted = connectCodes.mint({ by: caller.userId ?? "operator", ...(typeof body.name === "string" && body.name.trim() !== "" ? { name: body.name.trim() } : {}) });
-          recordToken({ at: new Date().toISOString(), event: "minted", kind: "connect-code", expiresAt: String(minted.expiresAt), by: caller.userId ?? "operator", ...(fresh.signedInAt !== undefined ? { signedInAt: fresh.signedInAt } : {}) });
           log(`boxes: a connection code was minted by ${caller.userId ?? "operator"}, expires ${minted.expiresAt}`);
           send(res, 200, minted);
           return;
@@ -5959,6 +5986,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 404, apiError("box-unregistered", { box: String(body.box ?? "") }));
             return;
           }
+          if (adminActRefused({ act: "box.revoke", box: entry.id, boxName: entry.name })) return;
           connectCodes.revoke(entry.id, caller.userId ?? "operator");
           const cut = orchestrator.revokeBox(entry.id);
           log(`boxes: ${entry.name} revoked by ${caller.userId ?? "operator"}; ${cut.agentsLiving} agent(s) live there`);
@@ -5978,6 +6006,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const body = await readJson(req);
           const name = String(body.name ?? "").trim();
           const baseUrl = String(body.baseUrl ?? "").trim();
+          if (adminActRefused({ act: "box.attach", boxName: name, subject: baseUrl })) return; // the address, never the token
           let tokenFile = typeof body.tokenFile === "string" ? body.tokenFile.trim() : "";
           if (tokenFile === "" && typeof body.token === "string" && body.token.trim() !== "") {
             // A token pasted in is kept in a file of its own, mode 0600, never in the record.
@@ -6038,6 +6067,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               const allocationError = personalAllocationRefusal(personalBoxes.quotaEntries(), existing, members, loadConfig(), Array.isArray(members) && members[0] ? directoryQuotaContext(members[0]) : undefined);
               if (allocationError !== undefined) { send(res, 409, { error: allocationError }); return; }
             }
+            if (adminActRefused({ act: "box.update", box: existing.id, boxName: name, ...(members !== undefined ? { after: members === "everyone" ? "everyone" : members.join(", ") } : {}) })) return;
             if (tokenFile === "" && typeof body.token === "string" && body.token.trim() !== "") {
               const dir = join(agentboxHome(), "boxes");
               mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -6070,6 +6100,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             if (target && mayReadBox(target.id) && personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
             if (refusedRole("admin")) return;
             if (target && personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
+            if (adminActRefused({ act: "box.detach", ...(target ? { box: target.id } : {}), boxName: String(body.name ?? "") })) return;
             const entry = orchestrator.detachBox(String(body.name ?? "")); openDesktops.recheck();
             log(`detached box ${entry.name} (${entry.id})`);
             send(res, 200, { ok: true, box: entry });
@@ -6124,6 +6155,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const bundleId = String(body.bundle ?? "");
+          if (adminActRefused({ act: "policy.bundle-attach", box: box.id, boxName: box.name, subject: bundleId })) return;
           if (!orchestrator.bundles.attach(box, bundleId)) {
             send(res, 404, apiError("bundle-unknown", { bundle: bundleId }));
             return;

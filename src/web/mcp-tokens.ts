@@ -74,8 +74,13 @@ export class McpTokenStore {
   /**
    * `path` undefined: memory only, as the tests and a home-less run want. `record` is told of each
    * token minted and revoked — who for, which label, who did it — never the secret (token-ledger.ts).
+   * `recordMint` writes a mint's line before the token exists and throws when it cannot, so no token is made
+   * (docs/111 §7, INV-2313); a revocation keeps `record`, which says a failure and goes on.
    */
-  constructor(private readonly path?: string, warn: (line: string) => void = () => {}, private readonly record: (record: TokenRecord) => void = () => {}) {
+  constructor(
+    private readonly path?: string, warn: (line: string) => void = () => {}, private readonly record: (record: TokenRecord) => void = () => {},
+    private readonly recordMint: (record: TokenRecord) => void = record,
+  ) {
     if (path === undefined || !existsSync(path)) return;
     try {
       const parsed = JSON.parse(readFileSync(path, "utf8")) as { tokens?: StoredToken[] };
@@ -102,9 +107,9 @@ export class McpTokenStore {
   mint(principalId: string, label: string, now: Date = new Date(), via: "sign-in" | "person" = "sign-in", by?: string, signedInAt?: string): { token: string; label: string; createdAt: string } {
     const token = `lmbx_${randomBytes(24).toString("hex")}`;
     const entry: StoredToken = { hash: hashOf(token), principalId, via, label: label.trim().slice(0, 60) || "unnamed", createdAt: now.toISOString() };
+    this.recordMint({ at: entry.createdAt, event: "minted", kind: "side-door", for: principalId, label: entry.label, via, by: by ?? principalId, ...(signedInAt !== undefined ? { signedInAt } : {}) });
     this.tokens.push(entry);
     this.save();
-    this.record({ at: entry.createdAt, event: "minted", kind: "side-door", for: principalId, label: entry.label, via, by: by ?? principalId, ...(signedInAt !== undefined ? { signedInAt } : {}) });
     return { token, label: entry.label, createdAt: entry.createdAt };
   }
 
@@ -132,12 +137,12 @@ export class McpTokenStore {
       kind: input.kind, id: `tok_${randomBytes(8).toString("hex")}`, scopes: [...new Set(input.scopes)], expiresAt: input.expiresAt.toISOString(),
       ...(input.kind === "service" && input.view !== undefined ? { view: input.view } : {}),
     };
-    this.tokens.push(entry);
-    this.save();
-    this.record({
+    this.recordMint({
       at: entry.createdAt, event: "minted", kind: input.kind, id: entry.id!, for: entry.principalId, label: entry.label, scopes: entry.scopes!, expiresAt: entry.expiresAt!,
       ...(entry.view !== undefined ? { view: entry.view } : {}), by: input.by, ...(input.signedInAt !== undefined ? { signedInAt: input.signedInAt } : {}),
     });
+    this.tokens.push(entry);
+    this.save();
     return { token, credential: credentialOf(entry) };
   }
 
