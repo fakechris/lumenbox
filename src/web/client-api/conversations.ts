@@ -43,6 +43,8 @@ export interface ChatAccess {
   display(agentId: string, conversation: string): { epoch: number; entries: readonly DisplayEntry[] };
   /** The page's own send path (send-message.ts). */
   send(input: SendMessage): Promise<SendResult>;
+  /** The record of what was sent, with the device (`messages.jsonl`). */
+  record(entry: import("./chat-access.ts").SentRecord): void;
   /** The page's Stop, recorded with who. */
   stop(agentId: string, by: string): void;
   /** Into the conversation's inbox in the agent's sandbox, as a chat's file goes: where it landed, or why not. */

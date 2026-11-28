@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.5",
+    "version": "1.6",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -6019,6 +6019,691 @@
           }
         }
       }
+    },
+    "/api/v1/deliverables/{id}": {
+      "get": {
+        "operationId": "getDeliverable",
+        "summary": "A deliverable, and a short-lived link to its bytes",
+        "description": "On work the caller may read (for a service token, work its view names). The link is good for five minutes; asked again while it has more than a minute left, the answer is the same link.\n\nScope `files:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "files:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The deliverable's id (`Work.deliverables[].id`).",
+            "schema": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A deliverable and a link to its bytes. The link needs no credential, works for five minutes, for this one file, while the credential that asked still works and its person may still read the work; then ask again.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deliverable"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/deliverables/{id}/content": {
+      "get": {
+        "operationId": "downloadDeliverable",
+        "summary": "A deliverable's bytes, by its link",
+        "description": "What `Deliverable.url` names: no credential, the link is one. `application/octet-stream` unless the file is one a client may show (an image, a recording, text, each under a type that is not run), `Content-Disposition` with its name, `X-Content-SHA256`, `Cache-Control: no-store`. Unknown link: 404; over: 410.\n\nNo credential needed.",
+        "tags": [
+          "stable"
+        ],
+        "security": [],
+        "x-scope": "none",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The deliverable's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          {
+            "name": "link",
+            "in": "query",
+            "required": true,
+            "description": "The link's secret, as `Deliverable.url` gives it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's bytes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-SHA256": {
+                "description": "The SHA-256 of the bytes, hex.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/gif": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`deliverable-missing`: The deliverable is on the record but its kept copy is missing or does not match its digest.",
+            "x-error-codes": [
+              "deliverable-missing"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`link-expired`: This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` for a new one.",
+            "x-error-codes": [
+              "link-expired"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/desktops/{agentId}/tickets": {
+      "post": {
+        "operationId": "issueDesktopTicket",
+        "summary": "A ticket to watch an agent's desktop",
+        "description": "For an agent the caller may reach: a ticket good for one use within 60 seconds, for this person, this credential, this desktop, read-only. Opening it is recorded in `desktop-sessions.jsonl` with the device. `control` is refused: v1 watches and does not drive.\n\nScope `desktop:view`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "desktop:view",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "description": "The agent whose desktop to watch.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 30 seconds answers the first answer (held in memory only: the answer or the request holds a secret)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopTicketRequest"
+              }
+            }
+          }
+        },
+        "x-secret-answer": true,
+        "responses": {
+          "200": {
+            "description": "One use, within 60 seconds: open a WebSocket to `path` on this server (or, through the relay, to `relayPath`) and speak RFB, read-only. The stream is the sandbox's view-only one whatever is sent on it; it closes when the credential or the person's access ends, and after fifteen minutes with nothing moving.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "description": "`no-store`: the answer or the request holds a secret.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesktopTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`desktop-control-refused`: Driving a desktop is not offered through v1: a ticket is `view` only.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "desktop-control-refused"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`desktop-unavailable`: The agent's sandbox has no desktop to watch now.",
+            "x-error-codes": [
+              "api-idempotency-conflict",
+              "desktop-unavailable"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6072,7 +6757,11 @@
               "box-not-running",
               "upload-too-large",
               "upload-type-refused",
-              "upload-unknown"
+              "upload-unknown",
+              "link-expired",
+              "deliverable-missing",
+              "desktop-control-refused",
+              "desktop-unavailable"
             ]
           },
           "error": {
@@ -6339,6 +7028,10 @@
           "isHome": {
             "type": "boolean",
             "description": "Whether a direct message from the person reaches this agent."
+          },
+          "hasDesktop": {
+            "type": "boolean",
+            "description": "Whether its sandbox has a desktop to watch now (`POST /desktops/{agentId}/tickets`). Like `status`, not a durable change."
           }
         },
         "required": [
@@ -6446,7 +7139,14 @@
               "type": "string",
               "description": "A deliverable id."
             },
-            "description": "What it handed over."
+            "description": "What it handed over: ids within this work. `deliverables` carries the ids `GET /deliverables/{id}` takes."
+          },
+          "deliverables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliverableRef"
+            },
+            "description": "What it handed over, newest last."
           },
           "due": {
             "type": "string",
@@ -6643,7 +7343,8 @@
               "agent",
               "inbox",
               "conversation",
-              "message"
+              "message",
+              "deliverable"
             ]
           },
           "id": {
@@ -6661,6 +7362,10 @@
           "conversationId": {
             "type": "string",
             "description": "For a `message`: the conversation it is in."
+          },
+          "workId": {
+            "type": "string",
+            "description": "For a `deliverable`: the work it was handed over for."
           }
         },
         "required": [
@@ -8157,6 +8862,159 @@
         },
         "required": [
           "id"
+        ]
+      },
+      "DeliverableRef": {
+        "type": "object",
+        "description": "A file the agent handed over for a piece of work: copied when it was handed over, so it is what was delivered whatever the sandbox does next.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What `GET /deliverables/{id}` names. Opaque."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its file name."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size."
+          },
+          "note": {
+            "type": "string",
+            "description": "What it is, in the agent's words."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was handed over."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sizeBytes",
+          "at"
+        ]
+      },
+      "Deliverable": {
+        "type": "object",
+        "description": "A deliverable and a link to its bytes. The link needs no credential, works for five minutes, for this one file, while the credential that asked still works and its person may still read the work; then ask again.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The deliverable."
+          },
+          "workId": {
+            "type": "string",
+            "description": "The work it was handed over for."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its file name."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Its type, by its name: what it is sent as when it is one a client may show (an image, a recording, text); otherwise `application/octet-stream`."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "The SHA-256 of its bytes, hex: the link's answer carries the same in `X-Content-SHA256`."
+          },
+          "note": {
+            "type": "string",
+            "description": "What it is, in the agent's words."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was handed over."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where its bytes are: a path on this server, `GET` with no credential."
+          },
+          "urlExpiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When `url` stops working."
+          }
+        },
+        "required": [
+          "id",
+          "workId",
+          "name",
+          "mimeType",
+          "sizeBytes",
+          "sha256",
+          "at",
+          "url",
+          "urlExpiresAt"
+        ]
+      },
+      "DesktopTicketRequest": {
+        "type": "object",
+        "description": "A ticket to watch an agent's desktop.",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "`view`: watch. `control` is not offered through v1 and is refused.",
+            "x-extensible-enum": [
+              "view",
+              "control"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "DesktopTicket": {
+        "type": "object",
+        "description": "One use, within 60 seconds: open a WebSocket to `path` on this server (or, through the relay, to `relayPath`) and speak RFB, read-only. The stream is the sandbox's view-only one whatever is sent on it; it closes when the credential or the person's access ends, and after fifteen minutes with nothing moving.",
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "The ticket. It is in `path` already; it is a credential for one use: keep it out of logs."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where to open the socket over HTTPS, ticket included."
+          },
+          "relayPath": {
+            "type": "string",
+            "description": "Where to open it through the encrypted relay (a personal installation), ticket included."
+          },
+          "mode": {
+            "type": "string",
+            "description": "`view`.",
+            "x-extensible-enum": [
+              "view",
+              "control"
+            ]
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "description": "Seconds it is good for, from when it was issued."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it can no longer be used."
+          }
+        },
+        "required": [
+          "ticket",
+          "path",
+          "relayPath",
+          "mode",
+          "expiresInSeconds",
+          "expiresAt"
         ]
       },
       "DeviceEnded": {

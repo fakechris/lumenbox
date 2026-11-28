@@ -117,3 +117,21 @@ export function claimedButNotDelivered(task: Pick<Task, "status" | "history" | "
   if (submission === undefined) return [];
   return boxPathsNamed([submission.note ?? "", ...(submission.evidence ?? [])].join("\n"), work);
 }
+
+/**
+ * What may be shown where the card stands instead of downloaded (`&inline=1`, INV-1923): pictures,
+ * recordings and text, each under a type the browser will not run. Never HTML or SVG: a file an agent
+ * wrote is not a page of ours. Anything else stays a download.
+ */
+const TEXT = "text/plain; charset=utf-8";
+const INLINE: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", mp4: "video/mp4", webm: "video/webm", md: TEXT, txt: TEXT, csv: TEXT, json: TEXT, log: TEXT,
+};
+/** The type a deliverable may be shown under by its name (the page's card, a phone's viewer), or undefined: then it is only downloaded. */
+export function inlineTypeOf(name: string): string | undefined {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  return Object.hasOwn(INLINE, extension) ? INLINE[extension] : undefined;
+}
+
+/** Every type a deliverable may be sent as: the inline ones, and a download. */
+export const DELIVERABLE_TYPES: readonly string[] = [...new Set([...Object.values(INLINE), "application/octet-stream"])];

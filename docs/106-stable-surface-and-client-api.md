@@ -276,7 +276,7 @@ first delivery; the client API is needed only when they show the board on a scre
 | 2. Organisation onboarding | docs/109: DingTalk sign-in, activation that makes the person, their box and their agent, the first chat, organisation skills | Not built. Feishu sign-in, the directory sync, roles, quotas and personal boxes on Kubernetes exist |
 | 3. Remote access, private level | §5 R1–R8 at **private**, and R9's part for that level (S-2 of docs/10 closed); a cluster rerun of what 0.4.8 fixed (sessions across a restart, Admins managing every member's box) | Part built (INV-2204 parts 1–3): the declared level and its start-up check, R1, R2, R4, R5 (except a strict `script-src`), R6, R7, R8, and S-2 closed for private. Not done: the kind pass through a TLS Ingress. Role-chosen view-only stream, per-person hashed MCP tokens and the audit export exist |
 | 4. Client API, read slice | `/meta`, `/me`, `/agents`, `/work`, `/board`, `/events`, `/changes`; pure default-deny route table; service and personal tokens with scopes and views; OpenAPI + contract tests | Built (INV-2213, three parts): `/meta`, `/me`, `/agents`, `/work` (with history), `/board`, `/changes`, `/events`, the route table, personal and service tokens, the OpenAPI document on the surface ratchet, the contract tests and the Swift and Kotlin generation check — §8.1. The page has no form for the tokens yet (INV-2316); minting asks for a sign-in in the last ten minutes (INV-2318, §8.1) |
-| 5. Client API, the rest; remote access, public level | Auth & device credentials, polymorphic decisions, conversations & uploads, deliverables, desktop tickets; R9–R10 | Part built (INV-2214 parts 1–3): auth and device credentials; decisions, the inbox and step-up; conversations, uploads and the live stream, §8.1. Deliverables and desktop tickets, R9–R10: not built |
+| 5. Client API, the rest; remote access, public level | Auth & device credentials, polymorphic decisions, conversations & uploads, deliverables, desktop tickets; R9–R10 | Built (INV-2214 parts 1–4): auth and device credentials; decisions, the inbox and step-up; conversations, uploads and the live stream; deliverables and desktop view tickets, §8.1. R9–R10: not built |
 | 6. Shared storage for an organisation; mobile apps | Shared storage: a design of its own. Native iOS and Android clients, encrypted relay and wake-only push: docs/110 | Decided in docs/110; not built |
 
 ### 8.1 The client API as built (INV-2213)
@@ -351,8 +351,8 @@ Outside it the answer is `api-not-found`, the same as for nothing at all.
   top-level work it names, with what was made for it, or with `allWork` the work its agents hold.
   Without `conversationText`, no work description and no history notes; titles, states and the
   result line (`summary`) remain.
-- An agent hidden from listings is not in `/agents` and still answers by id. `hasDesktop` is not
-  there yet: it arrives with desktop tickets (INV-2214).
+- An agent hidden from listings is not in `/agents` and still answers by id. `hasDesktop` (INV-2214
+  part 4) says whether its sandbox has a desktop to watch now; like `status`, not a durable change.
 
 **Durable sync (part 3).** `GET /changes?since=` and `GET /events` (SSE) both read one ledger on
 disk, `changes.jsonl` (docs/05 §2.4.1), not the page's 512-frame ring:
@@ -561,6 +561,39 @@ all `work:decide`. What was decided here:
 - **Change records** `conversation` (one is new, or something was sent or written in it) and `message` (a new
   one, with `conversationId`), routed by the agent, never the words, each needing `chat:read`. A conversation
   the ledger has never named is named once, with no backlog of its old messages: a client reads it whole.
+- **Which device sent a message** (part 4): the board and the transcript keep the person, as from the page;
+  the record of what was sent, `messages.jsonl` (channel `client-api`, the record every door writes), keeps
+  the message as sent with `via: device:<id>` (or `token:<id>`) and its `clientMessageId`, and `audit export`
+  carries it.
+
+**Deliverables and desktops (INV-2214, part 4).** `client-api/deliverables.ts`, `client-api/desktops.ts`;
+the socket's gate is the server's upgrade handler calling the API's (`clientDesktop`, one function). Operations:
+`GET /deliverables/{id}` (`files:read`), `GET /deliverables/{id}/content?link=` (no credential: the link is one),
+`POST /desktops/{agentId}/tickets` (`desktop:view`). What was decided here:
+
+- **A deliverable is the copy the host kept** when it was handed over (task-deliverables.ts), read where its
+  work may be read — the same sight as `GET /work/{id}`, so a service token reads those of the work its view
+  names. `Work.deliverables` lists them with the ids `/deliverables/{id}` takes; `Work.deliverableIds` keeps its
+  per-work ids, unchanged.
+- **The link** is a random secret held in this process's memory: one file, **five minutes**, and answered only
+  while the credential that asked still works and its person may still read the work, so a revoked token or an
+  ended device ends its links at once. Not single-use (a player asks for a recording more than once); asked again
+  with more than a minute left, the same link, so the read keeps a stable `ETag`. A restart forgets every link.
+  The bytes go as the page's download does: `nosniff`, `no-store`, `X-Content-SHA256`, inline only for the types
+  the page shows inline (never HTML or SVG), a copy that no longer matches its digest refused (`deliverable-missing`).
+- **A desktop ticket** is for one person, one credential, one desktop, one use within 60 seconds, and read-only:
+  the socket is joined to the sandbox's view-only stream (`/vnc-ro/`) whatever is asked or sent. `control` is refused
+  for every v1 credential (`desktop-control-refused`): v1 watches. The ticket answer is `secret` (memory-only
+  replay, `no-store`). Over HTTPS the socket is `/desktop/[b/<box>/]<n>/websockify?ticket=`; through the relay it is
+  `/vnc-ro/<n>/websockify?ticket=` on the relay's socket.
+- **The relay is held to a ticket at every level.** A relay socket never looks like this machine, but at the local
+  level the page's own sockets need none; so any socket the relay carries (`relay:<device>`) goes to the client
+  gate, is refused without a ticket (`ticket-missing`), and a ticket opens it only for the device it was issued to.
+  A relay-paired phone is an ordinary device of the one store, so the rules are the same as over HTTPS.
+- **The open stream** is held in `OpenDesktops`, asked again whenever somebody's access changes: it stays while the
+  credential works (a device: not ended, its sign-in still its person's) and its person may still enter the box,
+  and closes at once otherwise — measured: deleting the device closes its open desktop (`results.test.ts`). It is
+  recorded in `desktop-sessions.jsonl` with `via: device:<id>`, and closed after fifteen minutes with nothing moving.
 
 Step 4 is what a company needs to show the work board to its customers. Steps 5 and 6 can follow
 without changing anything a step-4 client relies on — which is the test of whether the design

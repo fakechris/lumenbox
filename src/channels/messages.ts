@@ -45,6 +45,8 @@ export interface MessageRecord {
   text: string;
   textChars: number;
   files?: { name: string; bytes: number }[];
+  /** A message sent through the client API (channel `client-api`, INV-2214): the device (`device:<id>`) or token (`token:<id>`) it came from. */
+  via?: string;
 }
 
 export function messagesPath(home: string): string {

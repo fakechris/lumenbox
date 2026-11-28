@@ -347,6 +347,11 @@ export const SERVER_ERRORS = {
   "err.upload-too-large": ["文件太大：图片最多10 MB，语音和其他文件最多20 MB。", "The file is too large: an image may be 10 MB, a voice note or another file 20 MB."],
   "err.upload-type-refused": ["这里不接收这种文件，或图片的内容与它声明的类型不符。", "This kind of file is not taken here, or the image is not the type it says."],
   "err.upload-unknown": ["附件不是你在24小时内上传到这个对话的文件。请重新上传。", "An attachment is not a file you uploaded to this conversation in the last 24 hours. Upload it again."],
+  // ── deliverables and desktops from a phone (docs/106 §4.2, INV-2214) ──
+  "err.link-expired": ["这个下载链接已失效：它只有五分钟，且只在你仍能查看这项工作时有效。请重新获取。", "This download link has ended: it lasts five minutes, and only while you may still read the work. Ask for a new one."],
+  "err.deliverable-missing": ["记录里有这个交付物，但保存的副本不见了或与摘要不符。", "The deliverable is on the record, but its kept copy is missing or does not match its digest."],
+  "err.desktop-control-refused": ["这里只能观看桌面，不能操作。", "Here a desktop can only be watched, not driven."],
+  "err.desktop-unavailable": ["这个智能体的沙盒现在没有可观看的桌面。", "This agent's sandbox has no desktop to watch now."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

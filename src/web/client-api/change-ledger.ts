@@ -28,7 +28,7 @@ export const RETAIN_LINES = 200_000;
  * `inbox`: something now waits on a person, or no longer does (INV-2214); routed by `assigneeId` (its agent) and `requester`.
  * `conversation`: one is new or something was sent in it; `message`: a new entry in `conversationId`. Both routed by `assigneeId`, the agent.
  */
-export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message";
+export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable";
 export type ChangeOp = "upsert" | "delete";
 
 /** A line of the ledger. `seq`, `at`, `type`, `id`, `op` are what a client is shown; the rest is for judging who may be. */
@@ -47,6 +47,8 @@ export interface ChangeLine {
   /** Message: the conversation it is in (shown to a client). Conversation: how far its messages had been written, `<context>:<entries>`. */
   conversationId?: string;
   through?: string;
+  /** Deliverable: the work it was handed over for (shown to a client), routed as that work is by `requester` and `assigneeId`. */
+  workId?: string;
 }
 
 export type ChangeInput = Omit<ChangeLine, "seq" | "at">;

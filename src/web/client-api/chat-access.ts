@@ -16,6 +16,7 @@ import { mayEnterBox } from "../../box/membership.ts";
 import type { BoxEntry } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
 import { chatFilesRoot } from "../../host/prompt.ts";
+import type { Messages } from "../../channels/messages.ts";
 import type { SendMessage, SendResult } from "../send-message.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { ChangeLedger, ChangeLine } from "./change-ledger.ts";
@@ -35,6 +36,19 @@ export interface ChatWorld {
   /** The box an agent's chat files are on, and a chat's way of putting files there (chat-files.ts). */
   boxOf(agentId: string): { client: BoxClient | undefined; box: BoxEntry };
   receiveFiles(chatKey: string, files: { name: string; base64: string }[], agent?: string, identity?: string): Promise<string[] | undefined>;
+  /** The record of a message a person sent through the client API (`messages.jsonl`): with the device or token it came from. */
+  record(entry: SentRecord): void;
+}
+
+/** A message sent through `/api/v1`, for the record: who, from which credential, where, and the words as sent. */
+export interface SentRecord { messageId: string; clientMessageId: string; agentId: string; conversation: string; personId: string; personName: string; via: string; text: string; card: boolean }
+
+/** A message sent through `/api/v1` as a line of `messages.jsonl` (channels/messages.ts), the record of what people sent through a door: this door is `client-api`. */
+export function recordSent(messages: Pick<Messages, "admitted">, entry: SentRecord): void {
+  messages.admitted({
+    ...(entry.card ? { kind: "interaction" as const } : {}), id: entry.messageId, channel: "client-api", channelMessageId: entry.clientMessageId, chatKey: `client-api:${entry.agentId}`,
+    identity: entry.personId, senderLabel: entry.personName, conversationKey: entry.conversation, receivedAt: new Date().toISOString(), text: entry.text, via: entry.via,
+  });
 }
 
 /** The page's events this reads; any other is passed by. */
@@ -120,6 +134,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     running: (agentId, conversation) => world.active(agentId, conversation),
     display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
     send: input => world.send(input),
+    record: entry => world.record(entry),
     stop: (agentId, by) => world.stop(agentId, by),
     store: async (agentId, conversation, file, personId) => {
       const { client, box } = world.boxOf(agentId);

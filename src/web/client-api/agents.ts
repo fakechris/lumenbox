@@ -15,6 +15,7 @@ function agentOf(fact: AgentFact, home: string | undefined) {
     teams: [...fact.teams],
     status: fact.working ? "working" : "idle",
     isHome: fact.id === home,
+    ...(fact.hasDesktop !== undefined ? { hasDesktop: fact.hasDesktop } : {}),
   };
 }
 

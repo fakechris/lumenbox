@@ -275,6 +275,12 @@ export class DeviceStore {
     return this.devices.filter(device => device.principalId === principalId && device.endedAt === undefined && Date.parse(device.familyExpiresAt) > now).reverse().map(viewOf);
   }
 
+  /** Whether device `id` still works: not ended, its family's time not over, its sign-in still its person's. What an open desktop asks (INV-2214). */
+  live(id: string, holds: (device: DeviceHolder) => boolean): boolean {
+    const device = this.devices.find(entry => entry.id === id);
+    return device !== undefined && device.endedAt === undefined && Date.parse(device.familyExpiresAt) > this.now().getTime() && holds(device);
+  }
+
   /** The device `id`, live, when `may` allows it. */
   get(id: string, may: (device: DeviceView) => boolean = () => true): DeviceView | undefined {
     const device = this.devices.find(entry => entry.id === id && entry.endedAt === undefined);

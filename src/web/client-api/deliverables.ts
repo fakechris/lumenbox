@@ -1,0 +1,95 @@
+/**
+ * Deliverables (docs/106 §4.2 Results, INV-2214): a file an agent handed over for a piece of work, as the host copied it at that
+ * moment (host/task-deliverables.ts), never the sandbox's file now.
+ *
+ * `GET /deliverables/{id}` answers on work the caller may read — the same sight as `GET /work/{id}` — with a link to the bytes.
+ * The link is what a phone's viewer or player opens, and such a thing cannot add a header: so it is a credential in an address,
+ * and kept short and narrow. A random secret held in this process's memory (a restart forgets every link), for one file, for
+ * five minutes, answered only while the credential that asked still works and its person may still read the work. It is
+ * not single-use: a player asks for a recording more than once. Asked again with more than a minute left, the same link.
+ */
+
+import { randomBytes } from "node:crypto";
+import type { Task } from "../../host/tasks.ts";
+import type { TaskDeliverable } from "../../host/task-deliverables.ts";
+import { inlineTypeOf } from "../../host/task-deliverables.ts";
+import { type Call, refuse, stream } from "./frame.ts";
+import { apiTime } from "./times.ts";
+import { sightOf } from "./visibility.ts";
+
+/** How long a download link works. */
+export const LINK_TTL_MS = 5 * 60_000;
+
+export interface DeliverableLink { secret: string; deliverableId: string; credentialId: string; personId: string; expiresAt: number; service: boolean }
+
+/** What the deliverable operations read (mount.ts wires it). */
+export interface FileAccess {
+  /** The kept copy of a deliverable; undefined when it is missing or does not match its digest. */
+  bytes(task: Task, item: TaskDeliverable): Buffer | undefined;
+  links: { put(link: DeliverableLink): void; get(secret: string): DeliverableLink | undefined; find(credentialId: string, deliverableId: string): DeliverableLink | undefined };
+  /** Whether the credential with this id still works (not revoked, not ended, not expired). */
+  live(credentialId: string): boolean;
+}
+
+/** A deliverable's id: its work and its place there, opaque to a client. */
+export const deliverableIdOf = (taskId: string, itemId: string): string => `dl_${Buffer.from(`${taskId}\n${itemId}`).toString("base64url")}`;
+
+function deliverableOf(call: Call, id: string): { task: Task; item: TaskDeliverable } | undefined {
+  if (!id.startsWith("dl_")) return undefined;
+  const [taskId, itemId, ...rest] = Buffer.from(id.slice(3), "base64url").toString("utf8").split("\n");
+  if (!taskId || !itemId || rest.length > 0 || deliverableIdOf(taskId, itemId) !== id) return undefined;
+  const task = call.deps.world.tasks().find(row => row.id === taskId);
+  const item = task?.deliverables?.find(entry => entry.id === itemId);
+  return task === undefined || item === undefined ? undefined : { task, item };
+}
+
+/** What `Work.deliverables` lists. */
+export function deliverableRefs(task: Task) {
+  return (task.deliverables ?? []).map(item => ({
+    id: deliverableIdOf(task.id, item.id), name: item.name, sizeBytes: item.size, ...(item.note !== "" ? { note: item.note } : {}), at: apiTime(item.at),
+  }));
+}
+
+export function getDeliverable(call: Call) {
+  const id = String(call.params.id);
+  const found = deliverableOf(call, id);
+  if (found === undefined || !sightOf(call).task(found.task)) return refuse("api-not-found");
+  const { task, item } = found;
+  // The same link while it has more than a minute left, so asking again answers the same (and `If-None-Match` works); then a new one.
+  const kept = call.deps.files.links.find(call.caller!.credential.id, id);
+  const link: DeliverableLink = kept !== undefined && kept.expiresAt - Date.now() > 60_000 ? kept
+    : {
+      secret: randomBytes(32).toString("base64url"), deliverableId: id, credentialId: call.caller!.credential.id, personId: call.caller!.person.id,
+      expiresAt: Date.now() + LINK_TTL_MS, service: call.caller!.credential.kind === "service",
+    };
+  if (link !== kept) call.deps.files.links.put(link);
+  return {
+    id, workId: task.id, name: item.name, mimeType: inlineTypeOf(item.name) ?? "application/octet-stream", sizeBytes: item.size, sha256: item.sha256,
+    ...(item.note !== "" ? { note: item.note } : {}), at: apiTime(item.at),
+    url: `/api/v1/deliverables/${encodeURIComponent(id)}/content?link=${link.secret}`, urlExpiresAt: apiTime(new Date(link.expiresAt).toISOString()),
+  };
+}
+
+export function downloadDeliverable(call: Call) {
+  const id = String(call.params.id);
+  const link = call.deps.files.links.get(String(call.params.link));
+  if (link === undefined || link.deliverableId !== id) return refuse("api-not-found");
+  const found = deliverableOf(call, id);
+  if (found === undefined) return refuse("api-not-found");
+  // Asked again at every use: the link is the caller's, for as long as the caller may read the work.
+  const person = call.deps.person(link.personId);
+  // A service token reads for its Admin while they are one, here as at the frame (frame.ts `authenticate`).
+  const holds = person !== undefined && !(link.service && person.role !== "admin");
+  if (link.expiresAt <= Date.now() || !holds || !call.deps.files.live(link.credentialId) || !call.deps.world.reachOf(person).task(found.task)) return refuse("link-expired");
+  const bytes = call.deps.files.bytes(found.task, found.item);
+  if (bytes === undefined) return refuse("deliverable-missing");
+  const { item } = found, inline = inlineTypeOf(item.name), ascii = item.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
+  return stream((_req, res, requestId) => {
+    res.writeHead(200, {
+      "content-type": inline ?? "application/octet-stream", "content-length": bytes.length, "x-content-type-options": "nosniff", "x-content-sha256": item.sha256,
+      "content-disposition": `${inline !== undefined ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(item.name)}`,
+      "cache-control": "no-store", "x-request-id": requestId,
+    });
+    res.end(bytes);
+  });
+}

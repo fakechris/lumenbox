@@ -15,6 +15,7 @@ import { sightOf } from "./visibility.ts";
 
 const recordOf = (line: ChangeLine) => ({
   seq: line.seq, at: apiTime(line.at), type: line.type, id: line.id, op: line.op, ...(line.type === "message" && line.conversationId !== undefined ? { conversationId: line.conversationId } : {}),
+  ...(line.type === "deliverable" && line.workId !== undefined ? { workId: line.workId } : {}),
 });
 
 /** The newest change of each thing among these lines that the caller may be told of, in order of that newest change, at most `limit`. */

@@ -273,6 +273,10 @@ below.
      agent once. A photo, a voice note or a file is uploaded to one conversation (`POST /uploads`), lands in
      that conversation's inbox in the agent's sandbox, and is sent by id; images are checked by their bytes,
      never SVG. The conversation's live stream replays nothing; a phone reads what is kept from `/messages`.
+   - *As built (INV-2214 part 4, docs/106 §8.1):* a deliverable is fetched by a link good for five minutes while
+     the device works; a desktop is watched with a 60-second single-use `view` ticket, over HTTPS or the relay —
+     where a ticket is always needed, for the device it was issued to — and the stream closes the moment the
+     device ends. Each stream is recorded with the device, as is each message a device sends.
    - *A requirement on both apps before general availability:* receive the sign-in's `redirectUri` on a
      verified https app link (iOS Universal Links, Android App Links with `autoVerify`), not only the
      `lumenbox:` scheme. A custom scheme can be registered by any other app on the phone; with a sign-in

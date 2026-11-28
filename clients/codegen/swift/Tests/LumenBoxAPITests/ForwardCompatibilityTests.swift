@@ -128,6 +128,13 @@ final class ForwardCompatibilityTests: XCTestCase {
         XCTAssertEqual(upload.sizeBytes, 5000000000, "a size past 2^32 decodes")
     }
 
+    // Desktops (INV-2214): a ticket of a mode this client does not know arrives as itself; the app does not open it.
+    func testADesktopTicketOfAModeThisClientDoesNotKnow() async throws {
+        let ticket = try await client(.ok, "desktop-ticket.json").issueDesktopTicket(path: .init(agentId: "a7"), body: .json(.init(mode: "view"))).ok.body.json
+        XCTAssertEqual(ticket.mode, "annotate")
+        XCTAssertEqual(ticket.expiresInSeconds, 60)
+    }
+
     func testAnErrorWithAnUnknownCode() async throws {
         let answer = try await client(.unauthorized, "error.json").getMe()
         guard case .unauthorized(let refusal) = answer else { return XCTFail("401 is the documented refusal: \(answer)") }

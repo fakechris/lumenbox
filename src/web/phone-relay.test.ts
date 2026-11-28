@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri, startRelayServer } from "../mobile-relay/index.ts";
 import { pairingRelay, relayAddressOf } from "./phone-relay.ts";
+import { AttachedBoxProvisioner } from "../box/provisioner.ts";
+import { fakeBox } from "./client-api/testing/fakes.ts";
 
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE", "AGENTBOX_MOBILE_RELAY"] as const;
 
@@ -24,10 +26,15 @@ async function installation(t: TestContext) {
   Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_MOBILE_RELAY: relay.url });
   // A personal installation: the Owner alone, on this Mac.
   writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }], installation: { mode: "single-machine", ownerId: "local:owner" } }));
+  // One agent on the Mac, whose desktop a phone may watch.
+  const { AgentRegistry } = await import("../agents/registry.ts");
+  new AgentRegistry(join(home, "agents")).create({ name: "Ada" });
   const { startWebServer } = await import("./server.ts");
   let base = "";
   const logs: string[] = [];
-  const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, onLog: line => logs.push(line), onReady: url => { base = url; } });
+  // The Mac's sandbox, standing in (client-api/testing/fakes.ts): a desktop a phone may watch with a ticket.
+  const sandbox = await fakeBox(t);
+  const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), onLog: line => logs.push(line), onReady: url => { base = url; } });
   t.after(async () => {
     stop();
     await relay.close();
@@ -47,7 +54,7 @@ async function installation(t: TestContext) {
     shown = await page("/api/devices/pairing", {});
   }
   assert.equal(shown.status, 200, JSON.stringify(shown.data));
-  return { relay, base: base.replace(/\/$/, ""), page, logs, shown: shown.data as { link: string; expiresAt: string; qrSvg: string } };
+  return { relay, base: base.replace(/\/$/, ""), page, logs, sandbox, shown: shown.data as { link: string; expiresAt: string; qrSvg: string } };
 }
 
 /** A phone paired with a fresh code from the page: its key, its device id and its first access token. */
@@ -63,7 +70,7 @@ async function pairPhone(page: Awaited<ReturnType<typeof installation>>["page"],
 const json = (body: Uint8Array) => JSON.parse(Buffer.from(body).toString("utf8")) as Record<string, unknown>;
 
 test("a phone pairs through the relay and every /api/v1 request it sends there is answered by the frame, as over HTTP; a removed phone is refused and closed, the other goes on", async t => {
-  const { relay, base, page, shown } = await installation(t);
+  const { relay, base, page, shown, sandbox } = await installation(t);
   assert.match(shown.link, /^lumenbox:\/\/pair#hostPub=[\w-]+&relay=[^&]+&route=host_[\w-]+&pairSecret=[\w-]+$/, "the secret is in the fragment");
   assert.ok(shown.qrSvg.startsWith("<svg"));
   const a = await pairPhone(page, "Chris iPhone", shown.link);
@@ -114,12 +121,21 @@ test("a phone pairs through the relay and every /api/v1 request it sends there i
   const eventsEnded = new Promise<void>(resolve => events.onClose(() => resolve()));
   for (let tries = 0; !Buffer.concat(eventBytes).includes("\r\n\r\n") && tries < 100; tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
   assert.match(Buffer.concat(eventBytes).toString(), /^HTTP\/1\.1 200 [^\r]*\r\n[\s\S]*content-type: text\/event-stream/i);
-  // A desktop over the relay goes to the server's own desktop gate, read-only: a phone holds no page sign-in, so it is refused there.
-  const desktop = await sessionB.mux.openStream({ target: "vnc-ro", path: "/vnc-ro/1/websockify", headers: { "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-version": "13" } });
-  const desktopBytes: Buffer[] = [];
-  desktop.onData(chunk => desktopBytes.push(Buffer.from(chunk)));
-  await new Promise<void>(resolve => desktop.onClose(() => resolve()));
-  assert.match(Buffer.concat(desktopBytes).toString(), /^HTTP\/1\.1 40[13] /);
+  // A desktop over the relay needs a ticket, at the local level too: a relay socket is a phone's, never this Mac's (INV-2214).
+  const watch = async (session: ConnectedPhoneSession, path: string) => {
+    const desktop = await session.mux.openStream({ target: "vnc-ro", path, headers: { "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-version": "13" } });
+    const bytes: Buffer[] = [];
+    desktop.onData(chunk => bytes.push(Buffer.from(chunk)));
+    for (let tries = 0; !Buffer.concat(bytes).includes("\r\n\r\n") && tries < 200; tries += 1) await new Promise(resolve => setTimeout(resolve, 20));
+    return Buffer.concat(bytes).toString();
+  };
+  assert.match(await watch(sessionB, "/vnc-ro/1/websockify"), /^HTTP\/1\.1 403 [\s\S]*ticket-missing/, "refused without a ticket");
+  const agents = json((await get(sessionB, "/api/v1/agents", b.access)).body).items as { id: string }[];
+  const ask = async () => json((await sessionB.mux.request({ method: "POST", path: `/api/v1/desktops/${agents[0]!.id}/tickets`, headers: { authorization: `Bearer ${b.access}`, "content-type": "application/json" }, body: Buffer.from("{}") })).body) as { relayPath: string };
+  assert.match(await watch(sessionA, (await ask()).relayPath), /^HTTP\/1\.1 403 [\s\S]*ticket-other-person/, "another phone's ticket");
+  const { relayPath } = await ask();
+  assert.match(await watch(sessionB, relayPath), /^HTTP\/1\.1 101 /, "admitted with one");
+  assert.ok(sandbox.sockets.some(held => /^\/vnc-ro\/\d+\/websockify$/.test(held.path)), "read-only, and the ticket goes no further");
   const driving = await sessionB.mux.openStream({ target: "vnc-ro", path: "/vnc/1/websockify" });
   assert.equal(await new Promise(resolve => driving.onClose(resolve)), "stream_path_refused", "never the desktop that drives");
 

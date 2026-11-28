@@ -15,6 +15,7 @@ import com.lumenopen.lumenbox.generated.models.MessagePage
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.Upload
+import com.lumenopen.lumenbox.generated.models.DesktopTicket
 import com.lumenopen.lumenbox.generated.models.Error as ApiError
 import java.io.File
 import kotlin.test.Test
@@ -110,6 +111,11 @@ class ForwardCompatibilityTest {
         val upload = json.decodeFromString(Upload.serializer(), fixture("upload.json"))
         assertEquals("video", upload.kind)
         assertEquals(5000000000L, upload.sizeBytes)
+    }
+
+    @Test fun aDesktopTicketOfAModeThisClientDoesNotKnow() {
+        val ticket = json.decodeFromString(DesktopTicket.serializer(), fixture("desktop-ticket.json"))
+        assertEquals("annotate", ticket.mode)
     }
 
     @Test fun anErrorWithAnUnknownCode() {

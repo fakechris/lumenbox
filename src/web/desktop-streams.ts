@@ -210,6 +210,8 @@ export interface DesktopSessionRecord {
   mode: DesktopMode;
   /** How it was let in: a ticket, or at local the session alone. */
   by: "ticket" | "session";
+  /** A client's stream (INV-2214): the device (`device:<id>`) or token (`token:<id>`) its ticket was issued to. */
+  via?: string;
   /** On `closed`. */
   reason?: StreamEnd;
   seconds?: number;
@@ -217,7 +219,7 @@ export interface DesktopSessionRecord {
   input?: boolean | "unknown";
 }
 
-export interface StreamOpen { person: string; box: string; display: number; agent?: string; mode: DesktopMode; by: "ticket" | "session" }
+export interface StreamOpen { person: string; box: string; display: number; agent?: string; mode: DesktopMode; by: "ticket" | "session"; via?: string }
 
 /** A WebSocket close frame from the server: a code the page reads, and words for anything else that shows them. */
 export function closeFrame(code: number, reason: string): Buffer {
@@ -323,7 +325,9 @@ export class DesktopStreams {
     const startedAt = now();
     const watch = open.mode === "control" ? new InputWatch() : undefined;
     let last = startedAt, ended = false;
-    const base = { stream, person: open.person, box: open.box, display: open.display, ...(open.agent !== undefined ? { agent: open.agent } : {}), mode: open.mode, by: open.by };
+    const base = {
+      stream, person: open.person, box: open.box, display: open.display, ...(open.agent !== undefined ? { agent: open.agent } : {}), mode: open.mode, by: open.by, ...(open.via !== undefined ? { via: open.via } : {}),
+    };
     this.options.record({ at: new Date(startedAt).toISOString(), event: "opened", ...base });
     const end = (reason: StreamEnd): void => {
       if (ended) return;
