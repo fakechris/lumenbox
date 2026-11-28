@@ -331,8 +331,10 @@ export class DeviceStore {
   clearPush(id: string): boolean {
     const device = this.devices.find(entry => entry.id === id);
     if (device?.push === undefined) return false;
+    const before = device.push;
     delete device.push;
-    this.save();
+    // Not written, not cleared: a retry finds it still there, and so does a restart.
+    try { this.save(); } catch (error) { device.push = before; throw error; }
     return true;
   }
 
@@ -344,10 +346,14 @@ export class DeviceStore {
     return holding.length;
   }
 
-  /** Every device that may be woken now — live, its sign-in still its person's — as the credential a call on its behalf is made with. */
+  /**
+   * Every device that may be woken now — live, its sign-in still its person's, and holding a token it can still read with or
+   * refresh (one idle past its refresh token's thirty days signs in again, as a new device) — as the credential a call on its behalf is made with.
+   */
   pushTargets(holds: (device: DeviceHolder) => boolean): { credential: ClientCredential; push: DevicePush }[] {
     const now = this.now().getTime();
-    return this.devices.filter(device => device.push !== undefined && device.endedAt === undefined && Date.parse(device.familyExpiresAt) > now && holds(device))
+    const usable = (device: StoredDevice) => [...device.access, ...device.refresh].some(token => Date.parse(token.expiresAt) > now);
+    return this.devices.filter(device => device.push !== undefined && device.endedAt === undefined && Date.parse(device.familyExpiresAt) > now && usable(device) && holds(device))
       .map(device => ({ credential: credentialOf(device, device.familyExpiresAt), push: device.push! }));
   }
 

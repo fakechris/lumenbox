@@ -119,6 +119,8 @@ export function wakeDevices(options: {
 }): () => void {
   const { deps, gateway } = options;
   if (gateway === undefined) return () => {};
+  // Once stopped, a wake still being decided sends nothing and changes nothing: the store may be another server's by then.
+  let stopped = false;
   // Work already ended when the server starts woke nobody now; work that ends from here on wakes once, until it is reopened.
   const ended = new Set(deps.world.tasks().filter(task => ENDED.has(task.status)).map(task => task.id));
   let queue = Promise.resolve();
@@ -133,11 +135,13 @@ export function wakeDevices(options: {
         chosen.push({ token: target.push.token, connId: target.push.connId });
       }
     }
-    if (chosen.length === 0) return;
-    const { gone } = await sendWakes(gateway, chosen, line.seq, options.fetchImpl);
-    for (const token of gone) options.gone(token);
+    // Asked again just before sending: a device that stopped or ended while its words were worked out is not woken.
+    const still = new Set(options.targets().map(target => target.push.token));
+    const sending = chosen.filter(target => still.has(target.token));
+    if (sending.length === 0 || stopped) return;
+    await sendWakes(gateway, sending, line.seq, { gone: token => { if (!stopped) options.gone(token); }, ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}) });
   };
-  return deps.world.changes.onAppend(line => {
+  const unlisten = deps.world.changes.onAppend(line => {
     if (line.op !== "upsert" || (line.type !== "inbox" && line.type !== "work")) return;
     if (line.type === "work") {
       const task: Task | undefined = deps.world.tasks().find(row => row.id === line.id);
@@ -147,4 +151,5 @@ export function wakeDevices(options: {
     }
     queue = queue.then(() => wake(line, line.type === "work")).catch(error => options.log(`push: change ${line.seq} woke nobody: ${error instanceof Error ? error.message : String(error)}`));
   });
+  return () => { stopped = true; unlisten(); };
 }

@@ -54,8 +54,11 @@ test("a refresh token is spent by its use; within 30 seconds it ends nothing, af
 
   // A refresh token nobody used for thirty days is over; one this store never issued is unknown.
   const idle = store.signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "tablet", platform: "android", scopes: ["work:read"], by: "dee" });
+  assert.ok(store.setPush(idle.device.id, { token: `LumenPushToken[${"T".repeat(22)}]`, connId: "conn_tablet", level: "needs-you" }));
+  assert.ok(store.pushTargets(holds).some(target => target.credential.id === idle.device.id));
   clock.ms += REFRESH_TTL_MS;
   assert.deepEqual(store.refresh(idle.tokens.refreshToken, holds), { refused: "expired" });
+  assert.ok(!store.pushTargets(holds).some(target => target.credential.id === idle.device.id), "it signs in again before it is woken again: a wake it could not read is not sent");
   assert.deepEqual(store.refresh(`lbxr_${"0".repeat(64)}`, holds), { refused: "invalid" });
   // The file holds hashes, never a token; a store read from it knows an ended device as ended.
   const text = readFileSync(join(home, "devices.json"), "utf8");
@@ -72,6 +75,12 @@ test("a refresh token is spent by its use; within 30 seconds it ends nothing, af
   assert.throws(() => fragile.refresh(careful.tokens.refreshToken, holds));
   mkdirSync(shaky);
   assert.ok("tokens" in fragile.refresh(careful.tokens.refreshToken, holds), "not superseded, not reused: as if nothing happened");
+  // Nor is a push token's removal that cannot be written: it is still there to remove again, as on disk.
+  assert.ok(fragile.setPush(careful.device.id, { token: `LumenPushToken[${"C".repeat(22)}]`, connId: "conn_careful", level: "needs-you" }));
+  rmSync(shaky, { recursive: true, force: true });
+  assert.throws(() => fragile.clearPush(careful.device.id));
+  mkdirSync(shaky);
+  assert.equal(fragile.clearPush(careful.device.id), true, "the retry removes it");
 
   // Neither token outlives the device's year: the last refresh before it gives what is left.
   const yearly = store.signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "old faithful", platform: "ios", scopes: ["work:read"], by: "dee" });

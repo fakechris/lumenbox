@@ -51,10 +51,15 @@ const BATCH = 100;
 
 /**
  * Wakes these phones for change `seq`: `[{ to, connId, seq }]`, at most a hundred a request, and nothing more — no title,
- * no text, no server address. Answers how many the gateway took and the capabilities it said are gone. A gateway that does
- * not answer, or answers an error, is an error for the caller to log: nothing is retried, and the phone is not told.
+ * no text, no server address. Says each capability the gateway called gone to `gone` as its batch is answered, so a later
+ * batch that fails loses none of them; answers how many the gateway took. A gateway that does not answer, answers an error,
+ * or redirects (which would carry the capabilities somewhere unchecked) is an error for the caller to log: nothing is
+ * retried, and the phone is not told.
  */
-export async function sendWakes(gatewayUrl: string, targets: readonly WakeTarget[], seq: number, fetchImpl: typeof fetch = fetch): Promise<{ sent: number; gone: string[] }> {
+export async function sendWakes(
+  gatewayUrl: string, targets: readonly WakeTarget[], seq: number, options: { gone?: (token: string) => void; fetchImpl?: typeof fetch } = {},
+): Promise<{ sent: number; gone: string[] }> {
+  const fetchImpl = options.fetchImpl ?? fetch;
   let sent = 0;
   const gone: string[] = [];
   for (let start = 0; start < targets.length; start += BATCH) {
@@ -63,6 +68,7 @@ export async function sendWakes(gatewayUrl: string, targets: readonly WakeTarget
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(batch.map(target => ({ to: target.token, connId: target.connId, seq }))),
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
     if (!answer.ok) throw new Error(`the push gateway answered ${answer.status}`);
@@ -71,7 +77,7 @@ export async function sendWakes(gatewayUrl: string, targets: readonly WakeTarget
     // A ticket per recipient, in the order they were sent.
     tickets.slice(0, batch.length).forEach((ticket, at) => {
       if (ticket.status === "ok") sent += 1;
-      else if (ticket.details?.error === "DeviceNotRegistered") gone.push(batch[at]!.token);
+      else if (ticket.details?.error === "DeviceNotRegistered") { gone.push(batch[at]!.token); options.gone?.(batch[at]!.token); }
     });
   }
   return { sent, gone };

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createPublicKey, createVerify, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -353,21 +355,36 @@ test("End-to-end: the gateway and the host's sendWakes carry zero plaintext, lim
     ).json()) as { token: string };
 
     apnsShouldReturnUnregistered = true;
-    const dead = await sendWakes(gatewayUrl.url, [{ token: iosDeadReg.token, connId: "conn_carol" }], 3);
+    const told: string[] = [];
+    const dead = await sendWakes(gatewayUrl.url, [{ token: iosDeadReg.token, connId: "conn_carol" }], 3, { gone: token => told.push(token) });
     assert.deepEqual(dead, { sent: 0, gone: [iosDeadReg.token] }, "the app is gone from that phone: the host is told which capability to forget");
+    assert.deepEqual(told, [iosDeadReg.token], "as its batch is answered, so a later batch that fails loses nothing");
   } finally {
     await gateway.close();
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
 
-test("where wakes go: LumenBox's gateway unless AGENTBOX_PUSH_GATEWAY_URL says, https only (http on this machine); quiet hours in their own zone, across midnight", () => {
+test("where wakes go: LumenBox's gateway unless AGENTBOX_PUSH_GATEWAY_URL says, https only (http on this machine), never where it redirects; quiet hours in their own zone, across midnight", async () => {
   assert.deepEqual(parsePushGatewayUrl(undefined), { url: DEFAULT_PUSH_GATEWAY_URL });
   assert.deepEqual(parsePushGatewayUrl("  "), { url: DEFAULT_PUSH_GATEWAY_URL });
   assert.deepEqual(parsePushGatewayUrl("https://push.example.com/some/path"), { url: "https://push.example.com" });
   assert.deepEqual(parsePushGatewayUrl("http://127.0.0.1:8123"), { url: "http://127.0.0.1:8123" });
   assert.ok("error" in parsePushGatewayUrl("http://push.example.com"), "a phone's capability is not sent in the clear");
   assert.ok("error" in parsePushGatewayUrl("not a url"));
+  // A gateway that redirects: the capabilities are not carried on to where it points, checked by nobody.
+  const elsewhere: string[] = [];
+  const target = http.createServer((req, res) => { elsewhere.push(String(req.url)); res.end("{}"); });
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const redirecting = http.createServer((_req, res) => { res.writeHead(307, { location: `http://127.0.0.1:${(target.address() as net.AddressInfo).port}/v1/push/send` }); res.end(); });
+  await new Promise<void>((resolve) => redirecting.listen(0, "127.0.0.1", resolve));
+  try {
+    await assert.rejects(sendWakes(`http://127.0.0.1:${(redirecting.address() as net.AddressInfo).port}`, [{ token: "LumenPushToken[AAAAAAAAAAAAAAAAAAAAAA]", connId: "c1" }], 1));
+    assert.deepEqual(elsewhere, [], "nothing reached the address it redirected to");
+  } finally {
+    redirecting.close();
+    target.close();
+  }
   const at = new Date("2026-11-28T15:30:00Z"); // 23:30 in Shanghai
   assert.equal(isWithinQuietHours({ from: "22:00", until: "07:00", timeZone: "Asia/Shanghai" }, at), true);
   assert.equal(isWithinQuietHours({ from: "22:00", until: "07:00", timeZone: "UTC" }, at), false);
