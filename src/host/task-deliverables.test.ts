@@ -9,7 +9,7 @@ import type { BoxClient } from "../box/client.ts";
 import { deliverableRoute } from "../web/deliverable-routes.ts";
 import { attentionFor } from "./attention.ts";
 import { deliverFileTool } from "./deliver-file-tool.ts";
-import { deliverablesDir } from "./task-deliverables.ts";
+import { inlineTypeOf, deliverablesDir } from "./task-deliverables.ts";
 import { TaskStore } from "./tasks.ts";
 import type { ToolContext } from "./tools.ts";
 
@@ -136,4 +136,10 @@ test("on a host box a deliverable is a file under its own work directory, and th
   files.set(`${work}/out/q3.md`, Buffer.from("# Q3\n"));
   const delivered = await deliverFileTool(host, { path: `${work}/out/q3.md`, note: "r", task_id: task.id });
   assert.equal(tasks.get(task.id)!.deliverables?.[0]?.path, `${work}/out/q3.md`, delivered.text);
+});
+
+test("a deliverable is shown inline only under a type of the table's own: a name ending in an object's property is a download", () => {
+  assert.equal(inlineTypeOf("cover.PNG"), "image/png");
+  assert.equal(inlineTypeOf("notes.md"), "text/plain; charset=utf-8");
+  for (const name of ["page.html", "logo.svg", "report.constructor", "report.__proto__", "report.toString", "noextension"]) assert.equal(inlineTypeOf(name), undefined, name);
 });

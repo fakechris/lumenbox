@@ -1,9 +1,9 @@
 /**
  * The client API's contract, run against a real server (docs/106 §7, INV-2213): the OpenAPI
  * document is read, and for every operation in it the server answers the documented resource —
- * nothing more, nothing missing — with `ETag` and 304; every error code the document lists for an
- * operation is provoked on that operation and answers with its status and the `{ code, error,
- * requestId }` body; and an operation that needs a scope refuses a token without it.
+ * nothing more, nothing missing — with `ETag` and 304. Every error code the document lists is
+ * provoked on its operation in contract-errors.test.ts; the world both read is
+ * testing/contract-world.test.ts.
  *
  * The server runs at the private level (an `https://` public address, a wider bind), where sign-in
  * limits are on: the deployment the API is for. Each provocation that trips a limit comes from an
@@ -11,238 +11,15 @@
  * block the next.
  */
 
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
-import { ERRORS, OPERATIONS, SCHEMAS, SCOPE_NAMES, type ApiErrorCode, type Operation, type Schema } from "./schema.ts";
-
-const KEYS = ["AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES"] as const;
-
-type Doc = { paths: Record<string, Record<string, { operationId: string; responses: Record<string, { "x-error-codes"?: ApiErrorCode[] }> }>> };
-
-/** The codes a real server cannot be made to answer from outside, and where each is proved instead. */
-const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
-  "api-internal": "frame.test.ts: a handler that throws answers 500 with the request id, and the log has the stack",
-};
-
-/** `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for. */
-async function server(t: TestContext, options: { door?: boolean } = {}) {
-  const { Principals } = await import("../../host/principals.ts");
-  const { McpTokenStore } = await import("../mcp-tokens.ts");
-  const { startWebServer } = await import("../server.ts");
-  const home = mkdtempSync(join(tmpdir(), "client-api-contract-"));
-  const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
-  for (const key of KEYS) delete process.env[key];
-  Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "https://box.example.test" });
-  mkdirSync(join(home, "agents"), { recursive: true });
-  // An organisation's DingTalk door: what a phone signs in through (INV-2214), faked below as the vendor.
-  if (options.door === true) {
-    writeFileSync(join(home, "channels.json"), JSON.stringify({ channels: [{ id: "ding", name: "DingTalk", type: "dingtalk", incarnation: 1, boxId: "default", createdAt: new Date().toISOString() }] }));
-    writeFileSync(join(home, "config.json"), JSON.stringify({ env: { DING_CLIENT_ID: "ding-app", DING_CLIENT_SECRET: "secret" } }));
-  }
-  const roster: { id: string; name: string; role: "admin" | "driver" | "viewer"; identities: string[] }[] = [
-    { id: "ann", name: "Ann", role: "admin" as const, identities: ["ding:ann-staff"] },
-    { id: "ada", name: "Ada", role: "admin" as const, identities: [] },
-    { id: "dee", name: "Dee", role: "driver" as const, identities: ["ding:dee-staff", "feishu:ou_dee", "feishu:ou_dee2"] },
-    { id: "ivy", name: "Ivy", role: "driver" as const, identities: ["ding:ivy-staff"] },
-    { id: "vic", name: "Vic", role: "viewer" as const, identities: [] },
-    { id: "gus", name: "Gus", role: "driver" as const, identities: [] },
-    { id: "pat", name: "Pat", role: "driver" as const, identities: [] },
-  ];
-  new Principals().save(roster);
-  // The world the read operations read: two agents in the installation's box (everyone's), one hidden from
-  // listings, and one in Pat's own box that nobody else may enter — Admins included (docs/111 §1).
-  const { AgentRegistry } = await import("../../agents/registry.ts");
-  const { TaskStore } = await import("../../host/tasks.ts");
-  const registry = new AgentRegistry(join(home, "agents"));
-  registry.attachBox({ id: "pat-box", name: "Pat's sandbox", kind: "attached", members: ["pat"], displayFloor: 1, workDir: "/work", createdAt: new Date().toISOString() });
-  const writer = registry.create({ name: "Writer", title: "editor", description: "Writes the newsletter.", tags: ["media"] });
-  const hidden = registry.create({ name: "Quiet", hidden: true });
-  const patBot = registry.create({ name: "PatBot", boxId: "pat-box" });
-  const board = new TaskStore(join(home, "tasks.jsonl"));
-  // Asked for three days ago: a close may be proposed only once the requester has had time to look.
-  const t1 = board.create({ title: "Plan the issue", description: "Draft the plan for the December issue.", requester: "dee", assigneeId: writer.id, now: new Date(Date.now() - 3 * 24 * 3_600_000) })!;
-  const t2 = board.create({ title: "Write the lead story", requester: "dee", assigneeId: writer.id, origin: { kind: "internal", parentId: t1.id } })!;
-  board.update(t2.id, { status: "blocked", note: "Halfway through the draft.", waitingOn: "the photographs" }, writer.id); // a start puts "doing" back to "open"
-  const t3 = board.create({ title: "Pat's private errand", requester: "pat", assigneeId: patBot.id })!;
-  const t4 = board.create({ title: "Find a photographer", requester: "dee" })!;
-  const t5 = board.create({ title: "Vic's own note", requester: "vic" })!;
-  assert.ok("task" in board.proposeClose(t1.id, writer.id, "the plan is in the shared folder"), "the close proposal Dee is asked to answer");
-  const ids = { writer: writer.id, hidden: hidden.id, patBot: patBot.id, t1: t1.id, t2: t2.id, t3: t3.id, t4: t4.id, t5: t5.id };
-  // What waits on people (INV-2214), as the gate, the Outbox and the question watch keep it, written before the server reads them:
-  // an approval for an action that leaves the box, one that stays in it, one in Pat's box nobody else may see, an Outbox draft and
-  // its consent record, and a question the Writer put to Dee.
-  const asked = new Date().toISOString();
-  const approval = (id: string, agentId: string, description: string, more: Record<string, unknown> = {}) =>
-    JSON.stringify({ at: asked, kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId, description, ...more });
-  writeFileSync(join(home, "policy.jsonl"), `${[
-    approval("ap-reach", writer.id, "post the issue to the newsletter list", { tier: "reach", action: "send a message outside the box" }),
-    approval("ap-self", writer.id, "rename draft.md to issue.md", { tier: "self" }),
-    approval("ap-pat", patBot.id, "Pat's private deploy", { tier: "reach" }),
-    approval("ap-draft", writer.id, "Send the December issue to the list", { harnessResumes: true }),
-  ].join("\n")}\n`);
-  const { OutboxDrafts, OUTBOX_FILE } = await import("../../host/outbox-drafts.ts");
-  new OutboxDrafts(join(home, OUTBOX_FILE)).record({ id: "dr-1", agentId: writer.id, agentName: "Writer", conversation: "main", kind: "message", target: "the newsletter list", body: "The December issue is out.", why: "The issue is ready", approvalId: "ap-draft" });
-  const { QuestionWatch } = await import("../../host/question-expiry.ts");
-  const question = new QuestionWatch(join(home, "questions.jsonl")).ask({ agentId: writer.id, agentName: "Writer", conversation: "main", question: "Which cover, the red or the blue?", asker: "dee", ttlMs: 3_600_000 }).question;
-  const questionId = question.id;
-  // One token whose time is over, minted before the server reads the store.
-  const expired = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "dee", label: "old", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() - 60_000), by: "test" }).token;
-  // And a device signed in 31 days ago and never used since: its refresh token's time is over.
-  const { DeviceStore } = await import("../device-credentials.ts");
-  const staleRefresh = new DeviceStore(join(home, "devices.json"), () => {}, () => {}, () => new Date(Date.now() - 31 * 24 * 3_600_000))
-    .signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "old phone", platform: "ios", scopes: SCOPE_NAMES, by: "test" }).tokens.refreshToken;
-  // And one whose refresh token was spent 90 seconds ago, past the 30 seconds a device's own retry gets: presented again, it ends the device.
-  let then = Date.now() - 120_000;
-  const rotating = new DeviceStore(join(home, "devices.json"), () => {}, () => {}, () => new Date(then));
-  const spent = rotating.signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "copied phone", platform: "android", scopes: SCOPE_NAMES, by: "test" }).tokens;
-  then += 30_000;
-  const current = rotating.refresh(spent.refreshToken, () => true);
-  assert.ok("tokens" in current);
-  const reused = { deviceId: spent.deviceId, spent: spent.refreshToken, current: current.tokens.refreshToken, access: current.tokens.accessToken };
-  // DingTalk, faked: the code is the unionId it vouches for; Dee, Ivy and Bob work there, and only Dee and Ivy are on the roster.
-  const employees: Record<string, string> = { "union-dee": "dee-staff", "union-ivy": "ivy-staff", "union-bob": "bob-staff" };
-  const loginFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input)), body = init?.body === undefined ? {} : JSON.parse(String(init.body)) as Record<string, string>;
-    if (url.href === "https://api.dingtalk.com/v1.0/oauth2/userAccessToken") return Response.json({ accessToken: body.code });
-    if (url.href === "https://api.dingtalk.com/v1.0/contact/users/me") { const unionId = new Headers(init?.headers).get("x-acs-dingtalk-access-token")!; return Response.json({ unionId, nick: unionId }); }
-    if (url.href === "https://api.dingtalk.com/v1.0/oauth2/accessToken") return Response.json({ accessToken: "app-token" });
-    if (url.origin + url.pathname === "https://oapi.dingtalk.com/topapi/user/getbyunionid") {
-      const userid = employees[body.unionid!];
-      return Response.json(userid !== undefined ? { errcode: 0, result: { userid, contact_type: 0 } } : { errcode: 60121, errmsg: "none" });
-    }
-    throw new Error(`unexpected vendor call ${url.href}`);
-  }) as typeof fetch;
-  let base = "";
-  const logs: string[] = [];
-  const start = () => startWebServer({ port: 0, host: "0.0.0.0", token: "t0k", useBox: false, loginFetch, onLog: line => logs.push(line), onReady: url => { base = url.replace("0.0.0.0", "127.0.0.1"); } });
-  let stop = await start();
-  /** The server stops and another starts on the same home: what a client finds after a restart. */
-  const restart = async () => { stop(); stop = await start(); };
-  t.after(() => {
-    stop();
-    for (const key of KEYS) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
-    rmSync(home, { recursive: true, force: true });
-  });
-  const operator = { authorization: "Bearer t0k", "content-type": "application/json" };
-  /** A token minted through the page's route, as the operator for `principalId`. */
-  const mint = async (body: Record<string, unknown>) => {
-    const answer = await fetch(`${base}/api/client-tokens`, { method: "POST", headers: operator, body: JSON.stringify({ expiresInDays: 30, ...body }) });
-    const json = await answer.json() as { token: string; credential: { id: string } };
-    assert.equal(answer.status, 200, JSON.stringify(json));
-    return json;
-  };
-  let address = 0;
-  /** An address nobody else in this file uses: a limit tripped from it trips nothing else. */
-  const fresh = () => { address += 1; return `203.0.113.${address}`; };
-  /** A request for an operation; `{id}` is an agent the caller reaches, or work they may read, unless `id` says which. */
-  const call = (operation: Operation, init: { token?: string; query?: string; headers?: Record<string, string>; from?: string; id?: string; body?: unknown } = {}) =>
-    fetch(`${base}/api/v1${operation.path.replace(/\{(id|seq)\}/, encodeURIComponent(init.id ?? (operation.path.startsWith("/agents") ? writer.id : t1.id)))}${init.query ?? ""}`, { method: operation.method, headers: {
-      "x-forwarded-for": init.from ?? fresh(), ...(init.token !== undefined ? { authorization: `Bearer ${init.token}` } : {}), ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...init.headers,
-    }, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) });
-  const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
-  /** A page session for `identity` (a sign-in) that signed in `ago` ms ago, signed as the server signs one (session.ts). */
-  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
-  const session = (identity: string, ago = 0) => `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, sessionKey("t0k"), 0, Math.floor((Date.now() - ago) / 1000)))}`;
-  /** Through the door as a phone: PKCE start, the door's entry and callback in one browser, and where the browser is sent back to. */
-  const doorCode = async (unionId: string, start: Record<string, unknown> = {}) => {
-    const verifier = randomBytes(32).toString("base64url");
-    const started = await call(op("startOAuth"), { body: { provider: "ding", codeChallenge: createHash("sha256").update(verifier).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "app-state", ...start } });
-    const { authorizationUrl } = await started.json() as { authorizationUrl: string };
-    assert.equal(started.status, 200, authorizationUrl);
-    const entry = await fetch(`${base}${new URL(authorizationUrl).pathname}${new URL(authorizationUrl).search}`, { redirect: "manual" });
-    assert.equal(entry.status, 302, "the door hands the phone's browser to the vendor");
-    const state = new URL(entry.headers.get("location")!).searchParams.get("state")!;
-    const back = await fetch(`${base}/auth/ding/callback?state=${state}&code=${unionId}`, { redirect: "manual", headers: { cookie: entry.headers.getSetCookie()[0]!.split(";")[0]! } });
-    assert.equal(back.status, 302);
-    assert.deepEqual(back.headers.getSetCookie(), [], "a phone's sign-in sets no page session");
-    const location = new URL(back.headers.get("location")!);
-    return { location, code: location.searchParams.get("code") ?? undefined, verifier, authorizationUrl };
-  };
-  type SignIn = { status: string; tokens: { deviceId: string; accessToken: string; refreshToken: string; scopes: string[] }; me: { id: string; credential: { kind: string; id: string } } };
-  /** A phone signed in for Dee (or `unionId`) through the door: the exchange's answer. */
-  const phone = async (unionId = "union-dee"): Promise<SignIn> => {
-    const { code, verifier } = await doorCode(unionId);
-    const answer = await call(op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Dee's phone", platform: "ios" } });
-    const body = await answer.json() as SignIn;
-    assert.equal(answer.status, 200, JSON.stringify(body));
-    return body;
-  };
-  /** A pairing code shown on `identity`'s signed-in page, as the QR code holds it. */
-  const pairingCode = async (identity = "ding:dee-staff") => {
-    const shown = await fetch(`${base}/api/devices/pairing`, { method: "POST", headers: { cookie: session(identity), "content-type": "application/json" }, body: "{}" });
-    const body = await shown.json() as { link: string; qrSvg: string; expiresAt: string };
-    assert.equal(shown.status, 200, JSON.stringify(body));
-    return { ...body, code: new URLSearchParams(new URL(body.link).hash.slice(1)).get("code")! };
-  };
-  /** A device paired for `identity` with a step-up key (docs/110 §4): its tokens, and how it signs a decision. */
-  const keyedPhone = async (identity = "ding:dee-staff") => {
-    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    const answer = await call(op("pairDevice"), { body: {
-      code: (await pairingCode(identity)).code, deviceName: "Dee's keyed phone", platform: "ios", stepUpKeyId: "key-1", stepUpPublicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64url"),
-    } });
-    const { tokens } = await answer.json() as { tokens: { deviceId: string; accessToken: string } };
-    assert.equal(answer.status, 200);
-    const proof = (itemId: string, decision: string, detail = "-") => ({
-      keyId: "key-1", signature: sign("sha256", Buffer.from(`lumenbox-step-up/1\n${tokens.deviceId}\n${itemId}\n${decision}\n${detail}`), { key: privateKey, dsaEncoding: "der" }).toString("base64url"),
-    });
-    return { token: tokens.accessToken, deviceId: tokens.deviceId, proof };
-  };
-  /** The `seq` of the change record saying `itemId` came to wait on somebody, as the caller is told of it. */
-  const inboxSeq = async (token: string, itemId: string): Promise<number> => {
-    const changes = await (await call(op("getChanges"), { token, query: "?since=0&limit=1000" })).json() as { items: { seq: number; type: string; id: string; op: string }[] };
-    const line = changes.items.find(item => item.type === "inbox" && item.id === itemId && item.op === "upsert");
-    assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
-    return line.seq;
-  };
-  return { base, home, logs, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode };
-}
-
-/** A body each operation that takes one accepts as well-formed (what it then finds in it is another matter). */
-const VERIFIER = "v".repeat(43);
-/** The app's own address every sign-in in these tests starts with, and so must finish with (RFC 6749 §4.1.3). */
-const REDIRECT = "lumenbox://oauth/callback";
-const WELL_FORMED: Record<string, Record<string, unknown>> = {
-  startOAuth: { provider: "ding", codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "s" },
-  exchangeOAuthCode: { code: "no-such-code", codeVerifier: VERIFIER, redirectUri: "lumenbox://oauth/callback", deviceName: "Phone", platform: "ios" },
-  pairDevice: { code: "no-such-code", deviceName: "Phone", platform: "ios" },
-  refreshDeviceToken: { refreshToken: `lbxr_${"0".repeat(64)}` },
-  decideApproval: { decision: "deny", reason: "no" },
-  answerInboxItem: { action: "reject", reason: "no" },
-  decideWork: { decision: "keep-open", note: "no" },
-};
-
-type Box = Awaited<ReturnType<typeof server>>;
-/** Each operation that changes something, made to answer 200 on a real server (`token`: Dee's personal token with every scope). */
-const SUCCEED: Record<string, (box: Box, token: string) => Promise<Response>> = {
-  startOAuth: box => box.call(box.op("startOAuth"), { body: WELL_FORMED.startOAuth }),
-  exchangeOAuthCode: async box => {
-    const { code, verifier } = await box.doorCode("union-dee");
-    return box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Dee's phone", platform: "android" } });
-  },
-  pairDevice: async box => box.call(box.op("pairDevice"), { body: { code: (await box.pairingCode()).code, deviceName: "Dee's tablet", platform: "ios" } }),
-  refreshDeviceToken: async box => box.call(box.op("refreshDeviceToken"), { body: { refreshToken: (await box.phone()).tokens.refreshToken } }),
-  signOutDevice: async box => box.call(box.op("signOutDevice"), { token: (await box.phone()).tokens.accessToken }),
-  deleteDevice: async (box, token) => box.call(box.op("deleteDevice"), { token, id: (await box.phone()).tokens.deviceId }),
-  decideApproval: (box, token) => box.call(box.op("decideApproval"), { token, id: "ap-self", body: { decision: "deny", reason: "not now" } }),
-  answerInboxItem: (box, token) => box.call(box.op("answerInboxItem"), { token, id: `question:${box.questionId}`, body: { action: "answer", text: "The blue one." } }),
-  decideWork: (box, token) => box.call(box.op("decideWork"), { token, body: { decision: "keep-open", note: "Not yet: the photographs are missing." } }),
-};
-
-/** An error answer is the documented shape, with the code asked for and the request id of its header. */
-async function assertRefusal(answer: Response, code: ApiErrorCode, what: string): Promise<Record<string, unknown>> {
-  const body = await answer.json() as Record<string, unknown>;
-  assert.equal(answer.status, ERRORS[code].status, `${what}: ${JSON.stringify(body)}`);
-  assert.equal(body.code, code, what);
-  assert.deepEqual(problemsOf(body, SCHEMAS.Error as Schema), [], what);
-  assert.equal(body.requestId, answer.headers.get("x-request-id"), `${what}: the body names the request its header names`);
-  return body;
-}
+import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
+import { server, REDIRECT, SUCCEED, assertRefusal, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
   const box = await server(t, { door: true });
@@ -252,6 +29,20 @@ test("every operation in the document answers its resource — every field docum
   assert.deepEqual(inDoc, OPERATIONS.map(operation => operation.operationId).sort(), "the document is the schema's operations, all of them");
   for (const operation of OPERATIONS as readonly Operation[]) {
     const token = operation.auth === "none" ? undefined : all.token;
+    if (operation.download === true) {
+      // A file's bytes, by the link `getDeliverable` gave: no credential, no ETag, the digest in a header.
+      const { url, sha256 } = await (await box.call(box.op("getDeliverable"), { token: all.token })).json() as { url: string; sha256: string };
+      const file = await fetch(`${box.base}${url}`);
+      assert.equal(file.status, 200);
+      assert.equal(file.headers.get("x-content-sha256"), sha256);
+      // The type it is sent as is one the document names: a generated client refuses any other.
+      const documented = Object.keys((doc.paths[`/api/v1${operation.path}`]!.get as unknown as { responses: { 200: { content: Record<string, unknown> } } }).responses[200].content);
+      assert.ok(documented.includes((file.headers.get("content-type") ?? "").split(";")[0]!), `${file.headers.get("content-type")} is in ${documented.join(", ")}`);
+      assert.match(file.headers.get("x-request-id") ?? "", /^[0-9a-f-]{36}$/);
+      assert.equal(file.headers.get("etag"), null);
+      await file.body?.cancel();
+      continue;
+    }
     if (operation.stream === true) {
       // A stream is not JSON and has no ETag: what it says is the next test's.
       const opened = await box.call(operation, { token: token! });
@@ -273,6 +64,8 @@ test("every operation in the document answers its resource — every field docum
       continue;
     }
     const required = operation.operationId === "getChanges" ? "?since=0" : "";
+    // What a turn writes in a conversation would change the answer between two reads.
+    if (operation.path.startsWith("/conversations")) await box.quiet(all.token);
     // A notification names the change record of something waiting on the caller.
     const seq = operation.operationId === "getNotification" ? { id: String(await box.inboxSeq(all.token, "outbox:dr-1")) } : {};
     const answer = await box.call(operation, { ...(token === undefined ? {} : { token }), query: required, ...seq });
@@ -329,165 +122,6 @@ test("what meta and me say: the revision, the stable operations, the person, the
   assert.match(String(zh.error), /令牌/);
 });
 
-test("every error the document lists for an operation is provoked on it, and an operation with a scope refuses a token without it", async t => {
-  const box = await server(t, { door: true });
-  const doc = openApiDocument() as Doc;
-  const gone = await box.mint({ principalId: "gus", label: "leaver", scopes: SCOPE_NAMES });
-  const staying = box.roster.filter(person => person.id !== "gus");
-  new box.Principals().save(staying);
-  const bogus = `lbxp_${"0".repeat(48)}`;
-  const dee = (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token;
-  const viewer = (await box.mint({ principalId: "vic", label: "v", scopes: SCOPE_NAMES })).token;
-  let keyedDevice: Awaited<ReturnType<typeof box.keyedPhone>> | undefined;
-  const keyed = async () => (keyedDevice ??= await box.keyedPhone());
-  /** Ivy is let in, then removed before her phone finishes signing in: it is told her access is gone. */
-  const ivyLeavesBefore = async (finish: () => Promise<Response>) => {
-    new box.Principals().save(staying.filter(person => person.id !== "ivy"));
-    try { return await finish(); } finally { new box.Principals().save(staying); }
-  };
-  const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
-  const CONFLICT_FIELD: Record<string, string> = { startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note" };
-  /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
-  const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
-    refreshDeviceToken: {
-      "api-credential-invalid": () => box.call(box.op("refreshDeviceToken"), { body: WELL_FORMED.refreshDeviceToken }),
-      "api-credential-expired": () => box.call(box.op("refreshDeviceToken"), { body: { refreshToken: box.staleRefresh } }),
-      "access-removed": async () => {
-        const signedIn = await box.phone();
-        await (await box.call(box.op("deleteDevice"), { token: dee, id: signedIn.tokens.deviceId })).body?.cancel();
-        return box.call(box.op("refreshDeviceToken"), { body: { refreshToken: signedIn.tokens.refreshToken } });
-      },
-    },
-    exchangeOAuthCode: {
-      "access-removed": async () => {
-        const { code, verifier } = await box.doorCode("union-ivy");
-        return ivyLeavesBefore(() => box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Ivy's phone", platform: "ios" } }));
-      },
-    },
-    decideApproval: {
-      "api-role-needed": async () => box.call(box.op("decideApproval"), { token: viewer, id: "ap-self", body: { decision: "allow", scope: "once" } }),
-      "approval-always-refused": () => box.call(box.op("decideApproval"), { token: dee, id: "ap-self", body: { decision: "allow", scope: "always" } }),
-      "step-up-required": () => box.call(box.op("decideApproval"), { token: dee, id: "ap-reach", body: { decision: "allow", scope: "once" } }),
-      "step-up-invalid": async () => box.call(box.op("decideApproval"), { token: (await keyed()).token, id: "ap-reach", body: { decision: "allow", scope: "once", stepUp: { keyId: "key-1", signature: randomBytes(64).toString("base64url") } } }),
-      "inbox-answer-invalid": () => box.call(box.op("decideApproval"), { token: dee, id: "ap-self", body: { decision: "allow", scope: "forever" } }),
-    },
-    answerInboxItem: {
-      "api-not-found": () => box.call(box.op("answerInboxItem"), { token: dee, id: "outbox:no-such-draft", body: { action: "reject", reason: "no" } }),
-      "api-role-needed": () => box.call(box.op("answerInboxItem"), { token: viewer, id: "outbox:dr-1", body: { action: "reject", reason: "no" } }),
-      "step-up-required": () => box.call(box.op("answerInboxItem"), { token: dee, id: "outbox:dr-1", body: { action: "approve" } }),
-      "step-up-invalid": async () => box.call(box.op("answerInboxItem"), { token: (await keyed()).token, id: "outbox:dr-1", body: { action: "approve", stepUp: { keyId: "key-1", signature: randomBytes(70).toString("base64url") } } }),
-      "inbox-answer-invalid": () => box.call(box.op("answerInboxItem"), { token: dee, id: "outbox:dr-1", body: { action: "answer", text: "hello" } }),
-    },
-    decideWork: {
-      "api-role-needed": () => box.call(box.op("decideWork"), { token: viewer, id: box.ids.t2, body: { decision: "done" } }),
-      "decision-refused": () => box.call(box.op("decideWork"), { token: dee, id: box.ids.t2, body: { decision: "keep-open" } }),
-      "inbox-answer-invalid": () => box.call(box.op("decideWork"), { token: dee, id: box.ids.t2, body: { decision: "put-off" } }),
-    },
-    getNotification: {
-      "api-not-found": () => box.call(box.op("getNotification"), { token: dee, id: "999999999" }),
-      "api-param-invalid": () => box.call(box.op("getNotification"), { token: dee, id: "zero" }),
-      "api-param-unknown": () => box.call(box.op("getNotification"), { token: dee, id: "1", query: "?nope=1" }),
-    },
-    pairDevice: {
-      "access-removed": async () => {
-        const { code } = await box.pairingCode("ding:ivy-staff");
-        return ivyLeavesBefore(() => box.call(box.op("pairDevice"), { body: { code, deviceName: "Ivy's phone", platform: "ios" } }));
-      },
-    },
-  };
-
-  const provoke: Record<ApiErrorCode, ((operation: Operation) => Promise<Response>) | undefined> = {
-    "api-credential-needed": operation => box.call(operation),
-    "api-credential-invalid": operation => box.call(operation, { token: bogus }),
-    "api-credential-expired": operation => box.call(operation, { token: box.expired }),
-    "access-removed": operation => box.call(operation, { token: gone.token }),
-    "sign-in-limited": async operation => {
-      const from = box.fresh();
-      for (let tries = 0; tries < 20; tries += 1) {
-        // A credential in the body is tried in the body; any other, as a bearer.
-        const answer = await box.call(operation, operation.signIn === true ? { from, body: WELL_FORMED[operation.operationId] } : { token: bogus, from });
-        if (answer.status === 429) return answer;
-        await answer.body?.cancel();
-      }
-      throw new Error("never limited");
-    },
-    "api-scope-needed": async operation => {
-      const without = await box.mint({ principalId: "dee", label: "narrow", scopes: SCOPE_NAMES.filter(scope => scope !== operation.scope) });
-      return box.call(operation, { token: without.token });
-    },
-    "api-param-unknown": async operation => box.call(operation, { query: "?nope=1", ...(operation.auth === "none" ? {} : { token: (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token }) }),
-    "api-rate-limited": async operation => {
-      const from = box.fresh();
-      const token = operation.auth === "none" ? undefined : (await box.mint({ principalId: "dee", label: "busy", scopes: SCOPE_NAMES })).token;
-      for (let sent = 0; sent < 700; sent += 50) {
-        const answers = await Promise.all(Array.from({ length: 50 }, () => box.call(operation, { from, ...(token === undefined ? {} : { token }) })));
-        const limited = answers.find(answer => answer.status === 429);
-        for (const answer of answers) if (answer !== limited) await answer.body?.cancel();
-        if (limited !== undefined) return limited;
-      }
-      throw new Error("never limited");
-    },
-    "api-param-invalid": async operation => {
-      const token = (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token;
-      // A body's string field given as a number.
-      if (operation.requestBody !== undefined) return box.call(operation, { token, body: { ...WELL_FORMED[operation.operationId], [CONFLICT_FIELD[operation.operationId]!]: 12345 } });
-      // A POST that takes no body still reads one: a JSON array is not one.
-      if (operation.method === "POST") return box.call(operation, { token, body: [] });
-      return (operation.query ?? []).some(param => param.name === "limit") ? box.call(operation, { token, query: "?limit=0" }) : box.call(operation, { token, id: "x".repeat(201) });
-    },
-    "api-not-found": async operation => box.call(operation, { token: (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token, id: "no-such-thing", ...bodyOf(operation) }),
-    "api-cursor-invalid": async operation => box.call(operation, { token: (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token, query: "?cursor=bm90LW91cnM" }),
-    "api-operation-unknown": undefined,
-    "api-method-not-allowed": undefined,
-    "api-idempotency-key-invalid": operation => box.call(operation, { token: dee, ...bodyOf(operation), headers: { "idempotency-key": "short" } }),
-    "api-idempotency-conflict": async operation => {
-      const key = `key-${randomBytes(6).toString("hex")}`, body = WELL_FORMED[operation.operationId]!, field = CONFLICT_FIELD[operation.operationId]!;
-      await (await box.call(operation, { token: dee, body, headers: { "idempotency-key": key } })).body?.cancel();
-      return box.call(operation, { token: dee, body: { ...body, [field]: `${String(body[field])}x` }, headers: { "idempotency-key": key } });
-    },
-    "api-internal": undefined,
-    "auth-provider-unknown": () => box.call(box.op("startOAuth"), { body: { ...WELL_FORMED.startOAuth, provider: "nope" } }),
-    "auth-redirect-invalid": () => box.call(box.op("startOAuth"), { body: { ...WELL_FORMED.startOAuth, redirectUri: "https://evil.example/callback" } }),
-    "auth-code-invalid": () => box.call(box.op("exchangeOAuthCode"), { body: WELL_FORMED.exchangeOAuthCode }),
-    "pairing-code-invalid": () => box.call(box.op("pairDevice"), { body: WELL_FORMED.pairDevice }),
-    "refresh-superseded": async () => {
-      const { refreshToken } = (await box.phone()).tokens;
-      await (await box.call(box.op("refreshDeviceToken"), { body: { refreshToken } })).body?.cancel();
-      return box.call(box.op("refreshDeviceToken"), { body: { refreshToken } });
-    },
-    "device-credential-needed": () => box.call(box.op("signOutDevice"), { token: dee }),
-    // Each answered on the operation it belongs to (`special`, above).
-    "api-role-needed": undefined, "approval-always-refused": undefined, "step-up-required": undefined, "step-up-invalid": undefined, "inbox-answer-invalid": undefined, "decision-refused": undefined,
-  };
-
-  for (const operation of OPERATIONS as readonly Operation[]) {
-    const documented = Object.entries(doc.paths[`/api/v1${operation.path}`]![operation.method.toLowerCase()]!.responses).flatMap(([, response]) => response["x-error-codes"] ?? []);
-    if (operation.scope !== undefined) assert.ok(documented.includes("api-scope-needed"), `${operation.operationId} documents its scope refusal`);
-    for (const code of documented) {
-      if (PROVED_ELSEWHERE[code] !== undefined) continue;
-      const own = special[operation.operationId]?.[code], how = provoke[code];
-      assert.ok(own !== undefined || how !== undefined, `${operation.operationId} documents ${code}: say here how a real server is made to answer it`);
-      const answer = own !== undefined ? await own() : await how!(operation);
-      await assertRefusal(answer, code, `${operation.operationId} → ${code}`);
-      if (ERRORS[code].status === 429) assert.match(answer.headers.get("retry-after") ?? "", /^\d+$/, `${code} says how long to wait`);
-    }
-  }
-
-  // Outside every operation: an unknown path and a method a path does not take, refused before any credential is read.
-  await assertRefusal(await fetch(`${box.base}/api/v1/nothing-here`, { headers: { authorization: `Bearer ${bogus}` } }), "api-operation-unknown", "an unknown path");
-  await assertRefusal(await fetch(`${box.base}/api/v1`), "api-operation-unknown", "the bare prefix");
-  const wrongMethod = await fetch(`${box.base}/api/v1/me`, { method: "DELETE" });
-  await assertRefusal(wrongMethod, "api-method-not-allowed", "DELETE on a GET path");
-  assert.equal(wrongMethod.headers.get("allow"), "GET");
-
-  // The page's own credentials are not this API's: the installation token and a cookie are refused here.
-  await assertRefusal(await fetch(`${box.base}/api/v1/me`, { headers: { authorization: "Bearer t0k" } }), "api-credential-invalid", "the installation token");
-  // A token that did not work is a try, on the record with no token in it.
-  const signIns = readFileSync(join(box.home, "sign-ins.jsonl"), "utf8");
-  assert.match(signIns, /"door":"client-api","outcome":"failed".*"reason":"unknown-token"/);
-  assert.ok(!signIns.includes(bogus));
-});
-
 test("tokens: a viewer mints their own, only an Admin mints a service token and only with read scopes, a holder revokes theirs, all of it on the record without a secret", async t => {
   const box = await server(t);
   const post = (path: string, body: unknown) => fetch(`${box.base}${path}`, { method: "POST", headers: box.operator, body: JSON.stringify(body) });
@@ -535,6 +169,10 @@ test("the generation check's fixtures stand for a newer server: each fits its sc
     ["auth-providers.json", "AuthProviderList"], ["device-sign-in.json", "DeviceSignIn"], ["device-sign-in-other.json", "DeviceSignIn"], ["device-page.json", "DevicePage"],
     // Decisions (INV-2214): an inbox kind, an action, a tier, a draft kind and an outcome added later.
     ["inbox-page.json", "InboxPage"], ["decision-ack.json", "DecisionAck"],
+    // Conversations (INV-2214): a message, a conversation, a live event and an upload of a kind added later, each with a field added later.
+    ["message-page.json", "MessagePage"], ["conversation-page.json", "ConversationPage"], ["conversation-event.json", "ConversationEvent"], ["upload.json", "Upload"],
+    // Desktops (INV-2214): a ticket of a mode added later.
+    ["desktop-ticket.json", "DesktopTicket"],
   ];
   for (const [file, name] of fixtures) {
     const body = JSON.parse(readFileSync(new URL(`../../../clients/codegen/fixtures/${file}`, import.meta.url), "utf8")) as unknown;
@@ -647,7 +285,9 @@ test("a phone away for more than the page's 512 live events, and across a restar
   const box = await server(t);
   const { ids } = box;
   const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
-  const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: SCOPE_NAMES })).token;
+  // Without `chat:read` or `files:read`: the agents' own turns (a note on their work wakes them) write in their conversations, and the
+  // plan handed over for t1 is told once t1 changes; neither is this test's.
+  const dee = (await box.mint({ principalId: "dee", label: "phone", scopes: SCOPE_NAMES.filter(scope => scope !== "chat:read" && scope !== "files:read") })).token;
   type Changes = { items: { seq: number; type: string; id: string; op: string }[]; durableSeq: number; hasMore: boolean; reset: boolean };
   const changes = async (since: number, limit?: number): Promise<Changes> => {
     const answer = await box.call(op("getChanges"), { token: dee, query: `?since=${since}${limit !== undefined ? `&limit=${limit}` : ""}` });

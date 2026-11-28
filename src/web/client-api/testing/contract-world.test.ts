@@ -1,0 +1,291 @@
+/**
+ * The client API's contract world, shared by the contract tests (contract.test.ts, contract-errors.test.ts): a real server at the
+ * private level with the agents' model and sandbox on loopback, the people, agents, work and waiting decisions the tests read, and
+ * for each operation a request that succeeds and a body that is well formed. Test code holding no test: named `.test.ts` so the
+ * architecture guards, which read production code, pass it by (it seeds what production must not do: internal cards, agents
+ * made into the default box).
+ */
+
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { problemsOf } from "../routes.ts";
+import { fakeBox, scriptedModel } from "../testing/fakes.ts";
+import { conversationIdOf } from "../conversations.ts";
+import { deliverableIdOf } from "../deliverables.ts";
+import { ERRORS, OPERATIONS, SCHEMAS, SCOPE_NAMES, type ApiErrorCode, type Operation, type Schema } from "../schema.ts";
+import { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+
+
+export const KEYS = [
+  "AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES",
+  "AGENTBOX_PROVIDER", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY",
+] as const;
+
+export type Doc = { paths: Record<string, Record<string, { operationId: string; responses: Record<string, { "x-error-codes"?: ApiErrorCode[] }> }>> };
+
+/** The codes a real server cannot be made to answer from outside, and where each is proved instead. */
+export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
+  "api-internal": "frame.test.ts: a handler that throws answers 500 with the request id, and the log has the stack",
+  "model-not-configured": "conversations.test.ts: a message to an agent whose model has no credential here is refused before it is taken",
+  "box-not-running": "chat.test.ts: an upload to a conversation whose sandbox is not running",
+  "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
+};
+
+/** `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for. */
+export async function server(t: TestContext, options: { door?: boolean } = {}) {
+  const { Principals } = await import("../../../host/principals.ts");
+  const { McpTokenStore } = await import("../../mcp-tokens.ts");
+  const { startWebServer } = await import("../../server.ts");
+  const home = mkdtempSync(join(tmpdir(), "client-api-contract-"));
+  const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
+  for (const key of KEYS) delete process.env[key];
+  // The agents' model and sandbox, on loopback (testing/fakes.ts): a turn a message starts runs and ends, and a file has somewhere to go.
+  const model = await scriptedModel(t), sandbox = await fakeBox(t);
+  Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "https://box.example.test", AGENTBOX_PROVIDER: "custom", AGENTBOX_BASE_URL: model.url, AGENTBOX_API_KEY: "fixture-not-real" });
+  mkdirSync(join(home, "agents"), { recursive: true });
+  // An organisation's DingTalk door: what a phone signs in through (INV-2214), faked below as the vendor.
+  if (options.door === true) {
+    writeFileSync(join(home, "channels.json"), JSON.stringify({ channels: [{ id: "ding", name: "DingTalk", type: "dingtalk", incarnation: 1, boxId: "default", createdAt: new Date().toISOString() }] }));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ env: { DING_CLIENT_ID: "ding-app", DING_CLIENT_SECRET: "secret" } }));
+  }
+  const roster: { id: string; name: string; role: "admin" | "driver" | "viewer"; identities: string[] }[] = [
+    { id: "ann", name: "Ann", role: "admin" as const, identities: ["ding:ann-staff"] },
+    { id: "ada", name: "Ada", role: "admin" as const, identities: [] },
+    { id: "dee", name: "Dee", role: "driver" as const, identities: ["ding:dee-staff", "feishu:ou_dee", "feishu:ou_dee2"] },
+    { id: "ivy", name: "Ivy", role: "driver" as const, identities: ["ding:ivy-staff"] },
+    { id: "vic", name: "Vic", role: "viewer" as const, identities: [] },
+    { id: "gus", name: "Gus", role: "driver" as const, identities: [] },
+    { id: "pat", name: "Pat", role: "driver" as const, identities: [] },
+  ];
+  new Principals().save(roster);
+  // The world the read operations read: two agents in the installation's box (everyone's), one hidden from
+  // listings, and one in Pat's own box that nobody else may enter — Admins included (docs/111 §1).
+  const { AgentRegistry } = await import("../../../agents/registry.ts");
+  const { TaskStore } = await import("../../../host/tasks.ts");
+  const registry = new AgentRegistry(join(home, "agents"));
+  registry.attachBox({ id: "pat-box", name: "Pat's sandbox", kind: "attached", members: ["pat"], displayFloor: 1, workDir: "/work", createdAt: new Date().toISOString() });
+  const writer = registry.create({ name: "Writer", title: "editor", description: "Writes the newsletter.", tags: ["media"] });
+  const hidden = registry.create({ name: "Quiet", hidden: true });
+  const patBot = registry.create({ name: "PatBot", boxId: "pat-box" });
+  const board = new TaskStore(join(home, "tasks.jsonl"));
+  // Asked for three days ago: a close may be proposed only once the requester has had time to look.
+  const t1 = board.create({ title: "Plan the issue", description: "Draft the plan for the December issue.", requester: "dee", assigneeId: writer.id, now: new Date(Date.now() - 3 * 24 * 3_600_000) })!;
+  const t2 = board.create({ title: "Write the lead story", requester: "dee", assigneeId: writer.id, origin: { kind: "internal", parentId: t1.id } })!;
+  board.update(t2.id, { status: "blocked", note: "Halfway through the draft.", waitingOn: "the photographs" }, writer.id); // a start puts "doing" back to "open"
+  const t3 = board.create({ title: "Pat's private errand", requester: "pat", assigneeId: patBot.id })!;
+  const t4 = board.create({ title: "Find a photographer", requester: "dee" })!;
+  const t5 = board.create({ title: "Vic's own note", requester: "vic" })!;
+  assert.ok("task" in board.proposeClose(t1.id, writer.id, "the plan is in the shared folder"), "the close proposal Dee is asked to answer");
+  // What the Writer handed over for the plan: its kept copy, beside the board (task-deliverables.ts).
+  const { writeSnapshot } = await import("../../../host/task-deliverables.ts");
+  const plan = Buffer.from("The plan for December.\n");
+  const handed = board.deliver(t1.id, { name: "plan.md", path: "/work/plan.md", size: plan.length, sha256: writeSnapshot(join(home, "tasks.jsonl"), t1.id, plan), note: "the plan", at: new Date().toISOString(), by: writer.id })!;
+  const ids = { deliverable: deliverableIdOf(t1.id, handed.id), writer: writer.id, hidden: hidden.id, patBot: patBot.id, t1: t1.id, t2: t2.id, t3: t3.id, t4: t4.id, t5: t5.id };
+  // What waits on people (INV-2214), as the gate, the Outbox and the question watch keep it, written before the server reads them:
+  // an approval for an action that leaves the box, one that stays in it, one in Pat's box nobody else may see, an Outbox draft and
+  // its consent record, and a question the Writer put to Dee.
+  const asked = new Date().toISOString();
+  const approval = (id: string, agentId: string, description: string, more: Record<string, unknown> = {}) =>
+    JSON.stringify({ at: asked, kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId, description, ...more });
+  writeFileSync(join(home, "policy.jsonl"), `${[
+    approval("ap-reach", writer.id, "post the issue to the newsletter list", { tier: "reach", action: "send a message outside the box" }),
+    approval("ap-self", writer.id, "rename draft.md to issue.md", { tier: "self" }),
+    approval("ap-pat", patBot.id, "Pat's private deploy", { tier: "reach" }),
+    approval("ap-draft", writer.id, "Send the December issue to the list", { harnessResumes: true }),
+  ].join("\n")}\n`);
+  const { OutboxDrafts, OUTBOX_FILE } = await import("../../../host/outbox-drafts.ts");
+  new OutboxDrafts(join(home, OUTBOX_FILE)).record({ id: "dr-1", agentId: writer.id, agentName: "Writer", conversation: "main", kind: "message", target: "the newsletter list", body: "The December issue is out.", why: "The issue is ready", approvalId: "ap-draft" });
+  const { QuestionWatch } = await import("../../../host/question-expiry.ts");
+  const question = new QuestionWatch(join(home, "questions.jsonl")).ask({ agentId: writer.id, agentName: "Writer", conversation: "main", question: "Which cover, the red or the blue?", asker: "dee", ttlMs: 3_600_000 }).question;
+  const questionId = question.id;
+  // One token whose time is over, minted before the server reads the store.
+  const expired = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "dee", label: "old", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() - 60_000), by: "test" }).token;
+  // And a device signed in 31 days ago and never used since: its refresh token's time is over.
+  const { DeviceStore } = await import("../../device-credentials.ts");
+  const staleRefresh = new DeviceStore(join(home, "devices.json"), () => {}, () => {}, () => new Date(Date.now() - 31 * 24 * 3_600_000))
+    .signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "old phone", platform: "ios", scopes: SCOPE_NAMES, by: "test" }).tokens.refreshToken;
+  // And one whose refresh token was spent 90 seconds ago, past the 30 seconds a device's own retry gets: presented again, it ends the device.
+  let then = Date.now() - 120_000;
+  const rotating = new DeviceStore(join(home, "devices.json"), () => {}, () => {}, () => new Date(then));
+  const spent = rotating.signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "copied phone", platform: "android", scopes: SCOPE_NAMES, by: "test" }).tokens;
+  then += 30_000;
+  const current = rotating.refresh(spent.refreshToken, () => true);
+  assert.ok("tokens" in current);
+  const reused = { deviceId: spent.deviceId, spent: spent.refreshToken, current: current.tokens.refreshToken, access: current.tokens.accessToken };
+  // DingTalk, faked: the code is the unionId it vouches for; Dee, Ivy and Bob work there, and only Dee and Ivy are on the roster.
+  const employees: Record<string, string> = { "union-dee": "dee-staff", "union-ivy": "ivy-staff", "union-bob": "bob-staff" };
+  const loginFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input)), body = init?.body === undefined ? {} : JSON.parse(String(init.body)) as Record<string, string>;
+    if (url.href === "https://api.dingtalk.com/v1.0/oauth2/userAccessToken") return Response.json({ accessToken: body.code });
+    if (url.href === "https://api.dingtalk.com/v1.0/contact/users/me") { const unionId = new Headers(init?.headers).get("x-acs-dingtalk-access-token")!; return Response.json({ unionId, nick: unionId }); }
+    if (url.href === "https://api.dingtalk.com/v1.0/oauth2/accessToken") return Response.json({ accessToken: "app-token" });
+    if (url.origin + url.pathname === "https://oapi.dingtalk.com/topapi/user/getbyunionid") {
+      const userid = employees[body.unionid!];
+      return Response.json(userid !== undefined ? { errcode: 0, result: { userid, contact_type: 0 } } : { errcode: 60121, errmsg: "none" });
+    }
+    throw new Error(`unexpected vendor call ${url.href}`);
+  }) as typeof fetch;
+  let base = "";
+  const logs: string[] = [];
+  const { AttachedBoxProvisioner } = await import("../../../box/provisioner.ts");
+  const start = () => startWebServer({ port: 0, host: "0.0.0.0", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), loginFetch, onLog: line => logs.push(line), onReady: url => { base = url.replace("0.0.0.0", "127.0.0.1"); } });
+  let stop = await start();
+  /** The server stops and another starts on the same home: what a client finds after a restart. */
+  const restart = async () => { stop(); stop = await start(); };
+  t.after(() => {
+    stop();
+    for (const key of KEYS) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+    rmSync(home, { recursive: true, force: true });
+  });
+  const operator = { authorization: "Bearer t0k", "content-type": "application/json" };
+  /** A token minted through the page's route, as the operator for `principalId`. */
+  const mint = async (body: Record<string, unknown>) => {
+    const answer = await fetch(`${base}/api/client-tokens`, { method: "POST", headers: operator, body: JSON.stringify({ expiresInDays: 30, ...body }) });
+    const json = await answer.json() as { token: string; credential: { id: string } };
+    assert.equal(answer.status, 200, JSON.stringify(json));
+    return json;
+  };
+  /** The Writer's own conversation: what `{id}` names for a conversation's operations. */
+  const main = conversationIdOf(writer.id, "main");
+  /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
+  const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable : t1.id);
+  /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
+  const quiet = async (token: string) => {
+    let last = "";
+    for (let tries = 0; tries < 100; tries += 1) {
+      const now = await (await call(OPERATIONS.find(operation => operation.operationId === "listConversations") as Operation, { token })).text();
+      if (now === last && !now.includes('"running":true')) return;
+      last = now;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  };
+  /** A file's bytes to `/uploads`, for this conversation. */
+  const upload = (token: string, bytes: Buffer, type: string, init: { query?: string; headers?: Record<string, string> } = {}) => fetch(`${base}/api/v1/uploads${init.query ?? `?conversationId=${encodeURIComponent(main)}&name=cover.png`}`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": type, "x-forwarded-for": fresh(), ...init.headers }, body: new Uint8Array(bytes),
+  });
+  let address = 0;
+  /** An address nobody else in this file uses: a limit tripped from it trips nothing else. */
+  const fresh = () => { address += 1; return `198.18.${Math.floor(address / 250)}.${(address % 250) + 1}`; };
+  /** A request for an operation; `{id}` is an agent the caller reaches, or work they may read, unless `id` says which. */
+  const call = (operation: Operation, init: { token?: string; query?: string; headers?: Record<string, string>; from?: string; id?: string; body?: unknown } = {}) =>
+    fetch(`${base}/api/v1${operation.path.replace(/\{(id|seq|agentId)\}/, encodeURIComponent(init.id ?? defaultId(operation.path)))}${init.query ?? ""}`, { method: operation.method, headers: {
+      "x-forwarded-for": init.from ?? fresh(), ...(init.token !== undefined ? { authorization: `Bearer ${init.token}` } : {}), ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...init.headers,
+    }, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) });
+  const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
+  /** A page session for `identity` (a sign-in) that signed in `ago` ms ago, signed as the server signs one (session.ts). */
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../../session.ts");
+  const session = (identity: string, ago = 0) => `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, sessionKey("t0k"), 0, Math.floor((Date.now() - ago) / 1000)))}`;
+  /** Through the door as a phone: PKCE start, the door's entry and callback in one browser, and where the browser is sent back to. */
+  const doorCode = async (unionId: string, start: Record<string, unknown> = {}) => {
+    const verifier = randomBytes(32).toString("base64url");
+    const started = await call(op("startOAuth"), { body: { provider: "ding", codeChallenge: createHash("sha256").update(verifier).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "app-state", ...start } });
+    const { authorizationUrl } = await started.json() as { authorizationUrl: string };
+    assert.equal(started.status, 200, authorizationUrl);
+    const entry = await fetch(`${base}${new URL(authorizationUrl).pathname}${new URL(authorizationUrl).search}`, { redirect: "manual" });
+    assert.equal(entry.status, 302, "the door hands the phone's browser to the vendor");
+    const state = new URL(entry.headers.get("location")!).searchParams.get("state")!;
+    const back = await fetch(`${base}/auth/ding/callback?state=${state}&code=${unionId}`, { redirect: "manual", headers: { cookie: entry.headers.getSetCookie()[0]!.split(";")[0]! } });
+    assert.equal(back.status, 302);
+    assert.deepEqual(back.headers.getSetCookie(), [], "a phone's sign-in sets no page session");
+    const location = new URL(back.headers.get("location")!);
+    return { location, code: location.searchParams.get("code") ?? undefined, verifier, authorizationUrl };
+  };
+  type SignIn = { status: string; tokens: { deviceId: string; accessToken: string; refreshToken: string; scopes: string[] }; me: { id: string; credential: { kind: string; id: string } } };
+  /** A phone signed in for Dee (or `unionId`) through the door: the exchange's answer. */
+  const phone = async (unionId = "union-dee"): Promise<SignIn> => {
+    const { code, verifier } = await doorCode(unionId);
+    const answer = await call(op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Dee's phone", platform: "ios" } });
+    const body = await answer.json() as SignIn;
+    assert.equal(answer.status, 200, JSON.stringify(body));
+    return body;
+  };
+  /** A pairing code shown on `identity`'s signed-in page, as the QR code holds it. */
+  const pairingCode = async (identity = "ding:dee-staff") => {
+    const shown = await fetch(`${base}/api/devices/pairing`, { method: "POST", headers: { cookie: session(identity), "content-type": "application/json" }, body: "{}" });
+    const body = await shown.json() as { link: string; qrSvg: string; expiresAt: string };
+    assert.equal(shown.status, 200, JSON.stringify(body));
+    return { ...body, code: new URLSearchParams(new URL(body.link).hash.slice(1)).get("code")! };
+  };
+  /** A device paired for `identity` with a step-up key (docs/110 §4): its tokens, and how it signs a decision. */
+  const keyedPhone = async (identity = "ding:dee-staff") => {
+    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const answer = await call(op("pairDevice"), { body: {
+      code: (await pairingCode(identity)).code, deviceName: "Dee's keyed phone", platform: "ios", stepUpKeyId: "key-1", stepUpPublicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64url"),
+    } });
+    const { tokens } = await answer.json() as { tokens: { deviceId: string; accessToken: string } };
+    assert.equal(answer.status, 200);
+    const proof = (itemId: string, decision: string, detail = "-") => ({
+      keyId: "key-1", signature: sign("sha256", Buffer.from(`lumenbox-step-up/1\n${tokens.deviceId}\n${itemId}\n${decision}\n${detail}`), { key: privateKey, dsaEncoding: "der" }).toString("base64url"),
+    });
+    return { token: tokens.accessToken, deviceId: tokens.deviceId, proof };
+  };
+  /** The `seq` of the change record saying `itemId` came to wait on somebody, as the caller is told of it. */
+  const inboxSeq = async (token: string, itemId: string): Promise<number> => {
+    const changes = await (await call(op("getChanges"), { token, query: "?since=0&limit=1000" })).json() as { items: { seq: number; type: string; id: string; op: string }[] };
+    const line = changes.items.find(item => item.type === "inbox" && item.id === itemId && item.op === "upsert");
+    assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
+    return line.seq;
+  };
+  return { base, home, logs, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model };
+}
+
+/** A body each operation that takes one accepts as well-formed (what it then finds in it is another matter). */
+export const VERIFIER = "v".repeat(43);
+/** The app's own address every sign-in in these tests starts with, and so must finish with (RFC 6749 §4.1.3). */
+export const REDIRECT = "lumenbox://oauth/callback";
+export const WELL_FORMED: Record<string, Record<string, unknown>> = {
+  startOAuth: { provider: "ding", codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"), codeChallengeMethod: "S256", redirectUri: "lumenbox://oauth/callback", state: "s" },
+  exchangeOAuthCode: { code: "no-such-code", codeVerifier: VERIFIER, redirectUri: "lumenbox://oauth/callback", deviceName: "Phone", platform: "ios" },
+  pairDevice: { code: "no-such-code", deviceName: "Phone", platform: "ios" },
+  refreshDeviceToken: { refreshToken: `lbxr_${"0".repeat(64)}` },
+  decideApproval: { decision: "deny", reason: "no" },
+  answerInboxItem: { action: "reject", reason: "no" },
+  decideWork: { decision: "keep-open", note: "no" },
+  sendMessage: { clientMessageId: "contract-message-0001", text: "hello" },
+  sendCardAction: { clientMessageId: "contract-press-0001", surfaceId: "no-such-card", action: "go" },
+  issueDesktopTicket: { mode: "view" },
+};
+/** An image's first bytes: what `/uploads` checks an image by. */
+export const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
+
+export type Box = Awaited<ReturnType<typeof server>>;
+/** Each operation that changes something, made to answer 200 on a real server (`token`: Dee's personal token with every scope). */
+export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Response>> = {
+  startOAuth: box => box.call(box.op("startOAuth"), { body: WELL_FORMED.startOAuth }),
+  exchangeOAuthCode: async box => {
+    const { code, verifier } = await box.doorCode("union-dee");
+    return box.call(box.op("exchangeOAuthCode"), { body: { code, codeVerifier: verifier, redirectUri: REDIRECT, deviceName: "Dee's phone", platform: "android" } });
+  },
+  pairDevice: async box => box.call(box.op("pairDevice"), { body: { code: (await box.pairingCode()).code, deviceName: "Dee's tablet", platform: "ios" } }),
+  refreshDeviceToken: async box => box.call(box.op("refreshDeviceToken"), { body: { refreshToken: (await box.phone()).tokens.refreshToken } }),
+  signOutDevice: async box => box.call(box.op("signOutDevice"), { token: (await box.phone()).tokens.accessToken }),
+  deleteDevice: async (box, token) => box.call(box.op("deleteDevice"), { token, id: (await box.phone()).tokens.deviceId }),
+  decideApproval: (box, token) => box.call(box.op("decideApproval"), { token, id: "ap-self", body: { decision: "deny", reason: "not now" } }),
+  answerInboxItem: (box, token) => box.call(box.op("answerInboxItem"), { token, id: `question:${box.questionId}`, body: { action: "answer", text: "The blue one." } }),
+  decideWork: (box, token) => box.call(box.op("decideWork"), { token, body: { decision: "keep-open", note: "Not yet: the photographs are missing." } }),
+  sendMessage: (box, token) => box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-sent-0001", text: "Please check the cover." } }),
+  // A card drawn in a turn still open (the scripted model holds it): its press reaches that work.
+  sendCardAction: async (box, token) => {
+    await (await box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-draw-0001", text: "Draw a card." } })).body?.cancel();
+    for (let tries = 0; tries < 100 && !box.model.requests.some(request => /"tu-card"/.test(request.last)); tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
+    const pressed = await box.call(box.op("sendCardAction"), { token, body: { clientMessageId: "contract-press-0002", surfaceId: "pick", action: "pick", contextJson: "{\"choice\":\"blue\"}" } });
+    box.model.release();
+    return pressed;
+  },
+  stopTurn: (box, token) => box.call(box.op("stopTurn"), { token }),
+  uploadFile: (box, token) => box.upload(token, PNG, "image/png"),
+  issueDesktopTicket: (box, token) => box.call(box.op("issueDesktopTicket"), { token, body: WELL_FORMED.issueDesktopTicket }),
+};
+
+/** An error answer is the documented shape, with the code asked for and the request id of its header. */
+export async function assertRefusal(answer: Response, code: ApiErrorCode, what: string): Promise<Record<string, unknown>> {
+  const body = await answer.json() as Record<string, unknown>;
+  assert.equal(answer.status, ERRORS[code].status, `${what}: ${JSON.stringify(body)}`);
+  assert.equal(body.code, code, what);
+  assert.deepEqual(problemsOf(body, SCHEMAS.Error as Schema), [], what);
+  assert.equal(body.requestId, answer.headers.get("x-request-id"), `${what}: the body names the request its header names`);
+  return body;
+}

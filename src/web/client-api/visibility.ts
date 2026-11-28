@@ -26,7 +26,7 @@ export interface Sight {
    * thing now — or, when it is gone, could have read it by what the ledger kept of it. A service token is
    * not told of work that is gone unless its view takes all work: what top-level work it was under is gone with it.
    */
-  change(line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId">): boolean;
+  change(line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId" | "workId">): boolean;
 }
 
 export function sightOf(call: Call): Sight {
@@ -52,7 +52,7 @@ export function sightOf(call: Call): Sight {
     return view.workIds.includes(topLevelOf(row).id) || (view.allWork && row.assigneeId !== undefined && agent(row.assigneeId));
   };
   const scopes = credential.scopes;
-  const change = (line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId">): boolean => {
+  const change = (line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId" | "workId">): boolean => {
     if (line.type === "agent") {
       if (!scopes.includes("agents:read")) return false;
       if (call.deps.world.agents().some(fact => fact.id === line.id)) return agent(line.id);
@@ -65,8 +65,15 @@ export function sightOf(call: Call): Sight {
       if (line.assigneeId !== undefined) return reach.agent(line.assigneeId);
       return line.requester === undefined || line.requester === person.id;
     }
-    if (!scopes.includes("work:read")) return false;
-    const now = byId.get(line.id);
+    if (line.type === "conversation" || line.type === "message") {
+      // Conversations are conversation text: told to whoever may read the agent's conversations, never to a view without the text.
+      if (!scopes.includes("chat:read") || (view !== undefined && !view.conversationText)) return false;
+      return line.assigneeId !== undefined && agent(line.assigneeId);
+    }
+    // A deliverable is seen as the work it was handed over for is, by those who may read files.
+    if (line.type === "deliverable" && !scopes.includes("files:read")) return false;
+    if (line.type !== "deliverable" && !scopes.includes("work:read")) return false;
+    const now = byId.get(line.type === "deliverable" ? line.workId ?? "" : line.id);
     if (now !== undefined) return task(now);
     const former = { requester: line.requester ?? "", ...(line.assigneeId !== undefined ? { assigneeId: line.assigneeId } : {}) };
     if (!reach.task(former)) return false;

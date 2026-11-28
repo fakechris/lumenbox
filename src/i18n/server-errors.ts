@@ -335,6 +335,9 @@ export const SERVER_ERRORS = {
   "err.device-credential-needed": ["只有设备凭据能这样退出登录；个人令牌和服务令牌请在页面上吊销。", "Only a device credential signs itself out this way; revoke a personal or service token on the page."],
   "err.sign-in-again": ["为了安全，请先重新登录：签发令牌或连接手机需要在{minutes}分钟内登录过。", "For safety, sign in again first: minting a token or connecting a phone needs a sign-in in the last {minutes} minutes."],
   "err.public-url-too-long": ["这个公开地址太长，连接手机的二维码放不下（最多{bytes}字节）。请换一个更短的地址。", "The public address is too long for the QR code that connects a phone (at most {bytes} bytes with the code). Use a shorter one."],
+  "err.phone-access-off": ["手机访问还没有打开。请把 AGENTBOX_MOBILE_RELAY 设为中继地址（wss://…）并重启，手机就能经加密中继连接这台电脑。", "Phone access is off. Set AGENTBOX_MOBILE_RELAY to the relay's address (wss://…) and restart, and phones connect to this computer through the encrypted relay."],
+  "err.phone-relay-offline": ["现在连不上中继{relay}，手机暂时无法连接。请检查地址和网络，稍后再试。", "The relay at {relay} cannot be reached right now, so a phone cannot connect. Check the address and the network, then try again."],
+  "err.phone-relay-too-long": ["中继地址太长，连接手机的二维码放不下（最多{bytes}字节）。请换一个更短的地址。", "The relay's address is too long for the QR code that connects a phone (at most {bytes} bytes with the code). Use a shorter one."],
   "err.api-role-needed": ["你的角色不能这样回答：替智能体做决定需要“可以交代工作”的角色，保存密钥需要管理员。", "Your role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin."],
   "err.approval-always-refused": ["这里不能授予“始终允许”。请在页面上设置长期授权；这里只能回答“仅此一次”或“本轮会话”。", "\"Always\" is not granted here. Make a standing grant on the page; answer once or for this session."],
   "err.step-up-required": ["允许这一步需要在设备上用生物识别确认（stepUp）。没有登记确认密钥的令牌不能允许它。", "Allowing this needs a biometric step-up on the device (stepUp). A token without a registered step-up key cannot allow it."],
@@ -342,6 +345,15 @@ export const SERVER_ERRORS = {
   "err.inbox-answer-invalid": ["这个回答不适合这一项：{why}。", "This answer does not fit this item: {why}."],
   "err.decision-refused": ["看板拒绝了这个决定：{why}。", "The board refused this decision: {why}."],
   "err.device-unknown": ["没有这台设备，或它不是你的。", "No such device, or it is not yours."],
+  // ── conversations and files from a phone (docs/106 §4.2, INV-2214) ──
+  "err.upload-too-large": ["文件太大：图片最多10 MB，语音和其他文件最多20 MB。", "The file is too large: an image may be 10 MB, a voice note or another file 20 MB."],
+  "err.upload-type-refused": ["这里不接收这种文件，或图片的内容与它声明的类型不符。", "This kind of file is not taken here, or the image is not the type it says."],
+  "err.upload-unknown": ["附件不是你在24小时内上传到这个对话的文件。请重新上传。", "An attachment is not a file you uploaded to this conversation in the last 24 hours. Upload it again."],
+  // ── deliverables and desktops from a phone (docs/106 §4.2, INV-2214) ──
+  "err.link-expired": ["这个下载链接已失效：它只有五分钟，且只在你仍能查看这项工作时有效。请重新获取。", "This download link has ended: it lasts five minutes, and only while you may still read the work. Ask for a new one."],
+  "err.deliverable-missing": ["记录里有这个交付物，但保存的副本不见了或与摘要不符。", "The deliverable is on the record, but its kept copy is missing or does not match its digest."],
+  "err.desktop-control-refused": ["这里只能观看桌面，不能操作。", "Here a desktop can only be watched, not driven."],
+  "err.desktop-unavailable": ["这个智能体的沙盒现在没有可观看的桌面。", "This agent's sandbox has no desktop to watch now."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */
