@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACCESS_TTL_MS, DeviceStore, REFRESH_OVERLAP_MS, REFRESH_TTL_MS } from "./device-credentials.ts";
 import { DeviceSignIns, CODE_TTL_MS, PAIRING_TTL_MS, START_TTL_MS, isAppRedirect } from "./device-sign-in.ts";
+import { parseAppRedirects } from "./app-redirects.ts";
 import { deviceRoute } from "./device-routes.ts";
 import type { TokenRecord } from "./token-ledger.ts";
 
@@ -156,8 +157,23 @@ test("a sign-in through a door: the start is taken once, its code works once, wi
   clock.ms += PAIRING_TTL_MS + 1;
   assert.equal(sign.pair(stale.code), undefined, "two minutes");
 
-  for (const address of ["lumenbox://oauth/callback", "http://127.0.0.1:53682/cb", "http://[::1]:8080/"]) assert.ok(isAppRedirect(address), address);
-  for (const address of ["https://evil.example/cb", "http://127.0.0.1/cb", "http://localhost:8080/", "lumenbox://cb#frag", "javascript:alert(1)"]) assert.ok(!isAppRedirect(address), address);
+  // An app's own address: its scheme, the loopback for a desktop client, or an https app link the operator registered — that one exactly.
+  const given = ["https://app.example.test/auth/callback", " https://white.example.test:8443/cb ", "http://app.example.test/cb", "https://app.example.test/cb?x=1", "https://app.example.test/cb?",
+    "https://u@app.example.test/cb", "https://app.example.test/cb#f", "not an address", ""];
+  const links = parseAppRedirects(given.join(","));
+  assert.deepEqual([...links.addresses], ["https://app.example.test/auth/callback", "https://white.example.test:8443/cb"]);
+  assert.deepEqual(links.refused.map(line => given.find(entry => entry.trim() !== "" && line.includes(` ${entry} `))), given.slice(2, -1), "every entry left out is named");
+  assert.equal(parseAppRedirects(undefined).addresses.size, 0);
+  const accepted = ["lumenbox://oauth/callback", "http://127.0.0.1:53682/cb", "http://[::1]:8080/", "https://app.example.test/auth/callback", "HTTPS://App.Example.TEST:443/auth/callback", "https://white.example.test:8443/cb"];
+  for (const address of accepted) assert.ok(isAppRedirect(address, links.addresses), address);
+  const foreign = [
+    "https://evil.example/cb", "https://sub.app.example.test/auth/callback", "https://app.example.test.evil.example/auth/callback", "https://app.example.test/auth/callback/more", "https://app.example.test/auth",
+    "https://app.example.test/auth/callback/", "https://app.example.test/AUTH/callback", "http://app.example.test/auth/callback", "https://app.example.test:444/auth/callback", "https://white.example.test/cb",
+    "https://app.example.test/auth/callback?x=1", "https://app.example.test/auth/callback?", "https://app.example.test/auth/callback#f", "https://app.example.test/auth/callback#", "https://u:p@app.example.test/auth/callback",
+    "http://127.0.0.1/cb", "http://localhost:8080/", "lumenbox://cb#frag", "javascript:alert(1)",
+  ];
+  for (const address of foreign) assert.ok(!isAppRedirect(address, links.addresses), address);
+  assert.ok(!isAppRedirect("https://app.example.test/auth/callback"), "with nothing registered, no https address is an app's");
 });
 
 test("the page's pairing and removal refuse what they cannot serve before anything is made: an address too long for the QR code, a body that is not an object", async () => {

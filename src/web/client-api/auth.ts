@@ -21,6 +21,8 @@ type Holder = { principalId: string; identity: string; via: "sign-in" | "person"
 
 /** What the auth and device operations read and change (mount.ts wires it to the server's objects). */
 export interface DeviceAuth {
+  /** The https app links registered in `AGENTBOX_APP_REDIRECTS` (app-redirects.ts): the only web addresses a code is sent to. */
+  appRedirects: ReadonlySet<string>;
   /** The channels a device signs in through here, named in this language. */
   providers(locale: Locale): { id: string; type: string; displayName: string }[];
   /** A sign-in begins: the address the app opens, or undefined when `providerId` does not sign a device in here. */
@@ -50,7 +52,7 @@ export function startOAuth(call: Call) {
   const body = call.body as { provider: string; codeChallenge: string; codeChallengeMethod: string; redirectUri: string; state?: string };
   if (body.codeChallengeMethod !== "S256") return refuse("api-param-invalid", { name: "codeChallengeMethod", why: "S256" });
   if (!call.deps.devices.providers(call.locale).some(provider => provider.id === body.provider)) return refuse("auth-provider-unknown");
-  if (!isAppRedirect(body.redirectUri)) return refuse("auth-redirect-invalid");
+  if (!isAppRedirect(body.redirectUri, call.deps.devices.appRedirects)) return refuse("auth-redirect-invalid");
   const started = call.deps.devices.start({ providerId: body.provider, codeChallenge: body.codeChallenge, redirectUri: body.redirectUri, ...(body.state !== undefined ? { state: body.state } : {}) });
   if (started === undefined) return refuse("auth-provider-unknown");
   return { authorizationUrl: started.authorizationUrl, ...(body.state !== undefined ? { state: body.state } : {}), expiresAt: apiTime(new Date(started.expiresAt).toISOString()) };

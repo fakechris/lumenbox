@@ -1459,6 +1459,8 @@ Environment:
                             from them or from this machine. Unset: from any peer
   AGENTBOX_MOBILE_RELAY     A personal installation's phone relay (wss://…): phones paired in
                             Settings → Mine → Phones reach this Mac through it, end-to-end encrypted
+  AGENTBOX_APP_REDIRECTS    https app links (comma-separated, exact) the apps receive their sign-in
+                            code on (docs/110 §4.4); unset, only lumenbox: and loopback addresses
   AGENTBOX_PUSH_GATEWAY_URL  Where phones are woken from (default https://push.lumenbox.com; https, or http on this machine)
   AGENTBOX_K8S_NAMESPACE    Namespace for kubernetes allocator boxes (default agentbox)
   AGENTBOX_K8S_STORAGE_CLASS  StorageClass for box PVCs (cluster default when unset)

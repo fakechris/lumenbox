@@ -282,6 +282,17 @@ below.
      `lumenbox:` scheme. A custom scheme can be registered by any other app on the phone; with a sign-in
      an attacker started (so holding its PKCE verifier), such an app would receive the victim's code.
      The server accepts the `lumenbox:` scheme until then and checks the exact `redirectUri` on exchange.
+   - *As built (INV-2332):* the operator registers each app link the installation sends codes to in
+     `AGENTBOX_APP_REDIRECTS` (environment or `config.json`'s `env`), comma-separated:
+     `https://<the app's associated domain>/<path>` — the domain that serves the app's
+     apple-app-site-association and assetlinks.json; the official apps' link once its domain is chosen,
+     a white-label app's its own. An https `redirectUri` is accepted only when, parsed, it is one of them
+     exactly: scheme, host, port and path, with no query, fragment or user name — not a subdomain, a
+     longer or shorter path, a trailing slash it lacks, or `http` for the same host. An entry that is not
+     such an address is left out and named in the log when the server starts (that app cannot sign in;
+     nothing else can). Nothing is registered by default, so until the operator does, https stays refused.
+     The `lumenbox:` scheme stays accepted until both apps have switched; whether it is then removed is
+     decided and written here.
 5. **Encrypted local cache and automatic remote wipe.** Each organisation connection on the phone
    stores its offline SQLite cache under a distinct 256-bit key held in the hardware keychain.
    Whenever any call or background refresh receives `401` with `code: "access-removed"`, the app
