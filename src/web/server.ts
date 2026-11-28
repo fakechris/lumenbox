@@ -6628,7 +6628,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     if (admitted === undefined) return false;
     if ("refused" in admitted) { clientSocket.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\n${admitted.refused}\n`); return true; }
     const held: { stream?: HeldStream } = {};
-    openDesktops.hold(clientSocket, admitted.mayStay, () => {
+    // Once revoked, revoked for this socket: access given back meanwhile does not reopen a socket already ended.
+    let revoked = false;
+    const mayStay = () => !revoked && !clientSocket.writableEnded && admitted.mayStay();
+    openDesktops.hold(clientSocket, mayStay, () => {
+      revoked = true;
       held.stream?.end("revoked");
       try { clientSocket.write(closeFrame(REVOKED_CLOSE_CODE, "Your access to this desktop ended.")); } catch { /* already gone */ }
     });
@@ -6636,7 +6640,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     void (async () => {
       if (await orchestrator.ensureAgentDesktop(admitted.agentId) === undefined) { clientSocket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n"); return; }
       // Asked again after each wait: a holder whose access ended meanwhile gets no connection to the box (and openUpgrade asks once more).
-      if (!clientSocket.destroyed && admitted.mayStay()) await openUpgrade(req, clientSocket, head, admitted.upstream, admitted.boxId === registry.box.id ? undefined : admitted.boxId, { held, open, mayStay: admitted.mayStay });
+      if (!clientSocket.destroyed && mayStay()) await openUpgrade(req, clientSocket, head, admitted.upstream, admitted.boxId === registry.box.id ? undefined : admitted.boxId, { held, open, mayStay });
       else clientSocket.destroy();
     })().catch(() => clientSocket.destroy());
     return true;
