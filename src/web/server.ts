@@ -6649,7 +6649,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     head: Buffer,
     upstreamPath: string,
     boxId?: string,
-    /** Who this stream is for, and where its holder is kept so whoever ends it can say why (desktop-streams.ts). */
+    /** Its holder, so whoever ends it says why; whether it may still open (desktop-streams.ts). */
     watching?: { held: { stream?: HeldStream }; open: StreamOpen; mayStay?: () => boolean }
   ): Promise<void> {
     const origin = await resolveBoxdOrigin(false, boxId);
