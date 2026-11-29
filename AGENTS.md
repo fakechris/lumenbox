@@ -154,7 +154,11 @@ Every file in `docs/` opens with a header block naming what it is:
   fits the limit or is split; the baseline never gains an entry (`--write-baseline` only lowers).
   The limit counts lines, so a line may not be the way under it: `arch-baseline.json` also lists
   every file with lines over 240 characters and how many (INV-1826); that count only falls, and a
-  file not listed has none. The word tables in `src/i18n/` are exempt.
+  file not listed has none. The word tables in `src/i18n/` are exempt. Lines are still not the
+  size, so joining them is no way under either (INV-2351): every file over the limit also holds its
+  characters, and every file with long lines the characters on those lines, and both only fall. A
+  character here is anything but whitespace, so breaking or joining a line changes nothing and only
+  real code moves the number; folding a comment no longer pays for a new line — moving code out does.
 - **What an agent is sent only shrinks, unless a pull request says why not.** `prompt-baseline.json`
   (checked by `npm run arch`, `scripts/prompt-ratchet.mjs`, INV-1857) holds, for four agent
   configurations — one agent, a team member, one with a desktop, a turn nobody is waiting on — the

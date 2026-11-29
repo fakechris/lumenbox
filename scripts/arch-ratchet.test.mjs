@@ -30,8 +30,8 @@ test("scan: production .ts only, counting lines and env reads", () => {
   });
   try {
     assert.deepEqual(scan(root), [
-      { path: "src/a.ts", lines: 1200, wide: 0, readsEnv: false },
-      { path: "src/b.ts", lines: 2, wide: 0, readsEnv: true },
+      { path: "src/a.ts", lines: 1200, chars: 1200, wide: 0, wideChars: 0, readsEnv: false },
+      { path: "src/b.ts", lines: 2, chars: 21, wide: 0, wideChars: 0, readsEnv: true },
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -43,7 +43,7 @@ test("a clean tree against its earned baseline passes; every violation names its
   try {
     const files = scan(root);
     const base = earned(baseline({}, []), files);
-    assert.deepEqual(base, { size: { limit: 1000, files: { "src/big.ts": 1200 } }, width: { limit: 240, files: {} }, env: { allowed: ["src/config.ts"], files: ["src/env.ts"] } });
+    assert.deepEqual(base, { size: { limit: 1000, files: { "src/big.ts": 1200 }, chars: { "src/big.ts": 1200 } }, width: { limit: 240, files: {}, chars: {} }, env: { allowed: ["src/config.ts"], files: ["src/env.ts"] } });
     assert.deepEqual(verify(base, files), []);
 
     // A listed file grew.
@@ -109,6 +109,59 @@ test("width: a long line is not a way under the line limit (INV-1826)", () => {
     assert.deepEqual(earned(baseline({}, []), files).width.files, { "src/packed.ts": 2 });
     writeFileSync(join(root, "src/packed.ts"), `${long}\nshort\nshort\n`);
     assert.deepEqual(lowered(held, scan(root)).width.files, { "src/packed.ts": 1 }, "lowered, never raised");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("characters: a listed file may not grow while its line count holds, and breaking a line costs nothing (INV-2351)", () => {
+  const imports = [..."abcdefghij"].map(name => `import { ${name} } from "./${name}.ts";`);
+  const wide = `const x = [${"1, ".repeat(100)}];`;
+  const root = tree({ "src/big.ts": `${imports.join(" ")}\n${wide}\n${lines(1100)}` });
+  try {
+    const [joined] = scan(root);
+    assert.equal(joined.wide, 2);
+    const held = { size: { limit: 1000, files: { "src/big.ts": joined.lines }, chars: { "src/big.ts": joined.chars } }, width: { limit: 240, files: { "src/big.ts": 2 }, chars: { "src/big.ts": joined.wideChars } }, env: { allowed: [], files: [] } };
+    assert.deepEqual(verify(held, [joined], held), []);
+
+    // The same number of lines, more characters: the line ceiling cannot see it, the character ceiling does.
+    writeFileSync(join(root, "src/big.ts"), `${imports.join(" ")} import { d } from "./d.ts";\n${wide}\n${lines(1100)}`);
+    const [grown] = scan(root);
+    assert.equal(grown.lines, joined.lines);
+    const problems = verify(held, [grown], held).join("\n");
+    assert.match(problems, new RegExp(`src/big\\.ts has ${grown.chars} characters \\(whitespace not counted\\), over its ceiling of ${joined.chars}`));
+    assert.match(problems, /src\/big\.ts has \d+ characters on lines over 240 \(whitespace not counted\), over its ceiling of \d+: break the long lines/);
+
+    // Splitting the imports one to a line moves no character: only the line ceiling sees it.
+    writeFileSync(join(root, "src/big.ts"), `${imports.join("\n")}\n${wide}\n${lines(1100)}`);
+    const [split] = scan(root);
+    assert.equal(split.chars, joined.chars);
+    assert.ok(split.wideChars < joined.wideChars);
+    assert.match(verify(held, [split], held).join("\n"), new RegExp(`src/big\\.ts is ${split.lines} lines, over its ceiling of ${joined.lines}`));
+
+    // Smaller passes, and --write-baseline lowers the character ceilings to it, never raises them.
+    writeFileSync(join(root, "src/big.ts"), `${imports.slice(1).join(" ")}\n${wide}\n${lines(1100)}`);
+    const [shrunk] = scan(root);
+    assert.deepEqual(verify(held, [shrunk], held), []);
+    assert.deepEqual(lowered(held, [shrunk]).size.chars, { "src/big.ts": shrunk.chars });
+    assert.deepEqual(lowered(held, [grown]).size.chars, { "src/big.ts": joined.chars }, "lowered, never raised");
+    assert.deepEqual(lowered(held, [grown]).width.chars, { "src/big.ts": joined.wideChars });
+
+    // Against the merge base the character ceilings only fall, gain nothing, and are not dropped.
+    const raised = { ...held, size: { ...held.size, chars: { "src/big.ts": grown.chars } } };
+    assert.match(verify(raised, [grown], held).join("\n"), /size\.chars ceiling rose from/);
+    const widened = { ...held, width: { ...held.width, chars: { "src/big.ts": grown.wideChars } } };
+    assert.match(verify(widened, [grown], held).join("\n"), /width\.chars ceiling rose from/);
+    const dropped = { ...held, size: { limit: 1000, files: held.size.files } };
+    assert.match(verify(dropped, [joined], held).join("\n"), /src\/big\.ts has no size\.chars ceiling/);
+
+    // The one exchange: the commit adopting the character ceilings may raise a line ceiling to the file's length, no further.
+    const before = { size: { limit: 1000, files: { "src/big.ts": joined.lines } }, width: { limit: 240, files: { "src/big.ts": 2 } }, env: { allowed: [], files: [] } };
+    const adopted = { ...held, size: { ...held.size, files: { "src/big.ts": split.lines } }, width: { ...held.width, files: { "src/big.ts": 1 }, chars: { "src/big.ts": split.wideChars } } };
+    assert.deepEqual(verify(adopted, [split], before), []);
+    const beyond = { ...adopted, size: { ...adopted.size, files: { "src/big.ts": split.lines + 1 } } };
+    assert.match(verify(beyond, [split], before).join("\n"), new RegExp(`ceiling rose from ${joined.lines} to ${split.lines + 1}`));
+    assert.match(verify(adopted, [split], held).join("\n"), new RegExp(`ceiling rose from ${joined.lines} to ${split.lines}`), "once adopted, never again");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

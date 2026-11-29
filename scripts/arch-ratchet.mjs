@@ -3,7 +3,7 @@
  * The architecture ratchet (INV-1225, after SPACE's architecture-baseline): what is already
  * too big or in the wrong place is written down once, and from then on may only shrink.
  *
- * Two rules, both data in `arch-baseline.json`:
+ * The rules, all data in `arch-baseline.json`:
  *
  *   - **size**: a production `.ts` file is at most `limit` lines (1000). Files already over it
  *     are listed with their current length as their own ceiling; a listed file may get shorter,
@@ -13,6 +13,13 @@
  *     week, one line reaching 2682 characters (INV-1826). Files with longer lines are listed with how
  *     many they have; the count may only fall, and a file not listed has none. The word tables under
  *     `src/i18n/` are exempt: a sentence in two languages is one line by design.
+ *   - **characters** (INV-2351): the two rules above count lines, and were met for a while by
+ *     joining them — 43 imports on one line of `src/web/server.ts`, 2690 characters, a line it no
+ *     longer counted against its ceiling, while the file grew 9% in a fortnight at a falling line
+ *     count. So each file over the line limit also holds its characters (`size.chars`), and each file
+ *     with over-wide lines the characters on those lines (`width.chars`); both may only fall. A
+ *     character here is one that is not whitespace: breaking or joining a line changes no count, so
+ *     only real size moves it, and breaking a long line is never penalised.
  *   - **env**: `process.env` is read only in the configuration and startup layers (`allowed`).
  *     Files reading it elsewhere are listed; a listed file may stop, never a new one start.
  *
@@ -26,7 +33,8 @@
  * against the merge base's copy when git can show one); an entry that no longer violates and
  * was not removed. `--write-baseline` lowers and removes, never adds; `--init` writes the first
  * baseline for a repository adopting the ratchet and is not for anything else; `--init-width` did
- * the same once for the width rule, and refuses when that section already exists.
+ * the same once for the width rule, and `--init-chars` once for the character ceilings (of the files
+ * already listed, nothing else); each refuses when what it writes already exists.
  *
  *   node scripts/arch-ratchet.mjs                  check
  *   node scripts/arch-ratchet.mjs --write-baseline  lower ceilings / drop entries that now pass
@@ -43,6 +51,9 @@ const PRODUCTION = /\.ts$/;
 const EXCLUDED = [/\.test\.ts$/, /\.sweep\.ts$/, /(^|\/)testing\//, /(^|\/)fixtures\//, /\.d\.ts$/];
 const ENV_READ = /\bprocess\.env\b/;
 
+/** What the character ceilings count: everything but whitespace, so the layout of a line never moves the number. */
+export const characters = text => text.replace(/\s/g, "").length;
+
 /** Every production source file under `root/src`, with what the two rules measure. */
 export function scan(root, width = DEFAULT_WIDTH) {
   const files = [];
@@ -57,8 +68,9 @@ export function scan(root, width = DEFAULT_WIDTH) {
       if (!PRODUCTION.test(rel) || EXCLUDED.some(pattern => pattern.test(rel))) continue;
       const text = readFileSync(path, "utf8");
       const lines = text.split("\n");
-      const wide = WIDTH_EXEMPT.some(pattern => pattern.test(rel)) ? 0 : lines.filter(line => line.length > width).length;
-      files.push({ path: rel, lines: lines.length, wide, readsEnv: ENV_READ.test(text) });
+      const wideLines = WIDTH_EXEMPT.some(pattern => pattern.test(rel)) ? [] : lines.filter(line => line.length > width);
+      const wideChars = wideLines.reduce((sum, line) => sum + characters(line), 0);
+      files.push({ path: rel, lines: lines.length, chars: characters(text), wide: wideLines.length, wideChars, readsEnv: ENV_READ.test(text) });
     }
   };
   walk(join(root, "src"));
@@ -98,6 +110,28 @@ export function verify(baseline, files, previous) {
       problems.push(`${file.path} has ${file.wide} line(s) over ${width} characters and is not in the baseline: a long line is not a way under the line limit`);
     }
   }
+  // The character ceilings (INV-2351) stand beside the line and wide-line ceilings, one per listed file; once the merge base has them they may not be dropped.
+  const charRules = [
+    { held: baseline.size?.chars, before: previous?.size?.chars, listed: ceilings, of: file => file.chars, what: "characters", key: "size.chars", fix: "it may only get smaller (joining lines does not make it so)" },
+    { held: baseline.width?.chars, before: previous?.width?.chars, listed: wideCeilings, of: file => file.wideChars, what: `characters on lines over ${width}`, key: "width.chars", fix: "break the long lines instead of lengthening them" },
+  ];
+  for (const rule of charRules) {
+    if (rule.held === undefined && rule.before === undefined) continue;
+    const held = rule.held ?? {};
+    for (const path of Object.keys(rule.listed)) {
+      const file = byPath.get(path);
+      if (file === undefined) continue;
+      if (held[path] === undefined) problems.push(`${path} has no ${rule.key} ceiling (it has ${rule.of(file)} ${rule.what}, whitespace not counted): every listed file holds one`);
+      else if (rule.of(file) > held[path]) problems.push(`${path} has ${rule.of(file)} ${rule.what} (whitespace not counted), over its ceiling of ${held[path]}: ${rule.fix}`);
+    }
+    for (const path of Object.keys(held)) if (rule.listed[path] === undefined) problems.push(`${rule.key} lists ${path}, which has no matching ceiling any more: remove the entry`);
+    if (rule.before !== undefined) {
+      for (const [path, ceiling] of Object.entries(held)) {
+        if (rule.before[path] === undefined) problems.push(`${rule.key} gained ${path}: the ratchet only turns one way`);
+        else if (ceiling > rule.before[path]) problems.push(`${path}'s ${rule.key} ceiling rose from ${rule.before[path]} to ${ceiling}: ceilings only come down`);
+      }
+    }
+  }
   for (const [path, ceiling] of Object.entries(wideCeilings)) {
     const file = byPath.get(path);
     if (file === undefined) problems.push(`baseline lists ${path} (${ceiling} wide lines) but the file is gone: remove the entry`);
@@ -116,9 +150,12 @@ export function verify(baseline, files, previous) {
   }
   if (previous !== undefined) {
     const before = previous.size?.files ?? {};
+    // The one exchange (INV-2351): in the commit that adopts the character ceilings, a line ceiling may rise to the file's
+    // current length, no further — that commit splits lines joined to get under it, and from then on the characters hold the size.
+    const adoptsChars = previous.size?.chars === undefined && baseline.size?.chars !== undefined;
     for (const [path, ceiling] of Object.entries(ceilings)) {
       if (before[path] === undefined) problems.push(`baseline gained ${path}: the ratchet only turns one way (the file must fit the limit instead)`);
-      else if (ceiling > before[path]) problems.push(`${path}'s ceiling rose from ${before[path]} to ${ceiling}: ceilings only come down`);
+      else if (ceiling > before[path] && !(adoptsChars && ceiling <= (byPath.get(path)?.lines ?? 0))) problems.push(`${path}'s ceiling rose from ${before[path]} to ${ceiling}: ceilings only come down`);
     }
     // The width rule's first baseline is the one commit allowed to add entries: before it there was no list to grow.
     if (previous.width !== undefined) {
@@ -142,9 +179,11 @@ export function verify(baseline, files, previous) {
 export function earned(baseline, files) {
   const limit = baseline.size?.limit ?? DEFAULT_LIMIT;
   const allowed = new Set(baseline.env?.allowed ?? []);
+  const over = files.filter(file => file.lines > limit);
+  const wide = files.filter(file => file.wide > 0);
   return {
-    size: { limit, files: Object.fromEntries(files.filter(file => file.lines > limit).map(file => [file.path, file.lines])) },
-    width: { limit: baseline.width?.limit ?? DEFAULT_WIDTH, files: Object.fromEntries(files.filter(file => file.wide > 0).map(file => [file.path, file.wide])) },
+    size: { limit, files: Object.fromEntries(over.map(file => [file.path, file.lines])), chars: Object.fromEntries(over.map(file => [file.path, file.chars])) },
+    width: { limit: baseline.width?.limit ?? DEFAULT_WIDTH, files: Object.fromEntries(wide.map(file => [file.path, file.wide])), chars: Object.fromEntries(wide.map(file => [file.path, file.wideChars])) },
     env: { allowed: [...allowed], files: files.filter(file => file.readsEnv && !allowed.has(file.path)).map(file => file.path) },
   };
 }
@@ -152,17 +191,17 @@ export function earned(baseline, files) {
 /** Lowers ceilings and drops entries that now pass; never adds — that is what `--init` is for, once. */
 export function lowered(baseline, files) {
   const now = earned(baseline, files);
-  const ceilings = baseline.size?.files ?? {};
-  const kept = {};
-  for (const [path, ceiling] of Object.entries(ceilings)) {
-    if (now.size.files[path] !== undefined) kept[path] = Math.min(ceiling, now.size.files[path]);
-  }
+  const lower = (held, measured) => {
+    const kept = {};
+    for (const [path, ceiling] of Object.entries(held)) if (measured[path] !== undefined) kept[path] = Math.min(ceiling, measured[path]);
+    return kept;
+  };
+  const size = { limit: now.size.limit, files: lower(baseline.size?.files ?? {}, now.size.files) };
+  if (baseline.size?.chars !== undefined) size.chars = lower(baseline.size.chars, now.size.chars);
+  const width = baseline.width === undefined ? undefined : { limit: now.width.limit, files: lower(baseline.width.files ?? {}, now.width.files) };
+  if (baseline.width?.chars !== undefined) width.chars = lower(baseline.width.chars, now.width.chars);
   const envKept = (baseline.env?.files ?? []).filter(path => now.env.files.includes(path));
-  const wideKept = {};
-  for (const [path, ceiling] of Object.entries(baseline.width?.files ?? {})) {
-    if (now.width.files[path] !== undefined) wideKept[path] = Math.min(ceiling, now.width.files[path]);
-  }
-  return { size: { limit: now.size.limit, files: kept }, ...(baseline.width !== undefined ? { width: { limit: now.width.limit, files: wideKept } } : {}), env: { allowed: now.env.allowed, files: envKept } };
+  return { size, ...(width !== undefined ? { width } : {}), env: { allowed: now.env.allowed, files: envKept } };
 }
 
 /**
@@ -208,6 +247,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`[arch] wrote the width baseline`);
     process.exit(0);
   }
+  if (args.has("--init-chars")) {
+    if (baseline.size?.chars !== undefined || baseline.width?.chars !== undefined) { console.error("[arch] the character ceilings exist: they are lowered with --write-baseline, never written again"); process.exit(1); }
+    const now = earned(baseline, files);
+    const only = (listed, measured) => Object.fromEntries(Object.keys(listed ?? {}).filter(path => measured[path] !== undefined).map(path => [path, measured[path]]));
+    baseline.size.chars = only(baseline.size.files, now.size.chars);
+    if (baseline.width !== undefined) baseline.width.chars = only(baseline.width.files, now.width.chars);
+    writeFileSync(path, `${JSON.stringify(baseline, null, 2)}\n`);
+    console.log("[arch] wrote the character ceilings of the listed files");
+    process.exit(0);
+  }
   if (args.has("--write-baseline")) {
     const next = lowered(baseline, files);
     writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
@@ -224,6 +273,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   const over = Object.keys(baseline.size?.files ?? {}).length;
   const wide = Object.values(baseline.width?.files ?? {}).reduce((sum, count) => sum + count, 0);
-  console.log(`[arch] ok: ${files.length} production files; ${over} over the limit and held at their ceilings; ${wide} over-wide line(s) held and falling; ${(baseline.env?.files ?? []).length} env reader(s) held outside the layers${previous === undefined ? " (no merge base to compare the baseline with)" : ""}`);
+  const chars = Object.values(baseline.size?.chars ?? {}).reduce((sum, count) => sum + count, 0);
+  console.log(`[arch] ok: ${files.length} production files; ${over} over the limit and held at their ceilings (${chars} characters among them); ${wide} over-wide line(s) held and falling; ${(baseline.env?.files ?? []).length} env reader(s) held outside the layers${previous === undefined ? " (no merge base to compare the baseline with)" : ""}`);
   for (const line of [...prompt.said, ...surface.said]) console.log(line);
 }
