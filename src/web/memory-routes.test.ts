@@ -63,12 +63,16 @@ test("memory is browsed by what the caller may drive, changed with a version, re
     assert.equal((await call(`/api/memory/agent?agent=${secret}`, dana)).status, 403);
     assert.equal((await call("/api/memory/change", dana, { agent: secret, scope: "own", key: "private thing", version: "x" })).status, 403);
     assert.equal((await call("/api/memory/source", dana, { agent: secret, action: "preview", source: "message:region" })).status, 403);
+    assert.equal((await call("/api/memory/source", dana, { agent: secret, action: "withdraw", source: "message:region", version: "x" })).status, 403);
 
     // A viewer can watch the room, not read what agents remember about people: 403 on the summary too.
     assert.equal((await call("/api/memory", vic)).status, 403);
     const detail = (await (await call(`/api/memory/agent?agent=${ada}`, dana)).json()) as { own: { key: string; version: string; text: string; status: string }[] };
     const line = detail.own[0]!;
     assert.equal((await call("/api/memory/change", vic, { agent: ada, scope: "own", key: line.key, version: line.version })).status, 403);
+    // Nor withdraw a source and all learned from it — not even ask what it would stop (INV-2352: the rebuilt page offers it).
+    assert.equal((await call("/api/memory/source", vic, { agent: ada, action: "preview", source: "message:region" })).status, 403);
+    assert.equal((await call("/api/memory/source", vic, { agent: ada, action: "withdraw", source: "message:region", version: "x" })).status, 403);
 
     // A2/A3: edit with the seen version; the same version again is a 409 carrying the current line.
     const edited = await call("/api/memory/change", dana, { agent: ada, scope: "own", key: line.key, version: line.version, text: "the deploy region is us-east-1" });
