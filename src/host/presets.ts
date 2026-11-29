@@ -40,6 +40,7 @@
  */
 
 import { posix } from "node:path";
+import type { HealthResult } from "../protocol/index.ts";
 import type { BoxPaths } from "./box-paths.ts";
 
 /**
@@ -535,6 +536,25 @@ export function installCommand(preset: Preset, paths: BoxPaths): string {
 
 export function presetNamed(name: string): Preset | undefined {
   return PRESETS.find(preset => preset.name === name);
+}
+
+/**
+ * The engines a box's image says it carries (INV-2359): `/etc/lumenbox/contract.json`, which boxd
+ * hands back in `/health` as `contract`. An engine with a version is carried; an empty one is not
+ * (a commercial image carries pi alone: Claude Code may not be redistributed).
+ *
+ * Undefined where that says nothing to narrow by — no contract (an image from before the file, an
+ * attached machine, a host box) or one carrying none (an unpinned build whose engines are installed
+ * on demand) — and then every preset is offered, as before.
+ */
+export function enginesCarried(contract: HealthResult["contract"]): readonly string[] | undefined {
+  const carried = PRESETS.filter(preset => (contract?.engines?.[preset.name] ?? "") !== "").map(preset => preset.name);
+  return carried.length > 0 ? carried : undefined;
+}
+
+/** The presets a box offers: the ones its image carries, or all of them when that is unknown. */
+export function presetsIn(engines: readonly string[] | undefined): readonly Preset[] {
+  return engines === undefined ? PRESETS : PRESETS.filter(preset => engines.includes(preset.name));
 }
 
 /** Single-quoted for `bash -lc`, which is how every delegated prompt travels. */
