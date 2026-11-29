@@ -718,6 +718,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         question: input.question,
         ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
         ...(input.expiresInMinutes !== undefined ? { ttlMs: input.expiresInMinutes * 60_000 } : {}),
+        ...(input.principalId !== undefined ? { forPerson: input.principalId } : {}), // it waits on the person whose turn asked, not on all who share the sandbox (INV-2329)
       }).question;
       const where = chats?.askQuestion({ ...input, questionId: watched.id, expiresAt: watched.expiresAt });
       if (where !== undefined) questions.setAsker(watched.id, where);

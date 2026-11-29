@@ -516,6 +516,13 @@ all `work:decide`. What was decided here:
   still waits on the caller. The push itself: **Push (INV-2326)** below.
 - A question its person answered no longer waits, on the page or here, before the sweep settles it; it is
   settled once the answer is in the agent's queue, so an answer refused on the way leaves it waiting.
+- **A question put to a person waits on that person alone** (INV-2329): the identity a chat door reached
+  (`asker`) or the person whose turn asked (`forPerson`, the turn's principal, recorded by the question
+  watch). Everyone else who may enter the sandbox still reads the exchange in the conversation, but it is
+  not in their `/inbox` or their "waiting on you", `GET /notifications/{seq}` does not answer them about it,
+  and their phones are not woken. A question with neither — the installation's own credential drove the
+  turn — is nobody's in particular and waits on everyone who reaches its agent, as before. One rule, in
+  `attentionFor` under `web/decisions.ts`, for the page, `/inbox`, the words and the wake.
 - A paused chain is shown to whoever reaches either of its agents (the page too); a secret is saved only
   for the agent the person was shown; an `Idempotency-Key` reused for another target is a conflict; a
   cursor whose item was answered meanwhile answers `api-cursor-invalid` rather than restarting the list.
@@ -635,7 +642,8 @@ was decided here that docs/110 §5 and INV-2215 left open:
   source `/inbox` reads), and a `work` record of work reaching `done` or `dropped` — once, until it is
   reopened; work already ended when the server starts wakes nobody. A device is woken only when
   `GET /notifications/{seq}` would answer it: an item in its person's inbox, or work its person asked for,
-  still ended and readable. Nobody is woken for what they could not read.
+  still ended and readable. Nobody is woken for what they could not read, nor for a question put to
+  somebody else in the same sandbox (INV-2329).
 - **What is sent**: `[{ to, connId, seq }]` to `<gateway>/v1/push/send`, at most a hundred a request, and
   nothing else — no title, no text, no server address, no name. A gateway that fails is logged
   (`push: change <seq> woke nobody`) and not retried: the phone catches up from `/changes` when it opens.

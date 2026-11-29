@@ -56,7 +56,8 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     principalId: viewer.principalId,
     identities: viewer.identities,
     tasks: world.tasks().filter(task => all || sees.task(task)),
-    // A question is its agent's: nobody outside that agent's boxes is asked it.
+    // A question is its agent's: nobody outside that agent's boxes is asked it. One put to a person (`asker`, `forPerson`)
+    // waits on that person alone, which attentionFor decides for both surfaces (INV-2329).
     questions: world.questions().filter(question => agentOk(question.agentId)),
     nameOf: world.nameOf,
     unanswered: world.unanswered(),
