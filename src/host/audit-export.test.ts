@@ -6,12 +6,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
-import { administrationLedger } from "./admin-ledger.ts";
+import { administrationLedger, AuditLedger, revokes } from "./admin-ledger.ts";
 import { describeExport, exportAudit, heldValues, readAuditExport, redactLine } from "./audit-export.ts";
 
 const SECRET = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
@@ -339,4 +339,47 @@ test("approvals and their decisions travel with the box they were asked for, arc
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a full disk: a grant is refused, a revocation waits and is written late, a restart's losses are said, and the export marks both (INV-2337)", () => {
+  const { root, registry } = home();
+  try {
+    let clock = Date.parse("2026-09-10T10:00:00Z");
+    const now = () => new Date(clock);
+    const path = join(root, "administration.jsonl"), logged: string[] = [];
+    // The classification is one list: taking access away revokes, a lower role revokes, everything else grants.
+    assert.deepEqual(["people.sign-out", "people.sign-in-revoke", "people.remove", "box.revoke", "people.add", "vault.save"].map(act => revokes({ act })), [true, true, true, true, false, false]);
+    assert.deepEqual([revokes({ act: "people.role", before: "admin", after: "driver" }), revokes({ act: "people.role", before: "viewer", after: "admin" })], [true, false]);
+
+    const book = new AuditLedger(path, now, line => logged.push(line));
+    mkdirSync(path); // the file refuses writes, as a full disk does
+    assert.throws(() => book.append({ at: now().toISOString(), act: "people.add" }, false), /refused/);
+    book.append({ at: now().toISOString(), act: "people.sign-out", person: "p-cat" }, true);
+    assert.equal(book.status().pending, 1);
+    clock += 60_000;
+    book.append({ at: now().toISOString(), act: "people.remove", person: "p-cat" }, true);
+    assert.equal(book.status().pending, 2);
+    // The server stops before the disk has room: a new process finds the reserve's count and says it, on the record.
+    rmSync(path, { recursive: true });
+    clock += 60_000;
+    const after = new AuditLedger(path, now, line => logged.push(line));
+    assert.deepEqual(after.status(), { pending: 0, lost: 2 });
+    assert.ok(logged.some(line => /2 line\(s\) .* were never written before the last restart/.test(line)), "the start log says it");
+    // A revocation in this process that waits and is then written: its line keeps when it happened and says when it was written.
+    const late = new AuditLedger(join(root, "tokens.jsonl"), now);
+    mkdirSync(join(root, "tokens.jsonl"));
+    late.append({ at: now().toISOString(), event: "revoked", kind: "side-door", for: "p-cat", label: "ide", by: "p-ana", reason: "revoked" }, true);
+    rmSync(join(root, "tokens.jsonl"), { recursive: true });
+    clock += 30_000;
+    assert.equal(late.status().pending, 0, "written as soon as the file takes writes");
+    const written = JSON.parse(readFileSync(join(root, "tokens.jsonl"), "utf8").trim()) as { at: string; recordedLate: string };
+    assert.deepEqual([written.at, written.recordedLate], ["2026-09-10T10:02:00.000Z", "2026-09-10T10:02:30.000Z"]);
+
+    const manifest = exportAudit({ home: root, registry, box: registry.box.id, from: "2026-09-10T00:00:00Z", to: "2026-09-11T00:00:00Z", out: join(root, "gap-export") });
+    assert.deepEqual(manifest.gaps, [
+      { file: "administration.jsonl", from: "2026-09-10T10:00:00.000Z", to: "2026-09-10T10:02:00.000Z", late: 0, lost: 2 },
+      { file: "tokens.jsonl", from: "2026-09-10T10:02:00.000Z", to: "2026-09-10T10:02:30.000Z", late: 1, lost: 0 },
+    ], "where the record was written after the fact, and where it has a hole");
+    assert.ok(describeExport(manifest, "x").some(line => /administration\.jsonl: 2 line\(s\) lost/.test(line)));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

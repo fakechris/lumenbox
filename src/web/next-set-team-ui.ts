@@ -5,13 +5,13 @@
  * again; the page is told only that it exists and who holds it.
  */
 export const NEXT_SET_TEAM_JS = `
-var team = { people: null, installation: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, loadedAt: 0, timer: 0 };
+var team = { people: null, installation: null, ledger: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, loadedAt: 0, timer: 0 };
 var ROLES = ["admin", "driver", "viewer"];
 var INVITE_MINUTES = ["15", "60", "1440", "10080"];
 var invitePick = { role: "driver", minutes: "15" }, removing = { id: "" };
 
 function keepPeople(got) {
-  team.people = got.people || []; team.installation = got.installation || {}; team.invites = got.invites || []; team.error = "";
+  team.people = got.people || []; team.installation = got.installation || {}; team.invites = got.invites || []; team.ledger = got.ledger || null; team.error = "";
   if (team.invite && !team.invites.some(function (invite) { return invite.code === team.invite.code; })) team.invite = null; // used or expired
 }
 
@@ -201,6 +201,20 @@ function peopleBlock() {
 }
 
 /** Several records that are one person, offered as a single merge; done only on a confirmed press, and then the installation restarts. */
+/** The audit files refusing writes, or lines a restart lost (INV-2337): said until every waiting line is written. */
+function ledgerBlock() {
+  var ledger = team.ledger;
+  if (!ledger || (!ledger.failing && !ledger.pending && !ledger.lost)) return null;
+  var box = el("section", "setting");
+  box.appendChild(el("h2", "group", t("ui.next.team.ledger.title")));
+  if (ledger.failing || ledger.pending) {
+    var reason = t("ui.next.team.ledger.reason." + ((ledger.failing && ledger.failing.reason) || "other"));
+    box.appendChild(el("p", "guidance", t("ui.next.team.ledger.failing", { reason: reason, n: ledger.pending || 0 })));
+  }
+  if (ledger.lost) box.appendChild(el("p", "guidance", t("ui.next.team.ledger.lost", { n: ledger.lost })));
+  return box;
+}
+
 function mergeBlock() {
   var merge = team.merge;
   if (!merge || !merge.offered) return null;
@@ -315,6 +329,6 @@ function renderTeamPane(view) {
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "why", team.error)); return; }
   watchTeamInvite();
-  [mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), toolServersBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  [ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), toolServersBlock()].forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

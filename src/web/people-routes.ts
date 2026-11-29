@@ -15,7 +15,7 @@ import { soleAdmin, type Principal, type Principals, type Role } from "../host/p
 import type { Invite } from "../host/invite-redeem.ts";
 import { doorOfIdentity } from "../host/self-merge.ts";
 import type { InviteStore } from "./invite-store.ts";
-import type { AdminAct, WriteAdminAct } from "../host/admin-ledger.ts";
+import type { AdminAct, LedgerStatus, WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded, unrecordedMint } from "./admin-act.ts";
 
 /** A live code: who it admits (or links), what the admin wrote it is for, and until when. */
@@ -89,6 +89,8 @@ export interface PeopleDeps {
   freshSignIn: () => { ok: true; signedInAt?: string } | { ok: false; error: ApiError };
   /** An invite about to be made, for `tokens.jsonl` (never the code); throws when it cannot be written, and no code is made. */
   recordInvite: (invite: { for?: string; role: Role; expiresAt: string; signedInAt?: string }) => void;
+  /** Whether the audit files take writes, and what waits to be written (admin-ledger.ts, INV-2337): shown on the People pane. */
+  ledger?: () => LedgerStatus;
   /** The administration ledger, for this request: each act below is written before it takes effect (docs/111 §7, INV-2313). */
   record: WriteAdminAct;
   /** One sign-in taken from a person: what it signed in (devices, their open streams) ends now (INV-2214). */
@@ -117,6 +119,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
       status: 200,
       body: {
         installation: principals.installation(),
+        ...(deps.ledger !== undefined ? { ledger: deps.ledger() } : {}),
         people: people.map(person => ({
           id: person.id, name: person.name, role: person.role, identities: person.identities,
           doors: [...new Set(person.identities.map(doorOfIdentity))].map(door => ({ door, ...(deps.doorType(door) ? { type: deps.doorType(door) } : {}) })),
