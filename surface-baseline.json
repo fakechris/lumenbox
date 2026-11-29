@@ -1431,6 +1431,8 @@
   "cli/control up/--sweep-seconds": "flag",
   "cli/mcp": "command",
   "cli/template download": "command",
+  "cli/template download/--dir": "flag",
+  "cli/template download/--zip": "flag",
   "cli/template import": "command",
   "cli/template import/--name": "flag",
   "cli/template share": "command",

@@ -1,4 +1,10 @@
-# Proposal: Directory-based template format (`lumenbox-template/2`)
+<!-- doc: proposal-directory-templates
+     title: Directory-based template format (lumenbox-template/2)
+     family: decision
+     status: current
+     updated: 2026-11-29
+-->
+# Directory-based template format (lumenbox-template/2)
 
 ## Problem
 
