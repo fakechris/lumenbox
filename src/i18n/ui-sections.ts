@@ -292,6 +292,7 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.nodes.connected": ["已连接", "connected"],
   "ui.nodes.offline": ["离线", "offline"],
   "ui.nodes.revoked": ["已吊销", "revoked"],
+  "ui.nodes.failed": ["没有启动", "did not start"],
   "ui.nodes.native": ["原生环境", "native environment"],
   "ui.nodes.docker": ["Docker", "Docker"],
   "ui.nodes.never": ["从未", "never"],

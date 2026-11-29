@@ -24,6 +24,12 @@
  * Developer-ID signed by the project's team. DIST_SKIP_SIGNING_CHECK=1 lets a local build that will
  * never be published through, and says so first and last; release:check refuses it either way.
  *
+ * The box daemon (INV-2390): the app starts this computer's native environment (`host up`, an
+ * organisation node) from docker/box/boxd.cjs, which is built, not committed. 0.4.15 packed none,
+ * so every organisation node lost its native environment with only a log line. So the wrapper
+ * builds it before electron-builder packs it (`build.files`), and release:check reads it back out
+ * of the packaged app.
+ *
  * Usage: node scripts/dist.mjs --mac | --win | --linux | --dir   (args pass through)
  */
 import { writeThirdPartyLicenses } from "./third-party-licenses.mjs";
@@ -122,6 +128,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // The list of what the app carries goes in it, made from the tree being packed (docs/106 §5 R10).
   const listed = writeThirdPartyLicenses(fileURLToPath(new URL("..", import.meta.url)));
   console.log(`[dist] ${listed.count} third-party components listed in dist/third-party-licenses.txt`);
+  execFileSync("npm", ["run", "build:boxd"], { stdio: "inherit" });
   execFileSync("electron-builder", args, { stdio: "inherit" });
 
   if (mac) {

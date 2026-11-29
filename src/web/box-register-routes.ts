@@ -8,7 +8,8 @@
  *   - **a node credential** (INV-1697, docs/96 §4), which an organisation issued when an Admin
  *     signed in to it on the node. A node registers each of its boxes with it and repeats the
  *     registration as its heartbeat; every box it registers belongs to the node, and revoking the
- *     node cuts them all off.
+ *     node cuts them all off. A box the node could not start it reports with `failed` and the
+ *     reason, which the organisation's Boxes list shows (INV-2390).
  *
  * An organisation takes boxes only from its nodes and from an Admin's `box attach` (docs/96 §8 Q3):
  * a code is refused there, so a person's own machine cannot hand the organisation a box by
@@ -144,8 +145,16 @@ async function registerNodeBox(
   const kind = body.kind === "host" ? ("host" as const) : ("attached" as const);
   // The machine's own screen, open to the computer tool where the node was started with --screen (INV-1707); only a node's native environment has one.
   const screen = kind === "host" && body.screen === true;
+  // A box the node could not start: said, not registered, so an Admin reads why in the Boxes list (INV-2390).
+  if (typeof body.failed === "string" && body.failed.trim() !== "" && BOX_NAME.test(input.name)) {
+    connectCodes.nodeSeen(node.id, input.version);
+    connectCodes.nodeBoxFailed(node.id, input.name, { kind: body.kind === "host" ? "host" : "docker", reason: body.failed.trim() });
+    log(`boxes: ${input.name} on node ${node.name} did not start: ${body.failed.trim().slice(0, 200)}`);
+    return { status: 200, body: { name: input.name, node: node.id, connected: false, state: "failed" } };
+  }
   if (!BOX_NAME.test(input.name) || input.baseUrl === "" || input.token === "") return { status: 400, body: apiError("box-registration-incomplete") };
   connectCodes.nodeSeen(node.id, input.version);
+  connectCodes.nodeBoxFailed(node.id, input.name, undefined);
   const known = connectCodes.nodeBox(node.id, input.name);
   const entry = known === undefined ? undefined : registry.boxById(known.boxId);
   if (entry !== undefined) {

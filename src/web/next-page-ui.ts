@@ -289,6 +289,7 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .card-need .acts { flex-wrap: wrap; }
 .card-need input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 .card-need a.act-primary { text-decoration: none; }
+.card-need .reply-below { align-self: flex-start; background: none; border: 0; padding: 2px 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
 .msg-tools { display: none; gap: 4px; margin-top: 6px; }
 .msg:hover .msg-tools, .msg-me:hover .msg-tools, .msg:focus-within .msg-tools, .msg-me:focus-within .msg-tools { display: flex; }
 .msg-tools button { font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); }

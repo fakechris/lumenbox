@@ -1360,7 +1360,10 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const embedInto = pageFunction("embedInto", { ...shared, fileRow });
   const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
   const sayNeed = pageFunction("sayNeed", shared);
-  const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed, replyOn: (row: { id: string }) => { need.replying = row.id; } });
+  let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
+  const replyOn = (row: { id: string }) => { need.replying = row.id; };
+  const replyBelow = pageFunction("replyBelow", { ...shared, typedAnswers: () => newest, replyOn, stopReplying: () => { need.replying = ""; }, $: () => ({ focus: () => { focused++; } }) });
+  const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed, replyOn, replyBelow });
   const needInto = pageFunction("needInto", { ...shared, nextNeedOf: nextLogic.nextNeedOf, askBlock, askBrief, receiptLine, embedInto, needActs });
   const needCard = pageFunction("needCard", { ...shared, needInto, openPanel: () => {} }) as (row: unknown) => Fake;
   const sent = (): [string, Record<string, unknown>] => JSON.parse(JSON.stringify(posted.pop())); // the page's own objects, as plain ones
@@ -1421,6 +1424,25 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   await press(buttons(needCard(plain))[0]!);
   assert.equal(sent()[1].note, "ui.next.act.approve");
 
+  // Words only the person can give (INV-2384): asked something in a chat, you reply. The card says so where "I've done it" was;
+  // Skip and Put off stay; the line puts the cursor in the box, and on an older request marks the box as replying to it.
+  const tell = { ...base, id: "t4", title: "New agent", ask: splitAsk("请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。").ask, history: [{ by: "mia", status: "blocked", at: "2026-11-19T10:00:00.000Z" }] as { by: string; status: string; at: string; options?: string[] }[] };
+  assert.equal(nextLogic.nextNeedOf(tell), "tell");
+  const telling = needCard(tell), below = telling.kids.find(kid => kid.cls === "reply-below")!;
+  assert.deepEqual(buttons(telling).map(kid => kid.text), ["ui.next.need.skip", "ui.next.act.snooze"], "no \"I've done it\" and no Reply button: the box below is the answer");
+  assert.deepEqual([below.text, telling.kids.indexOf(below) < telling.kids.findIndex(kid => kid.cls === "acts")], ["ui.next.need.replyBelow", true], "said on the card, above its buttons");
+  assert.equal(telling.kids.at(-1)!.text, "ui.next.need.hint.tell(Mia) ui.next.need.hint.later", "and what typing does is said under them");
+  newest = tell; need.replying = "t2";
+  await press(below);
+  assert.deepEqual([focused, need.replying], [1, ""], "the newest request for words: the cursor goes to the box, which is the conversation");
+  newest = { id: "t5" };
+  await press(below);
+  assert.equal(need.replying, "t4", "an older one: the box replies to this card, so it is the one answered"); need.replying = "";
+  const tellPanel = el("div"); needInto(tellPanel, tell, true);
+  assert.ok(!tellPanel.kids.some(kid => kid.cls === "reply-below"), "the panel has no box under it to reply in");
+  await press(buttons(telling)[0]!);
+  assert.equal(sent()[1].note, "ui.next.need.say.skip");
+
   // Nothing written by the agent: its note, or the fixed sentence, and the answers it offered, as before.
   const silent = { ...base, id: "t3", title: "Pick a region", history: [{ note: "Which region should the bucket live in?", options: ["eu-west-1", "us-east-1"] }] };
   assert.equal(nextLogic.nextNeedOf(silent), "answer");
@@ -1470,6 +1492,13 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual([needDock(page.agents.mia)!.dataset.dock, needDock(page.agents.mia)!.kids[0]!.kids[0]!.text], ["t2", "ui.next.need.page(1|3)"], "the entry is redrawn in place: still on what the person was reading");
   page.rows = [act]; held.length = 0;
   assert.equal(needDock(page.agents.mia)!.kids.length, 1, "one thing waiting needs no paging");
+  // What typing below answers (INV-2384): the newest request for words still waiting here, as the host picks it; never a request to act.
+  const typedAnswers = pageFunction("typedAnswers", { ...world, waitsHere }) as () => { id: string } | null;
+  const asking = (id: string, at: string) => ({ ...tell, id, history: [{ by: "mia", status: "blocked", at }] as { by: string; status: string; at: string; options?: string[] }[] });
+  page.rows = [act, asking("t5", "2026-11-19T10:10:00.000Z"), asking("t6", "2026-11-19T10:20:00.000Z"), { ...asking("t7", "2026-11-19T10:30:00.000Z"), snoozeUntil: "2999-01-01T00:00:00.000Z" }];
+  assert.equal(typedAnswers()?.id, "t6", "the newest on show; not the one put off, not the request to act");
+  page.rows = [act];
+  assert.equal(typedAnswers(), null, "only a request to act waits: typing answers nothing");
   // What is typed below is the conversation; a card is answered in words only after Reply was pressed on it (INV-2379).
   const replyTarget = pageFunction("replyTarget", { ...world, dockShown });
   const sendReply = pageFunction("sendReply", { ...world, replyTarget, sayNeed });
@@ -1490,6 +1519,13 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const among = (pageFunction("receiptsAmong", { ...world, receiptLine, receiptSaid, receiptBubble, receiptHeard, RECEIPT_KEEP: 86_400_000 }) as () => { before(entry: unknown): Fake[]; rest(): Fake[] })();
   const before = among.before({ at: fresh(10) }), rest = among.rest();
   assert.deepEqual([[...before].map(node => [node.cls, node.dataset.receipt]), [...rest].map(node => [node.cls, node.kids[0]?.text])], [[["msg-me", "t9"]], [["receipt", "✓"]]], "the answer is the person's message, the acceptance a line; the one the record holds is not drawn twice");
+  // Typed in the conversation (INV-2384): the message is the person's bubble already, and the request it settled is a line under it,
+  // though the request was settled the moment the message arrived, before the record wrote the message down.
+  page.rows = [{ ...answered, id: "t13", receipt: { ...answered.receipt, text: "叫它 Lumen", heard: true, at: fresh(9) } }];
+  Object.assign(talk, { entries: [{ kind: "text", role: "user", text: "叫它 Lumen", at: fresh(8) }, { kind: "text", role: "assistant", text: "好", at: fresh(7) }] });
+  const typedAmong = (pageFunction("receiptsAmong", { ...world, receiptLine, receiptSaid, receiptBubble, receiptHeard, RECEIPT_KEEP: 86_400_000 }) as () => { before(entry: unknown): Fake[]; rest(): Fake[] })();
+  const drawn = (talk as unknown as { entries: { text: string }[] }).entries.flatMap(entry => [...typedAmong.before(entry).map(node => node.cls), entry.text]).concat(typedAmong.rest().map(node => node.cls));
+  assert.deepEqual(drawn, ["叫它 Lumen", "receipt", "好"], "one bubble, then the line saying what it answered: not a second bubble, not a line above it");
 
   // The page names a sentence by the word the agent is asked to write it under.
   const { MESSAGES } = await import("../i18n/messages.ts");

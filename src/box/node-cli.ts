@@ -24,7 +24,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Repository } from "../host/bundles.ts";
 import { holdsInstallation } from "../host/installation.ts";
-import { headlessBoxdEnv } from "./headless-boxd.ts";
+import { headlessBoxdEnv, missingBoxd } from "./headless-boxd.ts";
 import { type NodeBox, NodeRunner } from "./node-runner.ts";
 
 export interface NodeCliDeps {
@@ -68,7 +68,7 @@ export function nativeBox(input: { name: string; bundle: string; advertise: stri
     name: input.name,
     kind: "host",
     async start() {
-      if (!existsSync(input.bundle)) throw new Error(`no box daemon at ${input.bundle}; run \`npm run build:boxd\``);
+      if (!existsSync(input.bundle)) throw new Error(missingBoxd(input.bundle));
       const dir = join(input.home, "node-boxes");
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       mkdirSync(input.workDir, { recursive: true });
