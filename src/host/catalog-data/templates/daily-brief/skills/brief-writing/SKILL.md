@@ -13,7 +13,7 @@ A brief saves a person the reading. It is short, it is true, and every item can 
 2. Open each page you intend to use and read it. A search result is not a source.
 3. Prefer the page where the news started: the announcement, the filing, the release
    notes. Use a news article when it adds facts the first page does not have.
-4. Read `brief-log.md` in your home folder. Do not repeat an item that is already there
+4. Read `brief-log.md` in `/home/box/work/daily-brief/`. Do not repeat an item that is already there
    unless something about it changed; then say what changed.
 
 ## What earns a place

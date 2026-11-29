@@ -6,7 +6,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CATALOG_CREWS, CATALOG_EXPERTS } from "../host/catalog.ts";
+import { CATALOG_CREWS } from "../host/catalog.ts";
+import { catalogMembers } from "../host/catalog-install.ts";
 import { toZip } from "../host/template-directory.ts";
 import { parseTemplate, type BotTemplate } from "../host/template.ts";
 import { shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts";
@@ -26,7 +27,8 @@ test("the list says who a team template makes, by name and by what each does, in
   const teams = catalog.filter(row => row.kind === "crew") as { slug: string; name: string; members: readonly string[]; team: { name: string; title: string }[] }[];
   assert.deepEqual(teams.map(row => row.slug), CATALOG_CREWS.map(crew => crew.slug));
   for (const row of teams) {
-    assert.deepEqual(row.team.map(member => member.name), row.members.map(slug => CATALOG_EXPERTS.find(entry => entry.slug === slug)!.name), `${row.slug}: every member is named`);
+    assert.deepEqual(row.team.map(member => member.name), catalogMembers(row.slug)!.map(member => member.name), `${row.slug}: every member is named`);
+    assert.equal(row.team.length, row.members.length, `${row.slug}: none is missing`);
     assert.ok(row.team.every(member => member.title !== ""), `${row.slug}: and what each does`);
     assert.ok(!/小队|crew/i.test(row.name), `${row.name}: a team template is not called a crew where a person reads it`);
   }

@@ -8,6 +8,8 @@
  * team's routines arrive paused and a missing connector is said, as for any template.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type CatalogExpert, crewNamed, expertNamed, memberTemplatePath } from "./catalog.ts";
 import { type BotTemplate, catalogTemplate } from "./template.ts";
 import { fromDirectory } from "./template-directory.ts";
@@ -16,6 +18,8 @@ export interface CatalogMember {
   slug: string;
   name: string;
   title: string;
+  /** What it does, in Chinese, when its file says so beside the English. */
+  titleZh?: string;
   template: BotTemplate;
   /** The persona it is, when it is one: the tool list is the persona's own. */
   expert?: CatalogExpert;
@@ -30,7 +34,10 @@ function memberOf(slug: string): CatalogMember | undefined {
   // A member that ships with the app and does not read is a fault in the app, not a choice to offer a person.
   if ("problem" in read) throw new Error(`The built-in template members/${slug} does not read: ${read.problem}`);
   const { profile } = read.template;
-  return { slug, name: profile.name, title: profile.title ?? "", template: { ...read.template, meta: { ...read.template.meta, createdBy: "lumenbox catalog", sourceName: slug } } };
+  // The Chinese title is for the list only: the parsed template does not carry it, so it is read from the file.
+  const titleZh = (JSON.parse(readFileSync(join(path, "template.json"), "utf8")) as { profile?: { titleZh?: unknown } }).profile?.titleZh;
+  const said = typeof titleZh === "string" && titleZh.trim() !== "" ? { titleZh: titleZh.trim() } : {};
+  return { slug, name: profile.name, title: profile.title ?? "", ...said, template: { ...read.template, meta: { ...read.template.meta, createdBy: "lumenbox catalog", sourceName: slug } } };
 }
 
 /** The agents a slug installs, in order: one for an agent's slug, every member for a team template's. Undefined when the slug names neither. */

@@ -13,11 +13,18 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 
 ## Templates
 
-1 built-in templates (src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors. The ported templates they replaced are in `legacy/`: not on the list, and still imported by path.
+8 built-in templates (src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors. The ported templates they replaced are in `legacy/`: not on the list, and still imported by path.
 
 | slug | name | title | skills | routines | connectors | memories |
 |---|---|---|---|---|---|---|
+| `copy-edit` | Copy editor | Edits drafts to read as you wrote them | 1 | 0 | — | 5 |
 | `daily-brief` | Daily brief | Morning brief on your topics | 1 | 1 | — | 4 |
+| `meeting-follow-up` | Meeting follow-up | Minutes, commitments, follow-ups | 2 | 1 | — | 5 |
+| `mention-watch` | Mention watch | New mentions of your name or brand | 1 | 1 | — | 5 |
+| `nightly-code-audit` | Nightly code audit | One small, safe clean-up each night | 1 | 1 | — | 5 |
+| `personal-affairs` | Personal affairs | Forms, bills and replies, never missed | 2 | 1 | mcp:mail, mcp:calendar | 5 |
+| `researcher` | Researcher | In-depth answers with sources | 2 | 0 | — | 5 |
+| `secops` | Security operations | SOC analyst on your MDR platform | 7 | 2 | — | 5 |
 
 ## Experts
 
@@ -38,6 +45,10 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 |---|---|---|---|---|
 | `ship` | engineering | 研发团队 | Product specifies, engineering builds, review is a different person. | mo, lin, heng |
 | `media-desk` | media | 内容团队 | One source, three forms: long article, Xiaohongshu note, short-video script. | jian, he, jing |
+| `sales-desk` | sales | 销售团队 | Each weekday morning, a brief on customers and leads in your chat; follow-ups drafted for you to send. | sales-brief, sales-follow-up |
+| `data-desk` | data | 数据团队 | Answers questions from your warehouse with read-only queries, checked by a second agent; refuses anything that writes. | data-analyst, data-checker |
+| `pm-desk` | product | 产品团队 | Reads the task board through the week and writes the product report each Friday. | pm-board, pm-report |
+| `review-desk` | media | 审核团队 | Takes content from draft to published: one prepares it, a reviewer must pass it, one publishes only what passed. | review-editor, review-gate, review-publisher |
 
 ## Connectors
 

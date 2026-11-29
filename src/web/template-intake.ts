@@ -22,7 +22,7 @@ export function shelfLists(locale: Locale) {
     ...CATALOG_CREWS.map(crew => ({
       kind: "crew", slug: crew.slug, name: locale === "zh" ? crew.name : crew.nameEn ?? crew.name, title: "", summary: summaryIn(crew, locale), domain: crew.domain, members: crew.members,
       // Who a team template makes, by name and by what each does: the page lists them before the press.
-      team: (catalogMembers(crew.slug) ?? []).map(member => ({ name: member.name, title: member.title })),
+      team: (catalogMembers(crew.slug) ?? []).map(member => ({ name: member.name, title: locale === "zh" ? member.titleZh ?? member.title : member.title })),
     })),
   ];
   return { marketplace, catalog };

@@ -32,7 +32,8 @@ function wellMade(slug: string, template: BotTemplate): void {
   assert.ok(template.skills.length > 0, `${slug}: it brings at least one skill`);
   assert.ok(template.profile.description.length >= 40 && !HAN.test(template.profile.description), `${slug}: the English line says what it does for the person`);
   assert.ok(!NOT_OURS.test(words(template)), `${slug}: no other product and no ported text: ${NOT_OURS.exec(words(template))?.[0]}`);
-  assert.ok(template.meta?.createdBy === undefined, `${slug}: no author's name`);
+  // The install marks a team's member as the catalogue's own, as it does a built-in agent; no file names a person.
+  assert.ok(template.meta?.createdBy === undefined || template.meta.createdBy === "lumenbox catalog", `${slug}: no author's name`);
   for (const connector of template.connectors) assert.match(connector, /^mcp:[a-z0-9][a-z0-9-]*$/, `${slug}: a connector is declared as mcp:<slug>`);
   for (const routine of template.routines) {
     const text = routine.files["SKILL.md"]!;

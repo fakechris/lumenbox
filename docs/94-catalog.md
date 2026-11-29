@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: catalog
-     updated: 2026-11-05
+     updated: 2026-11-29
 -->
 # The catalog: experts, crews, connectors and shelf templates
 
@@ -53,7 +53,7 @@ grant. That is also why `catalogTemplate(expert)` names no skills.
   `slug`, `domain`, `name`, `summary` and `members` as `{ slug, name, title }`; the connectors
   as defined.
 - **`POST /api/catalog/install`** `{ slug, boxId? }` installs one expert or every member of a
-  crew (`profilesFor`), skipping — and naming — any whose name is already taken in that box.
+  crew (`catalogMembers`), skipping — and naming — any whose name is already taken in that box.
   Answers `{ slug, created, skipped }`; an unknown slug is a 404.
 - **`GET /api/catalog/template?slug=`** downloads an expert as a `lumenbox-template/1` file:
   `catalogTemplate(expert)` — the profile and the tool tier, with no memory, skills, routines
@@ -65,6 +65,34 @@ grant. That is also why `catalogTemplate(expert)` names no skills.
 - **`CreateAgent` with `from: <slug>`** is the agent's way in; `catalogMenu()` is the menu its
   tool description carries, and agents are told to prefer a catalog row over inventing a
   similar persona.
+
+## Where the templates are, and what a team's member is
+
+Everything a person picks from is under `src/host/catalog-data/templates/`:
+
+- A folder directly under it is a template on the list. It is written for this app: its
+  `profile` holds the name, the title and the line in English and in Chinese (`nameZh`,
+  `titleZh`, `descriptionZh`) and the field of work the list is narrowed by (`domain`).
+- `members/` holds the agents a team template makes, when a member needs what a persona cannot
+  carry: a routine, a connector. A crew's `members` name a persona in `CATALOG_EXPERTS` or a
+  folder here (`catalogMembers`, src/host/catalog-install.ts). Both are installed by the
+  template import, so a team's routines arrive paused.
+- `legacy/` holds the 56 ported templates the list replaced. They are not on the list. They
+  still import by path.
+
+A team template with a member from `members/` is added by a person, from the page.
+`CreateAgent` makes an agent from a description and installs no routine, so `catalogMenu()`
+lists these teams apart and tells the agent to recommend one by name and say where to press.
+
+A routine that cannot run without a connector says so in its frontmatter
+(`connectors: mcp:crm`), with the key every skill uses. The template still installs when
+the connector is not there. The first turn of the new agent is told which routines wait and
+for what (`notConnectedCue`, src/host/template-needs.ts), and the routine's own text says the
+one line to answer when it runs without it.
+
+`src/host/catalog-templates.test.ts` is the gate for every template here: it reads, it has
+both languages and a field of work, it brings a skill, its routines arrive paused with every
+blank declared, and it names no other product and no author.
 
 Every install goes through `importTemplate`, so the new agent's profile says where it came from
 (`importedFrom`: `catalog:<slug>` for an expert, `shelf:<slug>` for a shelf template) and its
