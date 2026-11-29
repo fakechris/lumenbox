@@ -339,13 +339,89 @@ test("a folder is held to the v1 rules: a skill a v1 file may not carry is refus
   rmSync(tmp, { recursive: true });
 });
 
-test("a folder's template.json must say lumenbox-template/2 and may not list skills it would silently drop", () => {
+test("a folder's template.json must say lumenbox-template/2 and lists skills by folder name only, never what it would silently drop", () => {
   const { tmp, dir } = writtenFolder();
   const manifest = JSON.parse(readFileSync(join(dir, "template.json"), "utf8"));
   writeFileSync(join(dir, "template.json"), JSON.stringify({ ...manifest, format: "lumenbox-template/1" }));
   refused(fromDirectory(dir), /a template folder is lumenbox-template\/2/);
-  writeFileSync(join(dir, "template.json"), JSON.stringify({ ...manifest, skills: [] }));
-  refused(fromDirectory(dir), /lists skills/);
+  // The list names folders; an entry that holds a skill, or names one that is not there, would be dropped, so it is refused.
+  const { skills: _skills, routines: _routines, ...bare } = manifest;
+  for (const [listed, why] of [
+    [{ skills: [{ slug: "hello-world", files: { "SKILL.md": "x" } }] }, /lists skills with "files" in an entry/],
+    [{ skills: ["hello-world", "not-there"] }, /lists skills "not-there", and there is no skills\/not-there\/SKILL\.md/],
+    [{ skills: ["hello-world", "hello-world"] }, /lists skills with "hello-world" twice/],
+    [{ skills: "hello-world" }, /lists skills as something that is not a list/],
+    [{ skills: [{ slug: "hello-world", fillIns: [] }] }, /fill-ins that are not a routine's list/],
+    [{ routines: [{ slug: "daily-check", fillIns: [{ id: "timezone" }] }] }, /a fill-in that has no id and label/],
+  ] as const) {
+    writeFileSync(join(dir, "template.json"), JSON.stringify({ ...bare, ...listed }));
+    refused(fromDirectory(dir), why);
+  }
+  rmSync(tmp, { recursive: true });
+});
+
+/** What a template installs, as text to compare: order, fill-ins and files as they are; names and descriptions left out. */
+function installs(template: BotTemplate): string {
+  const entry = (one: BotTemplate["skills"][number] & { fillIns?: unknown }) => ({ slug: one.slug, files: one.files, ...(one.fillIns !== undefined ? { fillIns: one.fillIns } : {}) });
+  const { skills, routines, ...rest } = template;
+  return JSON.stringify({ ...rest, skills: skills.map(entry), routines: routines.map(entry) });
+}
+
+test("every template on the shelf installs the same from a file, a folder and a zip: order, fill-ins and files (INV-2376)", () => {
+  const tmp = tmpDir();
+  const shelf = shelfTemplates();
+  assert.ok(shelf.length > 0, "there is a shelf to check");
+  let withFillIns = 0, outOfNameOrder = 0;
+  for (const entry of shelf) {
+    const read = readTemplateAt(entry.path);
+    assert.ok("template" in read, `${entry.slug}: ${"problem" in read ? read.problem : ""}`);
+    const template = read.template;
+    if (template.routines.some(routine => routine.fillIns.length > 0)) withFillIns += 1;
+    const slugs = template.skills.map(skill => skill.slug);
+    if (slugs.join() !== [...slugs].sort((a, b) => a.localeCompare(b)).join()) outOfNameOrder += 1;
+
+    const dir = join(tmp, entry.slug);
+    assert.ok("written" in toDirectory(template, dir), entry.slug);
+    const fromFolder = fromDirectory(dir), fromArchive = fromZip(toZip(template));
+    for (const [how, back] of [["folder", fromFolder], ["zip", fromArchive]] as const) {
+      assert.ok("template" in back, `${entry.slug} by ${how}: ${"problem" in back ? back.problem : ""}`);
+      assert.equal(installs(back.template), installs(template), `${entry.slug} by ${how}`);
+      // A name and a description are the SKILL.md's own: said once, in its frontmatter.
+      for (const one of [...back.template.skills, ...back.template.routines]) {
+        const head = /^---\n([\s\S]*?)\n---/.exec(one.files["SKILL.md"]!)?.[1] ?? "";
+        const said = /^description:\s*(.*)$/m.exec(head)?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
+        if (said !== undefined && said !== "" && !/^[>|]/.test(said)) assert.equal(one.description, said, `${entry.slug}/${one.slug}: the description is the frontmatter's`);
+      }
+    }
+    // And the other way: a folder read and written again is the same bytes, file for file.
+    assert.ok("template" in fromFolder);
+    const again = join(tmp, `${entry.slug}-again`);
+    assert.ok("written" in toDirectory(fromFolder.template, again), entry.slug);
+    const walk = (root: string, at = ""): string[] => readdirSync(join(root, at), { withFileTypes: true }).flatMap(found => (found.isDirectory() ? walk(root, join(at, found.name)) : [join(at, found.name)])).sort();
+    assert.deepEqual(walk(again), walk(dir), `${entry.slug}: the same files`);
+    for (const file of walk(dir)) assert.ok(readFileSync(join(again, file)).equals(readFileSync(join(dir, file))), `${entry.slug}/${file}: the same bytes`);
+  }
+  assert.ok(withFillIns > 0 && outOfNameOrder > 0, "the shelf holds routines with fill-ins and skills out of name order, so this checked both");
+  rmSync(tmp, { recursive: true });
+});
+
+test("a folder written before the manifest held order and fill-ins still reads: by name, with the fill-ins its routine asks for", () => {
+  const { tmp, dir } = writtenFolder();
+  const manifest = JSON.parse(readFileSync(join(dir, "template.json"), "utf8"));
+  const { skills: _skills, routines: _routines, ...bare } = manifest;
+  writeFileSync(join(dir, "template.json"), JSON.stringify(bare));
+  mkdirSync(join(dir, "routines/old-routine"), { recursive: true });
+  writeFileSync(join(dir, "routines/old-routine/SKILL.md"), "---\nname: Old routine\ndescription: Runs daily.\nschedule: \"0 9 * * *\"\n---\n\nRun.\n\nAsk the importing user for:\n- Timezone (`{timezone}`)\n- Chat to post in (`{chat}`)\n");
+  const read = fromDirectory(dir);
+  assert.ok("template" in read, "problem" in read ? read.problem : "");
+  const slugs = read.template.skills.map(skill => skill.slug);
+  assert.deepEqual(slugs, [...slugs].sort((a, b) => a.localeCompare(b)));
+  assert.deepEqual(read.template.routines.find(routine => routine.slug === "old-routine")!.fillIns, [{ id: "timezone", label: "Timezone" }, { id: "chat", label: "Chat to post in" }]);
+  // A folder added by hand, not in the list, follows the listed ones.
+  writeFileSync(join(dir, "template.json"), JSON.stringify({ ...bare, skills: [slugs[slugs.length - 1]] }));
+  const partly = fromDirectory(dir);
+  assert.ok("template" in partly, "problem" in partly ? partly.problem : "");
+  assert.deepEqual(partly.template.skills.map(skill => skill.slug), [slugs[slugs.length - 1], ...slugs.slice(0, -1)]);
   rmSync(tmp, { recursive: true });
 });
 
