@@ -22,7 +22,7 @@ import type { Attempt, SignInDoor, SignInGuard } from "../sign-in-limits.ts";
 import type { TokenRecord } from "../token-ledger.ts";
 import type { DeviceAuth } from "./auth.ts";
 import { type ApprovalAnswerDeps, answerApproval } from "../approval-answer.ts";
-import { type DecisionWorld, decisionsFor } from "../decisions.ts";
+import { type DecisionWorld, decisionsFor, viewerOf } from "../decisions.ts";
 import { type OutboxAnswerDeps, answerDraft } from "../outbox-answer.ts";
 import { type SecretAnswerDeps, answerSecret, dismissSecret } from "../secret-requests.ts";
 import { type DecisionAccess, inboxChanges, inboxRouting } from "./inbox.ts";
@@ -188,7 +188,7 @@ export function mountClientApi(server: {
   const { decisions } = server;
   const inboxOf = async (person: { id: string }) => {
     const reach = world.reachOf({ id: person.id, name: "", role: "viewer" }), roster = principals.byId(person.id);
-    const viewer = { principalId: person.id, identities: roster?.identities ?? [], all: false, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
+    const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [] }, reach);
     return {
       items: (await decisionsFor(decisions.world, viewer)).mine, approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),
       secrets: [...decisions.secrets.pending.values()].filter(request => reach.agent(request.agentId)), paused: decisions.world.paused(),

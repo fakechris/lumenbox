@@ -529,6 +529,18 @@ all `work:decide`. What was decided here:
   uses (`soleAdmin`, INV-2343), so its question waits on that Admin alone. With several Admins, or none, it
   is nobody's in particular and waits on everyone who reaches its agent. One rule, in
   `attentionFor` under `web/decisions.ts`, for the page, `/inbox`, the words and the wake.
+- **An agent's row and the desktop's "needs you" read the same list** (INV-2350): `facts.awaiting` in
+  `GET /api/state` is the first, by urgency, of the person's own decisions with that agent (`agentWaits` in
+  `web/agent-facts.ts`, over `decisionsFor`, read once per request), so an Outbox draft, a close proposal or a
+  held routine that wakes the phone also marks the row and notifies the desktop, and a question put to somebody
+  else does not. An agent that waits on somebody else in the sandbox says whom (`facts.waitingOn`: a name and a
+  kind) and raises nothing; nobody signed in, the operator is waited on for everything. Every item is built in
+  `host/attention.ts` (`attentionFor`, or `listedItem` for those the page adds), which `architecture-guard.test.ts`
+  holds. The chat doors are told by another path, on purpose: `notifyApproval` in `channels/manager.ts` sends an
+  approval, when it is raised, to the chat that last spoke to the agent or else to its owner's — one delivery to
+  where the person already is, with its own buttons, not a list. It decides nothing about who is waited on: the
+  approval is in the inbox of everyone who reaches the agent whether or not a chat was told, and an answer in any
+  one place settles the one consent record (`policy.ts`), so it leaves every list at once.
 - A paused chain is shown to whoever reaches either of its agents (the page too); a secret is saved only
   for the agent the person was shown; an `Idempotency-Key` reused for another target is a conflict; a
   cursor whose item was answered meanwhile answers `api-cursor-invalid` rather than restarting the list.
