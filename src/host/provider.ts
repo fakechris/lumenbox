@@ -295,7 +295,7 @@ const SILICONFLOW_GLOBAL: ProviderProfile = {
 const OPENCODE_GO: ProviderProfile = {
   label: "OpenCode Go",
   baseUrl: "https://opencode.ai/inference/go/anthropic",
-  model: "minimax-m3",
+  model: "deepseek-v4.1-flash",
   maxTokens: 32_000,
   vision: false,
   adaptiveThinking: false,
@@ -342,9 +342,22 @@ export const PRESET_MODELS: Record<string, readonly string[]> = {
     "Qwen/Qwen3-Coder-480B-A35B-Instruct",
     "zai-org/GLM-4.6",
   ],
-  // The models Go serves on the Messages API natively (GET /inference/go/v1/models, 2026-11-28); the
-  // others are translated from OpenAI's API and stay off this list until a tool-using turn is measured.
-  "opencode-go": ["minimax-m3", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-plus", "claude-haiku-5-5"],
+  // Featured paid models from GET /inference/go/v1/models (2026-11-29). Go translates between wire
+  // formats on its server, so models whose native API is OpenAI chat-completions also work through
+  // the Anthropic Messages endpoint this profile uses. Free models (*-free) are left out: they
+  // answer OpenCode alone and reject third-party user agents.
+  "opencode-go": [
+    "deepseek-v4.1-flash",
+    "glm-5.3",
+    "glm-5.3-flash",
+    "gpt-6-luna",
+    "claude-haiku-5-5",
+    "gemini-4-argon",
+    "muse-spark-1.3-contributor",
+    "kimi-k3.1-pro",
+    "mimo-v2.6-flash",
+    "qwen3.8-flash",
+  ],
   custom: [],
 };
 
