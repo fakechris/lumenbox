@@ -13,6 +13,9 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.need.hint.act": ["做完后点“我做完了”，{name}会接着做；“先不管”会让它先做不需要这一步的部分；要给它内容，点“回复”，或直接在下面的对话里告诉它。", "Press “I've done it” when it is done and {name} carries on; “Skip for now” tells it to go on with what does not need this. To give it something, press Reply, or just tell it in the conversation below."],
   "ui.next.need.hint.release": ["同意，{name}就照做；不同意，它就不做，可以顺便说一句理由。都只是这一次的答复，不改变任何权限设置。", "Say yes and {name} goes ahead; say no and it does not, with a reason if you like. Either is an answer for this once and changes no permission setting."],
   "ui.next.need.hint.later": ["“延后”：选一个时间，在那之前不再问你这件事。", "“Put off”: pick a time, and you are not asked about this again until then."],
+  // A request for words is answered by replying in the conversation (INV-2384).
+  "ui.next.need.replyBelow": ["在下面回复", "Reply below"],
+  "ui.next.need.hint.tell": ["直接在下面的对话里回复，你发的下一条消息就是给{name}的答复；“先不管”会让它先做不需要这个的部分。", "Reply in the conversation below: your next message there is your answer to {name}. “Skip for now” tells it to go on with what does not need this."],
   "ui.next.need.hint.answer": ["选一个，或点“回复”用一句话答复{name}。", "Pick one, or press Reply to answer {name} in words."],
   // A card answered in words, and the answer shown as the person's (INV-2379).
   "ui.next.state.answered": ["已答复，等它接着做", "Answered, its move"],

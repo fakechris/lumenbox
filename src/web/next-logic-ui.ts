@@ -63,13 +63,14 @@ function nextAgo(iso: string | undefined, now: number): { key: string; n: number
 
 /**
  * What is in the way of work that waits on the person, which decides the buttons its card carries (INV-1923):
- * a result to look at, a go-ahead, something only they can do elsewhere, or a question with answers to choose from.
+ * a result to look at, a go-ahead, words only they can give, something only they can do elsewhere, or a question with answers to choose from.
  * Undefined where there is nothing for them to press: work parked by a failure is not a request.
  */
 function nextNeedOf(row: { status: string; reading?: { phase: string }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
   if ((row.reading?.phase ?? "") === "review") return "delivery";
   if (row.status !== "blocked") return undefined;
   if (row.ask?.kind === "approve") return "release";
+  if (row.ask?.kind === "tell") return "tell"; // words only the person can give: answered by replying in the conversation (INV-2384)
   if (row.ask !== undefined) return "act";
   return (row.history ?? []).at(-1)?.options?.length ? "answer" : undefined;
 }
