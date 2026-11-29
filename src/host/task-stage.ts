@@ -37,6 +37,11 @@ export interface StageWorld {
   reviewerIsAgent?: boolean; checkPending?: boolean;
 }
 
+/** The questions still open on a task's conversation (the question watch), whoever they were put to. */
+export function questionsOn<Q extends { conversation?: string; agentId?: string; work?: { id: string } }>(task: Pick<Task, "conversation" | "assigneeId" | "workRoot">, questions: readonly Q[]): Q[] {
+  return questions.filter(question => (!task.workRoot || question.work?.id === task.workRoot.state.id) && question.conversation === task.conversation && (task.assigneeId === undefined || question.agentId === task.assigneeId));
+}
+
 /** The world for one task from what the host holds; the attention page and the side door read it the same way (INV-1506). */
 export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" | "reviewerId" | "workRoot">>(
   task: T,
@@ -45,7 +50,7 @@ export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" 
   const chatKey = task.conversation !== undefined ? reads.chatKeyOf?.(task.conversation) : undefined;
   return {
     undelivered: chatKey !== undefined && reads.undeliverableChats.has(chatKey),
-    questionPending: reads.questions.some(question => (!task.workRoot || question.work?.id===task.workRoot.state.id) && question.conversation === task.conversation && (task.assigneeId === undefined || question.agentId === task.assigneeId)),
+    questionPending: questionsOn(task, reads.questions).length > 0,
     active: reads.active?.(task) ?? false, ...(reads.checkPending ? { checkPending: reads.checkPending(task) } : {}),
     reviewerIsAgent: task.reviewerId !== undefined && (reads.agentIds?.has(task.reviewerId) ?? false),
   };

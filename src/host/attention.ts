@@ -21,14 +21,14 @@ import { taskAudience } from "./task-audience.ts";
  */
 
 import type { Task } from "./tasks.ts";
-import type { WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
+import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
 import { describeStale } from "./mandate.ts";
 import { currentFlag } from "./task-flag.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
 import type { Draft } from "./outbox-drafts.ts";
 import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { receiptOf } from "./person-word.ts";
-import { STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
+import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 
 export interface AttentionItem {
   kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update" | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox";
@@ -157,7 +157,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // alone; the others in the sandbox still read it in the conversation (INV-2329). Put to
   // nobody in particular, it waits on everyone who reaches its agent (web/decisions.ts).
   for (const question of input.questions) {
-    const putTo = question.asker ?? question.forPerson;
+    const putTo = questionFor(question);
     if (putTo !== undefined && !isMe(putTo)) continue;
     mine.push({
       kind: "question",
@@ -293,7 +293,10 @@ export function attentionFor(input: AttentionInput): Attention {
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ...to });
       continue;
     }
-    if (!answered && stages[task.id] === "person/answer" && task.mandate?.stale === undefined && isMe(task.requester)) {
+    // The work waits on whoever its open question was put to: a question somebody else in the sandbox was asked is not mine to answer (INV-2329).
+    const open = questionsOn(task, input.questions), asksMe = task.status === "blocked" && (task.history.at(-1)?.options?.length ?? 0) > 0;
+    const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
+    if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && task.mandate?.stale === undefined && isMe(task.requester)) {
       const last = task.history.at(-1);
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: task.title, detail: `${last?.note ?? "a question is pending"}${last?.options !== undefined && last.options.length > 0 ? ` — ${last.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(last?.options?.length ? { options: last.options } : {}) } } : {}) });
       continue;

@@ -48,6 +48,9 @@ export interface WatchedQuestion {
   expiresAt: number;
 }
 
+/** Whom a question waits on (INV-2329): the identity a chat reached, else the person whose turn asked; undefined is nobody in particular. */
+export const questionFor = (question: Pick<WatchedQuestion, "asker" | "forPerson">): string | undefined => question.asker ?? question.forPerson;
+
 export type Expiry =
   | { question: WatchedQuestion; verdict: "answered" }
   | { question: WatchedQuestion; verdict: "superseded" }
