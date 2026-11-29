@@ -506,7 +506,7 @@ all `work:decide`. What was decided here:
   token cannot allow an outside action. Platform attestation (App Attest, Key Attestation) is not checked
   in v1: the server proves possession of the registered key, and the apps create it to need biometrics
   for every use (docs/110 §4).
-- **`always` is refused for every v1 credential**, not only devices: a standing grant is the page's.
+- **`always` is refused for every v1 credential**, not only devices: a standing grant is the page's. The one exception is a chat answered by a linked member: a sender who resolves to a roster person may grant `always` from Feishu or DingTalk, recorded as `user:<person> channel:<type>`, while a chat account with no roster person answers `once` or `session` only (Chris, 2026-11-29; docs/manual/approvals.md).
 - **Who answered**: `user:<person> device:<id>` (or `token:<id>`) in `policy.jsonl`, and the person's
   name on the draft.
 - **A secret's value** goes to the vault and nowhere else: `POST /inbox/{id}/answer` is a `secret`

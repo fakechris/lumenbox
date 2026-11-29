@@ -13,6 +13,7 @@ import type { PausedChain } from "../agents/bus.ts";
 import { type Attention, attentionFor } from "../host/attention.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
+import type { Principals } from "../host/principals.ts";
 import type { PendingApproval } from "../host/policy.ts";
 import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
@@ -40,6 +41,15 @@ export interface DecisionWorld {
   workOf(agentId: string): string;
   /** The installation's own box, where a routine with no box runs. */
   defaultBoxId(): string;
+}
+
+/**
+ * `DecisionWorld.nameOf`: an agent's name, else the name of the roster person an id is — their roster id, or a chat identity
+ * they hold, resolved as a chat answer is (`Principals.personOf`, approval-answer.ts) — else the id itself, which a row never
+ * shows (agent-facts.ts). So a question asked from a linked chat account is waited on by name (INV-2360).
+ */
+export function decisionNames(agentName: (id: string) => string | undefined, people: Pick<Principals, "personOf">): (id: string) => string {
+  return id => agentName(id) ?? people.personOf(id)?.name ?? id;
 }
 
 /** Who is looking, and what they may reach (reach.ts). `all`: the installation's own credential, the operator. */

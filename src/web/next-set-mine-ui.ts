@@ -117,6 +117,6 @@ function standingBlock() {
 function renderMinePane(view) {
   if (mine.person === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMine(); return; }
   if (mine.error) view.appendChild(el("p", "why", mine.error));
-  [aboutMeBlock(), phonesBlock(), tokensBlock(), standingBlock(), consentBlock(), offerSkillBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  [aboutMeBlock(), phonesBlock(), personalTokensBlock(), tokensBlock(), standingBlock(), consentBlock(), offerSkillBlock()].forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

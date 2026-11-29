@@ -58,7 +58,7 @@ test("a reader that cuts what it read says so through read-outcome.ts, not in it
   );
 });
 
-test("the policy gate is asked from the few places that act, and nowhere else", () => {
+test("the policy gate is asked from the few places that act, and answered from one, and nowhere else", () => {
   // The orchestrator also makes the tool-free teaching proposal call: it must ask
   // the same stop/budget gate even though no ordinary tool-enabled turn is started.
   // delegated-consent.ts is the one place a delegated engine's permission question (the MCP
@@ -72,6 +72,14 @@ test("the policy gate is asked from the few places that act, and nowhere else", 
     .filter(file => /\.check\(\{\s*kind:/.test(file.text) && !allowed.has(file.path))
     .map(file => file.path);
   assert.deepEqual(offenders, [], "a new caller of policy.check: add it here on purpose, with the reason");
+  // And within the web server, an approval is settled in approval-answer.ts only: the page, /api/v1 and a chat answer
+  // through answerApproval, which names the person and tells the agent. A chat that granted on its own recorded
+  // "channel" and left the agent waiting (INV-2342). An Outbox draft's consent is settled with the draft (outbox-answer.ts).
+  const settles = new Set(["web/approval-answer.ts", "web/outbox-answer.ts"]);
+  const settlers = sources()
+    .filter(file => file.path.startsWith("web/") && /\bpolicy\.(grant|deny)\(/.test(file.text) && !settles.has(file.path))
+    .map(file => file.path);
+  assert.deepEqual(settlers, [], "an approval settled outside approval-answer.ts: answer it through answerApproval");
 });
 
 test("every Anthropic client says how many times the SDK may retry, so the host stays the only retry layer (INV-811)", () => {

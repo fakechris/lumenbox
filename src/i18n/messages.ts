@@ -29,6 +29,7 @@ import { UI_SECTIONS } from "./ui-sections.ts";
 import { SERVER_ERRORS } from "./server-errors.ts";
 import { UI_NEXT } from "./ui-next.ts"; import { UI_NEXT_LINE } from "./ui-next-line.ts"; import { UI_NEXT_PRESS } from "./ui-next-press.ts";
 import { UI_PERSONAL_COMPUTERS } from "./ui-personal-computers.ts"; import { UI_AUDIT } from "./ui-audit.ts"; import { UI_FIRST_SCREEN } from "./ui-first-screen.ts"; import { UI_DIRECTORY } from "./ui-directory.ts"; import { UI_ORG_SKILLS } from "./ui-org-skills.ts"; import { UI_PHONES } from "./ui-phones.ts";
+import { UI_CLIENT_TOKENS } from "./ui-client-tokens.ts";
 import { SERVER_WORDS } from "./server-words.ts";
 import { SHELL_WORDS } from "./shell-words.ts";
 import { SETTINGS_PANES } from "../web/settings-registry.ts";
@@ -47,6 +48,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_ORG_SKILLS, // the organisation's skill library (INV-2222)
   ...UI_FIRST_SCREEN, // the first screen and Settings → Organisation (INV-2311)
   ...UI_PHONES, // a person's phones in Settings → Mine (INV-2214)
+  ...UI_CLIENT_TOKENS, // the client API's personal and service tokens in Settings → Mine and Team (INV-2316)
   ...UI_SECTIONS,
   ...Object.fromEntries(SETTINGS_PANES.map(pane => [`ui.pane.${pane.key}`, [pane.titleZh, pane.title] as const])),
   ...Object.fromEntries(SETTINGS_PANES.map(pane => [`ui.pane.${pane.key}.about`, [pane.aboutZh, pane.about] as const])), // what each is for, on the rebuilt page (INV-1825)
@@ -96,6 +98,13 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "consent.deny": "拒绝",
     "consent.fallback": "{agent}请你确认:\n{description}\n\n回复\"允许\"只批这一次,\"一直允许\"以后不再问,\"拒绝\"就不做。{stakes}",
     "consent.gone": "这条确认已经不在等了——可能已经在别处回复过,或者那件事已经走完了。",
+    "consent.answered.once": "已允许这一次,{agent}会接着做。",
+    "consent.answered.session": "这次会话内都允许,{agent}会接着做。",
+    "consent.answered.always": "已一直允许这一项操作,以后不再问你;{agent}会接着做。",
+    "consent.answered.deny": "已拒绝,{agent}不会做这一步。",
+    "consent.unlinked": "这个聊天账号还没有关联到这里的成员,所以不能回答确认。请管理员把它关联到你,或在应用里回答。",
+    "consent.not-yours": "你不能回答{agent}的确认:需要是它所在沙盒的成员,并且可以指挥智能体。",
+    "consent.always-needs-member": "一直允许只能由已关联的成员给出,这次什么也没有决定。可以在这里回复\"允许\"(这一次)或\"本次会话\",或者在应用里一直允许{agent}做这件事。",
     "question.title": "{agent}有个问题要先问你",
     "surface.title": "{agent}给你看一张卡片",
     "question.text": "{agent}有个问题要先问你:\n{question}{choices}\n\n直接在这里回复,它就接着干。",
@@ -227,6 +236,13 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "consent.deny": "Refuse",
     "consent.fallback": "{agent} needs your say-so:\n{description}\n\nReply \"allow\" for this once, \"always allow\" to stop being asked, \"refuse\" to skip it. {stakes}",
     "consent.gone": "That request is no longer waiting — it was answered somewhere else, or the work it belonged to has moved on.",
+    "consent.answered.once": "Allowed once. {agent} carries on.",
+    "consent.answered.session": "Allowed for this session. {agent} carries on.",
+    "consent.answered.always": "Allowed, and you will not be asked for this exact action again. {agent} carries on.",
+    "consent.answered.deny": "Refused. {agent} will not run that step.",
+    "consent.unlinked": "This chat account is not linked to a member here, so it cannot answer a request. Ask an Admin to link it to you, or answer in the app.",
+    "consent.not-yours": "You cannot answer {agent}'s request: that takes a member of its sandbox who may direct agents.",
+    "consent.always-needs-member": "A standing grant needs a linked member, so nothing was decided. Answer once or for this session here, or allow {agent} always in the app.",
     "question.title": "{agent} has a question first",
     "surface.title": "{agent} shows you a card",
     "question.text": "{agent} has a question first:\n{question}{choices}\n\nAnswer here and it carries on.",
