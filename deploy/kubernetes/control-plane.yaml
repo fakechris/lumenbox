@@ -142,6 +142,8 @@ spec:
   accessModes: ["ReadWriteOnce"]
   resources:
     requests:
+      # Only the control plane's SQLite store (tenants, boxes, audit): each tenant's conversations
+      # and ledgers live on that tenant box's own hostd volume, so this stays small (docs/108 §2.4).
       storage: 1Gi
 ---
 apiVersion: v1

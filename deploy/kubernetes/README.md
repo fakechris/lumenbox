@@ -15,6 +15,12 @@ derived from it. Keep that volume across rollouts so browser sessions keep worki
 volume, every restart creates a new token and signs out the whole organization. If you supply
 `AGENTBOX_UI_TOKEN` yourself, reference a stable Kubernetes Secret.
 
+That volume holds every person's conversations, messages and audit ledgers, and most of it only
+grows. `organisation.yaml` asks for `20Gi`; size it by head count with the estimate in
+[docs/108 §2.4](../../docs/108-resource-requirements.md#24-organisation-server-state-capacity-per-person),
+which also says how to grow the claim in place. Admins are told on Settings → Team when it passes
+85% full, and in red at 95%.
+
 ## Apply order
 
 The checked-in manifest uses the published image for this checkout's `package.json` version.

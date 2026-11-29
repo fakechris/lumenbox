@@ -24,6 +24,13 @@ roleRef:
 # and the key every browser session is signed with is derived from it. Keep this claim across rollouts. Replacing it with an emptyDir, or deleting it, gives
 # the next pod a new token and signs out everyone (INV-2045). If you set AGENTBOX_UI_TOKEN in
 # agentbox-organisation-env instead, keep that Secret's value stable for the same reason.
+#
+# Size: every person's conversations, messages, the ledgers that only grow and the copies of what
+# tasks delivered are kept here, and little of it is pruned yet. 20Gi is an estimate for about 70
+# people for a year at moderate use; plan roughly 5–250 MiB per person per month by how hard they
+# use it (docs/108 §2.4 has the table). The server tells Admins on Settings → Team when this
+# volume passes 85% and again, in red, at 95%. To grow it later, raise `storage` below and apply:
+# a StorageClass with `allowVolumeExpansion: true` grows the claim in place (docs/108 §2.4).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -34,7 +41,7 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 1Gi
+      storage: 20Gi
 ---
 # agentbox-organisation-env, the Secret the Deployment below reads with envFrom: it must exist
 # before the pod starts. It holds the app of the channel the first Admin signs in through at

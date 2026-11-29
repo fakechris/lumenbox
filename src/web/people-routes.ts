@@ -16,6 +16,7 @@ import type { Invite } from "../host/invite-redeem.ts";
 import { doorOfIdentity } from "../host/self-merge.ts";
 import type { InviteStore } from "./invite-store.ts";
 import type { AdminAct, LedgerStatus, WriteAdminAct } from "../host/admin-ledger.ts";
+import type { DiskNotice } from "../host/disk-watch.ts";
 import { unrecorded, unrecordedMint } from "./admin-act.ts";
 
 /** A live code: who it admits (or links), what the admin wrote it is for, and until when. */
@@ -91,6 +92,8 @@ export interface PeopleDeps {
   recordInvite: (invite: { for?: string; role: Role; expiresAt: string; signedInAt?: string }) => void;
   /** Whether the audit files take writes, and what waits to be written (admin-ledger.ts, INV-2337): shown on the People pane. */
   ledger?: () => LedgerStatus;
+  /** The home's volume past 85% full, from the last periodic reading (disk-watch.ts, INV-2338); undefined below it. */
+  disk?: () => DiskNotice | undefined;
   /** The administration ledger, for this request: each act below is written before it takes effect (docs/111 §7, INV-2313). */
   record: WriteAdminAct;
   /** One sign-in taken from a person: what it signed in (devices, their open streams) ends now (INV-2214). */
@@ -115,11 +118,12 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     const showCodes = deps.freshSignIn().ok;
     const people = principals.list(), active = deps.lastActive(people), admins = people.filter(person => person.role === "admin").length;
     const me = deps.callerId(), self = me === undefined || !principals.isKnown(me) ? undefined : principals.resolve(me).id;
+    const disk = deps.disk?.();
     return {
       status: 200,
       body: {
         installation: principals.installation(),
-        ...(deps.ledger !== undefined ? { ledger: deps.ledger() } : {}),
+        ...(deps.ledger !== undefined ? { ledger: deps.ledger() } : {}), ...(disk !== undefined ? { disk } : {}),
         people: people.map(person => ({
           id: person.id, name: person.name, role: person.role, identities: person.identities,
           doors: [...new Set(person.identities.map(doorOfIdentity))].map(door => ({ door, ...(deps.doorType(door) ? { type: deps.doorType(door) } : {}) })),

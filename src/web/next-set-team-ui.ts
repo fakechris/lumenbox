@@ -5,13 +5,13 @@
  * again; the page is told only that it exists and who holds it.
  */
 export const NEXT_SET_TEAM_JS = `
-var team = { people: null, installation: null, ledger: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, loadedAt: 0, timer: 0 };
+var team = { people: null, installation: null, ledger: null, disk: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, loadedAt: 0, timer: 0 };
 var ROLES = ["admin", "driver", "viewer"];
 var INVITE_MINUTES = ["15", "60", "1440", "10080"];
 var invitePick = { role: "driver", minutes: "15" }, removing = { id: "" };
 
 function keepPeople(got) {
-  team.people = got.people || []; team.installation = got.installation || {}; team.invites = got.invites || []; team.ledger = got.ledger || null; team.error = "";
+  team.people = got.people || []; team.installation = got.installation || {}; team.invites = got.invites || []; team.ledger = got.ledger || null; team.disk = got.disk || null; team.error = "";
   if (team.invite && !team.invites.some(function (invite) { return invite.code === team.invite.code; })) team.invite = null; // used or expired
 }
 
@@ -200,7 +200,25 @@ function peopleBlock() {
   return box;
 }
 
-/** Several records that are one person, offered as a single merge; done only on a confirmed press, and then the installation restarts. */
+/** The home's volume past 85% full (INV-2338): how full, what is left, what takes the room; red past 95%. Absent below 85%. */
+function diskSize(size) { return size >= 1073741824 ? (size / 1073741824).toFixed(1) + " GB" : Math.round(size / 1048576) + " MB"; }
+function diskBlock() {
+  var disk = team.disk;
+  if (!disk || (disk.level !== "warn" && disk.level !== "critical")) return null;
+  var tone = disk.level === "critical" ? "var(--bad)" : "var(--warn)";
+  var box = el("section", "setting"); box.setAttribute("data-disk", disk.level);
+  box.style.borderLeft = "3px solid " + tone; box.style.paddingLeft = "12px";
+  var title = el("h2", "group", t("ui.next.team.disk.title." + disk.level)); title.style.color = tone;
+  box.appendChild(title);
+  box.appendChild(el("p", "guidance", t("ui.next.team.disk.use", { percent: disk.percent, used: diskSize(disk.usedBytes), free: diskSize(disk.freeBytes), total: diskSize(disk.totalBytes) })));
+  if (disk.level === "critical") box.appendChild(el("p", "guidance", t("ui.next.team.disk.critical")));
+  box.appendChild(el("p", "guidance", t("ui.next.team.disk.warn")));
+  var largest = (disk.largest || []).filter(function (entry) { return entry.bytes >= 1048576; }).map(function (entry) { return entry.name + " " + diskSize(entry.bytes); }).join(" · ");
+  if (largest) box.appendChild(el("p", "guidance", t("ui.next.team.disk.largest", { list: largest })));
+  if (disk.partial) box.appendChild(el("p", "guidance", t("ui.next.team.disk.partial")));
+  return box;
+}
+
 /** The audit files refusing writes, or lines a restart lost (INV-2337): said until every waiting line is written. */
 function ledgerBlock() {
   var ledger = team.ledger;
@@ -215,6 +233,7 @@ function ledgerBlock() {
   return box;
 }
 
+/** Several records that are one person, offered as a single merge; done only on a confirmed press, and then the installation restarts. */
 function mergeBlock() {
   var merge = team.merge;
   if (!merge || !merge.offered) return null;
@@ -329,6 +348,6 @@ function renderTeamPane(view) {
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "why", team.error)); return; }
   watchTeamInvite();
-  [ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), toolServersBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), toolServersBlock()].forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;
