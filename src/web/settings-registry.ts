@@ -72,8 +72,10 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "audit",
     title: "Audit",
     titleZh: "审计",
-    about: "For an Admin: who did what to whom, when and from where, across the audit ledgers, by person, sandbox, kind and time; and a window's whole audit exported as one package checked offline.",
-    aboutZh: "给管理员：一条跨审计账本的时间线——谁在何时、从哪里对谁做了什么，可按人、沙盒、操作类型和时间筛选；以及把整个安装在一段时间内的审计记录导出成一个可离线校验的包。",
+    about: "For an Admin: who did what to whom, when and from where, across the audit ledgers, by person, sandbox, kind and time — a bulk disposal of work with every item in it;"
+      + " and a window's whole audit exported as one package checked offline.",
+    aboutZh: "给管理员：一条跨审计账本的时间线——谁在何时、从哪里对谁做了什么（包括一次批量处置涉及的每一项工作），可按人、沙盒、操作类型和时间筛选；"
+      + "以及把整个安装在一段时间内的审计记录导出成一个可离线校验的包。",
     config: [],
     apis: ["/api/audit", "/api/audit/export"],
     mounted: "rebuilt",

@@ -19,7 +19,7 @@
 | `boxes` | 沙盒 | 这台 box 和接入的每台机器、个人 box 限额、在本机执行命令、开机启动、box 镜像更新、资源诊断，以及组织的节点。 | `boxImage`, `boxCpus`, `boxes`, `personalBoxQuota`, `personBoxQuotas`, `departmentBoxQuotas`, `hostExec`, `startupItem`, `upgradeHour` | `/api/box/up`, `/api/boxes`, `/api/quotas`, `/api/directories`, `/api/box/image`, `/api/diagnostics/resources`, `/api/nodes` | 页面自带 |
 | `doors` | 渠道 | 通往这个安装的渠道、接入的连接器，以及在等着被放进来的人。 | `channelAllow` | `/api/channels`, `/api/connectors` | 页面自带 |
 | `team` | 团队 | 权限范围、密钥、人员与邀请、/api/v1 的服务令牌、MCP 服务器，以及团队的各项上限：暂停的 agent、推送额度、花费上限、反复失败的例行任务、共享记忆审核。 | `mcpServers`, `teamMemoryReview` | `/api/scopes`, `/api/vault`, `/api/principals`, `/api/mcp`, `/api/extensions/reload`, `/api/agents/pauses`, `/api/agents/push-budget`, `/api/agents/spend-limits`, `/api/schedules/runs`, `/api/memory/team-review`, `/api/client-tokens` | 页面自带 |
-| `audit` | 审计 | 给管理员：一条跨审计账本的时间线——谁在何时、从哪里对谁做了什么，可按人、沙盒、操作类型和时间筛选；以及把整个安装在一段时间内的审计记录导出成一个可离线校验的包。 | — | `/api/audit`, `/api/audit/export` | 只在新页面 |
+| `audit` | 审计 | 给管理员：一条跨审计账本的时间线——谁在何时、从哪里对谁做了什么（包括一次批量处置涉及的每一项工作），可按人、沙盒、操作类型和时间筛选；以及把整个安装在一段时间内的审计记录导出成一个可离线校验的包。 | — | `/api/audit`, `/api/audit/export` | 只在新页面 |
 | `mine` | 我的 | 属于你的东西：你的手机、你的 /api/v1 个人令牌、你的 MCP token、你的长期批准、闸门本会问你的事，以及 agent 对你的了解。 | — | `/api/devices`, `/api/devices/pairing`, `/api/devices/remove`, `/api/mcp/tokens`, `/api/policy`, `/api/person`, `/api/client-tokens` | 页面自带 |
 | `memory` | 记忆 | 每个 agent 记住了什么、每条记忆从哪里来，以及修改或删除它；提议写入组织知识的内容，批准它，以及为已有条目改错。 | — | `/api/memory`, `/api/org-knowledge`, `/api/memory/org/items` | 页面自带 |
 | `supervision` | 监督 | 看门狗：工作停滞时提醒你；监督者：你给它一个目标，它一直盯到结束；以及模型评判的校准：每个评判和人的判断有多一致，并给它最近的判决做标注。 | — | `/api/supervision`, `/api/calibration` | 由脚本挂载 |

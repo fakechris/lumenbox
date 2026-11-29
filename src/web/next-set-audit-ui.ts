@@ -63,15 +63,23 @@ function auditActWords(act) {
   return auditKnown(own) ? own : auditKnown(area) ? area + " (" + act + ")" : act;
 }
 
+/** One of the things an act on many was done to: its title, what was to be done to it, and what came of it. */
+function auditItemLine(thing) {
+  var outcome = thing.outcome ? t("ui.next.manage.result." + thing.outcome) : "";
+  return "· " + thing.title + (thing.action ? " — " + t("ui.next.manage.act." + thing.action) : "") + (outcome ? " (" + outcome + (thing.detail ? ": " + thing.detail : "") + ")" : "");
+}
+
 /** One line: who · did what · to whom (before → after), a word more; under it when, where and which ledger. */
 function auditRowLine(row) {
   var item = el("div", "row"), body = el("span", "body"), who = row.byName || row.by || t("ui.next.audit.nobody");
   // The person it was done to, unless that is who did it (a sign-in, a desktop one opened oneself).
-  var whom = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName].filter(Boolean).join(" · ");
+  var whom = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
+    row.items ? t("ui.next.audit.items", { n: row.items.length }) : ""].filter(Boolean).join(" · ");
   var more = [row.note, row.seconds !== undefined ? t("ui.next.audit.seconds", { n: row.seconds }) : "", row.input === true ? t("ui.next.audit.input") : row.input === false ? t("ui.next.audit.noInput") : "",
     row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""].filter(Boolean).join(", ");
   var said = who + " · " + auditActWords(row.act) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
   body.appendChild(el("div", "title", said));
+  (row.items || []).forEach(function (thing) { body.appendChild(el("div", "why", auditItemLine(thing))); });
   body.appendChild(el("div", "why", [new Date(row.at).toLocaleString(), row.address, row.door, row.ownerName ? t("ui.next.audit.sandboxOf", { name: row.ownerName }) : "", row.ledger].filter(Boolean).join(" · ")));
   item.appendChild(body);
   return item;

@@ -57,6 +57,20 @@ export interface AdminAct extends Partial<AdminActor> {
   /** For a transfer the owner agreed to: who asked for it. */
   askedBy?: string;
   reason?: string;
+  /** For an act on many things at once (a bulk disposal of work, INV-2366): the operation, and each thing by name. */
+  operation?: string;
+  items?: AdminItem[];
+}
+
+/** One of the things an act on many was done to: what it is, by name, what was to be done to it, and what came of it. */
+export interface AdminItem {
+  kind: string;
+  title: string;
+  action?: string;
+  outcome?: string;
+  detail?: string;
+  box?: string;
+  agent?: string;
 }
 
 /** Writes one act, durably. Throws when it cannot: refuse the act. */

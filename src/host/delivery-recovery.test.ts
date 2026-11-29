@@ -10,6 +10,7 @@ import { TaskStore, type Task } from "./tasks.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { outboundId } from "./outbox.ts";
 import { describePurpose } from "./outbound.ts";
+import type { AdminAct } from "./admin-ledger.ts";
 import { deliveryRecoveryRoute } from "../web/delivery-recovery-routes.ts";
 
 const NOW = new Date("2026-11-11T12:00:00Z");
@@ -136,13 +137,19 @@ test("the inventory is paged before loading content, and reads do not close repl
   } finally { f.cleanup(); }
 });
 
-test("route access and stale previews protect disposition; corrupt decisions fail closed", async () => {
+test("route access and stale previews protect disposition, an Admin's discard is on the record first; corrupt decisions fail closed", async () => {
   const f = fixture(); try {
     const row = f.recovery.preview("owed")!, url = new URL("http://localhost/api/deliveries/recovery?id=owed");
-    const deps = { recovery: f.recovery, refused: () => false, readJson: async () => ({ id: "owed", action: "discard", token: row.token }), mayRead: () => false, by: "operator" };
+    const acts: AdminAct[] = [];
+    const deps = { recovery: f.recovery, refused: () => false, readJson: async () => ({ id: "owed", action: "discard", token: row.token }), mayRead: () => false, by: "operator",
+      record: (act: AdminAct) => { acts.push(act); } };
     assert.equal((await deliveryRecoveryRoute("POST /api/deliveries/recovery", url, deps))!.status, 404);
     assert.equal(f.deliveries.entries().length, 1);
+    const unwritable = { ...deps, mayRead: () => true, record: () => { throw new Error("ENOSPC"); } };
+    assert.equal((await deliveryRecoveryRoute("POST /api/deliveries/recovery", url, unwritable))!.status, 503, "no line, no discard (INV-2366)");
+    assert.equal(f.recovery.preview("owed")!.phase, row.phase, "the reply is where it was");
     assert.equal((await deliveryRecoveryRoute("POST /api/deliveries/recovery", url, { ...deps, mayRead: () => true }))!.status, 200);
+    assert.deepEqual(acts.map(act => [act.act, act.subject, act.items?.[0]?.title]), [["delivery.discard", row.agentId, row.title]]);
     writeFileSync(f.decisionsPath, "{broken cancellation record\n");
     assert.throws(() => f.recovery.preview("owed"));
   } finally { f.cleanup(); }

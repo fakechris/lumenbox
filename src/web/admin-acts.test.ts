@@ -139,6 +139,22 @@ test("every Admin route writes its act first, and is refused with nothing change
     assert.deepEqual([line.by, line.role, line.address], ["operator", "admin", "127.0.0.1"], `${route}: who, at which role, from where`);
     writeFileSync(join(home, `${act}.line`), JSON.stringify(line)); // kept for the scan below, outside the ledger the next case resets
   }
+  // A bulk disposal (INV-2366): its preview changes nothing; its apply is refused with nothing changed while its line cannot be written.
+  const inventory = (await (await fetch(`${base}/api/work-management?section=members`, { headers: operator })).json()) as { rows: { key: string; agentId?: string }[] };
+  const member = inventory.rows.find(row => row.agentId === agent)!;
+  const preview = (await post("/api/work-management/preview", { choices: [{ key: member.key, action: "pause" }] })).body as { token: string };
+  rmSync(ledger, { force: true }); mkdirSync(ledger);
+  const unchanged = snapshot(home, background);
+  const disposal = await post("/api/work-management/apply", { token: preview.token, operationId: "op-admin-acts-1" });
+  assert.deepEqual([disposal.status, disposal.body.code], [503, "admin-ledger-failed"], "a bulk disposal is refused when its line cannot be written");
+  assert.deepEqual(snapshot(home, background), unchanged, "nothing barred, nobody paused");
+  rmSync(ledger, { recursive: true });
+  assert.equal((await post("/api/work-management/apply", { token: preview.token, operationId: "op-admin-acts-1" })).status, 200);
+  const disposed = lines().find(entry => entry.act === "work.dispose") as unknown as { by: string; role: string; address: string; items: { kind: string; action: string }[] };
+  assert.deepEqual([disposed.by, disposed.role, disposed.address, disposed.items], ["operator", "admin", "127.0.0.1", [{ kind: "member", title: "Ada", agent, action: "pause" }]]);
+  assert.ok(lines().some(entry => entry.act === "work.dispose-result"), "and what came of it");
+  await post("/api/agents/resume", { id: agent });
+
   const written = readdirSync(home).filter(name => name.endsWith(".line")).map(name => readFileSync(join(home, name), "utf8")).join("\n");
   for (const value of [TOKEN, KEY, SUPERVISOR_KEY, TYPESAFE, VAULT_VALUE, CHANNEL_SECRET, KNOWLEDGE, "attached-box-token-0123", "spare-box-token"])
     assert.ok(!written.includes(value), `no line holds ${value.slice(0, 12)}…`);

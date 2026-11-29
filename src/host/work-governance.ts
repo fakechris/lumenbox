@@ -50,16 +50,30 @@ export interface Operation {
   prepared?: string[];
   results: ResourceResult[];
 }
+/**
+ * A later save of an operation (INV-2366): only the results that changed and, when it changed, what was prepared. The
+ * first save is the whole operation; replay folds each update into it, so the file grows with the items, not their
+ * square. A file written before updates existed holds whole operations only, and replays as it always did.
+ */
+interface OperationUpdate {
+  schema: "work-governance/v1";
+  id: string;
+  update: true;
+  prepared?: string[];
+  results: ResourceResult[];
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export class GovernanceLedger {
   private readonly operations = new Map<string, Operation>();
   private readonly barriers = new Map<string, GovernanceAction>();
   constructor(private readonly path: string | null = null) {
     if (path && existsSync(path))
       for (const line of readFileSync(path, "utf8").split("\n").filter(Boolean)) {
-        const row = JSON.parse(line) as Operation;
-        if (row.schema !== "work-governance/v1" || !row.id || !Array.isArray(row.selections) || !Array.isArray(row.results))
+        const row = JSON.parse(line) as Operation | OperationUpdate;
+        const known = "update" in row && row.update === true ? this.operations.get(row.id) : undefined;
+        if (row.schema !== "work-governance/v1" || !row.id || !Array.isArray(row.results) || ("update" in row ? !known : !Array.isArray(row.selections)))
           throw Error("Invalid resource revocation ledger; restore it before running work.");
-        this.replay(row);
+        this.replay("update" in row ? folded(known!, row) : row);
       }
   }
   private replay(row: Operation) {
@@ -72,8 +86,15 @@ export class GovernanceLedger {
       }
   }
   save(row: Operation) {
-    if (this.path) appendLineDurably(this.path, JSON.stringify(row));
+    if (this.path) appendLineDurably(this.path, JSON.stringify(this.changes(row)));
     this.replay(structuredClone(row));
+  }
+  /** What a save writes: the whole operation the first time, then only what changed since the line before. */
+  private changes(row: Operation): Operation | OperationUpdate {
+    const known = this.operations.get(row.id);
+    if (!known || !same(known.selections, row.selections) || known.digest !== row.digest) return row;
+    const results = row.results.filter(result => !same(known.results.find(was => was.key === result.key), result));
+    return { schema: row.schema, id: row.id, update: true, ...(same(known.prepared, row.prepared) ? {} : { prepared: row.prepared }), results };
   }
   pendingPause(agentId: string) {
     for (const operation of this.operations.values())
@@ -129,6 +150,19 @@ export class GovernanceLedger {
       ![messageWorkId(message), message.goal?.workId, message.resumeOf?.workId].some(id => id && this.revoked(resourceKey("work", id)))
     );
   }
+}
+/** An update folded into the operation it changes. */
+function folded(known: Operation, update: OperationUpdate): Operation {
+  const results = known.results.map(result => update.results.find(next => next.key === result.key) ?? result);
+  return { ...known, ...(update.prepared ? { prepared: update.prepared } : {}), results };
+}
+/**
+ * What the audit is told of a disposal (INV-2366, docs/111 §7): `before` the items it is about to act on, before the
+ * first of them is barred, and throws to refuse it; `after` the items this pass acted on, with what came of each.
+ */
+export interface DisposalAudit {
+  before(operation: Operation, selections: Operation["selections"]): void;
+  after(operation: Operation, keys: string[]): void;
 }
 export interface GovernanceAdapter {
   inspect?(row: GovernedResource): GovernedResource;
@@ -233,11 +267,11 @@ export class WorkGovernance {
     this.previews.set(token, { selections, at: Date.now() });
     return { token, selections, unknown: inventory.unknown };
   }
-  execute(adapter: GovernanceAdapter, input: { token: string; operationId: string }, by: string): Promise<Operation> {
+  execute(adapter: GovernanceAdapter, input: { token: string; operationId: string }, by: string, audit?: DisposalAudit): Promise<Operation> {
     const key = input.operationId,
       existing = this.inFlight.get(key);
-    if (existing) return existing.then(() => this.execute(adapter, input, by));
-    const pending = this.perform(adapter, input, by);
+    if (existing) return existing.then(() => this.execute(adapter, input, by, audit));
+    const pending = this.perform(adapter, input, by, audit);
     this.inFlight.set(key, pending);
     void pending.then(
       () => this.inFlight.delete(key),
@@ -245,9 +279,10 @@ export class WorkGovernance {
     );
     return pending;
   }
-  private async perform(adapter: GovernanceAdapter, input: { token: string; operationId: string }, by: string) {
+  private async perform(adapter: GovernanceAdapter, input: { token: string; operationId: string }, by: string, audit?: DisposalAudit) {
     if (!/^[a-zA-Z0-9-]{8,100}$/.test(input.operationId)) throw Error("Invalid operation identity.");
-    let operation = this.ledger.operation(input.operationId);
+    let operation = this.ledger.operation(input.operationId),
+      announced = false;
     if (operation && this.previews.has(input.token) && digest(this.previews.get(input.token)!.selections) !== operation.digest)
       throw Error("Operation identity belongs to a different preview.");
     if (operation && operation.by !== by) throw Error("Operation unavailable.");
@@ -272,7 +307,9 @@ export class WorkGovernance {
           state: "requested",
         })),
       };
-      // The entire explicit scope is barred before the first asynchronous cleanup.
+      // Written on the audit first, then the entire explicit scope is barred before the first asynchronous cleanup.
+      audit?.before(operation, operation.selections);
+      announced = true;
       this.ledger.save(operation);
     }
     if (operation.selections.some(({ row }) => !adapter.mayRead(row))) throw Error("Resource access required for every selected scope.");
@@ -282,6 +319,7 @@ export class WorkGovernance {
       const unfinished = operation.selections.filter(
         selection => operation!.results.find(result => result.key === selection.row.key)?.state !== "confirmed",
       );
+      if (!announced) audit?.before(operation, unfinished);
       adapter.prepare?.(unfinished, by);
       operation.prepared = [
         ...new Set([
@@ -303,6 +341,7 @@ export class WorkGovernance {
         }
         this.ledger.save(operation);
       }
+      audit?.after(operation, unfinished.map(selection => selection.row.key));
       return operation;
     } finally {
       this.busy.delete(operation.id);
