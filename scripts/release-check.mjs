@@ -15,6 +15,8 @@
  *   - the daemon bundle contains no absolute path from this machine, which is how a
  *     bundle "works here" and dies in the container
  *   - the image's Dockerfile still pins its base by digest, so a rebuild is reproducible
+ *   - the release notes for this version exist, have nothing left to write, and no note fragment
+ *     or older accumulating file is left out of them (INV-2375)
  *   - the packaged app in dist-app/ carries the full production dependency closure, and a
  *     dmg exists beside every zip (the 0.3.0 installers shipped with three packages and
  *     crashed on every new user's first import — a green check above would not have seen it)
@@ -39,6 +41,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assess, macArtifacts } from "./notarization.mjs";
+import { FRAGMENT_DIR, legacyNotes, PLACEHOLDER, readFragments, RELEASES_DIR } from "./release-notes.mjs";
 import { SHIPPED_DEV_DEPENDENCIES } from "./third-party-licenses.mjs";
 import { DEVELOPER_ID_TEAM, developerIdProblems, signingRefusal } from "./signature.mjs";
 import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
@@ -226,6 +229,17 @@ check("the third-party licence list names every component the app carries", () =
 check("a security contact is published for private reports", () => {
   const text = existsSync(join(root, "SECURITY.md")) ? readFileSync(join(root, "SECURITY.md"), "utf8") : "";
   if (!/security\/advisories\/new/.test(text)) throw new Error("SECURITY.md is missing, or names no private way to report a vulnerability");
+});
+
+check(`the release notes for ${version} are assembled, written and leave no fragment behind (INV-2375)`, () => {
+  // Assembled by `node scripts/release-notes.mjs --assemble <version>` in the version pull request.
+  const notes = join(root, RELEASES_DIR, `v${version}.md`);
+  if (!existsSync(notes)) throw new Error(`${RELEASES_DIR}/v${version}.md is missing: run node scripts/release-notes.mjs --assemble ${version}`);
+  if (readFileSync(notes, "utf8").includes(PLACEHOLDER)) throw new Error(`${RELEASES_DIR}/v${version}.md still says "${PLACEHOLDER}": write those parts`);
+  // Between releases fragments accumulate on main by design, so CI, which runs this on every push, skips this half.
+  if (process.env.RELEASE_CHECK_SKIP_FRAGMENTS === "1") return note("RELEASE_CHECK_SKIP_FRAGMENTS=1 — unconsumed fragments not checked");
+  const left = [...readFragments(root).map(f => `${FRAGMENT_DIR}/${f.name}`), ...legacyNotes(root, version)];
+  if (left.length > 0) throw new Error(`not in the ${version} notes: ${left.join(", ")}. Run node scripts/release-notes.mjs --assemble ${version} again`);
 });
 
 check("every packaged dmg exists beside its zip (same staged app, same tree)", () => {

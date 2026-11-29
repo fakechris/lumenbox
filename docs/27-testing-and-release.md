@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: testing-and-release
-     updated: 2026-11-28
+     updated: 2026-11-29
 -->
 # Testing and release stability: ours, against OpenClaw and Hermes
 
@@ -78,6 +78,20 @@ captured-payload corpus is the cheaper insurance for us than a live tier.
 The order a release goes out in, mechanical since INV-858 (2026-09-29, after 0.3.0 shipped
 installers with three packages in node_modules and every new user's first launch died):
 
+0. **The notes are assembled in the version pull request** (INV-2375). Between releases every pull
+   request that changes what a user runs adds one fragment, `docs/releases/next/<slug>.md` (format
+   and sections in `scripts/release-notes.mjs`; the rule in AGENTS.md), or one saying
+   `section: none` and why; CI's `check` job fails a pull request or a merge-queue group that has
+   neither. The version pull request bumps `package.json`, runs
+   `node scripts/release-notes.mjs --assemble <version>`, which writes `docs/releases/v<version>.md`
+   in the fixed section order and removes the fragments it consumed, and
+   `node scripts/release-notes.mjs --missing v<previous>`, which lists merged commits since the last
+   tag that changed what a user runs and carried no note; each is written up or judged noteless
+   before the notes go out. The person writes every `[TO WRITE AT RELEASE: …]` — the headline, the
+   first paragraph, the upgrade line, the download and image lines — and `release:check` refuses the
+   notes while one remains, or while a fragment is left over (`RELEASE_CHECK_SKIP_FRAGMENTS=1`, which
+   CI sets, since fragments accumulate on `main` by design). An accumulating `v<next>.md` from before
+   fragments is tolerated by `--check` and folded in by `--assemble`.
 1. **Build and push the image first**: export all four engine `*_VERSION` pins and set
    `LUMENBOX_RELEASE_IMAGE=1`, then `npm run push:image` (needs Go, Docker Buildx and
    `docker login`). It builds both watchdog binaries and publishes `fakechris/lumenbox:<version>`
@@ -278,8 +292,8 @@ capability map and task states, the webhook authentication headers, skill frontm
 fields and the template format.
 
 - **An addition fails until the baseline has it.** `node scripts/surface-ratchet.mjs
-  --write-baseline` writes it, and the release notes get a line: an addition is a promise from
-  then on.
+  --write-baseline` writes it, and the pull request adds a release note
+  (`docs/releases/next/<slug>.md`): an addition is a promise from then on.
 - **A removal or a changed type fails**, unless the item is in the deprecation list
   (`src/deprecations.ts`: what, since which line, what replaces it, removable from) and the
   release line has reached `removableFrom`. Only then does `--write-baseline` let go of the entry.

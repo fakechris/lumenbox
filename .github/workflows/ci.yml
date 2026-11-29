@@ -19,6 +19,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue (INV-2374) runs the same job on the commit it would merge.
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -55,6 +57,16 @@ jobs:
       - name: a change to the prompt or the tools is reminded of the comparison (a hint, never a failure)
         if: github.event_name == 'pull_request'
         run: node scripts/prompt-ratchet.mjs --hint HEAD^1
+      # A change to what a user runs carries its release note, docs/releases/next/<slug>.md, or a
+      # fragment saying `section: none` and why (INV-2375). Compared with the base the change would
+      # land on: the merge commit's first parent for a pull request, the queue's base for a group.
+      - name: a change a user would notice carries a release-note fragment (docs/releases/next)
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          if [ "$BASE" != "HEAD^1" ]; then git fetch --no-tags --depth=1 origin "$BASE"; fi
+          node scripts/release-notes.mjs --pr-check "$BASE"
       - name: let the test runner open a network namespace (ubuntu 24.04 restricts unprivileged userns)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: the host sandbox's Linux mechanism (INV-1344), so its tests run rather than skip
@@ -83,3 +95,5 @@ jobs:
           # CI has no dist-app artifacts, and every push should not lean on Docker Hub.
           # The image gate is for the machine that actually publishes (INV-858).
           RELEASE_CHECK_SKIP_IMAGE: "1"
+          # Fragments accumulate on main between releases; the version pull request consumes them.
+          RELEASE_CHECK_SKIP_FRAGMENTS: "1"
