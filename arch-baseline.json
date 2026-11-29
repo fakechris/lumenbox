@@ -24,7 +24,7 @@
       "src/host/tools.ts": 5403,
       "src/host/turn.ts": 3776,
       "src/protocol/index.ts": 1063,
-      "src/web/app-html.ts": 7399,
+      "src/web/app-html.ts": 7321,
       "src/web/server.ts": 7034
     },
     "chars": {
@@ -41,17 +41,17 @@
       "src/cua/x11-executor.ts": 44203,
       "src/host/compaction.ts": 57588,
       "src/host/memory.ts": 38859,
-      "src/host/orchestrator.ts": 127484,
+      "src/host/orchestrator.ts": 127807,
       "src/host/policy.ts": 50281,
       "src/host/prompt.ts": 62589,
       "src/host/starter-skills.ts": 60344,
       "src/host/tasks.ts": 51429,
       "src/host/template.ts": 47169,
-      "src/host/tools.ts": 222012,
-      "src/host/turn.ts": 167418,
+      "src/host/tools.ts": 219576,
+      "src/host/turn.ts": 167685,
       "src/protocol/index.ts": 33861,
-      "src/web/app-html.ts": 339719,
-      "src/web/server.ts": 351882
+      "src/web/app-html.ts": 334603,
+      "src/web/server.ts": 351824
     }
   },
   "width": {
@@ -175,7 +175,7 @@
       "src/web/a2ui-table.ts": 1,
       "src/web/a2ui-task-progress.ts": 1,
       "src/web/agent-pause-ui.ts": 1,
-      "src/web/app-html.ts": 68,
+      "src/web/app-html.ts": 62,
       "src/web/box-keeper.ts": 1,
       "src/web/box-update-routes.ts": 2,
       "src/web/box-update-ui.ts": 1,
@@ -353,7 +353,7 @@
       "src/web/a2ui-table.ts": 242,
       "src/web/a2ui-task-progress.ts": 317,
       "src/web/agent-pause-ui.ts": 375,
-      "src/web/app-html.ts": 20426,
+      "src/web/app-html.ts": 20153,
       "src/web/box-keeper.ts": 253,
       "src/web/box-update-routes.ts": 433,
       "src/web/box-update-ui.ts": 280,

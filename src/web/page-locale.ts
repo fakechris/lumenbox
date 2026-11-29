@@ -23,7 +23,8 @@
 import type { IncomingMessage } from "node:http";
 import { resolveLocale, type Locale } from "../i18n/locale.ts";
 import { MESSAGES, tr } from "../i18n/messages.ts";
-import { APP_HTML, LOGIN_HTML } from "./app-html.ts";
+import { APP_HTML } from "./app-html.ts";
+import { LOGIN_HTML } from "./login-html.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
 
 const MARKER = /\{\{(@?[\w.-]+)\}\}/g;
