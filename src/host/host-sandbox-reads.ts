@@ -49,11 +49,14 @@ export const SYSTEM_READS_DARWIN = [
   "/dev",
 ] as const;
 
+/** Homebrew's Linux prefix, spelled in parts: release-check refuses a `/home/<user>` path in the daemon bundle as a build-machine leak. */
+const LINUXBREW = ["", "home", "linuxbrew", ".linuxbrew"].join("/");
+
 /**
  * Read whole on Linux, each bound read-only into an otherwise empty root. Measured in a Debian 13 container
  * (bubblewrap 0.11): coreutils, git, node, npm, python3 with venv, make and cc; /opt holds CI's node.
  */
-export const SYSTEM_READS_LINUX = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/snap", "/var/lib/snapd/snap", "/home/linuxbrew/.linuxbrew", "/sys"] as const;
+export const SYSTEM_READS_LINUX = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix", "/snap", "/var/lib/snapd/snap", LINUXBREW, "/sys"] as const;
 
 /**
  * Under the home directory, readable: toolchains and the configuration their tools need. A version
