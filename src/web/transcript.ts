@@ -22,6 +22,7 @@ import { BUDGET_REPORT } from "../host/turn-budget.ts";
 import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases } from "../host/activity-phrase.ts";
 import type { HistoryEntry } from "../host/compaction.ts";
+import { personWordsIn } from "../host/person-word.ts";
 
 export interface DisplayTool {
   turnId?: string;
@@ -126,6 +127,8 @@ export type DisplayEntry = (
       aside?: true;
       /** Said to the person while the tools ran: the turn's opening line, a message in its own right. */
       opening?: true;
+      /** The person's words on a card, which answered or sent back this piece of work (person-word.ts, INV-2379). */
+      answers?: { task: string; title: string; what: "answered" | "returned" };
       /** Told to the person in the middle of the turn (Tell, INV-1853): a message in its own right, with the files it carried. */
       told?: true; files?: NonNullable<SaidRow["files"]>;
       /** When it was said, from the transcript; absent on entries written before it was kept. */
@@ -346,6 +349,14 @@ export function toDisplayEntries(
     }
 
     const heard = entry.role === "user" && Array.isArray(entry.causedBy) ? (entry.causedBy as string[]).map(heardOf).filter((row): row is HeardRow => row !== undefined) : [];
+    // What a person said on a card reached the agent in the host's words (person-word.ts); it is theirs, shown where it was heard (INV-2379).
+    const typed = heard.some(row => row.speaker.by === "person") || entry.fromPerson === true;
+    const words = entry.role === "user" && !typed ? personWordsIn(text) : [];
+    if (words.length > 0) {
+      owedOpening = true; background = false; asked.clear();
+      for (const word of words) push({ kind: "text", role: "user", text: word.text, answers: { task: word.task, title: word.title, what: word.what }, ...stamp(raw) });
+      continue;
+    }
     if (heard.length > 0) {
       // Who said it, as the host knew when the agent started on it (INV-1845): nothing here is read off the text.
       const by = (kind: string) => heard.some(row => row.speaker.by === kind);

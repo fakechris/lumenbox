@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
-import { personWordLine, receiptOf, watchPersonWord } from "./person-word.ts";
+import { personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
 import { TaskStore } from "./tasks.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
@@ -74,6 +74,7 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   board.update(task.id, { status: "doing", note: "Add the price table." }, "web");
   assert.deepEqual([receiptOf(now(), isAgent)!.what, receiptOf(now(), isAgent)!.text], ["returned", "Add the price table."], "the newest answer wins");
   assert.match(personWordLine(now(), receiptOf(now(), isAgent)!), /sent it back to you, saying:\nAdd the price table\./);
+  assert.deepEqual(personWordsIn(personWordLine(now(), receiptOf(now(), isAgent)!)).map(said => [said.what, said.task, said.text]), [["returned", task.id, "Add the price table."]], "and read back as the person's words, for the conversation (INV-2379)");
   board.deliveryCommand(task.id, "submit", "mia", { note: "Result: table added.\nNot done or limits: none" });
   board.update(task.id, { status: "done" }, "web");
   assert.equal(receiptOf(now(), isAgent)!.what, "accepted");

@@ -140,6 +140,12 @@ function bubble(entry, bare) {
   if (entry.role === "user") node.textContent = entry.text;
   else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
+  if (entry.answers) {
+    var quote = el("button", "quote", t("ui.next.chat." + (entry.answers.what === "returned" ? "returnedOn" : "answeredOn"), { title: clip(entry.answers.title, 80) }));
+    quote.addEventListener("click", function () { openPanel(entry.answers.task); });
+    node.insertBefore(quote, node.firstChild);
+  }
   node.querySelectorAll("a").forEach(function (link) { link.target = "_blank"; link.rel = "noopener noreferrer"; });
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
@@ -178,6 +184,11 @@ function askCard(tool, agent) {
   if (acts.childNodes.length) card.appendChild(acts);
   if (tool.question.fallback) card.appendChild(el("div", "why", t("ui.next.chat.fallback", { text: tool.question.fallback })));
   return card;
+}
+
+/** Whether this agent's question in this conversation still waits on the person: the inbox lists it until it is answered or lapses. */
+function questionWaits() {
+  return next.mine.some(function (item) { return item.kind === "question" && item.agentId === chat.agentId && ((item.answer || {}).conversation || "main") === chat.conversation; });
 }
 
 /** The agent's own plan for what it is doing here, when it keeps one. */
@@ -229,7 +240,9 @@ function drawEntries(target, entries, between, conversation) {
     if (before.length) { flush(); before.forEach(function (node) { target.appendChild(node); }); }
     if (entry.at) lastAt = entry.at;
     if (entry.kind === "tools") {
-      (entry.tools || []).forEach(function (tool) { if (tool.question && tool.result === undefined) lastAsk = tool; });
+      // A question it put to the person (AskUser, INV-2382). The record holds its delivery as the call's result, so "no result yet" never
+      // held after the turn, and the card never showed: whether it still waits is the inbox's to say (renderThread).
+      (entry.tools || []).forEach(function (tool) { if (tool.question && !tool.isError) lastAsk = tool; });
       // A colleague asked for a result is a line of its own, not a folded step: whom it waits on, and whether they answered.
       (entry.tools || []).forEach(function (tool) {
         if (!tool.delegate || tool.isError) return;
@@ -307,10 +320,11 @@ function renderThread(view) {
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
   if (lastAsk && chat.expired[lastAsk.question.question]) thread.appendChild(el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
-  else if (lastAsk && !chat.live) thread.appendChild(askCard(lastAsk, agent));
+  else if (lastAsk && !chat.live && questionWaits()) thread.appendChild(askCard(lastAsk, agent));
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
+    if (own) (chat.live.kept || []).forEach(function (text) { thread.appendChild(bubble({ role: "assistant", text: text }, true)); });
     if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
     var bar = el("div", "livebar"), stop = el("button", "act", t("ui.next.chat.stop"));
     bar.appendChild(el("span", "dot"));
@@ -474,7 +488,7 @@ async function sendMessage() {
     if (!stillHere() || watchOnly() || chatDraft(key) !== draft) return;
     if (navigator.onLine === false) { chatComposer.notices.set(key, t("ui.next.chat.sendOffline")); return; }
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
-    var detached = need.detached;
+    var replying = need.replying;
     try {
       var reply = !to && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
       await (reply || postJson("/api/prompt", { agent: agent, conversation: conversation, text: said, messageId: messageId }));
@@ -486,7 +500,7 @@ async function sendMessage() {
       if (refused) rereadRole();
       return;
     }
-    if (!to && !reply && stillHere() && need.detached === detached) need.detached = "";
+    if (reply && need.replying === replying) need.replying = ""; // one reply per press of Reply
     if (chatDraft(key) === draft) {
       setChatDraft(key, "");
       if (stillHere() && to) openChat(agent);
@@ -510,7 +524,12 @@ function chatEvent(event) {
   }
   // One thing told mid-turn stays said too, with its files, and the turn goes on below it (INV-1853).
   else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [] }]); render(); }
-  else if (event.type === "tool_start") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text = ""; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render(); }
+  else if (event.type === "tool_start") {
+    chat.live = chat.live || { text: "", doing: "" };
+    // What it said before the step stays on screen until the record says what it was (INV-2380): it used to vanish here.
+    if (chat.live.text.trim()) chat.live.kept = (chat.live.kept || []).concat([chat.live.text]);
+    chat.live.text = ""; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render();
+  }
   else if (event.type === "retrying" && chat.live) {
     if (event.discardPartial) chat.live.text = "";
     chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt }); render();
@@ -525,7 +544,10 @@ function chatEvent(event) {
 function chatStart() {
   var input = $("composer-text");
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
-  input.addEventListener("keydown", function (event) { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); } });
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); }
+    else if (event.key === "Escape" && stopReplying()) event.preventDefault(); // Esc leaves a reply to a card, as × does
+  });
   input.addEventListener("input", function () { sizeChatComposer(input); });
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { next.view = "chat"; delete document.body.dataset.open; render(); });

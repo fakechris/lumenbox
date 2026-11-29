@@ -86,14 +86,19 @@ function resultBlock(task) {
     box.appendChild(link);
   });
   evidence.forEach(function (line) { box.appendChild(el("div", "file", line)); });
-  // What was said about the work, newest first: for work with no file this is the result.
-  var said = (task.history || []).filter(function (change, index) { return change.note && !HOST_NOTES[change.by] && !(index === 0 && change.at === task.createdAt); }).slice(-3).reverse();
+  // What the agents said about the work, in the order they said it: for work with no file this is the result (INV-2379). A
+  // person's words are theirs, in the conversation and on the answered line above, not "asked" here; the request on show
+  // above is not said again under it as the note it was written in.
+  var asked = task.ask && task.ask.title, said = (task.history || []).filter(function (change, index) {
+    if (!change.note || HOST_NOTES[change.by] || (index === 0 && change.at === task.createdAt) || agentName(change.by) === change.by) return false;
+    return !(asked && change.by === task.assigneeId && change.note.indexOf(asked) >= 0);
+  }).slice(-3);
   var drawn = 0;
   said.forEach(function (change) {
     // The newest report comes read into its parts when it was written as a delivery; here every part is shown.
     var report = task.report && task.report.at === change.at && task.report.by === change.by ? task.report : { note: change.note };
     if (!report.parts && !report.note) return; // all of it was the request to the person, which stands above
-    box.appendChild(el("div", "why", (agentName(change.by) === change.by ? originOf({ requester: change.by }) : agentName(change.by)) + " · " + agoText(change.at)));
+    box.appendChild(el("div", "why", agentName(change.by) + " · " + agoText(change.at)));
     box.appendChild(reportBlock(report, REPORT_ORDER)); drawn++;
   });
   if (files.length === 0 && evidence.length === 0 && drawn === 0) {
@@ -227,7 +232,9 @@ function stopBlock(task) {
 function renderPanel() {
   var task = panel.task, inner = $("panel-inner"), state = nextStateOf(task);
   $("panel-chip").className = "chip " + state.tone; $("panel-chip").textContent = t("ui.next.state." + state.key);
-  $("panel-who").textContent = agentName(task.assigneeId) + " · " + agoText(task.updatedAt);
+  // The agent's name with the time of its own last move: the newest change may be the person's, and was read as the agent's (INV-2379).
+  var moved = (task.history || []).filter(function (change) { return change.by === task.assigneeId; }).pop();
+  $("panel-who").textContent = agentName(task.assigneeId) + " · " + agoText(moved ? moved.at : task.updatedAt);
   inner.replaceChildren();
   document.querySelectorAll("[data-tab]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.tab === panel.tab)); });
   inner.appendChild(el("h3", "", task.title));

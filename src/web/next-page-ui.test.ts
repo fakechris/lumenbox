@@ -255,6 +255,8 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("working"), "running");
   assert.equal(word("review"), "review");
   assert.equal(word("needs", "confirmation"), "answer");
+  assert.equal(nextLogic.nextStateOf({ ...row("needs"), status: "blocked", receipt: { what: "answered" } }).key, "answered", "answered and not yet moved on: its move, not still \"needs your answer\" beside the Answered line");
+  assert.equal(nextLogic.nextGroupOf("answered"), "running");
   assert.equal(word("needs", "capability"), "stuck", "a missing tool is not a question for the person");
   assert.equal(word("waiting", "failed"), "stuck");
   assert.equal(word("waiting", "execution", "doing"), "running", "between two slices of its own it is still being worked on");
@@ -323,6 +325,12 @@ test("the working line says what the tool is doing in the reader's language, nev
   assert.equal(typeof doing, "string", "the server sends the phrase in both languages; the page shows one of them");
   assert.ok(doing === "running a command (python)" || doing === "正在运行命令（python）");
   assert.equal(say({ type: "tool_start", tool: "Bash" }), "Bash", "no phrase: the tool's name");
+  // INV-2380: what it said before a step stayed on screen only until the step began, then came back when the turn ended.
+  vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "text", delta: "能建。我先看一下任务板。" });
+  say({ type: "tool_start", tool: "Tasks" });
+  assert.deepEqual([...(f.chat.live as { kept: string[] }).kept], ["能建。我先看一下任务板。"], "kept for the turn, until the record says what it was");
+  vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
+  assert.equal(f.chat.live, null, "and the record's copy replaces it when the turn ends");
 });
 
 function chatComposerTest() {
@@ -332,7 +340,7 @@ function chatComposerTest() {
   const posts: Array<{ path: string; body: unknown; accept: () => void; reject: (e: Error) => void }> = [];
   const postJson = (path: string, body: unknown) => new Promise<void>((accept, reject) => posts.push({ path, body, accept, reject }));
   const rows: Array<{ id: string; assigneeId: string }> = [];
-  const need = { detached: "", page: {} };
+  const need = { replying: "", page: {} };
   const next = { view: "chat", agents: { ada: { id: "ada", name: "Ada" }, rex: { id: "rex", name: "Rex" } }, rows };
   const context = vm.createContext({
     window: {}, next, navigator, $: (id: keyof typeof nodes) => nodes[id],
@@ -520,28 +528,38 @@ test("a lost response is uncertain, and a late response cannot clear another cha
   f.go("ada"); assert.equal(f.input.value, "A newer Ada draft");
 });
 
-test("a refused reply to a waiting card uses the same draft and delivery status (INV-2107)", async () => {
+test("the box is the conversation unless Reply was pressed on the card; a refused reply keeps its draft (INV-2107, INV-2379)", async () => {
   const f = chatComposerTest();
-  f.withCard(); f.input.value = "The file is ready";
+  // Chris typed an unrelated question while a card was on show, and it was filed as the card's answer, with no bubble of his.
+  f.withCard(); f.input.value = "Can you read our local files?";
+  const ordinary = f.press(); await f.settle();
+  assert.equal(f.posts[0]!.path, "/api/prompt", "a card on show does not take what is typed below it");
+  f.posts[0]!.accept(); await ordinary;
+  f.posts.shift();
+  f.need.replying = "card"; f.input.value = "The file is ready";
   const reply = f.press(); await f.settle();
   assert.equal(f.posts[0]!.path, "/api/tasks/update");
   f.posts[0]!.reject(Object.assign(new Error("Cannot update the card"), { status: 403 })); await reply;
   assert.equal(f.input.value, "The file is ready");
   assert.equal(f.status.textContent, "ui.next.chat.sendRefused: Cannot update the card");
   assert.equal(f.chat.live, null);
-  f.need.detached = "card";
+  assert.equal(f.need.replying, "card", "refused: still a reply to that card, with its draft");
+  f.need.replying = ""; // × or Esc (stopReplying)
   const detached = f.press(); await f.settle();
-  assert.equal(f.posts[1]!.path, "/api/prompt");
+  assert.equal(f.posts[1]!.path, "/api/prompt", "× or Esc: an ordinary message again");
   f.posts[1]!.reject(Object.assign(new Error("Cannot start new work"), { status: 409 })); await detached;
   f.withCard("rex-card", "rex"); f.go("rex");
+  assert.equal(f.replyTarget(), null, "another agent's card is not replied to by being on show");
+  f.need.replying = "rex-card";
   assert.equal(f.replyTarget()?.id, "rex-card");
   f.input.value = "Reply for Rex's card";
   const other = f.press(); await f.settle();
   assert.equal(f.posts[2]!.path, "/api/tasks/update");
   assert.deepEqual(f.posts[2]!.body, { id: "rex-card", note: "Reply for Rex's card" });
   f.posts[2]!.accept(); await other;
+  assert.equal(f.need.replying, "", "one reply per press of Reply");
   f.go("ada"); assert.equal(f.input.value, "The file is ready");
-  assert.equal(f.replyTarget(), null, "the first card remains detached for its unsent draft");
+  assert.equal(f.replyTarget(), null, "the first card is not replied to until Reply is pressed again");
 });
 
 /** One function out of the page's own script, run with the globals it reads. */
@@ -992,6 +1010,15 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const untimed = fakeEl("div", "thread");
   drawEntries(untimed, [{ kind: "tools", tools: [{ name: "bash" }, { name: "read_file" }] }, { kind: "text", role: "assistant", text: "done" }]);
   assert.equal(untimed.kids[0]!.kids[0]!.text, "ui.next.chat.steps(2)", "a run nobody timed (a live one) still says how many steps");
+  // A question put to the person is recorded with its delivery as the call's result; the card waited for "no result" and so
+  // never showed after the turn (INV-2382). Asked and not refused, it is the question; the person speaking next answers it.
+  const question = { name: "AskUser", question: { question: "Which template?" }, result: "Asked in the app. Your turn ends here." };
+  const asked = drawEntries(fakeEl("div", "thread"), [{ kind: "text", role: "user", text: "Build the agents." }, { kind: "tools", tools: [question] }]) as { lastAsk: unknown };
+  assert.equal(asked.lastAsk, question);
+  assert.equal((drawEntries(fakeEl("div", "thread"), [{ kind: "tools", tools: [question] }, { kind: "text", role: "user", text: "ops.md" }]) as { lastAsk: unknown }).lastAsk, null);
+  assert.equal((drawEntries(fakeEl("div", "thread"), [{ kind: "tools", tools: [{ ...question, isError: true }] }]) as { lastAsk: unknown }).lastAsk, null, "a question the tools refused was never asked");
+  const waits = (mine: unknown[]) => (pageFunction("questionWaits", { next: { mine }, chat: { agentId: "ada", conversation: "main" } }) as () => boolean)();
+  assert.deepEqual([waits([{ kind: "question", agentId: "ada", answer: { conversation: "main" } }]), waits([{ kind: "question", agentId: "bob", answer: { conversation: "main" } }]), waits([])], [true, false, false], "and it shows while the inbox says it still waits");
 });
 
 test("a conversation exported is what was said, by whom, in order; steps and asides stay behind", () => {
@@ -1277,19 +1304,20 @@ test("the box update's backup is unticked unless the server says otherwise, and 
 test("a request the agent wrote is the card: its title, its sentences, and the buttons that fit what is in the way", async () => {
   // INV-1923: "needs you" was one sentence per category and the same buttons whatever was in the way. The agent now writes
   // the card; what is in the way decides the buttons; and where it wrote nothing the note and the fixed sentence stand.
-  const el = fakeEl, posted: [string, Record<string, unknown>][] = [], need: { refusing: string; previews: Record<string, unknown>; page: Record<string, string>; detached: string } = { refusing: "", previews: {}, page: {}, detached: "" };
+  const el = fakeEl, posted: [string, Record<string, unknown>][] = [], need: { refusing: string; previews: Record<string, unknown>; page: Record<string, string>; replying: string } = { refusing: "", previews: {}, page: {}, replying: "" };
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const rich = (text: string, cls: string) => el("div", cls, text), agentName = () => "Mia", panel = { taskId: "" };
   const postJson = (path: string, body: Record<string, unknown>) => { posted.push([path, body]); return Promise.resolve({}); };
   const press = async (node: Fake) => { node.press!(); await new Promise(resolve => setImmediate(resolve)); }; // and what follows the post has run
   const shared = { el, t, rich, need, agentName, panel, postJson, toast: () => {}, failed: () => {}, render: () => {}, refreshSoon: () => {}, loadPanel: () => {}, renderPanel: () => {}, encodeURIComponent };
   const askBlock = pageFunction("askBlock", { ...shared, ASK_ORDER: ASK_SENTENCES }), askBrief = pageFunction("askBrief", { ...shared, askProse });
-  const receiptLine = pageFunction("receiptLine", { ...shared, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
+  const receiptSaid = pageFunction("receiptSaid", {});
+  const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
   const fileRow = pageFunction("fileRow", { ...shared, PREVIEW_KIND: { png: "image" } });
   const embedInto = pageFunction("embedInto", { ...shared, fileRow });
   const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
   const sayNeed = pageFunction("sayNeed", shared);
-  const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed });
+  const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed, replyOn: (row: { id: string }) => { need.replying = row.id; } });
   const needInto = pageFunction("needInto", { ...shared, nextNeedOf: nextLogic.nextNeedOf, askBlock, askBrief, receiptLine, embedInto, needActs });
   const needCard = pageFunction("needCard", { ...shared, needInto, openPanel: () => {} }) as (row: unknown) => Fake;
   const sent = (): [string, Record<string, unknown>] => JSON.parse(JSON.stringify(posted.pop())); // the page's own objects, as plain ones
@@ -1312,7 +1340,9 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "download"], ["ui.next.need.check.failed", "said"]], "a picture opens where it stands, a sheet is downloaded, and the check's conclusion closes the row");
   assert.deepEqual(acting.kids.slice(-2).map(kid => kid.cls), ["acts", "why"], "the card ends at its buttons and one line saying what each leads to");
   assert.equal(acting.kids.at(-1)!.text, "ui.next.need.hint.act(Mia) ui.next.need.hint.later", "what pressing does is read, not hovered for");
-  assert.deepEqual(buttons(acting).map(kid => kid.text), ["ui.next.need.done", "ui.next.need.skip", "ui.next.act.snooze"]);
+  assert.deepEqual(buttons(acting).map(kid => kid.text), ["ui.next.need.done", "ui.next.need.skip", "ui.next.need.reply", "ui.next.act.snooze"], "and Reply, to answer it in words");
+  await press(buttons(acting)[2]!);
+  assert.equal(need.replying, "t1", "Reply is the one way the box below answers a card"); need.replying = "";
   // The work's panel is where the breakdown is: the same sentences under their names, by the same code.
   const inPanel = el("div"); needInto(inPanel, act, true);
   assert.deepEqual(inPanel.kids.find(kid => kid.cls === "parts")!.kids.map(kid => kid.dataset.part), [...ASK_SENTENCES], "what happened, why you, how, meanwhile, and what stays yours to check");
@@ -1321,14 +1351,20 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", note: "ui.next.need.say.done" }]);
   // Answered, and until the agent moves: one line in place of the request and its buttons, which opens the work.
   const settled = el("div"); needInto(settled, { ...act, receipt: { what: "answered", title: act.ask!.title, by: "web", at: "2026-11-19T10:05:00.000Z", text: "I've done it." } }, true);
-  assert.deepEqual([settled.kids.length, settled.kids[0]!.cls, settled.kids[0]!.kids.map(kid => kid.text).join(" ")], [1, "receipt", `✓ ui.next.receipt.answered(${act.ask!.title})ui.next.receipt.said(I've done it.) on this page · 3m`]);
+  // Chris read "✓ Answered: <the question>…": the question led and his words were cut off at the width.
+  assert.deepEqual([settled.kids.length, settled.kids[0]!.cls, settled.kids[0]!.kids.map(kid => kid.text).join(" ")], [1, "receipt", "✓ ui.next.receipt.answeredSaid(I've done it.) on this page · 3m"], "the line is what was answered, in the person's words");
+  assert.equal(settled.kids[0]!.kids[1]!.cls, "what-said", "and it wraps rather than being cut to one line");
+  const closed = el("div"); needInto(closed, { ...act, receipt: { what: "lapsed", title: act.ask!.title, by: "host", at: "2026-11-19T10:05:00.000Z" } }, true);
+  assert.equal(closed.kids[0]!.kids[1]!.text, `ui.next.receipt.lapsed(${act.ask!.title})`, "with nobody's words, what it was about");
   await press(buttons(needCard(act))[1]!);
   assert.equal(sent()[1].note, "ui.next.need.say.skip");
 
   // A go-ahead: the two outcomes in the agent's words, and a refusal that may say why.
   const release = { ...base, id: "t2", title: "Renewal notices", ask: splitAsk("Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name.").ask, history: [{ options: ["Send it", "Don't send"] }] };
   assert.equal(nextLogic.nextNeedOf(release), "release");
-  assert.deepEqual(buttons(needCard(release)).map(kid => kid.text), ["Send it", "Don't send", "ui.next.act.snooze"], "the buttons say what will happen");
+  assert.deepEqual(buttons(needCard(release)).map(kid => kid.text), ["Send it", "Don't send", "ui.next.need.reply", "ui.next.act.snooze"], "the buttons say what will happen");
+  const listed = el("div"); needInto(listed, release, true);
+  assert.ok(!listed.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.need.reply"), "Reply is the conversation's card's: the panel has no box under it");
   await press(buttons(needCard(release))[1]!);
   assert.equal(need.refusing, "t2");
   const refusing = needCard(release), why = refusing.kids.find(kid => kid.placeholder === "ui.next.need.whyNot")!;
@@ -1338,7 +1374,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   await press(buttons(refusing)[0]!);
   assert.equal(sent()[1].note, "Don't sendui.next.need.say.reason(the price list is not final)", "the reason goes with the refusal");
   const plain = { ...release, history: [{}] };
-  assert.deepEqual(buttons(needCard(plain)).map(kid => kid.text), ["ui.next.act.approve", "ui.next.act.deny", "ui.next.act.snooze"], "no outcomes named: the plain pair");
+  assert.deepEqual(buttons(needCard(plain)).map(kid => kid.text), ["ui.next.act.approve", "ui.next.act.deny", "ui.next.need.reply", "ui.next.act.snooze"], "no outcomes named: the plain pair");
   await press(buttons(needCard(plain))[0]!);
   assert.equal(sent()[1].note, "ui.next.act.approve");
 
@@ -1349,7 +1385,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(fallback.kids[0]!.text, "ui.next.need.head(Mia)");
   assert.ok(fallback.kids.some(kid => kid.text === "Which region should the bucket live in?"), "the note as it was written");
   assert.ok(needCard({ ...silent, history: [{ options: ["eu-west-1"] }] }).kids.some(kid => kid.text === "ui.wr.reason.needs"), "and with no note, the fixed sentence");
-  assert.deepEqual(buttons(fallback).map(kid => kid.text), ["eu-west-1", "us-east-1", "ui.next.act.snooze"]);
+  assert.deepEqual(buttons(fallback).map(kid => kid.text), ["eu-west-1", "us-east-1", "ui.next.need.reply", "ui.next.act.snooze"]);
   await press(buttons(fallback)[1]!);
   assert.equal(sent()[1].note, "us-east-1", "an answer is said as it reads");
 
@@ -1388,25 +1424,63 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual([needDock(page.agents.mia)!.dataset.dock, needDock(page.agents.mia)!.kids[0]!.kids[0]!.text], ["t2", "ui.next.need.page(1|3)"], "the entry is redrawn in place: still on what the person was reading");
   page.rows = [act]; held.length = 0;
   assert.equal(needDock(page.agents.mia)!.kids.length, 1, "one thing waiting needs no paging");
-  // A reply typed while a card is on show is that card's: written on the work, unless the person detaches it.
+  // What is typed below is the conversation; a card is answered in words only after Reply was pressed on it (INV-2379).
   const replyTarget = pageFunction("replyTarget", { ...world, dockShown });
   const sendReply = pageFunction("sendReply", { ...world, replyTarget, sayNeed });
+  assert.deepEqual([replyTarget(), sendReply("unrelated")], [null, null], "a card on show: an ordinary message");
+  need.replying = "t1";
   assert.equal((replyTarget() as { id: string }).id, "t1");
   await sendReply("The PDF is in inbox/.");
   assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", note: "The PDF is in inbox/." }]);
-  need.detached = "t1";
-  assert.deepEqual([replyTarget(), sendReply("unrelated")], [null, null], "detached: an ordinary message");
-  need.detached = ""; page.rows = [];
+  need.replying = ""; page.rows = [];
   assert.deepEqual([needDock(page.agents.mia), sendReply("hello")], [null, null], "nothing waiting: nothing above the conversation, and a message is a message");
-  // What was settled is one line among what was said, by time; a day later it is history.
+  // What was settled is set among what was said, by time; a day later it is history. What the person wrote is their bubble,
+  // quoting the work, until the record holds it as theirs; then the record's is the one shown.
   const fresh = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  page.rows = [{ ...answered, id: "t9", receipt: { ...answered.receipt, at: fresh(30) } }, { ...answered, id: "t10", receipt: { ...answered.receipt, what: "returned", at: fresh(5) } }, { ...answered, id: "t11", receipt: { ...answered.receipt, at: fresh(60 * 30) } }];
-  const among = (pageFunction("receiptsAmong", { ...world, receiptLine, RECEIPT_KEEP: 86_400_000 }) as () => { before(entry: unknown): Fake[]; rest(): Fake[] })();
-  assert.deepEqual([among.before({ at: fresh(40) }).length, [...among.before({ at: fresh(10) })].map(line => line.dataset.receipt), [...among.rest()].map(line => line.kids[0]!.text)], [0, ["t9"], ["↩"]]);
+  page.rows = [{ ...answered, id: "t9", receipt: { ...answered.receipt, at: fresh(30) } }, { ...answered, id: "t10", receipt: { ...answered.receipt, what: "accepted", text: undefined, at: fresh(5) } }, { ...answered, id: "t11", receipt: { ...answered.receipt, at: fresh(60 * 30) } }, { ...answered, id: "t12", receipt: { ...answered.receipt, at: fresh(20) } }];
+  Object.assign(talk, { entries: [{ kind: "text", role: "user", text: "Send it", answers: { task: "t12", title: "Renewal", what: "answered" } }] });
+  const receiptBubble = (row: { id: string; receipt: { text: string } }) => Object.assign(el("div", "msg-me", row.receipt.text), { dataset: { receipt: row.id } });
+  const receiptHeard = pageFunction("receiptHeard", world);
+  const among = (pageFunction("receiptsAmong", { ...world, receiptLine, receiptSaid, receiptBubble, receiptHeard, RECEIPT_KEEP: 86_400_000 }) as () => { before(entry: unknown): Fake[]; rest(): Fake[] })();
+  const before = among.before({ at: fresh(10) }), rest = among.rest();
+  assert.deepEqual([[...before].map(node => [node.cls, node.dataset.receipt]), [...rest].map(node => [node.cls, node.kids[0]?.text])], [[["msg-me", "t9"]], [["receipt", "✓"]]], "the answer is the person's message, the acceptance a line; the one the record holds is not drawn twice");
 
   // The page names a sentence by the word the agent is asked to write it under.
   const { MESSAGES } = await import("../i18n/messages.ts");
   for (const key of ASK_SENTENCES) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.ask.${key}`], askLabel(key, locale), key);
+});
+
+// INV-2379: words said on a card are the person's bubble, quoting the work; a person's own words are never read as markdown.
+test("a person's words are their bubble as typed, and words said on a card quote the work they answer", () => {
+  type Node = { cls: string; text: string; html?: string; kids: Node[]; tabIndex?: number; dataset: Record<string, string> };
+  const el = (_tag: string, cls = "", text = ""): Node => {
+    const node = { cls, text, html: undefined as string | undefined, kids: [] as Node[], dataset: {}, firstChild: undefined,
+      set textContent(value: string) { node.text = value; }, set innerHTML(value: string) { node.html = value; },
+      querySelectorAll: () => [], appendChild: (kid: Node) => { node.kids.push(kid); }, insertBefore: (kid: Node) => { node.kids.unshift(kid); }, addEventListener: () => {} };
+    return node;
+  };
+  const draw = pageFunction("bubble", { el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), clip: (text: string) => text,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => el("div", "msg-tools"), doorMark: () => null }) as (entry: unknown, bare?: boolean) => Node;
+  const typed = draw({ kind: "text", role: "user", text: "**not bold**" }, true);
+  assert.deepEqual([typed.cls, typed.text, typed.html], ["msg-me", "**not bold**", undefined], "as typed, never rendered");
+  const answered = draw({ kind: "text", role: "user", text: "模板在 templates/ops.md", answers: { task: "t1", title: "你可以创建agent吗", what: "answered" } }, true);
+  assert.deepEqual([answered.text, answered.kids[0]!.cls, answered.kids[0]!.text], ["模板在 templates/ops.md", "quote", "ui.next.chat.answeredOn(你可以创建agent吗)"], "the person's words, quoting the work they answer");
+  assert.equal(draw({ kind: "text", role: "assistant", text: "**done**" }, true).html, "<p>**done**</p>", "the agent's words are rendered");
+});
+
+// INV-2379, Chris's panel: under "Result" his own follow-up stood first, labelled "Asked on this page", and Ada's request
+// was said again as the raw note it was written in ("需要你：…发生了什么：…"), newest first above older.
+test("the panel's result is what the agent said, in the order it said it, without the request standing above it", () => {
+  const t = (key: string) => key, el = fakeEl, names: Record<string, string> = { ada: "Ada" };
+  const resultBlock = pageFunction("resultBlock", { el, t, section: (title: string) => el("section", "", title), agentName: (id: string) => names[id] ?? id, agoText: (at: string) => at,
+    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String }) as (task: unknown) => Fake;
+  const ask = "需要你：把你做好的那个 template 贴给我\n发生了什么：我没在工作区找到模板。";
+  const task = { id: "t1", assigneeId: "ada", createdAt: "0", ask: { title: "把你做好的那个 template 贴给我" }, report: { at: "4", by: "web:chris", note: "你能够访问我们 local的文件吗" }, history: [
+    { at: "0", by: "web:chris", note: "created" }, { at: "1", by: "ada", note: "先看 CreateAgent 的参数。" }, { at: "2", by: "ada", status: "blocked", note: ask },
+    { at: "3", by: "ada", note: "参数看完了。" }, { at: "4", by: "web:chris", note: "你能够访问我们 local的文件吗" },
+  ] };
+  const said = resultBlock(task).kids.filter(kid => kid.cls === "why" || kid.cls === "report").map(kid => kid.text);
+  assert.deepEqual(said, ["Ada · 1", "先看 CreateAgent 的参数。", "Ada · 3", "参数看完了。"]);
 });
 
 test("a row's one line: what the member asks of the person, else what it says it is doing, else the fixed words (INV-1926)", async () => {
