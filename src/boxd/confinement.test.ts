@@ -116,6 +116,37 @@ test("where the sandbox is unavailable nothing runs — not a command, not a job
   }
 });
 
+test("on the person's machine a command, a job and an engine get only the minimal environment, the request's variables and the state directory — not the daemon's keys (INV-2404)", async () => {
+  const m = machine();
+  // The daemon's environment, faked: what started it may have held model keys and the page token. A
+  // fake home, so the login shell reads no profile of the real one.
+  const fake = { FAKE_MODEL_KEY: "sk-fake-model-key", AGENTBOX_UI_TOKEN: "fake-ui-token", SSH_AUTH_SOCK: join(m.root, "agent.sock"), LANG: "en_US.UTF-8", HOME: m.dirs.home };
+  const saved = Object.fromEntries(Object.keys(fake).map(name => [name, process.env[name]]));
+  Object.assign(process.env, fake);
+  // A confinement that runs the command as given: what is under test is the environment, not the sandbox.
+  const confine = { wrap: (command: string, args: readonly string[]) => ({ command, args: [...args], wrapped: { command, args: [...args], env: {}, mechanism: "bwrap" as const, rules: [] }, env: { CODEX_HOME: join(m.dirs.work, ".state", "codex") } }), violations: () => undefined, bridge: () => undefined, describe: () => "", state: () => ({ active: true }) };
+  const probe = 'printf "%s %s %s %s %s %s " "${FAKE_MODEL_KEY:-absent}" "${AGENTBOX_UI_TOKEN:-absent}" "${SSH_AUTH_SOCK:-absent}" "${LANG:-absent}" "${GRANTED:-absent}" "${CODEX_HOME:-absent}"; command -v ls >/dev/null && printf found';
+  const expected = `absent absent absent en_US.UTF-8 granted-by-name ${join(m.dirs.work, ".state", "codex")} found`;
+  try {
+    const shell = await runShell({ command: probe, cwd: m.dirs.work, actor: "agent:a1", env: { GRANTED: "granted-by-name" } }, {}, undefined, confine);
+    assert.equal(shell.stdout.trim(), expected, "a command: no daemon key, the request's variable and the state directory, and ls still resolves");
+    const jobs = new JobService(join(m.dirs.work, ".jobs"));
+    const job = jobs.start({ command: probe, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, actor: "agent:a1", confine });
+    const ended = await jobs.wait({ job_id: job.job_id, timeout_ms: 20_000 });
+    assert.equal(ended?.tail.trim().split("\n").at(-1), expected, "a job: the same");
+    const engines = new AcpService(join(m.dirs.work, ".acp"));
+    const seen = join(m.dirs.work, "engine-env.txt");
+    await assert.rejects(engines.open({ session_id: "job-0123abce", command: `{ ${probe}; } > ${JSON.stringify(seen)}`, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, confine }), "not an engine, so the open fails once it has written");
+    assert.equal(readFileSync(seen, "utf8").trim(), expected, "an engine: the same");
+    // A Docker box is unconfined and keeps the container's environment less the box's own token.
+    const docker = await runShell({ command: 'printf "%s" "${FAKE_MODEL_KEY:-absent}"' });
+    assert.equal(docker.stdout, "sk-fake-model-key", "in a container the container's environment is the agent's");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    m.dispose();
+  }
+});
+
 const live = new HostSandbox();
 const unavailable = live.unavailableReason();
 // CI installs bubblewrap and socat so these run on Linux (ci.yml); there, a skip would be a green tick for nothing.

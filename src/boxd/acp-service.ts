@@ -17,6 +17,7 @@
  */
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Confine } from "./confinement.ts";
+import { agentEnvironment } from "./shell-service.ts";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, type WriteStream, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -158,7 +159,7 @@ export class AcpService {
       {
         cwd: input.cwd,
         // The native box's state directory (INV-1710) wins over the preset's `/home/box/...` homes.
-        env: { ...input.scrubbedEnv, ...(input.display !== undefined ? { DISPLAY: `:${input.display}` } : {}), ...input.env, ...confined?.env },
+        env: { ...agentEnvironment(input.scrubbedEnv, input.confine), ...(input.display !== undefined ? { DISPLAY: `:${input.display}` } : {}), ...input.env, ...confined?.env },
         stdio: ["pipe", "pipe", "pipe"],
         detached: true,
       }
