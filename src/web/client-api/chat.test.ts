@@ -66,7 +66,7 @@ test("the page's events become a conversation's live stream and its change recor
   const entries: DisplayEntry[] = [{ kind: "text", role: "user", text: "Old words." }];
   const ledger = new ChangeLedger(undefined);
   const chat = chatAccess({
-    send: async () => ({ failed: "unused" }), stop: () => {}, active: () => false, display: () => entries, chatKeyFor: () => undefined,
+    send: async () => ({ failed: "unused" }), stop: () => {}, active: () => false, unread: () => [], display: () => entries, chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
   }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
   t.after(chat.close);

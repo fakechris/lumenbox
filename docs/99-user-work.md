@@ -275,6 +275,14 @@ words — confirmed, dropped, or ended by the host with nobody's word — is one
 work's panel holds everything the card said, and its badge says the agent's move once answered.
 The inbox across agents stays the second way in.
 
+**What the agent has not read yet says so** (INV-2386). A message the person sends while the
+agent cannot take it — a turn running, a pause, a hold — is their bubble at once, quieter, with
+"not read yet" under it, until a turn takes it: as steering at a round boundary, or by opening the
+next turn. The bus's queue is the one record of it (`agents/not-read-yet.ts`), so a reload shows
+the same, and `/api/v1` lists the ids as `Conversation.unreadSentIds`. An idle agent takes a
+message before the request that sent it is answered, so it is never marked; one the queue let go
+unread is said not to have reached the agent.
+
 **A consent answered is a line where it was decided** (INV-2385). The policy gate's card asks
 for one exact action; once it is answered — on the page, in a chat, from a phone — or ended by
 the host (nobody answered in time, or nothing waits on it any more), the conversation holds one

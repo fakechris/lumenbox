@@ -39,6 +39,8 @@ export interface ChatAccess {
   firstLine(agentId: string, conversation: string): string | undefined;
   kindOf(conversation: string): "main" | "chat" | "other";
   running(agentId: string, conversation: string): boolean;
+  /** The `messageId`s of what a person sent here that the agent has not taken in yet (agents/not-read-yet.ts, INV-2386). */
+  unread(agentId: string, conversation: string): readonly string[];
   /** The current context's number and what the page draws of it. */
   display(agentId: string, conversation: string): { epoch: number; entries: readonly DisplayEntry[] };
   /** The page's own send path (send-message.ts). */
@@ -142,10 +144,11 @@ function conversationOf(call: Call, agent: AgentFact, row: { id: string; lastAt?
   return {
     id: conversationIdOf(agent.id, row.id), agentId: agent.id, agentName: agent.name, kind, title: first !== undefined && first !== "" ? first : kind === "main" ? agent.name : row.id,
     ...(row.lastAt !== undefined && !Number.isNaN(Date.parse(row.lastAt)) ? { updatedAt: apiTime(row.lastAt) } : {}), running: chat.running(agent.id, row.id),
-    canWrite: person.role !== "viewer" && credential.scopes.includes("chat:write"),
+    ...unreadOf(chat.unread(agent.id, row.id)), canWrite: person.role !== "viewer" && credential.scopes.includes("chat:write"),
   };
 }
 
+const unreadOf = (ids: readonly string[]) => (ids.length > 0 ? { unreadSentIds: [...ids] } : {});
 const position = (value: unknown): value is [string, string] => Array.isArray(value) && value.length === 2 && value.every(part => typeof part === "string");
 /** Newest first by when it was written, then by id: `[updatedAt or "", id]`. */
 const before = (a: readonly [string, string], b: readonly [string, string]): boolean => a[0] > b[0] || (a[0] === b[0] && a[1] < b[1]);

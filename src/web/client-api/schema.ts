@@ -2,8 +2,7 @@
  * The client API's one schema source (docs/106 §4.1, S10): every resource, operation, scope and
  * error of `/api/v1` is declared here once (the errors in `errors.ts`, re-exported here). The OpenAPI document (`openapi.ts`, written to
  * `docs/api/v1.openapi.json`), the route table and request validation (`routes.ts`), the surface
- * ratchet's items (`scripts/surface-ratchet.mjs`) and the contract tests all read this file and
- * nothing else; a handler builds the resource this file names and never returns an internal object.
+ * ratchet's items (`scripts/surface-ratchet.mjs`) and the contract tests all read this file and nothing else; a handler builds the resource this file names, never an internal object.
  *
  * Inside v1 this file changes by addition only: a new operation, a new optional field, a new known
  * value. Each addition raises `API_REVISION`, which `npm run arch` insists on. A removal or a changed
@@ -19,7 +18,7 @@
 import { ERRORS, type ApiErrorCode } from "./errors.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 7;
+export const API_REVISION = 8;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -475,6 +474,7 @@ export const SCHEMAS = {
     title: text("Its first line, or the agent's name for `main`."),
     updatedAt: time("When something was last written in it."),
     running: flag("Whether the agent is in a turn in it now."),
+    unreadSentIds: list(text("A `messageId`."), "What a person sent here that the agent has not read yet, oldest first: queued behind what it is doing, or held. Absent when there is none."),
     canWrite: flag("Whether the caller may send in it: a driver's credential with `chat:write`."),
   }, ["id", "agentId", "agentName", "kind", "title", "running", "canWrite"]),
   ConversationPage: object("Conversations, most recently written first.", {

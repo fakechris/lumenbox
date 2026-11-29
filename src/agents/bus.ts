@@ -599,7 +599,7 @@ export class AgentBus {
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
     else this.pending.set(agentId, left);
-    this.inbox?.start(taken.map(message => message.admission));
+    this.inbox?.start(taken.map(message => message.admission)); this.onEvent({ type: "steered", agentId, conversation, messageIds: taken.map(message => message.id) }); // read now (INV-2386)
     return taken;
   }
 
@@ -980,6 +980,7 @@ export type BusEvent =
     }
   | { type: "turn_started"; agentId: string; conversation?: string; inboundCount: number }
   | { type: "turn_finished"; agentId: string; conversation?: string }
+  | { type: "steered"; agentId: string; conversation: string; messageIds: string[] }
   | {
       type: "turn_failed";
       agentId: string;
