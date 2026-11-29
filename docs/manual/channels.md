@@ -4,7 +4,7 @@
      status: current
      covers: channel
      audience: user
-     updated: 2026-11-28
+     updated: 2026-11-29
 -->
 # Channels
 
@@ -54,6 +54,11 @@ Channels.
   is the same request; somebody it does not list is told so, and makes none.
 - **Connect a service:** Settings → Channels → Connectors → *Connect* links an outside service,
   such as Notion, for the agents to use.
+- **Take one sign-in away:** Settings → Team → People → *Sign-ins (N)* under a person lists each way they
+  sign in — the channel or the browser, and its id — with *Revoke…* on one that no longer works, or on any one
+  of several. It asks "Remove <sign-in> from <name>? They remain a member." and *Revoke this sign-in* ends it:
+  whatever that sign-in had open stops at once, and the person keeps their role and every other way in. A
+  person's only sign-in goes by removing the person, and the only Admin keeps one that works. Admins only.
 
 ### In a chat
 
