@@ -31,6 +31,7 @@ import { UI_NEXT } from "./ui-next.ts"; import { UI_NEXT_LINE } from "./ui-next-
 import { UI_PERSONAL_COMPUTERS } from "./ui-personal-computers.ts"; import { UI_AUDIT } from "./ui-audit.ts"; import { UI_FIRST_SCREEN } from "./ui-first-screen.ts"; import { UI_DIRECTORY } from "./ui-directory.ts"; import { UI_ORG_SKILLS } from "./ui-org-skills.ts"; import { UI_PHONES } from "./ui-phones.ts";
 import { UI_CLIENT_TOKENS } from "./ui-client-tokens.ts";
 import { UI_AUTO_HOOKS } from "./ui-auto-hooks.ts";
+import { UI_SIGN_INS } from "./ui-sign-ins.ts";
 import { UI_MEMORY_SOURCE } from "./ui-memory-source.ts";
 import { SERVER_WORDS } from "./server-words.ts";
 import { SHELL_WORDS } from "./shell-words.ts";
@@ -51,6 +52,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_FIRST_SCREEN, // the first screen and Settings → Organisation (INV-2311)
   ...UI_PHONES, // a person's phones in Settings → Mine (INV-2214)
   ...UI_AUTO_HOOKS, // a routine's mode and a webhook routine's address and secret on the Automation tab (INV-2352)
+  ...UI_SIGN_INS, // revoking one of a person's sign-ins in Settings → Team (INV-2352)
   ...UI_MEMORY_SOURCE, // withdrawing a memory source in Settings → Memory (INV-2352)
   ...UI_CLIENT_TOKENS, // the client API's personal and service tokens in Settings → Mine and Team (INV-2316)
   ...UI_SECTIONS,

@@ -2,8 +2,11 @@
  * The team's settings on the rebuilt page (INV-1825), first half: who the people are and what each
  * may do, inviting one, the scopes that narrow what agents may use, the secrets the agents are lent,
  * and the outside tool servers. An admin's pane. A secret's value is typed, saved and never shown
- * again; the page is told only that it exists and who holds it.
+ * again; the page is told only that it exists and who holds it. A person's sign-ins, one revoked at a time, are
+ * next-set-sign-ins-ui.ts.
  */
+import { NEXT_SET_SIGN_INS_JS } from "./next-set-sign-ins-ui.ts";
+
 export const NEXT_SET_TEAM_JS = `
 var team = { people: null, installation: null, ledger: null, disk: null, error: "", invite: null, inviteCheck: 0, invites: [], scopes: null, allTools: [], vault: null, mcp: null, merge: null, loadedAt: 0, timer: 0 };
 var ROLES = ["admin", "driver", "viewer"];
@@ -148,6 +151,8 @@ function personLine(person, personal) {
   line.appendChild(head);
   line.appendChild(el("div", "why", personFacts(person)));
   if (!owner) line.appendChild(personActs(person));
+  var signInList = signInsLine(person);
+  if (signInList) line.appendChild(signInList);
   return line;
 }
 
@@ -351,4 +356,4 @@ function renderTeamPane(view) {
   var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock()];
   blocks.concat([serviceTokensBlock(), toolServersBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
 }
-`;
+${NEXT_SET_SIGN_INS_JS}`;
