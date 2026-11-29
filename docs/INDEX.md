@@ -46,7 +46,7 @@ this file and the headers disagree. Edit the header, not this table.
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-19 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-29 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-11-20 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-11-06 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-11-28 |

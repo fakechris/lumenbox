@@ -245,7 +245,8 @@ import { MemoryAdmin } from "../host/memory-admin.ts";
 import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
 import { FollowUpBudget, type FollowUpItem } from "../host/follow-up-budget.ts"; import { quietWiring } from "./quiet-wiring.ts"; import { explainIdlePause } from "../host/routine-idle.ts";
 import { SessionEpochs } from "./session-epochs.ts";
-import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionsFor } from "./decisions.ts"; import { type ApprovalAnswerDeps, answerApproval } from "./approval-answer.ts";
+import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionsFor } from "./decisions.ts";
+import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFromChat, expireApproval } from "./approval-answer.ts";
 import { type SecretAnswerDeps, type SecretRequest, answerSecret, dismissSecret } from "./secret-requests.ts"; import { personActions } from "./person-actions.ts"; import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts"; import { appRedirects, mobileRelayAddress, pushGatewayUrl } from "../config.ts"; // a personal installation's phones (INV-2327)
 import { claimedTwice, leavesNoAdmin, peopleRoute, rosterActs } from "./people-routes.ts"; import { InviteStore } from "./invite-store.ts";
@@ -1108,6 +1109,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     writesFirst: door => ["dingtalk", "feishu"].includes(channelRecords.find(record => record.id === door)?.type ?? "") && chats?.adapterFor(`${door}:`) !== undefined });
   let chatDesk: ReturnType<typeof admission> | undefined; // set once the admission below exists; until then a stranger knocks as before
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
+  const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), broadcast, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
+  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, personOf: identity => (principals.isKnown(identity) ? principals.resolve(identity) : undefined),
+    mayAnswer: (agentId, personId) => roleAtLeast(principals.byId(personId)?.role ?? "viewer", "driver") && (principals.byId(personId)?.role === "admin" || mayEnterBox(registry.boxOf(agentId), personId)) };
   const channels = new ChannelManager({
     personFor: agentId => reach.addressFor(agentId),
     joinRequest: (adapterName, message) => joinRequestWords(chatDesk?.knocked(adapterName, message.identity.slice(adapterName.length + 1), message.senderLabel), doorLocale(adapterName)),
@@ -1466,25 +1470,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         ? `Linked — you are ${redeemed.person.name} (${redeemed.person.role}) here now. Just say what you need done.`
         : `You're in as ${invite.role}. Just say what you need done; @AgentName first picks who does it.`;
     },
-    // A chat reply of allow/always/deny answers the approval that was pushed there.
-    answerApproval: (approvalId, reply) => {
-      const target = orchestrator.policy.pending().find(item => item.id === approvalId);
-      if (target === undefined) return undefined;
-      if (reply === "deny") {
-        orchestrator.policy.deny(approvalId, "channel");
-        broadcast({ type: "error", agentId: target.agentId, message: `${target.agentName} was refused from a chat.` });
-        return "Refused. The turn will not run that action.";
-      }
-      orchestrator.policy.grant(approvalId, "channel", reply);
-      // An extension's confirmation continues on its own (INV-861); nothing needs retrying.
-      if (target.harnessResumes === true) return "Allowed. It continues from here.";
-      return reply === "always"
-        ? "Allowed, and I will not ask you for this exact action again. " +
-          "Send the agent a message to have it retry."
-        : reply === "session"
-          ? "Allowed for this session. Send the agent a message to have it retry."
-          : "Allowed once. Send the agent a message to have it retry.";
-    },
+    // A card's button or a one-word reply answers the approval pushed there, on the page's path: the person on the record, the agent told (INV-2342).
+    answerApproval: (approvalId, reply, identity) => answerFromChat(chatApprovals, { approvalId, reply, identity }),
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
@@ -2088,7 +2075,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // Expired questions, once a minute: answered means the person spoke in that
   // conversation after the ask (the transcript says); otherwise the agent is woken with
   // the default or the skip, the chat hears one line, and the ledger keeps the verdict.
-  const questionTimer = setInterval(() => { for (const stale of staleApprovals(openTurnsOf(orchestrator.turns, orchestrator.steps), orchestrator.policy.pending(), Date.now())) if (orchestrator.policy.deny(stale.id, "host", stale.reason, "approval-expired")) log(`approval ${stale.id.slice(0, 8)} (${stale.agentName}) expired: ${stale.reason}`); // nothing waits on it, or it waited a day (INV-1622)
+  const questionTimer = setInterval(() => { for (const stale of staleApprovals(openTurnsOf(orchestrator.turns, orchestrator.steps), orchestrator.policy.pending(), Date.now())) if (expireApproval(orchestrator.policy, stale.id, stale.reason)) log(`approval ${stale.id.slice(0, 8)} (${stale.agentName}) expired: ${stale.reason}`); // nothing waits on it, or it waited a day (INV-1622)
     // Not consulted for a question a door put to somebody: that person's reply settles it as
     // the door reports it (INV-533). A page question put to the person whose turn asked is
     // settled by their words alone, one put to nobody by anyone's (spokeSince, INV-2340).
@@ -3008,7 +2995,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
     workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id,
   };
-  const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), broadcast, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string) => toDisplayEntries(registry.readTranscript(id, conversation), registry.list().map(record => ({ id: record.id, name: record.profile.name })),

@@ -31,6 +31,11 @@ import {
 import { EMPTY_REPLY_NOTE, NO_UPGRADE_WAITING, UPGRADE_IS_ADMIN_CALL, viewerOnly } from "./strings.ts";
 import { CHAT_COMMANDS, renderHelp } from "./commands.ts";
 import { roomFactsOf } from "./dingtalk-room.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PolicyGate } from "../host/policy.ts";
+import { answerFromChat } from "../web/approval-answer.ts";
 
 function testAdapter(): ChannelAdapter & {
   inject: (message: InboundMessage) => Promise<string | undefined>;
@@ -570,38 +575,77 @@ test("an approval notice reaches whoever last drove the agent from a channel, an
   assert.match(pushed.text, /needs consent/);
 });
 
-test("a one-word reply answers the approval that was pushed to that chat", async () => {
+/**
+ * The chat's answer on the real path (approval-answer.ts `answerFromChat` over a real gate, INV-2342): `decided()` is
+ * who `policy.jsonl` says answered, `told` what the agent heard. On the roster: `telegram:7` and `feishu:driver`.
+ */
+function chatApprovals() {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-chat-approval-"));
+  const path = join(dir, "policy.jsonl");
+  const limits = { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["bash"], approvalRequiredCommands: [] };
+  const gate = new PolicyGate({ path, limits, spentSince: () => 0 });
+  const told: { agentId: string; text: string }[] = [];
+  const roster = new Map([["telegram:7", "p-ada"], ["feishu:driver", "p-driver"]]);
+  const deps = {
+    policy: gate, parked: () => false, broadcast: () => {}, deliverSystem: (agentId: string, text: string) => { told.push({ agentId, text }); },
+    personOf: (identity: string) => (roster.has(identity) ? { id: roster.get(identity)! } : undefined), mayAnswer: () => true,
+  };
+  return {
+    told,
+    ask(command: string): string {
+      const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command } });
+      return (!decision.allow && decision.approval?.id) as string;
+    },
+    answer: (approvalId: string, reply: "once" | "always" | "session" | "deny", identity: string) => answerFromChat(deps, { approvalId, reply, identity }),
+    decided: () => (existsSync(path) ? readFileSync(path, "utf8") : "").trim().split("\n").filter(Boolean)
+      .map(line => JSON.parse(line) as { kind: string; by?: string })
+      .filter(event => event.kind.startsWith("approval-") && event.kind !== "approval-requested").map(event => `${event.kind} ${event.by}`),
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+test("a one-word reply answers the approval that was pushed to that chat, as the person, and the agent goes on (INV-2342)", async () => {
   const adapter = testAdapter();
-  const answered: { id: string; reply: string }[] = [];
+  const approvals = chatApprovals();
   const manager = new ChannelManager({
     mayDrive: () => true,
     ask: async () => "running",
-    answerApproval: (id, reply) => {
-      answered.push({ id, reply });
-      return reply === "deny" ? "Refused." : "Allowed.";
-    },
+    answerApproval: approvals.answer,
     log: () => {},
   });
   manager.register(adapter, true, "test");
   await started(manager);
+  try {
+    // No approval pending yet: "allow" is just a message and runs a turn.
+    manager.remember("agent-1", "telegram", "telegram:7");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "allow" });
+    await manager.idle();
+    assert.deepEqual(approvals.decided(), [], "with nothing pending, a word is not a decision");
 
-  // No approval pending yet: "allow" is just a message and runs a turn.
-  manager.remember("agent-1", "telegram", "telegram:7");
-  await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "allow" });
-  await manager.idle();
-  assert.deepEqual(answered, [], "with nothing pending, a word is not a decision");
+    // Push an approval to this chat, then a one-word reply answers it — no turn.
+    const id = approvals.ask("download from unlisted host");
+    manager.notifyApproval("agent-1", id, "Ada", "download from unlisted host");
+    const reply = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "Allow" });
+    assert.deepEqual(approvals.decided(), ["approval-granted user:p-ada channel:telegram"], "case-insensitive, answered once, by the person and through which door");
+    assert.equal(approvals.told.length, 1, "the agent is told, as from the page: nobody has to message it to retry");
+    assert.match(approvals.told[0]!.text, /download from unlisted host/);
+    assert.doesNotMatch(reply ?? "", /retry|再发/, "a decision is the whole response, answered on the wire");
 
-  // Push an approval to this chat, then a one-word reply answers it — no turn.
-  manager.notifyApproval("agent-1", "appr-9", "Ada", "download from unlisted host");
-  const reply = await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "Allow" });
-  assert.deepEqual(answered, [{ id: "appr-9", reply: "once" }], "case-insensitive, answered once");
-  assert.equal(reply, "Allowed.", "a decision is the whole response, answered on the wire");
+    // The mapping is cleared: a later "allow" does not approve something new.
+    approvals.ask("another download");
+    await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "allow" });
+    await manager.idle();
+    assert.equal(approvals.decided().length, 1, "a stray word later approves nothing");
 
-  // The mapping is cleared: a later "allow" does not approve something new.
-  answered.length = 0;
-  await adapter.inject({ identity: "telegram:7", senderLabel: "c", text: "allow" });
-  await manager.idle();
-  assert.deepEqual(answered, [], "a stray word later approves nothing");
+    // Somebody nobody on the roster holds answers nothing, and is told why.
+    manager.remember("agent-1", "telegram", "telegram:stranger");
+    const theirs = approvals.ask("a third download");
+    manager.notifyApproval("agent-1", theirs, "Ada", "a third download");
+    assert.match((await adapter.inject({ identity: "telegram:stranger", senderLabel: "s", text: "allow" })) ?? "", /关联|linked/);
+    assert.equal(approvals.decided().length, 1, "an answer nobody can be named for is not taken");
+  } finally {
+    approvals.cleanup();
+  }
 });
 
 test("a stranger's knock is recorded, and the refusal says the owner was told; a viewer on the roster is told they are a viewer (INV-2226)", async () => {
@@ -1398,34 +1442,36 @@ test("an approval goes out as a card where the wire has buttons, and a press ans
       press = handler;
     },
   });
-  const answered: { id: string; reply: string }[] = [];
+  const approvals = chatApprovals();
   const manager = new ChannelManager({
     mayDrive: identity => identity === "feishu:driver",
     ask: async () => "x",
-    answerApproval: (id, reply) => {
-      answered.push({ id, reply });
-      return "Allowed.";
-    },
+    answerApproval: approvals.answer,
     log: () => {},
   });
   manager.register(withButtons, true, "test");
   await started(manager);
+  try {
+    const id = approvals.ask("run the deploy");
+    manager.remember("agent-1", "telegram", "feishu:driver");
+    manager.notifyApproval("agent-1", id, "Ada", "run the deploy");
+    assert.deepEqual(cards, [{ identity: "feishu:driver", approvalId: id }]);
+    assert.equal(adapter.sent.length, 0, "a card, not a text");
 
-  manager.remember("agent-1", "telegram", "feishu:driver");
-  manager.notifyApproval("agent-1", "appr-2", "Ada", "run the deploy");
-  assert.deepEqual(cards, [{ identity: "feishu:driver", approvalId: "appr-2" }]);
-  assert.equal(adapter.sent.length, 0, "a card, not a text");
+    // A stranger's press does nothing; a driver's press answers, as that person, and the agent is told (INV-2342).
+    assert.equal(await press!({ approvalId: id, reply: "always", identity: "feishu:stranger" }), undefined);
+    assert.deepEqual(approvals.decided(), []);
+    assert.doesNotMatch((await press!({ approvalId: id, reply: "always", identity: "feishu:driver" })) ?? "", /retry|再发/);
+    assert.deepEqual(approvals.decided(), ["approval-granted-always user:p-driver channel:feishu"], "the card's 一直允许 stands (docs/manual/approvals.md)");
+    assert.equal(approvals.told.length, 1, "the agent goes on without being messaged");
 
-  // A stranger's press does nothing; a driver's press answers.
-  assert.equal(await press!({ approvalId: "appr-2", reply: "once", identity: "feishu:stranger" }), undefined);
-  assert.deepEqual(answered, []);
-  assert.equal(await press!({ approvalId: "appr-2", reply: "once", identity: "feishu:driver" }), "Allowed.");
-  assert.deepEqual(answered, [{ id: "appr-2", reply: "once" }]);
-
-  // The word path was cleared by the press: a later "allow" approves nothing new.
-  const stray = await adapter.inject({ identity: "feishu:driver", senderLabel: "c", text: "allow" });
-  assert.equal(stray, undefined, "just a message that runs a turn, not a decision");
-  await manager.idle();
+    // The word path was cleared by the press: a later "allow" approves nothing new.
+    const stray = await adapter.inject({ identity: "feishu:driver", senderLabel: "c", text: "allow" });
+    assert.equal(stray, undefined, "just a message that runs a turn, not a decision");
+    await manager.idle();
+  } finally {
+    approvals.cleanup();
+  }
 });
 
 test("a pushed approval answered from the app leaves the chat reply saying so", async () => {

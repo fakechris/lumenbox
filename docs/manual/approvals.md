@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-11-19
+     updated: 2026-11-29
 -->
 # Approvals
 
@@ -50,6 +50,12 @@ rule ([Rules reference](reference-rules.md)).
 - Reply with the whole message `允许` (once), `一直允许` (always), `本次会话` (this session) or
   `拒绝` (refuse). English works too: `allow`, `always`, `session`, `deny`.
 - In Feishu the card has three buttons: 允许这一次, 一直允许, 拒绝.
+- Your answer counts as yours, the same as a click in the app: the agent is told and carries
+  on by itself, and the record names you and the chat you answered from. You answer only as a
+  member here: the chat account must be linked to you, and you must be able to answer in the
+  app (a member of the agent's sandbox who may direct agents, or an Admin). Otherwise the reply
+  says why and nothing is decided.
+- 一直允许 works in a chat as it does in the app. The phone app cannot grant it.
 - When something is missing before work can start, the agent replies "<agent> 开始前需要：" and
   one line per item. Once they are set, the task starts by itself; you do not send it again.
 
