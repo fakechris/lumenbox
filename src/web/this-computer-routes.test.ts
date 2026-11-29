@@ -48,7 +48,7 @@ test("a path becomes a grant only from the app: without the shell token every ch
     for (const shell of [undefined, "", "a-page-guess", SHELL.slice(1)]) {
       const reply = await at.ask("POST /api/this-computer/connect", { ...(shell !== undefined ? { shell } : {}), body: { agentId: "ada", path: at.project } });
       assert.equal(reply?.status, 403);
-      assert.equal((reply?.body as { code: string }).code, "this-computer-app-only");
+      assert.equal((reply!.body as { code: string }).code, "this-computer-app-only");
     }
     for (const route of ["POST /api/this-computer/mode", "POST /api/this-computer/disconnect", "POST /api/this-computer/enabled", "GET /api/this-computer/daemon", "POST /api/this-computer/daemon"]) {
       assert.equal((await at.ask(route, { body: { enabled: true } }))?.status, 403, route);
@@ -79,7 +79,7 @@ test("the page reads the list, the switch and whether this computer is online; a
     try {
       const reply = await org.ask("GET /api/this-computer");
       assert.equal(reply?.status, 404);
-      assert.equal((reply?.body as { code: string }).code, "this-computer-organisation");
+      assert.equal((reply!.body as { code: string }).code, "this-computer-organisation");
       assert.equal((await org.ask("POST /api/this-computer/connect", { shell: SHELL, body: { agentId: "ada", path: org.project } }))?.status, 404, "no path is ever taken there");
     } finally {
       org.done();
