@@ -520,8 +520,10 @@ all `work:decide`. What was decided here:
   (`asker`) or the person whose turn asked (`forPerson`, the turn's principal, recorded by the question
   watch). Everyone else who may enter the sandbox still reads the exchange in the conversation, but it is
   not in their `/inbox` or their "waiting on you", `GET /notifications/{seq}` does not answer them about it,
-  and their phones are not woken. A question with neither — the installation's own credential drove the
-  turn — is nobody's in particular and waits on everyone who reaches its agent, as before. One rule, in
+  and their phones are not woken. A turn nobody signed in to — the desktop app before sign-in, the CLI, a
+  routine: the installation's own credential — is the installation's one Admin's, by the rule `GET /api/me`
+  uses (`soleAdmin`, INV-2343), so its question waits on that Admin alone. With several Admins, or none, it
+  is nobody's in particular and waits on everyone who reaches its agent. One rule, in
   `attentionFor` under `web/decisions.ts`, for the page, `/inbox`, the words and the wake.
 - A paused chain is shown to whoever reaches either of its agents (the page too); a secret is saved only
   for the agent the person was shown; an `Idempotency-Key` reused for another target is a conflict; a

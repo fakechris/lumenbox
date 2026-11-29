@@ -141,8 +141,8 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   const current = rotating.refresh(spent.refreshToken, () => true);
   assert.ok("tokens" in current);
   const reused = { deviceId: spent.deviceId, spent: spent.refreshToken, current: current.tokens.refreshToken, access: current.tokens.accessToken };
-  // DingTalk, faked: the code is the unionId it vouches for; Dee, Ivy and Bob work there, and only Dee and Ivy are on the roster.
-  const employees: Record<string, string> = { "union-dee": "dee-staff", "union-ivy": "ivy-staff", "union-bob": "bob-staff" };
+  // DingTalk, faked: the code is the unionId it vouches for; Dee, Ivy, Ann and Bob work there, and all but Bob are on the roster.
+  const employees: Record<string, string> = { "union-dee": "dee-staff", "union-ivy": "ivy-staff", "union-ann": "ann-staff", "union-bob": "bob-staff" };
   const loginFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input)), body = init?.body === undefined ? {} : JSON.parse(String(init.body)) as Record<string, string>;
     if (url.href === "https://api.dingtalk.com/v1.0/oauth2/userAccessToken") return Response.json({ accessToken: body.code });

@@ -344,8 +344,9 @@ keeps the capability, `connId`, `level` (`needs-you`, `needs-you-and-completions
 record's — to the devices it concerns; `GET /api/v1/notifications/{seq}` gives the words while it still
 concerns them (an item still waiting, work still ended), with `kind: work` for work. A question an agent put
 to one person wakes only that person's devices; the others who share the sandbox read it in the conversation
-and are not woken, and a question put to nobody in particular wakes everyone who reaches its agent
-(INV-2329). A device's end, a
+and are not woken (INV-2329). A question from a turn nobody signed in to is the installation's one Admin's
+(INV-2343); only with several Admins, or none, is it nobody's in particular, and then it wakes everyone who
+reaches its agent. A device's end, a
 person's removal and a `DeviceNotRegistered` ticket each forget the capability. The decisions are in
 docs/106 §8.1, **Push (INV-2326)**.
 
