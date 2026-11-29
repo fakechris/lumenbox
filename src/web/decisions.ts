@@ -16,6 +16,7 @@ import type { Draft } from "../host/outbox-drafts.ts";
 import type { PendingApproval } from "../host/policy.ts";
 import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
+import type { Reach } from "./reach.ts";
 
 /** The records decisions are made from, as the server has them now. */
 export interface DecisionWorld {
@@ -26,7 +27,7 @@ export interface DecisionWorld {
   paused(): readonly PausedChain[];
   exceptions(): readonly ExceptionEntry[];
   /** Routines the host stopped, with the box each runs in (undefined: the installation's own). */
-  routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string }[]>;
+  routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string; agentId?: string }[]>;
   undeliverable(): readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
   /** Questions put to an agent on outside work that nobody answered: the operator's alone. */
   unanswered(): readonly { work: string; agent: string; detail: string; deadline?: string }[];
@@ -47,6 +48,11 @@ export interface Viewer {
   identities: readonly string[];
   all: boolean;
   sees: { agent(agentId: string): boolean; box(boxId: string): boolean; task(task: Task): boolean };
+}
+
+/** The viewer a page request is for: the signed-in person and their reach, or — nobody signed in — the operator, who sees all. */
+export function viewerOf(person: { id: string; identities: readonly string[] } | undefined, reach: Reach): Viewer {
+  return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
 }
 
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promise<Attention> {
@@ -70,7 +76,8 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
-    routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId())).map(({ slug, name, at, by, code, reason }) => ({ slug, name, at, by, code, reason })),
+    routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId()))
+      .map(({ slug, name, at, by, code, reason, agentId }) => ({ slug, name, at, by, code, reason, ...(agentId !== undefined ? { agentId } : {}) })),
     chatKeyOf: world.chatKeyOf,
     active: world.active,
     checkPending: world.checkPending,

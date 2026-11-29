@@ -43,6 +43,10 @@ export interface AttentionItem {
   deadline?: string;
   /** Which agent or person this is with. */
   with?: string;
+  /** The agent it waits with, by id: what an agent's row and the desktop's "needs you" are read from (INV-2350). */
+  agentId?: string;
+  /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
+  for?: string;
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
@@ -88,9 +92,9 @@ export interface AttentionInput {
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
   paused?: readonly { fromName: string; toName: string; hops: number; at: string; fromId: string }[];
   /** Failures a person took on with Hand to me (INV-1741): theirs to settle — retry, fix or dismiss — from the Issues view. */
-  exceptionsHanded?: readonly { id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string }[];
+  exceptionsHanded?: readonly { id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
   /** Routines the host stopped (INV-1665): failing K times in a row is one reason. Everyone's, since a person must turn it back on. */
-  routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string }[];
+  routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -136,7 +140,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: draft.id,
       title: `${draft.agentName || input.nameOf(draft.agentId)}: ${draft.kind} to ${draft.target}`,
       detail: `${draft.body.replace(/\s+/g, " ").slice(0, 120)}${draft.level !== undefined ? ` · task L${draft.level}` : ""}`,
-      with: draft.agentName || input.nameOf(draft.agentId),
+      with: draft.agentName || input.nameOf(draft.agentId), agentId: draft.agentId,
       draft: { id: draft.id, kind: draft.kind, target: draft.target, body: draft.body, why: draft.why, agentName: draft.agentName, createdAt: draft.createdAt, ...(draft.background !== undefined ? { background: draft.background } : {}), ...(draft.taskId !== undefined ? { taskId: draft.taskId } : {}), ...(draft.level !== undefined ? { level: draft.level } : {}) },
     });
   }
@@ -147,7 +151,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: approval.id,
       title: `${approval.agentName || input.nameOf(approval.agentId)} ${approval.action !== undefined ? `wants to ${approval.action}` : "needs your consent"}`, // the ledger replays an approval without its agent's name
       detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${approval.requestedAt.slice(0, 16).replace("T", " ")}Z${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
-      with: approval.agentName || input.nameOf(approval.agentId),
+      with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId,
     });
   }
 
@@ -168,7 +172,8 @@ export function attentionFor(input: AttentionInput): Attention {
           ? `${question.agentName} is waiting; with no answer it goes with: ${question.fallback}`
           : `${question.agentName} is waiting; with no answer it decides and says which way`) + (questionLeanText(question.agentName, question.recommended) !== undefined ? ` · ${questionLeanText(question.agentName, question.recommended)}` : ""), // INV-1651
       deadline: new Date(question.expiresAt).toISOString(),
-      with: question.agentName, answer: { agentId: question.agentId, conversation: question.conversation, questionId: question.id },
+      with: question.agentName, agentId: question.agentId, ...(putTo !== undefined ? { for: putTo } : {}),
+      answer: { agentId: question.agentId, conversation: question.conversation, questionId: question.id },
     });
   }
 
@@ -180,18 +185,20 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: chain.fromId,
       title: `${chain.fromName} ↔ ${chain.toName}: paused after ${chain.hops} turns with no person`,
       detail: `${chain.fromName} wanted to message ${chain.toName} again; message either of them to decide`,
-      with: chain.fromName,
+      with: chain.fromName, agentId: chain.fromId,
     });
   }
 
   // A routine the host stopped: nothing runs again until a person resumes it, which is one click.
   for (const held of input.routinesHeld ?? []) {
-    mine.push({ kind: "routine-paused", ref: held.slug, title: `Routine ${held.name} is paused: ${held.reason}`, detail: `Paused ${held.at.slice(0, 16).replace("T", " ")}Z; fix the cause, then resume it — its failure count starts again.` });
+    mine.push({ kind: "routine-paused", ref: held.slug, title: `Routine ${held.name} is paused: ${held.reason}`, detail: `Paused ${held.at.slice(0, 16).replace("T", " ")}Z; fix the cause, then resume it — its failure count starts again.`,
+      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}) });
   }
 
   // A failure handed to a person (INV-1741): one decision each, retried or dismissed from where it is listed.
   for (const entry of input.exceptionsHanded ?? []) {
-    mine.push({ kind: "exception", ref: entry.id, title: `${entry.task !== undefined ? `${entry.task}: ` : ""}${entry.kind} failed ${entry.attempt} time${entry.attempt === 1 ? "" : "s"}: ${entry.subject.slice(0, 80)}`, detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues` });
+    mine.push({ kind: "exception", ref: entry.id, title: `${entry.task !== undefined ? `${entry.task}: ` : ""}${entry.kind} failed ${entry.attempt} time${entry.attempt === 1 ? "" : "s"}: ${entry.subject.slice(0, 80)}`, detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
+      ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) });
   }
 
   for (const receipt of input.undeliverable ?? []) {
@@ -320,6 +327,15 @@ export function attentionFor(input: AttentionInput): Attention {
     }
   }
 
+  // An item about a task waits with the task's member, and a decision on it waits on the person whose work it is (INV-2350):
+  // said once here, so no item above forgets it and no reader works it out again.
+  for (const item of mine) {
+    const task = item.stage !== undefined ? byId.get(item.ref) : undefined;
+    if (task === undefined) continue;
+    if (item.agentId === undefined && task.assigneeId !== undefined) item.agentId = task.assigneeId;
+    if (item.for === undefined && isDecision(item.kind)) item.for = item.kind === "reauthorize" ? task.mandate?.by ?? task.requester : task.requester;
+  }
+
   // Soonest deadline first, because that is the order a person would choose; anything
   // without one goes last, in the order the board has it.
   const byDeadline = (a: AttentionItem, b: AttentionItem): number => {
@@ -338,3 +354,39 @@ function undelivered(task: Task, work: string): string {
   const names = named.slice(0, 3).map(path => path.split("/").pop()).join(", ");
   return ` No deliverable was marked: the submission names ${names}, but the task has no file to open.`;
 }
+
+/**
+ * The items a person's list gets from outside attentionFor: what the page adds for Admins (a box that can be updated,
+ * INV-1538; an agent at its spend line, INV-1615; a provider out of usage, INV-1577; an agent that reached for this
+ * machine's credentials, INV-1553; something an agent wants the team to remember, INV-1581) and the two read from their
+ * own ledgers (a finished verification, INV-1925; an organisation item its owner must look at again, INV-1731).
+ * Built here beside every other item, so one file says what an item that waits on a person is (INV-2350): the page,
+ * the inbox and an agent's row cannot each word one their own way (architecture-guard.test.ts).
+ */
+export const listedItem = {
+  boxUpdate: (update: { runningRef?: string | undefined; expectedRef?: string | undefined }): AttentionItem =>
+    ({ kind: "box-update", ref: "box", title: "The box can be updated", detail: `It runs ${update.runningRef ?? "an older image"}; this app expects ${update.expectedRef}. Settings → Boxes → Apply update.` }),
+  spendLimits: (paused: readonly { agentId: string; day: string }[], nameOf: (id: string) => string): AttentionItem[] => paused.map(({ agentId, day }) =>
+    ({ kind: "spend-limit", ref: agentId, agentId, title: `${nameOf(agentId)} is paused: its daily spend line was reached`,
+      detail: `Reached on ${day}; it resumes tomorrow by itself. Resume it now or raise the line in Settings → Team → Agents.` })),
+  providerResting: (rest: { account: string; label: string; until: string | number }): AttentionItem =>
+    ({ kind: "provider-resting", ref: rest.account, title: `${rest.label} is out of usage`, detail: `Every agent on it waits until ${new Date(rest.until).toLocaleString()}; top up the plan or Retry now in Settings → Model.` }),
+  boundaryProbe: (probe: { agentId: string; agentName: string; count: number; detail: string; paused?: boolean }): AttentionItem => ({
+    kind: "boundary-probe", ref: probe.agentId, agentId: probe.agentId, title: `${probe.agentName} reached for this machine's credentials`,
+    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused; the latest ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
+  }),
+  teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
+    ({ kind: "team-memory", ref: writer, agentId: writer, title: `${writerName ?? "An agent"} wants the team to remember something`, detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
+  verification: (report: { id: string; agentName: string; taskId: string; title: string; conclusion?: string | undefined }, counts: { passed: number; failed: number; unchecked: number }): AttentionItem => ({
+    kind: "verification", ref: report.id, with: report.agentName,
+    title: `${report.agentName} verified ${report.taskId}: ${report.title}`,
+    detail: `${counts.passed} passed · ${counts.failed} failed${counts.unchecked ? ` · ${counts.unchecked} not checked` : ""} — ${report.conclusion ?? ""}`.slice(0, 300),
+  }),
+  orgKnowledge: (id: string, text: string, staleness: { kind: "review-due" } | { kind: "evidence"; ref: string; change: string }): AttentionItem => ({
+    kind: "org-knowledge",
+    ref: id,
+    title: staleness.kind === "review-due" ? `An organisation item you own is due for review (${id})` : `An organisation item you own is stale: ${staleness.ref} was ${staleness.change} (${id})`,
+    detail: `"${text.slice(0, 140)}" — ${staleness.kind === "review-due" ? "re-verify it, supersede it or retract it" : "supersede it with an item that cites current evidence, or retract it"}.`
+      + ` Until then agents see it marked ${staleness.kind === "review-due" ? "review due" : "stale"}, after everything current.`,
+  }),
+};

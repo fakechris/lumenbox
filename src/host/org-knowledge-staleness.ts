@@ -25,7 +25,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AttentionItem } from "./attention.ts";
+import { type AttentionItem, listedItem } from "./attention.ts";
 import type { MemoryRecord } from "./memory.ts";
 import { evidenceKind } from "./memory-scope.ts";
 import type { Task, TaskStatus } from "./tasks.ts";
@@ -191,12 +191,7 @@ export function describeStaleness(staleness: Staleness): string {
 
 /** The owner's "needs you" items: one per stale item they own (`isOwner` matches every identity of the person, or everyone for the operator). */
 export function ownerAttention(entries: readonly { id: string; item: Pick<MemoryRecord, "text" | "owner">; staleness: Staleness }[], isOwner: (owner: string | undefined) => boolean): AttentionItem[] {
-  return entries.filter(entry => isOwner(entry.item.owner)).map(({ id, item, staleness }) => ({
-    kind: "org-knowledge",
-    ref: id,
-    title: staleness.kind === "review-due" ? `An organisation item you own is due for review (${id})` : `An organisation item you own is stale: ${staleness.ref} was ${staleness.change} (${id})`,
-    detail: `"${item.text.slice(0, 140)}" — ${staleness.kind === "review-due" ? "re-verify it, supersede it or retract it" : "supersede it with an item that cites current evidence, or retract it"}. Until then agents see it marked ${staleness.kind === "review-due" ? "review due" : "stale"}, after everything current.`,
-  }));
+  return entries.filter(entry => isOwner(entry.item.owner)).map(({ id, item, staleness }) => listedItem.orgKnowledge(id, item.text, staleness));
 }
 
 /** How often the host re-reads cited Involute items. A review date needs no sweep: it is read against the clock. */

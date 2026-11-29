@@ -21,7 +21,7 @@ test("the row's line follows the member's own list as it moves, and goes when th
     const bus = { activeConversationsOf: () => [...running], workAttention: undefined } as unknown as AgentBus;
     let clock = Date.now();
     const facts = new AgentFacts(new ConversationState(), {
-      approvals: () => [], questions: () => [], pausedForSpend: () => [], working: () => running.size > 0, now: id => memberNow(registry, bus, id, clock),
+      working: () => running.size > 0, now: id => memberNow(registry, bus, id, clock),
     });
     const line = () => facts.forAgent(mia).now?.text;
 

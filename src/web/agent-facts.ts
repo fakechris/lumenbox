@@ -1,27 +1,25 @@
 /**
  * The four facts a sidebar row is drawn from, per agent (INV-1625): when something last
  * happened, when the person last looked, how much they have not read, and whether the agent is
- * waiting on them. The conversation-state ledger keeps the first three; the fourth is read from
- * the things that actually wait — a pending approval, a question with a clock, a spend pause —
- * so it clears the moment the thing is answered, with no second record to drift.
+ * waiting on them. The conversation-state ledger keeps the first three; the fourth is the
+ * person's own list — `decisionsFor(…).mine`, what the page's "waiting on you", `/api/v1/inbox`
+ * and the phone's push read — so the row, the desktop's "needs you" and the inbox say the same
+ * thing to the same person, and it clears the moment the thing is answered (INV-2350). An agent
+ * that waits on somebody else says whom, and is not waiting on this person.
  *
  * A row is one agent, so its conversations are folded: unread adds up, the newest activity
  * wins, and any conversation waiting makes the agent waiting. The marker order is the one a
  * person needs: blocked over unread over working.
  */
 
-import { activityOfInbound, type Awaiting, type ConversationFacts, type ConversationState, rowMarker } from "../host/conversation-state.ts";
+import { activityOfInbound, type ConversationFacts, type ConversationState, rowMarker } from "../host/conversation-state.ts";
+import { type AttentionItem, isDecision, urgencyOf } from "../host/attention.ts";
+import { type DecisionWorld, decisionsFor, type Viewer } from "./decisions.ts";
 import { apiError } from "./api-error.ts";
 import { isForkChild } from "../host/pending-work.ts";
 import type { MemberNow } from "./member-now.ts";
 
 export interface AgentFactsDeps {
-  /** Pending approvals, by agent. */
-  approvals: () => readonly { agentId: string; description: string; requestedAt: string }[];
-  /** Questions to a person still open, by agent and conversation. */
-  questions: () => readonly { agentId: string; conversation: string; question: string; askedAt: number }[];
-  /** Agents paused at their spend line (INV-1615). */
-  pausedForSpend: () => readonly { agentId: string; day: string }[];
   /** Mid-turn right now. */
   working: (agentId: string) => boolean;
   /** What the agent says it is doing now, while that is still true (member-now.ts, INV-1926). */
@@ -34,10 +32,66 @@ export interface AgentRowFacts {
   unreadCount: number;
   /** Which conversations the unread are in, so the page can say where and go there. */
   unreadIn?: { conversation: string; count: number }[];
-  awaiting?: Awaiting;
+  /** The first of this person's decisions with the agent, by urgency: the row is blocked on them and the desktop says "needs you". */
+  awaiting?: RowAwaiting;
+  /** The agent waits on somebody else (a question put to them, their own work's close): said, never a needs-you. */
+  waitingOn?: RowWaitingOn;
   marker?: "blocked" | "unread" | "working";
   /** The row's line in the agent's own words, when it has said what it is doing and is still doing it. */
   now?: MemberNow;
+}
+
+/** What a row says the agent waits on this person for: the item's kind and its one line. */
+export interface RowAwaiting { kind: AttentionItem["kind"]; reason: string }
+/** Whom else it waits on, by name when they are a person on the roster, and for what kind of thing; never an account id. */
+export interface RowWaitingOn { kind: AttentionItem["kind"]; name?: string }
+/** Every agent's waits for one person, read once per request (`agentWaits`) and handed to each row. */
+export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitingOn: ReadonlyMap<string, RowWaitingOn> }
+
+/**
+ * What each agent waits on this person for, from their decisions (decisions.ts), and — for a signed-in person — what it
+ * waits on somebody else for, from everyone's, kept to the agents and work this person may see. `extra`: the decisions
+ * the page adds for this person on top (an Admin's agent at its spend line, attention.ts `listedItem`). The world is
+ * read once however many projections are made of it, so a polled `/api/state` costs one read of the records, not one
+ * per agent.
+ */
+export async function agentWaits(world: DecisionWorld, viewer: Viewer, extra: readonly AttentionItem[] = []): Promise<AgentWaits> {
+  const read = readOnce(world);
+  const awaiting = new Map<string, RowAwaiting>(), waitingOn = new Map<string, RowWaitingOn>();
+  const mine = [...(await decisionsFor(read, viewer)).mine, ...extra].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind));
+  for (const item of mine) {
+    if (item.agentId !== undefined && isDecision(item.kind) && !awaiting.has(item.agentId)) awaiting.set(item.agentId, { kind: item.kind, reason: item.title.replace(/\s+/g, " ").slice(0, 120) });
+  }
+  if (viewer.all) return { awaiting, waitingOn }; // the operator: everything is theirs
+  const tasks = new Map(read.tasks().map(task => [task.id, task]));
+  for (const item of (await decisionsFor(read, { ...viewer, all: true })).mine) {
+    const other = item.for;
+    if (item.agentId === undefined || other === undefined || !isDecision(item.kind) || awaiting.has(item.agentId) || waitingOn.has(item.agentId)) continue;
+    if (other === viewer.principalId || viewer.identities.includes(other) || !viewer.sees.agent(item.agentId)) continue;
+    const task = item.stage !== undefined ? tasks.get(item.ref) : undefined;
+    if (task !== undefined && !viewer.sees.task(task)) continue; // somebody's work this person may not see says nothing about them
+    // A chat identity nobody on the roster answers to reads back as itself ("feishu:ou_…"): an account id on a row the whole
+    // sandbox sees is a disclosure, and unreadable besides. Then the row says only that it waits on somebody else.
+    const name = read.nameOf(other);
+    waitingOn.set(item.agentId, { kind: item.kind, ...(name !== other ? { name } : {}) });
+  }
+  return { awaiting, waitingOn };
+}
+
+/** The world with each record read at most once: two projections of one request see the same records. */
+function readOnce(world: DecisionWorld): DecisionWorld {
+  const memo = <T>(read: () => T): (() => T) => {
+    let kept: { value: T } | undefined;
+    return () => {
+      kept ??= { value: read() };
+      return kept.value;
+    };
+  };
+  return {
+    ...world, tasks: memo(() => world.tasks()), questions: memo(() => world.questions()), approvals: memo(() => world.approvals()), drafts: memo(() => world.drafts()),
+    paused: memo(() => world.paused()), exceptions: memo(() => world.exceptions()), routinesHeld: memo(() => world.routinesHeld()), undeliverable: memo(() => world.undeliverable()),
+    unanswered: memo(() => world.unanswered()), personIds: memo(() => world.personIds()), agentIds: memo(() => world.agentIds()),
+  };
 }
 
 export class AgentFacts {
@@ -65,28 +119,19 @@ export class AgentFacts {
     this.state.note({ kind: activityOfInbound(message), agentId, conversation });
   }
 
-  /** What this agent waits on, from the records that wait: the newest reason wins. */
-  awaitingFor(agentId: string, conversation?: string): Awaiting | undefined {
-    const found: Awaiting[] = [];
-    for (const approval of this.deps.approvals()) if (approval.agentId === agentId) found.push({ kind: "approval", reason: approval.description.replace(/\s+/g, " ").slice(0, 120), since: approval.requestedAt });
-    for (const q of this.deps.questions()) if (q.agentId === agentId && (conversation === undefined || q.conversation === conversation)) found.push({ kind: "question", reason: q.question.slice(0, 120), since: new Date(q.askedAt).toISOString() });
-    for (const paused of this.deps.pausedForSpend()) if (paused.agentId === agentId) found.push({ kind: "spend-limit", reason: `paused at its spend line for ${paused.day}`, since: `${paused.day}T00:00:00.000Z` });
-    for (const facts of this.state.all()) if (facts.agentId === agentId && facts.awaiting !== undefined && (conversation === undefined || facts.conversation === conversation)) found.push(facts.awaiting);
-    return found.sort((a, b) => b.since.localeCompare(a.since))[0];
-  }
-
   /**
    * The row's facts: the agent's conversations folded, and the marker. A fork's own thread is not one: nobody reads it
    * (its report lands in the thread it was forked from), so what it said is not unread. Counted, it was a "1" on the
-   * row that opened a conversation with nothing unread in it, and stayed.
+   * row that opened a conversation with nothing unread in it, and stayed. `waits`: what the agents wait on the person
+   * the request is for (`agentWaits`); none given, nothing waits.
    */
-  forAgent(agentId: string): AgentRowFacts {
+  forAgent(agentId: string, waits?: AgentWaits): AgentRowFacts {
     const own = this.state.all().filter(facts => facts.agentId === agentId && !isForkChild(facts.conversation));
     const latest = (pick: (facts: ConversationFacts) => string | undefined): string | undefined =>
       own.map(pick).filter((at): at is string => at !== undefined).sort().at(-1);
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);
-    const awaiting = this.awaitingFor(agentId);
-    const marker = rowMarker({ unreadCount, ...(awaiting !== undefined ? { awaiting } : {}) }, this.deps.working(agentId));
+    const awaiting = waits?.awaiting.get(agentId), waitingOn = awaiting === undefined ? waits?.waitingOn.get(agentId) : undefined;
+    const marker = awaiting !== undefined ? "blocked" : rowMarker({ unreadCount }, this.deps.working(agentId));
     const now = this.deps.now?.(agentId); // read only where a turn is running, so an idle agent has none
     return {
       ...(now !== undefined ? { now } : {}),
@@ -95,6 +140,7 @@ export class AgentFacts {
       unreadCount,
       ...(unreadCount > 0 ? { unreadIn: own.filter(facts => facts.unreadCount > 0).map(facts => ({ conversation: facts.conversation, count: facts.unreadCount })) } : {}),
       ...(awaiting !== undefined ? { awaiting } : {}),
+      ...(waitingOn !== undefined ? { waitingOn } : {}),
       ...(marker !== undefined ? { marker } : {}),
     };
   }
