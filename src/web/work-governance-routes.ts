@@ -18,6 +18,7 @@ export async function governanceRoute(
   if (
     ![
       "GET /api/work-management", "GET /api/work-management/operation",
+      "GET /api/work-management/operations",
       "POST /api/work-management/preview",
       "POST /api/work-management/apply",
     ].includes(route)
@@ -27,6 +28,8 @@ export async function governanceRoute(
   try {
     const adapter = deps.adapter();
     if (route === "GET /api/work-management/operation") return { status: 200, body: deps.service.operation(adapter, url.searchParams.get("id") ?? "", deps.by) };
+    if (route === "GET /api/work-management/operations")
+      return { status: 200, body: deps.service.operations(adapter, deps.by, { offset: Number(url.searchParams.get("offset") ?? 0) }) };
     if (route.startsWith("GET"))
       return {
         status: 200,

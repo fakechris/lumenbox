@@ -2,14 +2,68 @@
  * One past work-management operation on the rebuilt page (INV-2352): what a bulk tidy-up changed, findable afterwards.
  *
  * An operation is one press of Confirm in Settings → System → Manage everything: the items chosen, the action on each,
- * and what came of it. The ledger (`work-governance.jsonl`, src/host/work-governance.ts) keeps every one; the list
- * (`GET /api/work-management`) names, in Ended, the caller's operations that still have an item not confirmed, and the
- * page also offers the one just applied. `GET /api/work-management/operation?id=` answers an Admin, for an operation
- * that Admin made, and only when every item in it is one they may still see; anyone else gets a refusal, shown as is.
+ * and what came of it. The ledger (`work-governance.jsonl`, src/host/work-governance.ts) keeps every one. Past
+ * operations (`GET /api/work-management/operations`) lists the caller's, confirmed ones included, newest first, 50 at a
+ * time; Ended (`GET /api/work-management`) also names those with an item not confirmed, and the page offers the one just
+ * applied. Both operation routes answer an Admin, for an operation that Admin made, and only when every item in it is
+ * one they may still see (WorkGovernance's one rule); anyone else gets a refusal, shown as is.
  *
  * Read-only: who, when, each item with its action and what came of it, and what the server says it cannot know.
  */
 export const NEXT_MANAGE_OPERATION_JS = `
+// Past operations: folded until opened; { open, offset, data, error, read }. data null until read.
+var managePast = { open: false, offset: 0, data: null, error: "", read: 0 };
+
+/** After an apply, or a page turn: the next draw reads the list afresh. */
+function managePastForget() { managePast.data = null; managePast.error = ""; }
+
+function loadManagePast() {
+  var read = ++managePast.read;
+  managePast.data = { operations: [], total: 0, offset: 0, limit: 50, reading: true };
+  getJson("/api/work-management/operations?offset=" + managePast.offset).then(function (got) {
+    if (read === managePast.read) managePast.data = got;
+  }, function (error) {
+    if (read === managePast.read) managePast.error = error.message || String(error);
+  }).then(function () { if (next.view === "system") render(); });
+}
+
+/** One past operation in the list: what it was about, who and when, how it ended, and the way into its detail. */
+function managePastRow(row) {
+  var line = el("div", "fact"), text = el("span", "");
+  text.appendChild(el("b", "", (row.titles || []).join(" · ") + (row.items > 2 ? " …" : "")));
+  var when = manageOperationBy(row.by) + " · " + new Date(row.at).toLocaleString();
+  text.appendChild(el("div", "why", when));
+  var state = row.unconfirmed ? t("ui.next.manage.op.unfinished", { n: row.unconfirmed, total: row.items }) : t("ui.next.manage.op.done", { total: row.items });
+  text.appendChild(el("div", "why", state));
+  line.appendChild(text);
+  line.appendChild(manageOperationLink(row.id, t("ui.next.manage.op.open")));
+  return line;
+}
+
+function managePastBody() {
+  var box = el("div", ""), toggle = el("button", "act", t(managePast.open ? "ui.next.manage.op.pastHide" : "ui.next.manage.op.past"));
+  toggle.setAttribute("aria-expanded", String(managePast.open));
+  toggle.addEventListener("click", function () { managePast.open = !managePast.open; render(); });
+  box.appendChild(toggle);
+  if (!managePast.open) return box;
+  if (managePast.error) { box.appendChild(el("p", "why", managePast.error)); return box; }
+  if (managePast.data === null) loadManagePast();
+  var data = managePast.data, rows = data.operations || [];
+  if (data.reading) { box.appendChild(el("p", "why", t("ui.next.auto.reading"))); return box; }
+  if (!rows.length) box.appendChild(el("p", "why", t("ui.next.manage.op.pastNone")));
+  rows.forEach(function (row) { box.appendChild(managePastRow(row)); });
+  var more = el("div", "acts"), shown = (data.offset || 0) + rows.length;
+  var page = function (words, offset) {
+    var go = el("button", "act", words);
+    go.addEventListener("click", function () { managePast.offset = offset; managePastForget(); render(); });
+    more.appendChild(go);
+  };
+  if ((data.offset || 0) > 0) page(t("ui.next.manage.newer"), Math.max(0, data.offset - (data.limit || 50)));
+  if (shown < (data.total || 0)) page(t("ui.next.manage.older", { n: data.total - shown }), shown);
+  if (more.childNodes.length) box.appendChild(more);
+  return box;
+}
+
 // manage.operation: { id, data, error } while one operation's detail is open; null otherwise.
 function manageOpenOperation(id) {
   var open = { id: id, data: null, error: "" };

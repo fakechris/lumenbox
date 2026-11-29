@@ -1,6 +1,6 @@
 /**
  * One past work-management operation on the rebuilt page (INV-2352): reached from its row in Ended, or from the result
- * of the press that made it; shows who, when, each item with its action and what came of it; changes nothing; and says
+ * of the press that made it, and from Past operations, which lists confirmed ones too; shows who, when, each item with its action and what came of it; changes nothing; and says
  * the server's refusal as the server said it. Who the route answers is work-governance-routes.test.ts's.
  */
 import assert from "node:assert/strict";
@@ -59,7 +59,7 @@ function page(answer: (path: string) => Promise<unknown>) {
 }
 
 test("an operation in Ended opens to who did it, when, and each item's action and outcome; nothing is sent", async () => {
-  const at = page(path => Promise.resolve(path.startsWith("/api/work-management/operation") ? structuredClone(OPERATION) : structuredClone(HISTORY)));
+  const at = page(path => Promise.resolve(path.startsWith("/api/work-management/operation?") ? structuredClone(OPERATION) : structuredClone(HISTORY)));
   let view = await at.draw();
   view.press(t("ui.next.manage.op.open")); await at.settle();
   view = at.view;
@@ -79,10 +79,30 @@ test("an operation in Ended opens to who did it, when, and each item's action an
 });
 
 test("the press that applies offers the operation it made; a refusal is shown as the server said it", async () => {
-  const at = page(path => path.startsWith("/api/work-management/operation") ? Promise.reject(new Error("Operation unavailable.")) : Promise.resolve(structuredClone(HISTORY)));
+  const at = page(path => path.startsWith("/api/work-management/operation?") ? Promise.reject(new Error("Operation unavailable.")) : Promise.resolve(structuredClone(HISTORY)));
   await at.draw();
   vm.runInContext('manage.result = { id: "op-12345678", results: [{ key: "k", state: "confirmed" }] }; render()', at.context);
   assert.equal(at.view.buttons(t("ui.next.manage.op.open")).length, 2, "one under the result, one on the row in Ended");
   at.view.press(t("ui.next.manage.op.open")); await at.settle();
   assert.match(at.view.all().find(node => node.cls === "needbox")!.text(), /Operation unavailable\./);
+});
+
+test("Past operations lists confirmed ones too, newest first as the server sent them, and each opens its detail", async () => {
+  const PAST = { operations: [
+    { id: "op-confirmed", by: "feishu:ada", at: "2026-11-28T10:00:00Z", titles: ["Old reply 7"], items: 1, unconfirmed: 0 },
+    { id: "op-12345678", by: "feishu:ada", at: "2026-11-28T09:00:00Z", titles: ["Install the requested skill", "Daily report"], items: 2, unconfirmed: 1 },
+  ], total: 2, offset: 0, limit: 50 };
+  const at = page(path => Promise.resolve(path.startsWith("/api/work-management/operations") ? structuredClone(PAST)
+    : path.startsWith("/api/work-management/operation?") ? { ...structuredClone(OPERATION), id: "op-confirmed" } : structuredClone(HISTORY)));
+  await at.draw();
+  assert.ok(!at.reads.some(path => path.startsWith("/api/work-management/operations")), "nothing is read until the list is opened");
+  at.view.press(t("ui.next.manage.op.past")); await at.settle();
+  assert.ok(at.reads.includes("/api/work-management/operations?offset=0"));
+  const words = at.view.text();
+  assert.match(words, /Old reply 7 Ada · .* Every item is confirmed \(1 in all\)\./);
+  assert.match(words, /Install the requested skill · Daily report Ada · .* 1 of 2 items are not confirmed\./);
+  at.view.press(t("ui.next.manage.op.open")); await at.settle();
+  assert.ok(at.reads.includes("/api/work-management/operation?id=op-confirmed"), "the first row, the newest, opens its own detail");
+  assert.match(at.view.all().find(node => node.cls === "needbox")!.text(), /Done by Ada, /);
+  assert.equal(at.posts.length, 0);
 });
