@@ -225,12 +225,6 @@ export type AuthDecision =
   /** Private and public (R2): the token was in the address, or was offered from somewhere a machine caller is not. */
   | { allow: false; reason: "token-in-address" | "token-not-here" };
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
-
-export function isLoopback(host: string): boolean {
-  return LOOPBACK.has(host);
-}
-
 /** Constant-time, because this compares a secret against attacker-supplied input. */
 function sameToken(a: string, b: string): boolean {
   const left = Buffer.from(a, "utf8");

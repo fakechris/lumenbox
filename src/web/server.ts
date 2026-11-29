@@ -107,6 +107,7 @@ import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage 
 import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
+import { isLoopbackHost } from "../egress/loopback.ts";
 import { originRefusal, securityHeaders } from "./browser-guard.ts";
 import { appendTokenRecord, TOKENS_LEDGER, tokenLedger, type TokenRecord } from "./token-ledger.ts";
 import { recentSignIn } from "./recent-sign-in.ts";
@@ -120,7 +121,7 @@ import {
   authorize,
   callerOf,
   type AuthDecision,
-  isLoopback, boxSideRefusal,
+  boxSideRefusal,
   mayDrive, mayDriveDesktop,
   operatorCookieFor, deciderOf, previousTokenFrom, type PreviousToken,
   parseCookies,
@@ -6911,9 +6912,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   let token = configured, previousUi: PreviousToken | undefined;
   if (process.env.AGENTBOX_NO_TOKEN === "1") {
     token = undefined;
-  } else if (!token && (!isLoopback(host) || exposure.level !== "local")) {
-    // No token on a bind that is not loopback, or off local, gets one persisted in the
-    // installation state rather than being served openly.
+  } else if (!token && (!isLoopbackHost(host) || exposure.level !== "local")) {
     token = uiToken();
     log(exposure.level === "local"
       ? `Operator UI token: read ${join(agentboxHome(), "ui-token")} on the server, then open the installation URL with ?token=<value>.`

@@ -18,18 +18,15 @@
  */
 
 import { classifyAddress, plainAddress } from "./address.ts";
+import { isLoopbackHost } from "./loopback.ts";
 
 const METADATA_NAMES = new Set(["metadata.google.internal", "metadata", "instance-data", "fd00:ec2::254", "[fd00:ec2::254]"]);
-const HOST_NAMES = new Set(["localhost", "host.docker.internal", "host.lima.internal", "gateway.docker.internal", "docker.for.mac.localhost", "0.0.0.0", "::1", "[::1]", "::", "[::]"]);
+/** The host's names that are not loopback; loopback itself, `*.localhost` included because counting more only refuses more, is loopback.ts's. */
+const HOST_NAMES = new Set(["host.docker.internal", "host.lima.internal", "gateway.docker.internal", "docker.for.mac.localhost", "0.0.0.0", "::", "[::]"]);
 
 function linkLocalV4(host: string): boolean {
   const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
   return match !== null && Number(match[1]) === 169 && Number(match[2]) === 254;
-}
-
-function loopbackV4(host: string): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  return match !== null && Number(match[1]) === 127;
 }
 
 export interface HardDenyOptions {
@@ -41,7 +38,7 @@ export interface HardDenyOptions {
 export function hardDenied(host: string, port: number, options: HardDenyOptions): string | undefined {
   const name = host.trim().toLowerCase().replace(/\.$/, "");
   if (linkLocalV4(name) || METADATA_NAMES.has(name)) return "cloud metadata address";
-  if (loopbackV4(name) || HOST_NAMES.has(name)) {
+  if (isLoopbackHost(name, { subdomains: true }) || HOST_NAMES.has(name)) {
     if (options.channelPorts.includes(port)) return undefined;
     return `host port ${port} is not an explicit channel (channels: ${options.channelPorts.join(", ") || "none"})`;
   }

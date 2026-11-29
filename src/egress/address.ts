@@ -5,6 +5,8 @@
  * and the host itself) because a box reaching the user's LAN is the relay's reason to exist.
  */
 
+import { isLoopbackPeer } from "./loopback.ts";
+
 export type AddressClass =
   | "loopback"
   | "unspecified"
@@ -37,7 +39,7 @@ export function classifyAddress(ip: string): AddressClass {
     if (a >= 224) return "multicast";
     return "public";
   }
-  if (plain === "::1") return "loopback";
+  if (isLoopbackPeer(plain)) return "loopback";
   if (plain === "::") return "unspecified";
   const head = Number.parseInt(plain.split(":")[0] || "0", 16);
   if ((head & 0xfe00) === 0xfc00) return "private"; // fc00::/7 unique local

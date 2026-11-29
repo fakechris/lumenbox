@@ -7,9 +7,9 @@
  * (a gateway on loopback, a test's stand-in).
  */
 
-export const DEFAULT_PUSH_GATEWAY_URL = "https://push.lumenbox.com";
+import { isLoopbackHost } from "../egress/loopback.ts";
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+export const DEFAULT_PUSH_GATEWAY_URL = "https://push.lumenbox.com";
 
 /** The gateway's origin, or why the value given cannot be one. Unset or blank: LumenBox's own. */
 export function parsePushGatewayUrl(raw: string | undefined): { url: string } | { error: string } {
@@ -20,6 +20,6 @@ export function parsePushGatewayUrl(raw: string | undefined): { url: string } | 
   } catch {
     return { error: `AGENTBOX_PUSH_GATEWAY_URL is not an address: ${given}` };
   }
-  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK.has(parsed.hostname))) return { url: parsed.origin };
+  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname))) return { url: parsed.origin };
   return { error: `AGENTBOX_PUSH_GATEWAY_URL must be https:// (http:// only on this machine): ${given}` };
 }

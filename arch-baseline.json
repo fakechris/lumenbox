@@ -3,14 +3,14 @@
     "limit": 1000,
     "files": {
       "src/agents/registry.ts": 1510,
-      "src/box/docker.ts": 1046,
-      "src/boxd/browser-service.ts": 2046,
+      "src/box/docker.ts": 1021,
+      "src/boxd/browser-service.ts": 2045,
       "src/boxd/displays.ts": 1301,
       "src/boxd/main.ts": 1315,
       "src/channels/dingtalk.ts": 1540,
       "src/channels/feishu.ts": 2418,
       "src/channels/manager.ts": 2361,
-      "src/cli.ts": 2057,
+      "src/cli.ts": 2045,
       "src/control/store.ts": 1341,
       "src/cua/x11-executor.ts": 1359,
       "src/host/compaction.ts": 1556,
@@ -25,18 +25,18 @@
       "src/host/turn.ts": 3776,
       "src/protocol/index.ts": 1063,
       "src/web/app-html.ts": 7321,
-      "src/web/server.ts": 7034
+      "src/web/server.ts": 7033
     },
     "chars": {
       "src/agents/registry.ts": 53315,
-      "src/box/docker.ts": 34513,
-      "src/boxd/browser-service.ts": 75948,
+      "src/box/docker.ts": 34496,
+      "src/boxd/browser-service.ts": 75931,
       "src/boxd/displays.ts": 47103,
       "src/boxd/main.ts": 50830,
       "src/channels/dingtalk.ts": 50689,
       "src/channels/feishu.ts": 82611,
       "src/channels/manager.ts": 101343,
-      "src/cli.ts": 73329,
+      "src/cli.ts": 73302,
       "src/control/store.ts": 39771,
       "src/cua/x11-executor.ts": 44203,
       "src/host/compaction.ts": 57588,
@@ -51,7 +51,7 @@
       "src/host/turn.ts": 167685,
       "src/protocol/index.ts": 33861,
       "src/web/app-html.ts": 334603,
-      "src/web/server.ts": 351824
+      "src/web/server.ts": 351754
     }
   },
   "width": {
@@ -256,7 +256,7 @@
       "src/channels/feishu.ts": 207,
       "src/channels/manager.ts": 4062,
       "src/channels/tailmsg.ts": 504,
-      "src/cli.ts": 1417,
+      "src/cli.ts": 1390,
       "src/control/admin.ts": 205,
       "src/control/templates.ts": 231,
       "src/cua/macos-executor.ts": 1077,

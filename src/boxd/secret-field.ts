@@ -1,5 +1,7 @@
 /** Where a vault secret may be typed (INV-402, INV-1380): host binding, field shape, submit targets. */
 
+import { isLoopbackHost } from "../egress/loopback.ts";
+
 /**
  * Whether a page's host is one a secret may be typed into: exact, or `*.example.com`
  * for the domain and its subdomains. An empty list allows nothing — a credential with no
@@ -38,10 +40,12 @@ export interface SecretField {
   submitTargets: readonly string[];
 }
 
-/** A host on this machine: nothing between here and there to read cleartext, nobody to hand data to. */
+/**
+ * A host on this machine: nothing between here and there to read cleartext, nobody to hand data to.
+ * The host is a page's, and the box's Chromium answers `*.localhost` itself, so those count (egress/loopback.ts).
+ */
 export function loopback(hostname: string): boolean {
-  const bare = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return bare === "localhost" || bare === "::1" || /^127\./.test(bare) || bare.endsWith(".localhost");
+  return isLoopbackHost(hostname, { subdomains: true });
 }
 
 /** Input types a credential is typed into. `search` is not one: its value becomes a URL. */

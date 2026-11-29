@@ -21,6 +21,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isLoopbackPeer } from "../egress/loopback.ts";
 
 export const START_TTL_MS = 10 * 60_000;
 export const CODE_TTL_MS = 60_000;
@@ -58,7 +59,8 @@ export function isAppRedirect(value: string, registered: ReadonlySet<string> = n
   if (url.hash !== "" || url.username !== "" || url.password !== "") return false;
   if (url.protocol === "lumenbox:") return true;
   if (url.protocol === "https:") return registered.has(url.href);
-  return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "[::1]") && url.port !== "";
+  // A loopback IP literal, never the name `localhost` (RFC 8252 §8.3): the host check without the name.
+  return url.protocol === "http:" && isLoopbackPeer(url.hostname.replace(/^\[(.*)\]$/, "$1")) && url.port !== "";
 }
 
 /** `redirectUri` with these parameters added, keeping its own. */
