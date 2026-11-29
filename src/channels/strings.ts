@@ -131,6 +131,16 @@ export function consentFallbackText(agentName: string, description: string, loca
 
 export const CONSENT_GONE = tr("consent.gone", DEFAULT_LOCALE);
 
+/** The reply to an answer given in a chat: what was decided, and that the agent goes on by itself (INV-2342). */
+export function consentAnswered(reply: "once" | "session" | "always" | "deny", agentName: string, locale: Locale = DEFAULT_LOCALE): string {
+  return tr(`consent.answered.${reply}`, locale, { agent: agentName || tr("team", locale) });
+}
+
+/** Why a chat answer was not taken: the sender may not drive here, gave a standing grant without being a linked member, or may not answer this agent's requests. */
+export function consentRefusedTo(why: "unlinked" | "always-needs-member" | "not-yours", agentName: string, locale: Locale = DEFAULT_LOCALE): string {
+  return tr(`consent.${why}`, locale, { agent: agentName || tr("team", locale) });
+}
+
 // ── questions from the agent ───────────────────────────────────────────────────
 
 export function questionTitle(agentName: string, locale: Locale = DEFAULT_LOCALE): string {

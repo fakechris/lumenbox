@@ -436,13 +436,14 @@ export interface ChannelManagerDeps {
    */
   meetingJoinPrompt?: (meetingNo: string, adapterName: string) => string | undefined;
   /**
-   * Answers a pending approval by id, at a scope. Returns a line to send back, or
+   * Answers a pending approval by id, at a scope, as the person behind `identity`
+   * (approval-answer.ts `answerFromChat`, INV-2342). Returns a line to send back, or
    * undefined when the approval is no longer waiting (answered from the web meanwhile,
    * or the turn moved on). The manager only calls this for an approval it pushed to
-   * this identity, so authorization is already the mayDrive check that let the pushed
-   * turn run.
+   * this identity, or a press by somebody `mayDrive` allows; who may answer is decided
+   * there, against the roster.
    */
-  answerApproval?: (approvalId: string, reply: ApprovalReply) => string | undefined;
+  answerApproval?: (approvalId: string, reply: ApprovalReply, identity: string) => string | undefined;
   /**
    * Stops the named agent's running turn at its next round boundary. Returns false when
    * there is nobody to stop. The web stop button's semantics, reachable by saying "停".
@@ -780,7 +781,7 @@ export class ChannelManager {
     // outlives the moment it was posted.
     adapter.onApprovalAction?.(async press => {
       if (!this.deps.mayDrive(press.identity)) return undefined;
-      const result = this.deps.answerApproval?.(press.approvalId, press.reply);
+      const result = this.deps.answerApproval?.(press.approvalId, press.reply, press.identity);
       // However it was answered, nobody's one-word reply should now hit something else.
       for (const [identity, waiting] of this.awaitingApproval) {
         if (waiting.approvalId === press.approvalId) this.awaitingApproval.delete(identity);
@@ -1520,7 +1521,7 @@ ${input.options.map(option => `· ${option}`).join("\n")}`
       const reply = parseApprovalReply(message.text);
       if (reply !== undefined) {
         this.awaitingApproval.delete(message.identity);
-        return this.deps.answerApproval?.(pending.approvalId, reply) ??
+        return this.deps.answerApproval?.(pending.approvalId, reply, message.identity) ??
           "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.";
       }
     }
