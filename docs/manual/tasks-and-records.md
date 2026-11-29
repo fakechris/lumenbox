@@ -51,6 +51,14 @@ nobody takes it until a person presses *Commit*.
 - **See what needs you:** the sidebar's waiting summary opens the team view, with waiting
   tasks first and other decisions in the expandable attention area. Open a proposed task to
   review it; *Commit* makes it real work and *Dismiss* declines it.
+- **Answer what an agent asks you:** what an agent waits on you for is a card at the end of its
+  conversation, just above where you type. A request to do something has *I've done it*; a
+  go-ahead has its two outcomes; any card has *Reply* to answer it in words. A request for words
+  (*Please tell me: …*) says *Reply below*: your next message in that conversation is its answer.
+  It is your message as always, and it also settles that request — the card becomes the line
+  "Answered: …" under your message. If several requests for words wait, typing answers the newest;
+  press *Reply below* on another one to answer that one instead. Nothing else is answered by
+  typing: a request to do something, an approval and a result wait for their buttons.
 - **Accept work:** open a task awaiting review and inspect *Results and review*. An authorized
   requester, reviewer or direct operator can press *Accept completed work*, or record requested
   changes without claiming work has resumed. Follow its linked conversation to discuss the changes.

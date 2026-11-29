@@ -171,11 +171,15 @@ function needActs(box, row, reply) {
     box.appendChild(why); acts.appendChild(no); acts.appendChild(back); box.appendChild(acts);
     return;
   }
-  if (family === "act") {
-    var did = el("button", "act-primary", t("ui.next.need.done")), skip = el("button", "act", t("ui.next.need.skip"));
-    did.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.done")).catch(failed); });
+  if (family === "act" || family === "tell") {
+    var skip = el("button", "act", t("ui.next.need.skip"));
     skip.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.skip")).catch(failed); });
-    acts.appendChild(did); acts.appendChild(skip);
+    if (family === "act") {
+      var did = el("button", "act-primary", t("ui.next.need.done"));
+      did.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.done")).catch(failed); });
+      acts.appendChild(did);
+    } else if (reply) box.appendChild(replyBelow(row)); // asked for words, you reply, as in any chat: no "I've done it" (INV-2384)
+    acts.appendChild(skip);
   } else if (family === "release") {
     // The two outcomes in the agent's words where it named them ("Send it", "Don't send"); the plain pair where it did not.
     var yes = el("button", "act-primary", options[0] || t("ui.next.act.approve")), refuse = el("button", "act", options[1] || t("ui.next.act.deny"));
@@ -189,7 +193,7 @@ function needActs(box, row, reply) {
       acts.appendChild(pick);
     });
   }
-  if (reply) {
+  if (reply && family !== "tell") {
     // Answered in words: Reply marks the box below as an answer to this card, as a quoted reply does in any chat (INV-2379).
     var answer = el("button", "act", t("ui.next.need.reply"));
     answer.addEventListener("click", function () { replyOn(row); });
@@ -200,6 +204,20 @@ function needActs(box, row, reply) {
   // What each press leads to, in one line under the buttons. It was the buttons' tooltip, to save a line, and a person
   // facing three or four buttons could not tell why they would pick one or what would follow.
   box.appendChild(el("div", "why", t("ui.next.need.hint." + (family || "answer"), { name: name }) + " " + t("ui.next.need.hint.later")));
+}
+
+/**
+ * The line a request for words carries in place of "I've done it" (INV-2384): reply below. What is typed there next is the person's
+ * message, and also the answer to the newest request for words that waits here (person-word.ts \`answerTyped\`); pressed, the line
+ * puts the cursor in the box, and on an older request marks the box "Replying to" it, so that is the one answered.
+ */
+function replyBelow(row) {
+  var line = el("button", "reply-below", t("ui.next.need.replyBelow"));
+  line.addEventListener("click", function () {
+    var newest = typedAnswers();
+    if (newest && newest.id === row.id) { stopReplying(); $("composer-text").focus(); } else replyOn(row);
+  });
+  return line;
 }
 
 /** Work that waits on the person for something other than a look at its result: the request, as a card in the agent's conversation. */
