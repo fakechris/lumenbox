@@ -361,7 +361,9 @@ test("drafts follow the exact agent and conversation, including explicit @ routi
   f.go("ada", "other"); assert.equal(f.input.value, "A different conversation");
   f.go("ada"); f.input.value = "@Rex A message for Rex";
   const message = f.press(); await f.settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0]!.body)), { agent: "rex", conversation: "main", text: "A message for Rex" });
+  const { messageId, ...sentBody } = JSON.parse(JSON.stringify(f.posts[0]!.body)) as { messageId: string };
+  assert.deepEqual(sentBody, { agent: "rex", conversation: "main", text: "A message for Rex" });
+  assert.match(messageId, /^[a-zA-Z0-9_-]{1,128}$/, "the page names its message, so the record's copy can be recognised (INV-2367)");
   f.posts[0]!.accept(); await message;
   assert.equal(f.chat.agentId, "rex");
   assert.equal(f.input.value, "Only for Rex", "explicit routing must not overwrite a recipient's own draft");
@@ -395,6 +397,40 @@ test("an offline send preserves the exact draft and existing turn; retry uses th
   assert.deepEqual(f.loaded, ["ada"], "read the accepted prompt from the server rather than create a bubble");
   assert.equal(f.chat.live, existingLive);
   assert.equal(f.chat.entries, existingEntries);
+});
+
+// INV-2367: /api/prompt answers when the message is queued and the turn writes it only after it starts, so a read in
+// between missed it, the newest entry was older work, and the page said "busy with other work" over the person's own turn.
+test("a sent message shows until the record holds it, by id, only in its own conversation, and makes the running turn the person's", async () => {
+  const withSent = pageFunction("withSent", {}) as (entries: unknown[], sent: unknown[], agentId: string, conversation: string) => { entries: Array<Record<string, unknown>>; sent: Array<{ messageId: string }> };
+  const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+  const older = [{ kind: "text", role: "assistant", text: "Done." }, { kind: "background", turns: 21, steps: 183 }];
+  const sent = [
+    { agentId: "ada", conversation: "main", messageId: "m1", text: "测试一下", at: "2026-11-29T10:26:31Z" },
+    { agentId: "ada", conversation: "feishu-oc_x", messageId: "m2", text: "elsewhere", at: "2026-11-29T10:26:31Z" },
+    { agentId: "rex", conversation: "main", messageId: "m3", text: "to Rex", at: "2026-11-29T10:26:31Z" },
+  ];
+  const before = withSent(older, sent, "ada", "main");
+  assert.deepEqual(plain(before.entries.slice(2)), [{ kind: "text", role: "user", text: "测试一下", at: "2026-11-29T10:26:31Z", sending: true }], "before the turn writes it, the message is still on screen, after what the record holds");
+  assert.equal(before.sent.length, 3, "nothing is forgotten before its record arrives; another conversation's or agent's is kept for when it is opened");
+  const recorded = older.concat([{ kind: "text", role: "user", text: "测试一下", causedBy: ["m1"] } as never]);
+  const after = withSent(recorded, before.sent, "ada", "main");
+  assert.equal(after.entries.length, 3, "once the record holds it, it is shown once");
+  assert.deepEqual(after.sent.map(row => row.messageId), ["m2", "m3"]);
+  const steered = withSent(older.concat([{ kind: "text", role: "user", text: "插一句", causedBy: ["m9", "m1"] } as never]), before.sent, "ada", "main");
+  assert.equal(steered.entries.filter(entry => entry.sending).length, 0, "a message taken into a running turn is recognised the same way");
+
+  const ownTurn = (entries: unknown[]) => pageFunction("ownTurn", { chat: { entries } })() as boolean;
+  assert.equal(ownTurn(older), false, "the bug: with the person's message missing, the newest entry is older work");
+  assert.equal(ownTurn(before.entries), true, "with it shown, what runs now is the person's turn");
+
+  const f = chatComposerTest();
+  f.input.value = "我设置了新的模型，测试一下";
+  const message = f.press(); await f.settle();
+  const id = (f.posts[0]!.body as { messageId: string }).messageId;
+  f.posts[0]!.accept(); await message;
+  const context = f.chat as unknown as { sent: Array<{ agentId: string; conversation: string; messageId: string; text: string }> };
+  assert.deepEqual(plain(context.sent.map(row => [row.agentId, row.conversation, row.messageId, row.text])), [["ada", "main", id, "我设置了新的模型，测试一下"]], "accepted, then held until the record has it");
 });
 
 test("a lost response is uncertain, and a late response cannot clear another chat's draft (INV-2107)", async () => {
