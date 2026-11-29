@@ -53,3 +53,12 @@ test("the documented organisation Secret command gives the server a DingTalk app
     assert.ok(manifest.includes(name) && read("README.md").includes(name), `organisation.yaml and README.md name ${name}`);
   }
 });
+
+test("the organisation's state claim is the size the guides size it at, and they say how to grow it (INV-2338)", () => {
+  const claim = /name: agentbox-organisation-state\n[\s\S]*?storage: (\d+Gi)/.exec(read("organisation.yaml"))?.[1];
+  assert.ok(claim, "organisation.yaml requests a size for agentbox-organisation-state");
+  const guide = read("docs/108-resource-requirements.md", root);
+  assert.ok(guide.includes(`Organisation: \`${claim}\` RWO PVC`) && guide.includes(`\`agentbox-organisation-state\` requests \`${claim}\``), `docs/108 sizes the claim at ${claim}`);
+  assert.ok(read("README.md").includes(`asks for \`${claim}\``), `README.md says ${claim}`);
+  assert.match(guide, /kubectl -n agentbox patch pvc agentbox-organisation-state/, "docs/108 says how to grow the claim");
+});

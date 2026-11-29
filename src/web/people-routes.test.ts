@@ -41,6 +41,7 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
   try {
     stop = await startWebServer({
       port: PORT, host: "127.0.0.1", token: "t0k", useBox: false, onLog: () => {},
+      diskStatfs: () => ({ bsize: 4096, blocks: 1000, bfree: 140, bavail: 140 }), // the home's volume 86% full (INV-2338)
       loginFetch: async input => String(input).endsWith("oauth/token")
         ? Response.json({ access_token: "fixture" })
         : Response.json({ code: 0, data: { open_id: "ou_ada", name: "Ada" } }),
@@ -119,6 +120,11 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     assert.equal(new Principals().byId(bob.id)?.identities.length, 2, "a request pending across the demotion cannot revoke a sign-in");
     roster.save(originalRoster);
     assert.equal((await post(revoke, revocation, bobHeaders)).status, 403);
+    // INV-2338: the volume past 85% is on the Admin's People pane, with what takes the room; a member is refused the pane.
+    const disk = ((await (await fetch(`${BASE}/api/people`, { headers: ui })).json()) as { disk?: { level: string; percent: number; largest: { name: string }[] } }).disk;
+    assert.deepEqual([disk?.level, disk?.percent], ["warn", 86]);
+    assert.ok(disk !== undefined && disk.largest.length > 0, "the home's own entries, by size");
+    assert.equal((await fetch(`${BASE}/api/people`, { headers: bobHeaders })).status, 403);
     assert.equal((await post(revoke, { ...revocation, principalId: ada.id })).status, 404);
     assert.equal((await post(revoke, revocation)).status, 200);
     assert.equal((await post(revoke, { principalId: bob.id, identity: bob.identities[0] })).status, 409, "a stale row click cannot revoke the last sign-in");
