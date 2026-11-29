@@ -2,7 +2,7 @@
      title: Resource requirements and capacity sizing
      family: guide
      status: current
-     updated: 2026-11-27
+     updated: 2026-11-28
 -->
 # Resource requirements and capacity sizing
 
@@ -16,7 +16,7 @@ cluster and a personal machine. Every default below comes from the deployment ma
 
 | Component | CPU | Memory | Disk |
 |---|---|---|---|
-| **Kubernetes server pod** (`organisation.yaml` or `control-plane.yaml`) | Unset in manifest; recommend `250m–500m` request, `1–2` cores limit | Unset in manifest (`1Gi` request / `4Gi` limit when `quota.yaml` is applied); `512Mi–2Gi` is enough in practice | `1Gi` RWO PVC (`5Gi–20Gi` recommended with automated backups), plus ~1.6 GB node image cache |
+| **Kubernetes server pod** (`organisation.yaml` or `control-plane.yaml`) | Unset in manifest; recommend `250m–500m` request, `1–2` cores limit | Unset in manifest (`1Gi` request / `4Gi` limit when `quota.yaml` is applied); `512Mi–2Gi` is enough in practice | Organisation: `20Gi` RWO PVC, sized by head count (§2.4); control plane: `1Gi`. Plus ~1.6 GB node image cache |
 | **Kubernetes box pod** (one per box or per tenant) | Unset by default (`staticPolicy`); recommend `2` request / `4` limit on shared nodes | **`4Gi` request and limit** by default (`AGENTBOX_K8S_MEMORY`, includes `1Gi` `/dev/shm`); `2Gi` practical minimum for a single desktop | **`30Gi` total** by default: three `10Gi` RWO PVCs (`work`, `config`, `hostd`; `AGENTBOX_K8S_STORAGE`), plus ~1.6 GB node image cache |
 | **Desktop app (remote connections only)** | 2+ cores (< 5% of one core when idle) | ~0.4–1.2 GB steady state; renderer auto-recycles above `2048 MB` (`LUMENBOX_MEMGUARD_MB`) | ~380 MB unpacked app (~140 MB `.dmg`), ~1–2 GB free space including logs and local state |
 | **Desktop app + local Docker box** | Box capped at `max(2, floor(engine_cores / 2))` cores (`AGENTBOX_CPUS`); **4 cores minimum, 8+ cores recommended** on the machine | Box capped at `4g` (`AGENTBOX_MEMORY`); **8 GB RAM minimum, 16 GB+ recommended** on the machine | ~0.4 GB app + ~1.6 GB box image + Docker volumes; **10 GB free minimum, 25 GB+ recommended** |
@@ -71,10 +71,11 @@ in the compute or browser path of a box:
   routing, channel sockets, authentication and model-relay streaming. Plan `250m–500m` CPU request
   (`1–2` cores limit) and `512Mi–1Gi` memory request (`2Gi` limit; `quota.yaml`'s `LimitRange`
   assigns `1Gi` request / `4Gi` limit when the manifest leaves resources unset).
-- **State storage.** Both manifests request a `1Gi` RWO PVC (`agentbox-control-state` or
-  `agentbox-organisation-state`). For production organisations keeping multi-month transcripts or
-  scheduled backups (`AGENTBOX_BACKUP_HOURS`, default 7 copies kept via `AGENTBOX_BACKUP_KEEP`),
-  size `/state` at `5Gi–20Gi` or write backups to external storage.
+- **State storage.** The organisation server's `agentbox-organisation-state` requests `20Gi`:
+  it holds everything the organisation's agents say and do, and how big it needs to be depends on
+  how many people use it and how hard (§2.4). The control plane's `agentbox-control-state` stays
+  at `1Gi`: it holds only the SQLite store of tenants, boxes and audit, because each tenant's
+  conversations live on that tenant box's own `hostd` volume (§2.1).
 
 ### 2.3 Namespace quota and node sizing
 
@@ -90,6 +91,84 @@ plus the server pod at default sizes:
 Worker node sizing: reserve kubelet / system daemon overhead before dividing node RAM by `4Gi`.
 An `8 GiB` node comfortably schedules **1** default `4Gi` box; a `32 GiB` node (8 vCPU) schedules
 **6–7** boxes; a `64 GiB` node (16 vCPU) schedules **13–14** boxes.
+
+### 2.4 Organisation server state: capacity per person
+
+**This is an estimate, reasoned from the code and from the sizes `docs/05-data.md` records, not
+a measurement of a real organisation.** Replace it with your own numbers after a month: the Team
+pane's notice (below) and `du -sh /state/*` inside the pod say what is actually growing.
+
+Everything under `AGENTBOX_HOME` (`/state`) is the server's; what the boxes hold is not. What a
+person sends in a chat and what an agent hands back through a chat's outbox land in that person's
+box, under `/home/box/work/chats/` on the box's `work` volume (§2.1), not here. What does land
+here, per person, and what bounds it today:
+
+| What (`docs/05-data.md`) | Bound today | Light | Moderate | Heavy |
+|---|---|---|---|---|
+| Conversations: `agents/<id>/` transcripts (docs/05 §2.2), images stripped | none — kept for good, by design | 0.5 MiB | 3 MiB | 15 MiB |
+| Long tool results and fetched pages: `results/`, `fetched/` (docs/05 §2.7) | 90 days (`AGENTBOX_FETCHED_RETENTION_DAYS`) | 1 MiB | 10 MiB | 80 MiB |
+| Copies of what tasks delivered: `deliverables/<task>/` (docs/05 §2.7a) | none — not yet pruned | 2 MiB | 15 MiB | 100 MiB |
+| Ledgers that are records: `turns.jsonl`, `policy.jsonl`, `ingress.jsonl` and their monthly archives, `messages.jsonl`, `vault-audit.jsonl`, the audit ledgers (docs/05 §2.3a, §2.4.1) | none — archived, never dropped | 0.5 MiB | 3 MiB | 15 MiB |
+| **Per person per month** | | **~5 MiB** | **~30 MiB** | **~210 MiB** |
+
+*Light*: a few conversations a week, no computer use. *Moderate*: conversations every working day,
+some browsing, a handful of delivered files a month. *Heavy*: daily computer use and long tasks
+(docs/05 §2.2 measured ~180 KB of transcript for one heavy day), many long tool results, tens of
+delivered files a month. The deliverables row is the widest guess: it is whatever files your people
+ask for, kept whole.
+
+On top of the per-person rows, a fixed part of a few hundred MiB at most: the feeds that cap
+themselves — `changes.jsonl` (30 days, at most 200,000 lines, tens of MiB), `usage.jsonl` (20,000
+records), `activity.jsonl` — plus `config.json`, the roster, skills and templates.
+
+**What retention exists today, and what it does to the size.** Little. Only `results/` and
+`fetched/` age out (90 days), so their row stops growing after three months; every other row grows
+with use for as long as the organisation runs. Lowering `AGENTBOX_FETCHED_RETENTION_DAYS` shrinks
+only that row. Transcripts and record ledgers are kept on purpose (docs/05 §7); deliverables are
+not yet pruned. So size the volume for the time you mean to run before you next look at it:
+
+| People | Light, 1 year | Moderate, 1 year | Heavy, 1 year |
+|---|---|---|---|
+| 20 | ~1 GiB | ~6 GiB | ~35 GiB |
+| 50 | ~2 GiB | ~14 GiB | ~90 GiB |
+| 200 | ~8 GiB | ~55 GiB | ~350 GiB |
+| 500 | ~19 GiB | ~140 GiB | ~880 GiB |
+
+(Per person and year: the rows that keep everything × 12, plus the 90-day row × 3 — about 40 MiB
+light, 280 MiB moderate, 1.8 GiB heavy; add the fixed part.) The `20Gi` default in
+`organisation.yaml` is about **70 people for a year at moderate use**, or 10 heavy ones.
+
+**Backups are not on this volume unless you put them there.** `AGENTBOX_BACKUP_HOURS` copies the
+whole home each time to `AGENTBOX_BACKUP_DIR`, by default `<home>-backups` (`/state-backups`),
+which in this manifest is the container's own filesystem and is lost with the pod. Point it at a
+second volume or external storage; if you point it inside `/state`, multiply the size above by
+`AGENTBOX_BACKUP_KEEP + 1` (default 8).
+
+**When it fills.** The server reads the volume's fullness with `statfs` every ten minutes
+(`src/host/disk-watch.ts`; also on the desktop app, for the volume holding `~/.agentbox`). Past
+**85%** an Admin sees a notice at the top of Settings → Team: how full, how much is left, and the
+home's largest entries; members never see it. Past **95%** the notice turns red and the server logs
+`disk: the volume holding /state is N% full`. A full volume stops transcripts, messages and audit
+lines from being written; Admin acts that give access are then refused until their audit line can
+be written (docs/111 §3).
+
+**Growing the claim.** A claim can grow and never shrink. Check that its StorageClass allows it:
+
+```bash
+kubectl get storageclass "$(kubectl -n agentbox get pvc agentbox-organisation-state -o jsonpath='{.spec.storageClassName}')" \
+  -o jsonpath='{.allowVolumeExpansion}{"\n"}'
+```
+
+If that prints `true`, raise `storage` under `agentbox-organisation-state` in `organisation.yaml`
+and `kubectl apply -f organisation.yaml` (or patch the claim directly with
+`kubectl -n agentbox patch pvc agentbox-organisation-state -p '{"spec":{"resources":{"requests":{"storage":"50Gi"}}}}'`).
+Most CSI drivers grow the filesystem online; if `kubectl -n agentbox describe pvc
+agentbox-organisation-state` shows `FileSystemResizePending`, restart the pod with
+`kubectl -n agentbox rollout restart deployment/agentbox-organisation`. If the class does not
+allow expansion, take a backup (`docs/06-deployment.md` §7), create a larger claim under a new
+name, copy `/state` into it with a one-off pod while the Deployment is scaled to 0, and point the
+Deployment's `claimName` at it. Keep the old claim until the server has started on the new one:
+it holds `ui-token`, and a new token signs everyone out.
 
 ## 3. Box memory floor: desktop + Chromium breakdown
 

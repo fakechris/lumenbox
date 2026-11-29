@@ -21,7 +21,7 @@ this file and the headers disagree. Edit the header, not this table.
 |---|---|---|---|
 | [01-requirements](01-requirements.md) | Requirements | current | 2026-08-22 |
 | [02-product](02-product.md) | Product | current | 2026-11-06 |
-| [03-architecture](03-architecture.md) | Architecture | current | 2026-11-19 |
+| [03-architecture](03-architecture.md) | Architecture | superseded by [113-system-overview](113-system-overview.md) — four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there | 2026-11-29 |
 | [04-design](04-design.md) | Design | current | 2026-11-19 |
 | [05-data](05-data.md) | Data | current | 2026-11-28 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
@@ -30,6 +30,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-28 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
+| [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-11-29 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-08-28 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-27 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-11-28 |
@@ -74,7 +75,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-11-21 |
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
-| [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-11-27 |
+| [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-11-28 |
 | [12-upgrades](12-upgrades.md) | Upgrading somebody's box | current | 2026-11-24 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |

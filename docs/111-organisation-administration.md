@@ -83,7 +83,7 @@ that gives — a person added, a role raised, a sign-in linked, a credential min
 changed — is refused when its line cannot be written. An act that takes away — signing one
 sign-in or all of a person's out, revoking a sign-in, removing a person, lowering a role,
 revoking a token, a device or a box — takes effect anyway. The reason: a member can fill the
-state volume (uploads, deliverables, messages; an organisation's is 1 Gi by default), and if
+state volume (deliverables, messages, transcripts; `20Gi` by default, docs/108 §2.4), and if
 taking their access away needed a line on that disk, filling it would keep them in. The one list
 is `REVOKING_ACTS` and `revokes()` in `src/host/admin-ledger.ts`. A revocation's line that
 cannot be written waits in memory, in order, and is written as soon as the file takes writes —
