@@ -253,7 +253,7 @@ function restoreEdits(view, kept) {
 
 function render() {
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
-  var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock"))] : null; // the card above the conversation holds fields too
+  var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock"))] : null; // the card below the conversation holds fields too
   next.drawn = drawing;
   try { renderView(view); } finally { if (kept) { restoreEdits(view, kept[0]); restoreEdits($("dock"), kept[1]); } }
 }
@@ -266,7 +266,7 @@ function renderView(view) {
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
   renderSide();
   $("work-tools").hidden = next.view !== "work";
-  $("composer").hidden = true; placeDock(null); // the conversation puts back what waits above it
+  $("composer").hidden = true; placeDock(null); // the conversation puts back what waits at its end
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
     button.setAttribute("aria-current", String(button.dataset.nav === next.view));
@@ -389,6 +389,7 @@ function nextStart() {
   ["input", "change"].forEach(function (kind) {
     [$("view"), $("dock")].forEach(function (root) { root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
   });
+  dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
   chatStart();
   threadStart();

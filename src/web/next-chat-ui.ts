@@ -299,7 +299,7 @@ function renderThread(view) {
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
   var mine = next.rows.filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
-  // All of it is one entry that stays above the conversation, and what was settled is a line among what was said (next-dock-ui.ts).
+  // All of it is one entry at the end of the conversation, and what was settled is a line among what was said (next-dock-ui.ts).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null);
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body");

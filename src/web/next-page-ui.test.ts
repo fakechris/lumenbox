@@ -1406,7 +1406,10 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual(friday.map(time => [time.key, new Date(time.at).getDate(), new Date(time.at).getHours()]), [["tonight", 20, 18], ["tomorrow", 21, 9], ["monday", 23, 9]]);
   assert.deepEqual(sundayNight.map(time => [time.key, new Date(time.at).getDate()]), [["tomorrow", 23], ["monday", 30]], "no evening left, and tomorrow is not offered twice");
 
-  // Several things waiting from one agent are one entry above its conversation, turned through one at a time: not a card each.
+  // Several things waiting from one agent are one entry at the end of its conversation, turned through one at a time: not a card each.
+  // It is read and reached by key after the thread and before the box you type in, where what an agent asks stands in any chat (INV-2383).
+  const markup = NEXT_PAGE("en"), at = (id: string) => markup.indexOf(`id="${id}"`);
+  assert.ok(at("view") < at("dock") && at("dock") < at("composer"), "thread → waiting entry → composer");
   const result = { id: "t0", assigneeId: "mia", conversation: "feishu-1", status: "review", updatedAt: "2026-11-19T09:00:00.000Z", reading: { phase: "review" }, title: "Export" };
   const elsewhere = { ...act, id: "t8", conversation: "main" }, answered = { ...release, id: "t9", receipt: { what: "answered", title: "Renewal", by: "web", at: "2026-11-19T10:30:00.000Z", text: "Send it" } };
   const page = { rows: [release, act, result, elsewhere, answered, { ...silent, snoozeUntil: "2999-01-01T00:00:00.000Z" }] as Record<string, unknown>[], agents: { mia: { id: "mia", name: "Mia" } }, view: "chat" };
@@ -1433,7 +1436,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   await sendReply("The PDF is in inbox/.");
   assert.deepEqual(sent(), ["/api/tasks/update", { id: "t1", note: "The PDF is in inbox/." }]);
   need.replying = ""; page.rows = [];
-  assert.deepEqual([needDock(page.agents.mia), sendReply("hello")], [null, null], "nothing waiting: nothing above the conversation, and a message is a message");
+  assert.deepEqual([needDock(page.agents.mia), sendReply("hello")], [null, null], "nothing waiting: nothing at the end of the conversation, and a message is a message");
   // What was settled is set among what was said, by time; a day later it is history. What the person wrote is their bubble,
   // quoting the work, until the record holds it as theirs; then the record's is the one shown.
   const fresh = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();

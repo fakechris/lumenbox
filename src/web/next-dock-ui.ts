@@ -1,12 +1,13 @@
 /**
- * Everything one agent waits on the person for, as one entry above its conversation (INV-1923).
+ * Everything one agent waits on the person for, as one entry at the end of its conversation (INV-1923, INV-2383).
  *
- * Each thing that waited was its own card at the foot of the conversation: three requests and a result
- * were four cards, a screen and a half of them, and what had been said was somewhere above. A person
- * answers one thing at a time. So what waits is one entry that stays at the top of the conversation
- * while the conversation scrolls under it: one card, "2 of 4" and the way to the next. It is redrawn
- * in place as the work moves; nothing is appended for a change. The inbox across agents is still there,
- * and is still the second way in.
+ * Each thing that waited was its own card in the conversation: three requests and a result were four
+ * cards, a screen and a half of them. A person answers one thing at a time. So what waits is one entry:
+ * one card, "2 of 4" and the way to the next, redrawn in place as the work moves. It stands where what
+ * an agent asks you stands in any chat: the newest thing, directly above the box you type in. It is
+ * outside what scrolls, so it is always on screen and covers no message; it was once docked at the
+ * top, the question there and the agent's last words at the foot, the whole history between them.
+ * The inbox across agents is still there, and is still the second way in.
  *
  * The box below is the conversation, always: what is typed there is the person's message, a bubble in the
  * thread (INV-2379). A card is answered on the card — its buttons, or Reply, which marks the box "replying
@@ -40,7 +41,7 @@ function dockShown(agent) {
   return { entries: entries, at: at, entry: entries[at] };
 }
 
-/** The one entry above the conversation, or null when nothing waits. */
+/** The one entry at the end of the conversation, or null when nothing waits. */
 function needDock(agent) {
   var shown = dockShown(agent), total = shown.entries.length;
   if (!shown.entry) return null;
@@ -59,8 +60,21 @@ function needDock(agent) {
   return dock;
 }
 
-/** The entry stands above the conversation, outside what scrolls: the conversation starts below it, so no message is half under it. */
+/**
+ * The entry stands between the conversation and the box you type in, outside what scrolls: the conversation ends above it, so no
+ * message is half under it, and the order a key reaches them is the order they are read in, thread → card → box.
+ */
 function placeDock(dock) { var bar = $("dock"); bar.replaceChildren(); bar.hidden = !dock; if (dock) bar.appendChild(dock); }
+
+/**
+ * When the entry appears or grows, the conversation above it gets shorter and its end would slip under the entry's edge: a person
+ * who was reading the end is kept at the end. A redraw measures that itself (renderView); this is for what changes in between.
+ */
+function dockStart() {
+  var view = $("view"), atEnd = true;
+  view.addEventListener("scroll", function () { atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; });
+  if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; }).observe(view);
+}
 
 /**
  * The end of the conversation, with no message cut in half at its top edge: what the edge would cut is scrolled out whole, and
