@@ -25,7 +25,12 @@ import {
   toZip,
   directoryShelfTemplates,
 } from "./template-directory.ts";
-import { shelfTemplates } from "./catalog.ts";
+import { legacyTemplatePaths, shelfTemplates } from "./catalog.ts";
+
+/** Every template that ships: the ones on the list, and the ported ones kept in `legacy/` (INV-2371). */
+function shipped(): { slug: string; path: string }[] {
+  return [...shelfTemplates().map(({ slug, path }) => ({ slug, path })), ...legacyTemplatePaths().map(path => ({ slug: `legacy/${path.split("/").pop()!.replace(/\.lumenbox-template\.json$/, "")}`, path }))];
+}
 
 function tmpDir(): string {
   return mkdtempSync(join(tmpdir(), "tpl-dir-test-"));
@@ -258,9 +263,9 @@ test("catalog.ts loads first without the template module cycle throwing (INV-237
 
 // ── the shelf ───────────────────────────────────────────────────────────────────────
 
-test("every template on the shelf stamps: each one reads through the path the server stamps with", () => {
-  const shelf = shelfTemplates();
-  assert.ok(shelf.length > 0);
+test("every template that ships reads through the path the server stamps with: the list's, and the legacy ones by path", () => {
+  const shelf = shipped();
+  assert.ok(shelfTemplates().length > 0 && legacyTemplatePaths().length === 56, "a list to pick from, and the 56 ported templates kept beside it");
   for (const entry of shelf) {
     const read = readTemplateAt(entry.path);
     assert.ok(!("problem" in read), `${entry.slug}: ${"problem" in read ? read.problem : ""}`);
@@ -367,10 +372,10 @@ function installs(template: BotTemplate): string {
   return JSON.stringify({ ...rest, skills: skills.map(entry), routines: routines.map(entry) });
 }
 
-test("every template on the shelf installs the same from a file, a folder and a zip: order, fill-ins and files (INV-2376)", () => {
+test("every template that ships installs the same from a file, a folder and a zip: order, fill-ins and files (INV-2376)", () => {
   const tmp = tmpDir();
-  const shelf = shelfTemplates();
-  assert.ok(shelf.length > 0, "there is a shelf to check");
+  const shelf = shipped();
+  assert.ok(shelf.length > 56, "the list and the legacy folder are both checked");
   let withFillIns = 0, outOfNameOrder = 0;
   for (const entry of shelf) {
     const read = readTemplateAt(entry.path);
@@ -380,7 +385,7 @@ test("every template on the shelf installs the same from a file, a folder and a 
     const slugs = template.skills.map(skill => skill.slug);
     if (slugs.join() !== [...slugs].sort((a, b) => a.localeCompare(b)).join()) outOfNameOrder += 1;
 
-    const dir = join(tmp, entry.slug);
+    const dir = join(tmp, entry.slug.replace("/", "-"));
     assert.ok("written" in toDirectory(template, dir), entry.slug);
     const fromFolder = fromDirectory(dir), fromArchive = fromZip(toZip(template));
     for (const [how, back] of [["folder", fromFolder], ["zip", fromArchive]] as const) {
@@ -395,7 +400,7 @@ test("every template on the shelf installs the same from a file, a folder and a 
     }
     // And the other way: a folder read and written again is the same bytes, file for file.
     assert.ok("template" in fromFolder);
-    const again = join(tmp, `${entry.slug}-again`);
+    const again = join(tmp, `${entry.slug.replace("/", "-")}-again`);
     assert.ok("written" in toDirectory(fromFolder.template, again), entry.slug);
     const walk = (root: string, at = ""): string[] => readdirSync(join(root, at), { withFileTypes: true }).flatMap(found => (found.isDirectory() ? walk(root, join(at, found.name)) : [join(at, found.name)])).sort();
     assert.deepEqual(walk(again), walk(dir), `${entry.slug}: the same files`);
