@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import { AgentRegistry } from "../agents/registry.ts";
 import { adminActor, administrationLedger } from "../host/admin-ledger.ts";
 import { verifyAuditPackage } from "../host/audit-verify.ts";
-import { auditExportRoute, organisationAuditStream, type AuditExportDeps } from "./audit-export-routes.ts";
+import { auditExportRoute, organisationAuditStream, organisationAuditTimeline, type AuditExportDeps } from "./audit-export-routes.ts";
 
 /** A response that keeps what was written: its head and its bytes. */
 function response(): { res: ServerResponse; head: () => Record<string, unknown> | undefined; bytes: () => Buffer } {
@@ -36,11 +36,14 @@ test("an Admin's export is written to the ledger first, and its link works once,
       refusedAdmin: () => { if (admin) return false; sent.push({ status: 403, body: { code: "role-needed" } }); return true; },
       caller, record, readJson: async () => ({ from: "2026-09-10T00:00:00Z", to: "2026-09-11T00:00:00Z" }),
       send: (status, body) => sent.push({ status, body }), stream: organisationAuditStream(home, registry, () => new Map()),
+      timeline: organisationAuditTimeline(home, registry, { byId: id => (id === "p-ann" ? { name: "Ann" } as never : undefined), list: () => [{ id: "p-ann", name: "Ann" } as never] }, () => new Map()),
     });
+    const timeline = async (caller: string, query = "") => { await auditExportRoute("GET /api/audit", new URL(`http://x/api/audit${query}`), response().res, deps(caller)); return sent.at(-1)!; };
     const post = (caller: string, record?: AuditExportDeps["record"]) => auditExportRoute("POST /api/audit/export", new URL("http://x/api/audit/export"), response().res, deps(caller, record));
     const ledger = () => readFileSync(join(home, "administration.jsonl"), "utf8");
 
-    // Not an Admin: refused, nothing written, no link.
+    // Not an Admin: refused, nothing written, no link, no timeline.
+    assert.equal((await timeline("p-ann")).status, 403);
     assert.equal(await post("p-ann"), true);
     assert.equal(sent.at(-1)!.status, 403);
     assert.throws(() => ledger(), /ENOENT/, "nothing on the ledger");
@@ -54,6 +57,13 @@ test("an Admin's export is written to the ledger first, and its link works once,
     const { url } = sent.at(-1)!.body as { url: string };
     const line = JSON.parse(ledger().trim()) as Record<string, unknown>;
     assert.deepEqual([line.act, line.by, line.subject], ["audit.export", "p-admin", "2026-09-10T00:00:00Z/2026-09-11T00:00:00Z"]);
+    // The timeline shows the sign-in and the export itself, newest first; a bad window is refused.
+    const page = (await timeline("p-admin")).body as { rows: { act: string; byName?: string }[] };
+    assert.deepEqual(page.rows.map(row => row.act), ["audit.export", "sign-in.signed-in"]);
+    assert.equal(page.rows[1]!.byName, "Ann");
+    assert.deepEqual((page as unknown as { people: unknown }).people, [{ id: "p-ann", name: "Ann" }], "the person filter's choices");
+    assert.deepEqual(((await timeline("p-admin", "?kind=sign-in")).body as typeof page).rows.map(row => row.act), ["sign-in.signed-in"]);
+    assert.equal((await timeline("p-admin", "?from=yesterday")).status, 400);
 
     const get = async (caller: string) => {
       const out = response();
