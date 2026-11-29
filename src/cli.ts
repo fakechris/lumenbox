@@ -53,18 +53,18 @@ import {
   resolveSummaryProvider,
 } from "./host/provider.ts";
 import type { TurnEvent } from "./host/turn.ts";
-import { decideUpgrade } from "./host/upgrade.ts"; import { HOST_BOX_PROMISE, recordHostBoxBundle } from "./host/host-box.ts"; import { headlessBoxdEnv } from "./box/headless-boxd.ts";
+import { decideUpgrade } from "./host/upgrade.ts"; import { HOST_BOX_PROMISE, recordHostBoxBundle } from "./host/host-box.ts"; import { boxdBundle, headlessBoxdEnv, missingBoxd } from "./box/headless-boxd.ts";
 import { DEFAULT_DISPLAY_INDEX } from "./protocol/index.ts";
 import { startWebServer } from "./web/server.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** The built box daemon this computer's native environment runs: one path from src/, dist/ and the installed app (INV-2390). */
+const daemonAt = boxdBundle(here);
 
 function agentboxHome(): string {
   return process.env.AGENTBOX_HOME ?? join(homedir(), ".agentbox");
 }
 
-/** The built box daemon (`npm run build:boxd`), beside this file's package whether run from src/ or bundled into dist/. */
-const boxdBundle = (): string => resolve(here, "..", "docker", "box", "boxd.cjs");
 
 function boxConfig(overrides: Partial<BoxConfig> = {}): BoxConfig {
   // The token comes from defaultBoxConfig, which every caller shares.
@@ -572,9 +572,9 @@ async function cmdHostUp(argv: string[]): Promise<number> {
   }
   if (!repos.some(r => r.path === workDir)) repos.push({ path: workDir, mode: "rw" });
   const port = typeof flags.get("--port") === "string" ? Number(flags.get("--port")) : 13380;
-  const bundlePath = boxdBundle();
+  const bundlePath = daemonAt;
   if (!existsSync(bundlePath)) {
-    err(`No boxd bundle at ${bundlePath}. Run \`npm run build:boxd\` first.`);
+    err(missingBoxd(bundlePath));
     return 1;
   }
   mkdirSync(workDir, { recursive: true });
@@ -1556,7 +1556,7 @@ async function main(): Promise<number> {
     case "supervision": return (await import("./supervision/main.ts")).cmdSupervision(rest, { uiToken: process.env.AGENTBOX_UI_TOKEN, keyFor: name => process.env[name] ?? (name === "OPENAI_API_KEY" ? process.env.OPENAI_TOKEN : undefined) }); // INV-1527: the app's watchdog + supervisor process
     case "bundle": return cmdBundle(rest); case "routines": return (await import("./host/routine-runs-cli.ts")).cmdRoutines(rest, out, err); // INV-1665
 
-    case "node": { const { AGENTBOX_NODE_CREDENTIAL: credential, ...baseEnv } = process.env; return (await import("./box/node-cli.ts")).cmdNode(rest, { credential, baseEnv, home: agentboxHome(), version: packageVersion(), boxdBundle: boxdBundle(), out, err, docker: (containerName, advertise) => { process.env.AGENTBOX_BOXD_PUBLISH_ADDRESS = advertise; const manager = new BoxManager(boxConfig({ containerName, host: advertise })); return { up: async () => ({ baseUrl: (await manager.up()).status.boxdUrl ?? "", token: manager.config.token }), down: () => manager.down() }; } }); } // an organisation's node (INV-1697); the credential never reaches a box daemon's environment
+    case "node": { const { AGENTBOX_NODE_CREDENTIAL: credential, ...baseEnv } = process.env; return (await import("./box/node-cli.ts")).cmdNode(rest, { credential, baseEnv, home: agentboxHome(), version: packageVersion(), boxdBundle: daemonAt, out, err, docker: (containerName, advertise) => { process.env.AGENTBOX_BOXD_PUBLISH_ADDRESS = advertise; const manager = new BoxManager(boxConfig({ containerName, host: advertise })); return { up: async () => ({ baseUrl: (await manager.up()).status.boxdUrl ?? "", token: manager.config.token }), down: () => manager.down() }; } }); } // an organisation's node (INV-1697); the credential never reaches a box daemon's environment
     case "host": {
       const [sub, ...hostArgs] = rest;
       if (sub === "up") return cmdHostUp(hostArgs);

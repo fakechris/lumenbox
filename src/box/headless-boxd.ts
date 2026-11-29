@@ -5,7 +5,7 @@
  * organisation's node (`agentbox node run`) start exactly the same thing.
  */
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Repository } from "../host/bundles.ts";
 
 /**
@@ -29,4 +29,22 @@ export function headlessBoxdEnv(base: NodeJS.ProcessEnv, input: { bind: string; 
     BOXD_REPOSITORIES: JSON.stringify(input.repositories),
     DISPLAY: "",
   };
+}
+
+/**
+ * Where the built daemon sits under the package root: `npm run build:boxd` writes it there, and
+ * electron-builder's `files` packs it at the same place in the installed app (Resources/app/, no
+ * asar), so one path serves a checkout and the app (INV-2390). `scripts/release-check.mjs` reads it
+ * off the packaged app.
+ */
+export const BOXD_BUNDLE = "docker/box/boxd.cjs";
+
+/** The daemon, from the directory of the module that asks: src/ in a checkout and in the app, dist/ when bundled. */
+export function boxdBundle(moduleDir: string): string {
+  return resolve(moduleDir, "..", BOXD_BUNDLE);
+}
+
+/** What the person is told when the daemon is not there, wherever they started it (`host up`, an organisation node). */
+export function missingBoxd(path: string): string {
+  return `no box daemon at ${path}, so this computer's native environment cannot start. In a source checkout, \`npm run build:boxd\` builds it; an installed app without it is a broken build: install the release again.`;
 }

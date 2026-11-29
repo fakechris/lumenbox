@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { holdsInstallation } from "../host/installation.ts";
@@ -124,4 +124,29 @@ test("the machine's screen opens only where the node was started with --screen, 
   }
   assert.deepEqual(envs.map(env => env.BOXD_NATIVE_SCREEN), ["1", undefined]);
   assert.deepEqual(posted.map(body => body.screen), [true, undefined]);
+});
+
+test("the box daemon is at one path from a checkout, a bundled CLI and the installed app; without it a node tells the organisation why (INV-2390)", async t => {
+  const { boxdBundle, BOXD_BUNDLE } = await import("./headless-boxd.ts");
+  const { nativeBox } = await import("./node-cli.ts");
+  const app = "/Applications/LumenBox.app/Contents/Resources/app";
+  // The app runs src/cli.ts from Resources/app (electron/main.cjs REPO), not an asar: the checkout's layout.
+  assert.deepEqual([boxdBundle("/repo/src"), boxdBundle("/repo/dist"), boxdBundle(`${app}/src`)], ["/repo/docker/box/boxd.cjs", "/repo/docker/box/boxd.cjs", `${app}/docker/box/boxd.cjs`]);
+  const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { build: { asar: boolean; files: string[] } };
+  assert.ok(manifest.build.asar === false && manifest.build.files.includes(BOXD_BUNDLE), "electron-builder packs it at that path in the app");
+
+  const posted: Record<string, unknown>[] = [];
+  const fetchImpl = (async (_url: string, init?: RequestInit) => { posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return Response.json({ state: "failed" }); }) as unknown as typeof fetch;
+  const home = scratch(t);
+  const missing = boxdBundle(`${home}/src`);
+  const lines: string[] = [];
+  const box = nativeBox({ name: "n1-native", bundle: missing, advertise: "127.0.0.1", port: 1, home, workDir: join(home, "work"), repositories: [], baseEnv: {}, fetchImpl, log: () => {} });
+  const runner = new NodeRunner({ control: "http://org.test", credential: "lbxn_x", version: "t", heartbeatMs: 60_000, log: line => lines.push(line), fetchImpl, boxes: [box] });
+  await runner.start();
+  await runner.beat();
+  await runner.stop();
+  assert.equal(posted.length, 2, "said at start and again on the beat, though nothing else started");
+  assert.deepEqual(Object.keys(posted[0]!).sort(), ["failed", "kind", "name", "node", "version"], "no address or token: nothing is listening");
+  assert.match(String(posted[0]!.failed), new RegExp(`^no box daemon at ${missing}, so this computer's native environment cannot start`));
+  assert.match(lines.join("\n"), /n1-native did not start: no box daemon at/);
 });
