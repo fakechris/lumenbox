@@ -11,7 +11,7 @@ import { drawFirstScreen, texts } from "./testing/first-screen-page.ts";
 import { UsageLog } from "../host/usage.ts";
 import { Principals } from "../host/principals.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { KubernetesBoxDriver } from "../box/kubernetes-box.ts";
+import { BOX_VOLUMES, KubernetesBoxDriver } from "../box/kubernetes-box.ts";
 import { KubeBoxes } from "../control/kube-box.ts";
 import { staticDecision } from "../control/policy.ts";
 import { fakeKubeApi } from "../control/testing/fake-kube.ts";
@@ -374,7 +374,7 @@ test("Computers inventories personal Kubernetes boxes and member removal keeps, 
     const principals = new Principals();
     principals.save(people);
     const fake = fakeKubeApi(), image = "lumenbox:test-version";
-    const kube = new KubeBoxes({ api: fake.api, namespace: "org", defaultImage: () => image, pollIntervalMs: 1, startTimeoutMs: 50 });
+    const kube = new KubeBoxes({ api: fake.api, namespace: "org", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 });
     const driver = new KubernetesBoxDriver({ boxes: kube, image, decision: staticDecision({}) });
     let base = "";
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "personal-lifecycle", useBox: false,
@@ -532,7 +532,7 @@ test("Computers inventories personal Kubernetes boxes and member removal keeps, 
     const removed = await removeMember("bob", { ...keepBob, boxIds: [bob, keptSpare] });
     assert.equal(removed.status, 200, JSON.stringify(removed.data));
     assert.equal(fake.pods.has(resource(bob)), false);
-    assert.equal([...fake.pvcs].filter(([name]) => name.startsWith(resource(bob))).length, 3);
+    assert.equal([...fake.pvcs].filter(([name]) => name.startsWith(resource(bob))).length, 2, "kept: work and config");
     assert.equal(registry.has(bea.id), true);
     assert.deepEqual((await call(collection, undefined, "bob")).status, 403);
     assert.equal(await invited(), false, "successful removal revokes the member’s invitations");
@@ -544,10 +544,10 @@ test("Computers inventories personal Kubernetes boxes and member removal keeps, 
     principals.reload(); principals.save([...principals.list(), { id: "bob", name: "Bob", role: "viewer", identities: ["web:bob"] }]);
     const sneak = await call(collection + "/remove", { id: bob, deleteData: true, deleteAgents: false }, "bob");
     assert.equal(sneak.status, 404, JSON.stringify(sneak.data));
-    assert.equal([...fake.pvcs].filter(([name]) => name.startsWith(resource(bob))).length, 3, "the kept data is still there");
+    assert.equal([...fake.pvcs].filter(([name]) => name.startsWith(resource(bob))).length, 2, "the kept data is still there");
     principals.reload(); principals.save(principals.list().filter(person => person.id !== "bob"));
     const spareVolumes = () => [...fake.pvcs.keys()].filter(name => name.startsWith(resource(keptSpare)));
-    assert.equal(spareVolumes().length, 3);
+    assert.equal(spareVolumes().length, 2);
     const eraseRetained = await call(collection + "/admin", { id: keptSpare, action: "delete", deleteAgents: false, agentIds: [] }, "admin");
     assert.equal(eraseRetained.status, 200, JSON.stringify(eraseRetained.data));
     assert.equal(spareVolumes().length, 0, "an admin can delete the kept data");

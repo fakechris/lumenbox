@@ -18,12 +18,20 @@ Three places, and which one a thing is in determines what destroys it.
 
 | Location | Survives | Destroyed by |
 | --- | --- | --- |
-| **Host state dir** (`~/.agentbox`) or the `hostd` volume | container recreate, image upgrade | deleting it |
-| **Box volumes** (`work`, `config`) | container recreate, image upgrade | `docker volume rm` |
+| **Host state dir** (`~/.agentbox`; an organisation's `/state`; or a self-contained box's `hostd` volume) | container recreate, image upgrade | deleting it |
+| **Box volumes** (`work`, `config`) | container recreate, image upgrade | `docker volume rm`; on Kubernetes, deleting the sandbox's data |
 | **Container layer** (everything else) | `docker stop`/`start` | `--recreate`, image upgrade |
 
 The third row is why the first two exist. Recreating a container is what upgrading an image
 means, and it takes the whole writable layer with it.
+
+How many volumes a box has follows from where its orchestrator runs. A box driven from outside —
+the desktop app's, and every member's sandbox in an organisation, whose orchestrator is the server
+— has two, `work` and `config`. A box that runs its own orchestrator — `--with-host` under Docker,
+a multi-tenant control plane's tenant — has a third, `hostd`, for that orchestrator's state
+(`docker/box/entrypoint.sh` writes `/home/hostd/.agentbox` only with `AGENTBOX_HOST_ENABLED=1`).
+On Kubernetes the caller chooses: `TENANT_VOLUMES` in `src/control/kubernetes.ts`, `BOX_VOLUMES`
+in `src/box/kubernetes-box.ts` (INV-2349).
 
 ## 2. Orchestrator state
 

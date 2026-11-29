@@ -42,7 +42,7 @@ import type { AllocatorKind, BoxHandle, BoxSpec, BoxTokens } from "./allocator.t
 import { newToken, StoreBackedAllocator } from "./allocator.ts";
 import { TOKEN_OVERLAP_SECONDS } from "../box/token-rotation.ts";
 import { containerNameFor } from "./compose.ts";
-import { KubeBoxes, type KubeBoxPlacement } from "./kube-box.ts";
+import { KubeBoxes, type KubeBoxPlacement, type VolumeName } from "./kube-box.ts";
 import type { KubeApi } from "./kube-client.ts";
 import { KubernetesError } from "./kube-client.ts";
 import type { AllocationPolicy } from "./policy.ts";
@@ -96,6 +96,9 @@ const TENANT_LABEL = "agentbox/tenant";
  * defaults that disagreed would strand every existing box (see the `find` override below).
  */
 export const DEFAULT_NAMESPACE = "agentbox";
+
+/** A tenant's box runs its own orchestrator (`AGENTBOX_HOST_ENABLED=1` below), whose state is the hostd volume. */
+export const TENANT_VOLUMES: readonly VolumeName[] = ["work", "config", "hostd"];
 
 export class KubernetesAllocator extends StoreBackedAllocator {
   readonly kind: AllocatorKind = "kubernetes";
@@ -154,6 +157,7 @@ export class KubernetesAllocator extends StoreBackedAllocator {
       // Resolved when first needed, not here: reading it consults the installation's config file,
       // which a constructor that only validates names has no business touching (INV-875).
       defaultImage: () => (resolvedDefaultImage ??= options.image ?? defaultBoxImage()),
+      volumes: TENANT_VOLUMES,
       ...(options.storageClassName !== undefined ? { storageClassName: options.storageClassName } : {}),
       ...(options.imagePullPolicy !== undefined ? { imagePullPolicy: options.imagePullPolicy } : {}),
       ...(options.relayUrl !== undefined ? { relayUrl: options.relayUrl } : {}),
