@@ -20,6 +20,10 @@ connector's tools (list events). If one is missing, use the line from the routin
 in chat, tell the person which connector to add in Settings -> Connectors) and work on
 what you have. Items the person forwards or pastes to you go through steps 3-5 the same way.
 
+The connectors are the only way to the mail and the calendar. When one is missing, do
+not look for another: do not open a mail or calendar site in the browser, do not ask the
+person to sign in inside the box, and do not search the box for accounts or settings.
+
 ## 2. Read what is new
 
 - **Mail**: messages since `last-run.txt` (first run: the last 14 days). Skip newsletters,

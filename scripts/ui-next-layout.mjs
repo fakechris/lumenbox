@@ -233,6 +233,29 @@ try {
       assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1, `${where}: a template's button leaves the panel`);
     }
     assert.ok(await making.locator(".template .chip").count() >= 1, `${where}: a team template is marked`);
+    // A team template's row says what its members need connected, and a create that lacks it is answered in the panel (INV-2397):
+    // the connector, the routines that do not run yet and the way to Settings, all inside the panel. The create itself is answered
+    // here, so the fixture gains no agent; what the server answers is template-waiting.test.ts.
+    const sales = making.locator(".template", { hasText: "mcp:crm" }).first();
+    assert.match(await sales.locator(".why").last().textContent(), lang === "en" ? /Needs mcp:crm connected$/ : /需要连接 mcp:crm$/, `${where}: the team row does not say what its members need`);
+    await making.route("**/api/templates/stamp", route => route.fulfill({ json: {
+      created: [{ id: meta.agent, name: "Shang" }, { id: "gen", name: "Gen" }],
+      waiting: [{ id: meta.agent, name: "Shang", connectors: ["mcp:crm"], routines: ["Morning sales brief"] }, { id: "gen", name: "Gen", connectors: ["mcp:crm"], routines: [] }],
+    } }));
+    await sales.locator("button.act").click();
+    const notice = making.locator("#made-notice");
+    await notice.waitFor();
+    assert.match(await notice.textContent(), lang === "en" ? /The mcp:crm connector is missing\.These routines do not run yet: Morning sales brief\./ : /缺少 mcp:crm 连接器。这些例行任务暂时不会运行：Morning sales brief。/, `${where}: the notice does not name the connector and the routine`);
+    for (const part of [notice, ...await notice.locator("button").all()]) {
+      const b = await part.boundingBox();
+      assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1 && b.y + b.height <= height + 1, `${where}: the notice leaves the panel`);
+      assert.equal(await part.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, `${where}: the notice's words are cut off`);
+    }
+    assert.equal(await notice.locator("button").count(), 2, `${where}: the way to Settings, and the conversation`);
+    if (process.env.UI_LAYOUT_SHOTS) await making.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `made-notice-${lang}-${width}.png`) });
+    await notice.locator("button.act-primary").click();
+    await making.getByRole("heading", { name: lang === "en" ? "Connected services" : "连接的外部服务", exact: true }).waitFor();
+    assert.equal(await making.locator("#member").isHidden(), true, `${where}: the panel stays over Settings`);
     await making.close(); cases++;
   }
 

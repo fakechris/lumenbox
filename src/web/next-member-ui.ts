@@ -42,6 +42,7 @@ function renderMember() {
   if (!agent) { closeMember(); return; }
   $("member-title").textContent = member.creating ? t("ui.next.member.new") : agent.name;
   // A new agent starts with how it is made (INV-2370): blank, from a template, or a template file. Each way is its own page.
+  if (member.creating && shelf.made) { inner.appendChild(madeNotice()); return; } // what a create left waiting for a connector (INV-2397)
   if (member.creating && member.way === "") { inner.appendChild(newAgentChoices()); return; }
   if (member.creating) inner.appendChild(newAgentBack());
   if (member.creating && member.way !== "blank") { inner.appendChild(member.way === "import" ? importBlock() : templateList()); return; }
@@ -110,7 +111,7 @@ function loadPauses() {
 
 function openMember(agentId) {
   if (!canDriveAgents()) return;
-  member.id = agentId || ""; member.creating = !agentId; member.open = "";
+  member.id = agentId || ""; member.creating = !agentId; member.open = ""; shelf.made = null;
   member.way = shelf.shared ? "import" : ""; // a shared link arrives at Import, already read
   member.boxId = chat.box;
   $("member").hidden = false; $("scrim").hidden = false;

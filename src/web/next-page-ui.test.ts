@@ -1131,6 +1131,37 @@ test("a tool is allowed, asked about or off; a floor removes the choices below i
   assert.deepEqual(plain(toolsSaved(rows, ["bash", "ext__tool"], perms)), { tools: ["bash", "WebFetch", "edit_file", "ext__tool"], toolPermissions: { groups: { web: "ask" }, tools: { edit_file: "ask" } } }, "a tool the page does not list is kept");
 });
 
+// INV-2397: which routines do not run for want of a connector reached a person only if the new agent said it.
+test("after a create that lacks a connector the panel stays and names the connector and the routines; with nothing missing the conversation opens", async () => {
+  const t = (key: string, vars?: Record<string, unknown>) => key + (vars ? ":" + Object.values(vars).join("/") : "");
+  const waitingNotes = pageFunction("waitingNotes", { t }), plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+  const waiting = [
+    { id: "a1", name: "Shang", connectors: ["mcp:crm"], routines: ["Morning sales brief", "Weekly pipeline"] },
+    { id: "a2", name: "Gen", connectors: ["mcp:crm", "mcp:mail"], routines: [] },
+    { id: "a3", name: "Lin", connectors: [], routines: [] },
+  ];
+  assert.deepEqual(plain(waitingNotes(waiting)), [
+    { agent: "Shang", lacks: "ui.next.new.lacks:mcp:crm", idle: "ui.next.new.idle:Morning sales brief, Weekly pipeline" },
+    { agent: "Gen", lacks: "ui.next.new.lacksN:mcp:crm, mcp:mail", idle: "" },
+  ], "an agent that lacks nothing is not listed; one with no routine waiting says only the connector");
+  assert.deepEqual(plain(waitingNotes(undefined)), [], "a reply with no list says nothing");
+
+  const did: string[] = [], shelf = { made: null as null | { first: string; names: string; notes: unknown[] } };
+  const shelfMade = pageFunction("shelfMade", {
+    t, shelf, waitingNotes, toast: (text: string) => did.push("toast " + text), closeMember: () => did.push("close"), renderMember: () => did.push("render"),
+    refresh: () => { did.push("refresh"); return Promise.resolve(); }, openChat: (id: string) => did.push("open " + id),
+  });
+  const created = [{ id: "a1", name: "Shang" }, { id: "a2", name: "Gen" }];
+  shelfMade(created, waiting);
+  assert.deepEqual(did, ["toast ui.next.shelf.made:Shang, Gen", "render", "refresh"], "the panel is drawn again and not closed; no conversation is opened over it");
+  assert.deepEqual([shelf.made?.first, shelf.made?.names, shelf.made?.notes.length], ["a1", "Shang, Gen", 2]);
+  did.length = 0; shelf.made = null;
+  shelfMade(created, waiting.map(row => ({ ...row, connectors: [], routines: [] })));
+  await Promise.resolve();
+  assert.deepEqual(did, ["toast ui.next.shelf.made:Shang, Gen", "close", "refresh", "open a1"], "nothing missing: as before, straight to the conversation");
+  assert.equal(shelf.made, null, "and nothing is kept to show");
+});
+
 // INV-2370: one word for what an agent is made from. The rows were four groups under four names (ready-made, made
 // here, roles, crews); a team's line ended "· , ," because members were read as objects; a title equal to the name was said twice.
 test("every template is one row: the person's own first, a team template with who is on it, and nothing said twice", () => {
@@ -1143,8 +1174,8 @@ test("every template is one row: the person's own first, a team template with wh
     mine: [{ agentId: "a1", agentName: "Mia", version: 3, name: "Weekly reporter", description: "Writes the weekly report." }],
     catalog: [
       { kind: "expert", slug: "lin", name: "Lin", title: "工程师", summary: "Builds what was specified.", domain: "engineering", skills: ["code-work"] },
-      { kind: "crew", slug: "ship", name: "研发团队", summary: "Product specifies, engineering builds.", domain: "engineering", members: ["mo", "lin"], team: [{ name: "Mo", title: "产品" }, { name: "Lin", title: "工程师" }] },
-      { kind: "crew", slug: "media-desk", name: "内容团队", summary: "One source, three forms.", domain: "media", members: ["jian"], team: [{ name: "Jian", title: "主笔" }] },
+      { kind: "crew", slug: "ship", name: "研发团队", summary: "Product specifies, engineering builds.", domain: "engineering", members: ["mo", "lin"], team: [{ name: "Mo", title: "产品" }, { name: "Lin", title: "工程师" }], needs: [] },
+      { kind: "crew", slug: "media-desk", name: "内容团队", summary: "One source, three forms.", domain: "media", members: ["jian"], team: [{ name: "Jian", title: "主笔" }], needs: ["mcp:crm", "mcp:calendar"] },
     ],
   }))) as Row[];
   assert.deepEqual(rows.map(row => [row.kind, row.name, row.send]), [
@@ -1153,6 +1184,7 @@ test("every template is one row: the person's own first, a team template with wh
   ], "two kinds only: the person's own first, then the built-in ones, then the template files");
   assert.deepEqual([rows[4]!.title, rows[4]!.note], ["", ""], "a title that repeats the name is not said again");
   assert.equal(templateHolds(rows[2]), "Mo（产品） · Lin（工程师）", "a team template says who is on it, by name and by what each does");
+  assert.equal(templateHolds(rows[3]), "Jian（主笔） · ui.next.new.needs:mcp:crm, mcp:calendar", "and what its members need connected, as a single template's row does (INV-2397)");
   assert.equal(templateHolds(rows[4]), "ui.next.new.skills:2 · ui.next.new.routines:1 · ui.next.new.needs:feishu");
   assert.equal(templateHolds(rows[0]), "ui.next.new.yours:Mia/3");
   assert.equal(templateHolds(rows[1]), "ui.next.new.skills:1", "nothing is listed that is not there");
@@ -1176,18 +1208,22 @@ test("a template file is refused by kind and by size before it is sent; a zip go
 test("the plus opens on the three ways to make an agent; each way is its own page, and a shared link arrives at Import", () => {
   const made: string[] = [], inner = fakeEl("div"), title = fakeEl("h2");
   const member = { id: "", creating: true, way: "", boxId: "box", paused: {}, allTools: [], open: "" };
+  const kept = { made: null as unknown };
   const renderMember = pageFunction("renderMember", {
-    member, next: { agents: {} }, $: (id: string) => (id === "member-inner" ? Object.assign(inner, { replaceChildren: () => { inner.kids.length = 0; } }) : title), t: (key: string) => key,
+    member, shelf: kept, madeNotice: () => (made.push("notice"), fakeEl("div")), next: { agents: {} }, $: (id: string) => (id === "member-inner" ? Object.assign(inner, { replaceChildren: () => { inner.kids.length = 0; } }) : title), t: (key: string) => key,
     newAgentChoices: () => (made.push("choices"), fakeEl("div")), newAgentBack: () => (made.push("back"), fakeEl("button")),
     templateList: () => (made.push("templates"), fakeEl("div")), importBlock: () => (made.push("import"), fakeEl("div")),
     closeMember: () => {}, el: fakeEl, field: () => { throw new Error("the blank form is not drawn until it is chosen"); },
   });
   renderMember(); member.way = "template"; renderMember(); member.way = "import"; renderMember();
   assert.deepEqual(made, ["choices", "back", "templates", "back", "import"]);
+  kept.made = { notes: [] }; made.length = 0; renderMember();
+  assert.deepEqual(made, ["notice"], "what a create left waiting is said in the panel before anything else (INV-2397)");
 
-  const opened = { id: "", creating: false, way: "x", boxId: "", open: "" }, shelf = { shared: null as unknown };
+  const opened = { id: "", creating: false, way: "x", boxId: "", open: "" }, shelf = { shared: null as unknown, made: { notes: [] } as unknown };
   const openMember = pageFunction("openMember", { member: opened, shelf, chat: { box: "box" }, canDriveAgents: () => true, $: () => ({ hidden: true }), renderMember: () => {} });
   openMember(""); assert.equal(opened.way, "", "the plus starts at the three ways");
+  assert.equal(shelf.made, null, "and a notice from an earlier create is not shown again");
   shelf.shared = { shareId: "s" }; openMember(""); assert.equal(opened.way, "import");
 });
 

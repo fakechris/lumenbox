@@ -211,7 +211,7 @@ import {
   crewTeam, expertNamed,
   shelfTemplates, summaryIn,
 } from "../host/catalog.ts";
-import { shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
+import { connectedFor, type CreatedRow, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
 import { rescueMessage, rescueStuck } from "../host/rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
@@ -233,7 +233,6 @@ import { SentRootsLedger, sentRootsPath } from "../channels/sent-roots.ts";
 import { poppyRoute } from "./poppy-routes.ts";
 import { isLive, isTaskStatus, type Task } from "../host/tasks.ts";
 import { UnknownAgentError } from "../host/task-agents.ts";
-import { connectorSatisfied } from "../host/mcp-connectors.ts";
 import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
 import { BoxUpdateService, boxUpdateRoute } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
@@ -3519,6 +3518,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         return mayReadScopedEvent(event, { agent: mayReadAgent, box: mayReadBox, defaultBox: registry.box.id,
           task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && (task.assigneeId ? mayReadAgent(task.assigneeId) : task.requester === principals.resolve(caller.userId!).id); } });
       };
+      const connectedHere = (connectors: readonly string[]) => connectedFor(connectors, channelRecords.map(record => record.type), orchestrator.mcp.statuses().map(status => status.name));
       const templateTarget = (requested: unknown): string | undefined => {
         if (requested !== undefined && typeof requested !== "string") {
           send(res, 400, apiError("box-id-invalid")); return;
@@ -5125,7 +5125,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const existing = new Set(registry.agentsIn(targetBox).map(agent => agent.profile.name));
-          const created: { id: string; name: string }[] = [];
+          const created: CreatedRow[] = [];
           const skipped: string[] = [];
           for (const row of rows) {
             if (existing.has(row.name)) { skipped.push(row.name); continue; }
@@ -5134,16 +5134,16 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             // first turn is the same first turn. A crew's members arrive on the crew's team.
             const imported = orchestrator.importTemplate(row.template, {
               caller,
-              connected: ["browser", ...channelRecords.map(record => record.type)],
+              connected: connectedHere(row.template.connectors),
               shareId: `catalog:${row.slug}`, tags: crewTeam(slug),
               ...(targetBox !== undefined ? { boxId: targetBox } : {}),
               log,
             });
             existing.add(row.name);
-            created.push({ id: imported.agent.id, name: imported.agent.profile.name });
+            created.push(createdRow(row.template, imported));
             log(`catalog ${slug}: created ${imported.agent.profile.name} (${imported.agent.id})`);
           }
-          send(res, 200, { slug, created, skipped });
+          send(res, 200, { slug, ...createdReply(created), skipped });
           return;
         }
 
@@ -5194,13 +5194,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             }
             const imported = orchestrator.importTemplate(parsed.template, {
               caller,
-              connected: ["browser", ...channelRecords.map(record => record.type)],
+              connected: connectedHere(parsed.template.connectors),
               shareId: `shelf:${entry.slug}`,
               ...(boxId !== undefined ? { boxId } : {}),
               name: freeName(name ?? entry.name),
               log,
             });
-            send(res, 200, { created: [{ id: imported.agent.id, name: imported.agent.profile.name }] });
+            send(res, 200, createdReply([createdRow(parsed.template, imported)]));
             return;
           }
           if (typeof body.catalogSlug === "string" && body.catalogSlug !== "") {
@@ -5209,19 +5209,19 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               send(res, 404, apiError("catalog-unknown", { slug: body.catalogSlug }));
               return;
             }
-            const created: { id: string; name: string }[] = [];
+            const created: CreatedRow[] = [];
             for (const row of rows) {
               const imported = orchestrator.importTemplate(row.template, {
                 caller,
-                connected: ["browser", ...channelRecords.map(record => record.type)],
+                connected: connectedHere(row.template.connectors),
                 shareId: `catalog:${row.slug}`, tags: crewTeam(body.catalogSlug),
                 ...(boxId !== undefined ? { boxId } : {}),
                 ...(name !== undefined && rows.length === 1 ? { name } : {}),
                 log,
               });
-              created.push({ id: imported.agent.id, name: imported.agent.profile.name });
+              created.push(createdRow(row.template, imported));
             }
-            send(res, 200, { created });
+            send(res, 200, createdReply(created));
             return;
           }
           const sourceAgent = typeof body.agentId === "string" ? registry.tryGet(body.agentId) : undefined;
@@ -5245,12 +5245,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           const imported = orchestrator.importTemplate(parsed.template, {
             caller,
-            connected: ["browser", ...channelRecords.map(record => record.type)],
+            connected: connectedHere(parsed.template.connectors),
             ...(boxId !== undefined ? { boxId } : {}),
             ...(name !== undefined ? { name } : {}),
             log,
           });
-          send(res, 200, { created: [{ id: imported.agent.id, name: imported.agent.profile.name }] });
+          send(res, 200, createdReply([createdRow(parsed.template, imported)]));
           return;
         }
         // Setup progress per box a person may read; installation controls are the admin's (first-screen-route.ts, INV-2311).
@@ -6297,13 +6297,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, { error: parsed.problem });
             return;
           }
-          const connected = [
-            "browser",
-            ...channelRecords.map(record => record.type),
-            // every connector the template names that a configured MCP server or a live
-            // connector door satisfies; the rest stay pending and the setup turn asks (mcp-connectors.ts)
-            ...parsed.template.connectors.filter(connector => connectorSatisfied(connector, orchestrator.mcp.statuses().map(status => status.name))),
-          ];
+          const connected = connectedHere(parsed.template.connectors); // the rest stay pending (template-intake.ts)
           // The template's bundle references against the target box's own bundles (INV-421):
           // resolved, missing, or a same-named bundle that does not cover the needs. Nothing
           // is attached from a name; the gaps travel to the setup cue and back to the caller.
@@ -6346,7 +6340,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             });
           });
           const coverage = orchestrator.credentials.forAgent(agent.id, templateSkillNeeds([...parsed.template.skills, ...parsed.template.routines]), caller.userId)?.coverage; const said = coverage === undefined ? undefined : templateCredentialEvent({ id: agent.id, name: agent.profile.name }, parsed.template.profile.name, coverage); if (said !== undefined) broadcast(said); // what the imported work needs and lacks, said before anyone asks it for anything (INV-1666)
-          send(res, 200, { id: agent.id, name: agent.profile.name, templateId: imported.id, pending, ...(coverage !== undefined ? { coverage } : {}) });
+          send(res, 200, { id: agent.id, name: agent.profile.name, templateId: imported.id, pending, waiting: [createdRow(parsed.template, imported)], ...(coverage !== undefined ? { coverage } : {}) });
           return;
         }
 

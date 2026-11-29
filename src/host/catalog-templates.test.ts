@@ -101,13 +101,10 @@ test("every team template names members that exist, in both languages, and each 
   }
 });
 
-test("the CreateAgent menu tells the agent which team templates a person adds, and offers the others as before", () => {
+test("the CreateAgent menu offers every team template by its slug, the ones that carry routines with the rest", () => {
   const menu = catalogMenu();
-  for (const crew of CATALOG_CREWS) {
-    assert.match(menu, new RegExp(`\\b${crew.slug}\\b`));
-    const onPage = crew.members.some(member => expertNamed(member) === undefined);
-    const told = menu.indexOf("Team templates the person adds themselves");
-    if (onPage) assert.ok(told >= 0 && menu.indexOf(crew.slug) > told, `${crew.slug}: carries routines, so the person adds it`);
-    else assert.ok(told < 0 || menu.indexOf(crew.slug) < told, `${crew.slug}: made by CreateAgent`);
-  }
+  const crews = menu.indexOf("Crews (");
+  assert.ok(crews >= 0);
+  for (const crew of CATALOG_CREWS) assert.ok(menu.indexOf(`${crew.slug} (`, crews) > crews, `${crew.slug}: made by CreateAgent`);
+  assert.doesNotMatch(menu, /adds themselves|From a template/);
 });
