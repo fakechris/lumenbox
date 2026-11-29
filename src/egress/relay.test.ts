@@ -135,13 +135,18 @@ test("a cloud metadata address or a host port off the channel list is refused be
   try {
     await stream("169.254.169.254", 80);
     await stream("127.0.0.1", 9);
+    // This machine in IPv4-mapped hex, which once read as public and was dialled (INV-2363). The
+    // metadata spelling is asked of hardDeniedAddress alone: a regression here would dial it.
+    await stream("::ffff:7f00:1", 9);
     const ok = await stream("127.0.0.1", upstreamPort);
     assert.match(ok, /hi there/);
     await new Promise(resolve => setTimeout(resolve, 50));
-    assert.deepEqual(events.map(e => [e.allowed, e.reason, e.closed]), [[false, "hard-denied", undefined], [false, "hard-denied", undefined], [true, undefined, undefined], [true, undefined, true]]);
+    const refused: [boolean, string | undefined, boolean | undefined] = [false, "hard-denied", undefined];
+    assert.deepEqual(events.map(e => [e.allowed, e.reason, e.closed]), [refused, refused, refused, [true, undefined, undefined], [true, undefined, true]]);
     assert.equal(events[0]!.detail, "cloud metadata address");
     assert.match(events[1]!.detail ?? "", /host port 9 is not an explicit channel/);
-    const closed = events[3]!;
+    assert.match(events[2]!.detail ?? "", /host port 9 is not an explicit channel/);
+    const closed = events[4]!;
     assert.ok((closed.bytesDown ?? 0) >= "hi there".length, "bytes down counted");
     assert.ok(typeof closed.ms === "number");
     assert.equal(closed.host, "127.0.0.1");
