@@ -1,7 +1,7 @@
 ---
 module: src/egress
 tags: [ssrf, address-guard, ipv6, url-parser, egress-relay]
-problem_type: security
+problem_type: best-practice
 found: 2026-11-29, INV-2363
 ---
 # An IPv4 address written as IPv6 must be judged as the IPv4 address: parse to bytes, never cut a prefix
