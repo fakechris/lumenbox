@@ -30,6 +30,8 @@ test("every error the document lists for an operation is provoked on it, and an 
     new box.Principals().save(staying.filter(person => person.id !== "ivy"));
     try { return await finish(); } finally { new box.Principals().save(staying); }
   };
+  /** The credential and the address whose request budget `api-rate-limited` spends, once for the file. */
+  const busy: { token?: string; from: string } = { from: box.fresh() };
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
@@ -144,16 +146,26 @@ test("every error the document lists for an operation is provoked on it, and an 
       return box.call(operation, { token: without.token });
     },
     "api-param-unknown": async operation => box.call(operation, { query: "?nope=1", ...(operation.auth === "none" ? {} : { token: (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token }) }),
+    // The limiter counts a credential's requests, or an address's without one, across every operation (frame.ts `limited`):
+    // the budget is spent once on the cheapest read, then each operation is asked once over it. Spending it again on every
+    // operation ran ~18,000 real requests through their handlers and took the file past its 30 seconds on CI (INV-2344).
     "api-rate-limited": async operation => {
-      const from = box.fresh();
-      const token = operation.auth === "none" ? undefined : (await box.mint({ principalId: "dee", label: "busy", scopes: SCOPE_NAMES })).token;
-      for (let sent = 0; sent < 700; sent += 50) {
-        const answers = await Promise.all(Array.from({ length: 50 }, () => box.call(operation, { from, ...(token === undefined ? {} : { token }) })));
-        const limited = answers.find(answer => answer.status === 429);
-        for (const answer of answers) if (answer !== limited) await answer.body?.cancel();
-        if (limited !== undefined) return limited;
+      const anonymous = operation.auth === "none";
+      if (!anonymous && busy.token === undefined) busy.token = (await box.mint({ principalId: "dee", label: "busy", scopes: SCOPE_NAMES })).token;
+      const over = { from: busy.from, ...(anonymous ? {} : { token: busy.token }) };
+      const cheapest = box.op(anonymous ? "getMeta" : "getMe");
+      // Not spent yet, or its window ended in between: spend it, and ask this operation again.
+      for (let round = 0; round < 3; round += 1) {
+        const answer = await box.call(operation, over);
+        if (answer.status === 429) return answer;
+        await answer.body?.cancel();
+        for (let sent = 0; sent < 700; sent += 50) {
+          const answers = await Promise.all(Array.from({ length: 50 }, () => box.call(cheapest, over)));
+          for (const spent of answers) await spent.body?.cancel();
+          if (answers.some(spent => spent.status === 429)) break;
+        }
       }
-      throw new Error("never limited");
+      throw new Error(`${operation.operationId} never limited`);
     },
     "api-param-invalid": async operation => {
       const token = (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token;
