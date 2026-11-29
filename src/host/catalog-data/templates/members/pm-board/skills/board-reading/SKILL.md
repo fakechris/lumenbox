@@ -112,6 +112,11 @@ When the person asks you about the board and it is not connected, the whole answ
 one line: "I cannot read the task board: the task-board connector is not connected.
 Connect it in Settings -> Connectors."
 
+The board is the team's own tracker, reached only through the task-board connector. The
+app's built-in Tasks tool holds the work given to you and your teammates here; it is
+not the board. Never read it in the board's place, and never write a snapshot or a day
+section from it.
+
 ## Friday handover
 
 After Friday's section is written:
