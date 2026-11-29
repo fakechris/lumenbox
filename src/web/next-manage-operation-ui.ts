@@ -12,11 +12,13 @@
 export const NEXT_MANAGE_OPERATION_JS = `
 // manage.operation: { id, data, error } while one operation's detail is open; null otherwise.
 function manageOpenOperation(id) {
-  manage.operation = { id: id, data: null, error: "" }; render();
+  var open = { id: id, data: null, error: "" };
+  manage.operation = open; render();
+  // Only the detail this read was for takes its answer: opening it again starts a new one.
   getJson("/api/work-management/operation?id=" + encodeURIComponent(id)).then(function (got) {
-    if (manage.operation && manage.operation.id === id) manage.operation.data = got;
+    if (manage.operation === open) open.data = got;
   }, function (error) {
-    if (manage.operation && manage.operation.id === id) manage.operation.error = error.message || String(error);
+    if (manage.operation === open) open.error = error.message || String(error);
   }).then(function () { if (next.view === "system") render(); });
 }
 

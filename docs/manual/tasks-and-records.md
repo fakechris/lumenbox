@@ -63,7 +63,8 @@ nobody takes it until a person presses *Commit*.
   *Disable* or *Discard* on a row; the server says what it covers before the second press does it.
   *See what it changed* — under the result, and on that operation's row in *Ended* while any of its
   items is not confirmed — shows who did it and when, each item with its action and whether it was
-  confirmed, and any error. It is read-only, and opens only for the Admin who made the operation.
+  confirmed, and any error. It is read-only, and opens only for the Admin who made the operation,
+  while they may still see every item in it; otherwise the page shows the server's refusal.
 - **Open a task:** click its id or title. The detail shows *Deliverables* (each file with
   *Download*), *Configuration vN* (the agent's settings it ran on), *Division of work*, and the
   history with its evidence.

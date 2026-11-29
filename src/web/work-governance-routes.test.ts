@@ -24,9 +24,10 @@ test("an operation's detail answers the Admin who made it, and refuses a non-Adm
   });
 
   const mine = await ask("ada");
-  assert.equal(mine?.status, 200);
-  assert.equal((mine?.body as { by: string }).by, "ada");
-  assert.deepEqual((mine?.body as { results: unknown[] }).results, [{ key: ROW.key, state: "confirmed", detail: undefined }]);
+  assert.ok(mine);
+  assert.equal(mine.status, 200);
+  assert.equal((mine.body as { by: string }).by, "ada");
+  assert.deepEqual((mine.body as { results: unknown[] }).results, [{ key: ROW.key, state: "confirmed", detail: undefined }]);
   assert.deepEqual(await ask("ada", true), { status: 0, body: {} }, "not an Admin: refused before the ledger is read");
   assert.equal((await ask("grace"))?.status, 409, "another Admin's operation is not theirs to read");
   readable = false;
