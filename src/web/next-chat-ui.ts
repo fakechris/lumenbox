@@ -510,7 +510,7 @@ function chatEvent(event) {
   }
   // One thing told mid-turn stays said too, with its files, and the turn goes on below it (INV-1853).
   else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [] }]); render(); }
-  else if (event.type === "tool_start") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text = ""; chat.live.doing = event.phrase || event.tool || ""; render(); }
+  else if (event.type === "tool_start") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text = ""; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render(); }
   else if (event.type === "retrying" && chat.live) {
     if (event.discardPartial) chat.live.text = "";
     chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt }); render();
