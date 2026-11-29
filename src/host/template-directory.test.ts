@@ -1,29 +1,31 @@
 /**
- * Directory-based template format: round-trip between BotTemplate ↔ directory ↔ zip,
- * and the shelf scanner that discovers directory templates beside JSON ones.
+ * Directory-based template format: round-trip between BotTemplate ↔ directory ↔ zip, the shelf
+ * scanner that discovers directory templates beside JSON ones, and every refusal that keeps a
+ * folder or a zip from reading outside itself, from blowing up, or from carrying what a v1 file
+ * could not (INV-2372).
  */
 
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import { deflateRawSync } from "node:zlib";
-import {
-  type BotTemplate,
-  TEMPLATE_FORMAT,
-  parseTemplate,
-} from "./template.ts";
+import { crc32, deflateRawSync } from "node:zlib";
+import { type BotTemplate, TEMPLATE_FORMAT } from "./template.ts";
 import {
   fromDirectory,
   toDirectory,
   isTemplateDirectory,
   fromZip,
+  readTemplateAt,
   readTemplatePath,
   saveTemplate,
   toZip,
   directoryShelfTemplates,
 } from "./template-directory.ts";
+import { shelfTemplates } from "./catalog.ts";
 
 function tmpDir(): string {
   return mkdtempSync(join(tmpdir(), "tpl-dir-test-"));
@@ -211,12 +213,8 @@ test("directoryShelfTemplates ignores directories without template.json", () => 
 // The page takes an archive a person was sent, so an archive is not ours to trust: one that claims,
 // or turns out, to unpack to more than a template may hold is refused as a problem and not thrown.
 test("an archive that unpacks to more than a template may hold is refused: by what it claims, and by what it turns out to be", () => {
-  const entry = (name: string, raw: Buffer, claimed: number) => {
-    const data = deflateRawSync(raw), header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(8, 8);
-    header.writeUInt32LE(data.length, 18); header.writeUInt32LE(claimed, 22); header.writeUInt16LE(Buffer.byteLength(name), 26);
-    return Buffer.concat([header, Buffer.from(name), data]);
-  };
+  // A real archive (central directory and all): rawZip, below, builds one byte by byte.
+  const entry = (name: string, raw: Buffer, claimed: number) => rawZip([{ name, data: raw, method: 8, size: claimed }]);
   const big = Buffer.alloc(5 * 1024 * 1024, 0x61); // 5 MB of one letter: a few kilobytes deflated
   const honest = fromZip(entry("t/template.json", big, big.length));
   assert.ok("problem" in honest && /more than a template file may be/.test(honest.problem), JSON.stringify(honest));
@@ -244,4 +242,237 @@ test("a template is read from wherever a person has it and saved the way the fla
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ── loading: no import cycle ────────────────────────────────────────────────────────
+
+test("catalog.ts loads first without the template module cycle throwing (INV-2372)", () => {
+  // A fresh process: in this one the modules are already loaded in a safe order.
+  const catalog = fileURLToPath(new URL("./catalog.ts", import.meta.url));
+  const template = fileURLToPath(new URL("./template.ts", import.meta.url));
+  const script = `await import(${JSON.stringify(catalog)}); const t = await import(${JSON.stringify(template)}); console.log(t.TOOL_TIERS.desk.length > 0);`;
+  const run = spawnSync(process.execPath, ["--experimental-transform-types", "--no-warnings", "--input-type=module", "-e", script], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), "true");
+});
+
+// ── the shelf ───────────────────────────────────────────────────────────────────────
+
+test("every template on the shelf stamps: each one reads through the path the server stamps with", () => {
+  const shelf = shelfTemplates();
+  assert.ok(shelf.length > 0);
+  for (const entry of shelf) {
+    const read = readTemplateAt(entry.path);
+    assert.ok(!("problem" in read), `${entry.slug}: ${"problem" in read ? read.problem : ""}`);
+  }
+});
+
+test("a template folder on the shelf is stamped from the folder, not read as a file", () => {
+  const tmp = tmpDir();
+  const dir = join(tmp, "folder-bot");
+  toDirectory(MINIMAL_TEMPLATE, dir);
+  const read = readTemplateAt(dir);
+  assert.ok(!("problem" in read), "problem" in read ? read.problem : "");
+  assert.equal(read.template.skills.length, 2);
+  rmSync(tmp, { recursive: true });
+});
+
+// ── a folder: contained, bounded, the same rules as a v1 file ───────────────────────
+
+function writtenFolder(): { tmp: string; dir: string } {
+  const tmp = tmpDir();
+  const dir = join(tmp, "tpl");
+  assert.ok(!("problem" in toDirectory(MINIMAL_TEMPLATE, dir)));
+  return { tmp, dir };
+}
+
+function refused(result: { template: BotTemplate } | { problem: string }, pattern: RegExp): void {
+  assert.ok("problem" in result, "expected a refusal");
+  assert.match(result.problem, pattern);
+}
+
+test("a folder refuses a symbolic link inside a skill, to a file or to a folder outside it", () => {
+  const { tmp, dir } = writtenFolder();
+  writeFileSync(join(tmp, "outside.md"), "secret from outside the template\n");
+  symlinkSync(join(tmp, "outside.md"), join(dir, "skills/hello-world/leak.md"));
+  refused(fromDirectory(dir), /leak\.md is a symbolic link/);
+  rmSync(join(dir, "skills/hello-world/leak.md"));
+  mkdirSync(join(tmp, "elsewhere"));
+  writeFileSync(join(tmp, "elsewhere/SKILL.md"), "---\nname: x\ndescription: y\n---\n");
+  symlinkSync(join(tmp, "elsewhere"), join(dir, "skills/linked"));
+  refused(fromDirectory(dir), /skills\/linked is a symbolic link/);
+  rmSync(tmp, { recursive: true });
+});
+
+test("a folder refuses a file over the per-file limit, a binary, and a skill folder without SKILL.md", () => {
+  const { tmp, dir } = writtenFolder();
+  writeFileSync(join(dir, "skills/hello-world/big.md"), "x".repeat(256 * 1024 + 1));
+  refused(fromDirectory(dir), /big\.md is 262145 bytes/);
+  rmSync(join(dir, "skills/hello-world/big.md"));
+  writeFileSync(join(dir, "skills/hello-world/blob.md"), Buffer.from([0xff, 0xfe, 0x00, 0x80]));
+  refused(fromDirectory(dir), /blob\.md is not UTF-8 text/);
+  rmSync(join(dir, "skills/hello-world/blob.md"));
+  mkdirSync(join(dir, "skills/empty"));
+  writeFileSync(join(dir, "skills/empty/notes.md"), "no SKILL.md here\n");
+  refused(fromDirectory(dir), /skills\/empty has no SKILL\.md/);
+  rmSync(tmp, { recursive: true });
+});
+
+test("a folder refuses more than its total size, and more entries than it may hold", () => {
+  const { tmp, dir } = writtenFolder();
+  for (let i = 0; i < 9; i += 1) writeFileSync(join(dir, `skills/hello-world/part-${i}.md`), "y".repeat(250 * 1024));
+  refused(fromDirectory(dir), /more than 2097152 bytes/);
+  rmSync(tmp, { recursive: true });
+  const crowded = writtenFolder();
+  mkdirSync(join(crowded.dir, "skills/hello-world/many"));
+  for (let i = 0; i < 2001; i += 1) writeFileSync(join(crowded.dir, `skills/hello-world/many/${i}.md`), "z");
+  refused(fromDirectory(crowded.dir), /more than 2000 files and folders/);
+  rmSync(crowded.tmp, { recursive: true });
+});
+
+test("a folder is held to the v1 rules: a skill a v1 file may not carry is refused the same way", () => {
+  const { tmp, dir } = writtenFolder();
+  writeFileSync(join(dir, "skills/hello-world/SKILL.md"), "---\nname: Hello world\ndescription: Says hello.\nowner: someone\n---\n\nHi.\n");
+  refused(fromDirectory(dir), /carries "owner:", which never travels/);
+  writeFileSync(join(dir, "skills/hello-world/SKILL.md"), "---\nname: Hello world\ndescription: Says hello.\n---\n\nThe key is sk-abcdefghijklmnopqrstuvwxyz0123.\n");
+  refused(fromDirectory(dir), /looks like it holds a credential/);
+  rmSync(tmp, { recursive: true });
+});
+
+test("a folder's template.json must say lumenbox-template/2 and may not list skills it would silently drop", () => {
+  const { tmp, dir } = writtenFolder();
+  const manifest = JSON.parse(readFileSync(join(dir, "template.json"), "utf8"));
+  writeFileSync(join(dir, "template.json"), JSON.stringify({ ...manifest, format: "lumenbox-template/1" }));
+  refused(fromDirectory(dir), /a template folder is lumenbox-template\/2/);
+  writeFileSync(join(dir, "template.json"), JSON.stringify({ ...manifest, skills: [] }));
+  refused(fromDirectory(dir), /lists skills/);
+  rmSync(tmp, { recursive: true });
+});
+
+test("hidden files stay behind: a folder made on a Mac imports", () => {
+  const { tmp, dir } = writtenFolder();
+  writeFileSync(join(dir, "skills/hello-world/.DS_Store"), Buffer.from([0x00, 0x01, 0xff]));
+  mkdirSync(join(dir, ".git"));
+  const read = fromDirectory(dir);
+  assert.ok(!("problem" in read), "problem" in read ? read.problem : "");
+  assert.deepEqual(Object.keys(read.template.skills.find(s => s.slug === "hello-world")!.files), ["SKILL.md"]);
+  rmSync(tmp, { recursive: true });
+});
+
+test("toDirectory refuses a folder that is not empty, and a path that would land outside it", () => {
+  const { tmp, dir } = writtenFolder();
+  const again = toDirectory(MINIMAL_TEMPLATE, dir);
+  assert.ok("problem" in again && /not an empty folder/.test(again.problem));
+  const escaping: BotTemplate = { ...MINIMAL_TEMPLATE, skills: [{ ...MINIMAL_TEMPLATE.skills[0]!, files: { "SKILL.md": "x", "../../../escaped.md": "x" } }] };
+  const out = toDirectory(escaping, join(tmp, "fresh"));
+  assert.ok("problem" in out && /is not a path inside the template/.test(out.problem));
+  assert.deepEqual(readdirSync(tmp), ["tpl"], "nothing was written, inside the target or beside it");
+  rmSync(tmp, { recursive: true });
+});
+
+// ── a zip: read in memory, refusing what it does not understand ─────────────────────
+
+interface RawEntry {
+  name: string;
+  data?: Buffer;
+  method?: number;
+  flags?: number;
+  /** Unix mode in the external attributes; the default is a regular file. */
+  mode?: number;
+  /** Declared uncompressed size, when it should lie. */
+  size?: number;
+  crc?: number;
+}
+
+/** A zip built byte by byte, so a test can say exactly what is wrong with it. */
+function rawZip(entries: RawEntry[], end: { entries?: number } = {}): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const data = entry.data ?? Buffer.from("x");
+    const method = entry.method ?? 0;
+    const stored = method === 8 ? deflateRawSync(data) : data;
+    const name = Buffer.from(entry.name, "utf8");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(entry.flags ?? 0, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(entry.crc ?? crc32(data), 14);
+    local.writeUInt32LE(stored.length, 18);
+    local.writeUInt32LE(entry.size ?? data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, stored);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE((3 << 8) | 20, 4);
+    central.writeUInt16LE(entry.flags ?? 0, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(entry.crc ?? crc32(data), 16);
+    central.writeUInt32LE(stored.length, 20);
+    central.writeUInt32LE(entry.size ?? data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(((entry.mode ?? 0o100644) << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += 30 + name.length + stored.length;
+  }
+  const size = centrals.reduce((sum, part) => sum + part.length, 0);
+  const tail = Buffer.alloc(22);
+  tail.writeUInt32LE(0x06054b50, 0);
+  tail.writeUInt16LE(end.entries ?? entries.length, 8);
+  tail.writeUInt16LE(end.entries ?? entries.length, 10);
+  tail.writeUInt32LE(size, 12);
+  tail.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, tail]);
+}
+
+const MANIFEST_ENTRY: RawEntry = { name: "t/template.json", data: Buffer.from(JSON.stringify({ format: "lumenbox-template/2", profile: { name: "Z", description: "A zip." } })) };
+
+test("a hand-built zip with a template in its top folder imports, data descriptor flag and all", () => {
+  const read = fromZip(rawZip([{ ...MANIFEST_ENTRY, flags: 0x0008, method: 8 }, { name: "t/README.md" }]));
+  assert.ok(!("problem" in read), "problem" in read ? read.problem : "");
+  assert.equal(read.template.profile.name, "Z");
+});
+
+test("a zip entry that climbs out, or is absolute, is refused", () => {
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/../../evil.md" }])), /leaves the template's folder/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "/etc/evil.md" }])), /absolute or leaves/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t\\..\\evil.md" }])), /absolute or leaves/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "C:/evil.md" }])), /absolute or leaves/);
+});
+
+test("a zip entry that is a symbolic link is refused", () => {
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/skills/a/SKILL.md", data: Buffer.from("/etc/passwd"), mode: 0o120777 }])), /symbolic link/);
+});
+
+test("an encrypted zip entry, an unknown compression method and zip64 are refused by name", () => {
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/a.md", flags: 0x0001 }])), /is encrypted/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/a.md", method: 12 }])), /compression method 12/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/a.md", size: 0xffffffff }])), /zip64/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY], { entries: 0xffff })), /Zip64/);
+});
+
+test("a zip bomb is refused at its header, and an entry that inflates past what it declares is refused", () => {
+  const huge = Buffer.alloc(50 * 1024 * 1024);
+  const bomb = rawZip([MANIFEST_ENTRY, { name: "t/skills/a/bomb.md", data: huge, method: 8 }]);
+  assert.ok(bomb.length < 200 * 1024, "the bomb is small on disk");
+  refused(fromZip(bomb), /bomb\.md": 52428800 bytes is more than a template file may be/);
+  const liar = rawZip([MANIFEST_ENTRY, { name: "t/skills/a/liar.md", data: Buffer.alloc(200 * 1024), method: 8, size: 10 }]);
+  refused(fromZip(liar), /could not be unpacked within its declared 10 bytes/);
+});
+
+test("a zip with too many entries, too much in all, a duplicate name or a bad CRC is refused", () => {
+  refused(fromZip(rawZip([MANIFEST_ENTRY], { entries: 2001 })), /2001 entries/);
+  const parts = Array.from({ length: 9 }, (_, i) => ({ name: `t/skills/a/${i}.md`, data: Buffer.alloc(250 * 1024, 0x61), method: 8 }));
+  refused(fromZip(rawZip([MANIFEST_ENTRY, ...parts])), /unpacks to more than 2097152 bytes/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/a.md" }, { name: "t/a.md" }])), /appears twice/);
+  refused(fromZip(rawZip([MANIFEST_ENTRY, { name: "t/a.md", crc: 1 }])), /fails its CRC check/);
+});
+
+test("toZip names its top folder safely, whatever the template's source name says", () => {
+  const zip = toZip({ ...MINIMAL_TEMPLATE, meta: { sourceName: "../../Evil Bot" } });
+  const names: string[] = zip.toString("latin1").match(/[a-z-]+\/template\.json/g) ?? [];
+  assert.ok(names.includes("evil-bot/template.json"), names.join(", "));
+  assert.ok(!zip.includes(Buffer.from("../")));
 });

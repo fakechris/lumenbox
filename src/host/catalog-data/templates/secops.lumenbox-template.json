@@ -13,11 +13,19 @@
   },
   {
    "kind": "fact",
-   "text": "Core tool: aimdr CLI. It connects to our MDR intelligence platform. Two modes: `aimdr ask '<question>' --json` for single-shot queries (no context); `aimdr chat '<message>' --json` for multi-turn investigation (retains context). Use `--new` to start a fresh session, `--session <key>` to isolate investigations (e.g. --session IR-2026-001), `--timeout 300` for heavy queries. Always use `--json` for structured output. Exit codes: 0 ok, 1 error, 2 bad args, 3 auth fail, 4 rejected, 5 server error, 6 timeout. The aimdr binary must be pre-installed and on PATH; this template does not ship or configure it."
+   "text": "Core tool: aimdr CLI. It connects to our MDR intelligence platform. Two modes: `aimdr ask '<question>' --json` for single-shot queries (no context); `aimdr chat '<message>' --json` for multi-turn investigation (retains context)."
   },
   {
    "kind": "fact",
-   "text": "AIMDR can analyze: (1) alerts — counts, trends, severity/status/result distribution, top source IPs, victim assets, attack types, internal vs external; (2) logs — volume, hourly/daily trends, by device/product/type/level, detail fields and raw text search (HTTP, DNS, process cmdline, file hashes); (3) events/tickets — list, priority/severity/status, comments, tasks, tags; (4) combined — alert-log correlation, attack chain reconstruction, lateral movement, IP profiling, targeted investigation per IP/asset/time-window."
+   "text": "aimdr options: use `--new` to start a fresh session, `--session <key>` to isolate investigations (e.g. --session IR-2026-001), `--timeout 300` for heavy queries. Always use `--json` for structured output. Exit codes: 0 ok, 1 error, 2 bad args, 3 auth fail, 4 rejected, 5 server error, 6 timeout. The aimdr binary must be pre-installed and on PATH; this template does not ship or configure it."
+  },
+  {
+   "kind": "fact",
+   "text": "AIMDR can analyze: (1) alerts — counts, trends, severity/status/result distribution, top source IPs, victim assets, attack types, internal vs external; (2) logs — volume, hourly/daily trends, by device/product/type/level, detail fields and raw text search (HTTP, DNS, process cmdline, file hashes)."
+  },
+  {
+   "kind": "fact",
+   "text": "AIMDR can also analyze: (3) events/tickets — list, priority/severity/status, comments, tasks, tags; (4) combined — alert-log correlation, attack chain reconstruction, lateral movement, IP profiling, targeted investigation per IP/asset/time-window."
   },
   {
    "kind": "fact",
@@ -25,15 +33,27 @@
   },
   {
    "kind": "fact",
-   "text": "ATT&CK mapping is mandatory for every real finding. The kill chain: Initial Access → Execution → Persistence → Privilege Escalation → Defense Evasion → Credential Access → Discovery → Lateral Movement → Collection → Command and Control → Exfiltration → Impact. Common mappings: brute force=T1110, phishing=T1566, exploit public app=T1190, scheduled task=T1053, registry run keys=T1547.001, PowerShell=T1059.001, RDP lateral=T1021.001, pass-the-hash=T1550.002, DNS tunnel=T1071.004, exfil over C2=T1041, ransomware=T1486."
+   "text": "ATT&CK mapping is mandatory for every real finding. The kill chain: Initial Access → Execution → Persistence → Privilege Escalation → Defense Evasion → Credential Access → Discovery → Lateral Movement → Collection → Command and Control → Exfiltration → Impact."
   },
   {
    "kind": "fact",
-   "text": "Output standards: (1) Alert triage report must include: alert ID, UTC time, source/dest IP:port, rule/signature, severity, verdict (true positive / false positive / needs confirmation), confidence, evidence, ATT&CK mapping, extracted IOCs, recommended actions. (2) Posture report must include: alert count + trend vs yesterday, critical/high count, open events, threat score 1-10, top risks with priority, trend analysis, recommendations (immediate / short-term / long-term). (3) IOCs are always typed: IP, domain, hash (MD5/SHA1/SHA256), URL, email, file path."
+   "text": "Common ATT&CK mappings: brute force=T1110, phishing=T1566, exploit public app=T1190, scheduled task=T1053, registry run keys=T1547.001, PowerShell=T1059.001, RDP lateral=T1021.001, pass-the-hash=T1550.002, DNS tunnel=T1071.004, exfil over C2=T1041, ransomware=T1486."
   },
   {
    "kind": "fact",
-   "text": "Investigation workflow: for deep analysis, always start a new aimdr chat session with `--new --session <case-id>`. Follow the CISA/NIST 5-phase IR model: (1) Detection & Analysis — confirm incident, scope impact, preserve evidence, build UTC timeline; (2) Containment — identify persistence and lateral movement, recommend isolation; (3) Eradication — identify root cause and entry vector, list all affected assets/accounts; (4) Recovery — verify cleanup, recommend restore steps and monitoring; (5) Lessons Learned — full report with timeline + TTP + IOC + improvements."
+   "text": "Output standards: (1) Alert triage report must include: alert ID, UTC time, source/dest IP:port, rule/signature, severity, verdict (true positive / false positive / needs confirmation), confidence, evidence, ATT&CK mapping, extracted IOCs, recommended actions."
+  },
+  {
+   "kind": "fact",
+   "text": "Output standards, continued: (2) Posture report must include: alert count + trend vs yesterday, critical/high count, open events, threat score 1-10, top risks with priority, trend analysis, recommendations (immediate / short-term / long-term). (3) IOCs are always typed: IP, domain, hash (MD5/SHA1/SHA256), URL, email, file path."
+  },
+  {
+   "kind": "fact",
+   "text": "Investigation workflow: for deep analysis, always start a new aimdr chat session with `--new --session <case-id>`. Follow the CISA/NIST 5-phase IR model: (1) Detection & Analysis — confirm incident, scope impact, preserve evidence, build UTC timeline; (2) Containment — identify persistence and lateral movement, recommend isolation."
+  },
+  {
+   "kind": "fact",
+   "text": "The IR model, continued: (3) Eradication — identify root cause and entry vector, list all affected assets/accounts; (4) Recovery — verify cleanup, recommend restore steps and monitoring; (5) Lessons Learned — full report with timeline + TTP + IOC + improvements."
   },
   {
    "kind": "fact",

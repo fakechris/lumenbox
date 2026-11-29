@@ -4,7 +4,7 @@
      status: current
      covers: template
      audience: user
-     updated: 2026-11-20
+     updated: 2026-11-29
 -->
 # Templates
 
@@ -77,6 +77,10 @@ agentbox template download <agent> [-o <file>]    # save the latest staged templ
 - A template that needs a connector or a secret waits for it. The work starts by itself once
   it is in place.
 - The name is the template's own; if an agent in that sandbox already has it, a number is added.
+- A template directory or zip holds text only: at most 2,000 entries, 256 KiB a file and 2 MiB in
+  all. A symbolic link, an encrypted or zip64 archive, or a path that leaves the folder is
+  refused, and hidden files are left out. `download --dir` will not write into a folder that is
+  not empty.
 
 ## Next
 

@@ -4,8 +4,8 @@
      status: current
      covers: template
      audience: user
-     source-updated: 2026-11-20
-     updated: 2026-11-20
+     source-updated: 2026-11-29
+     updated: 2026-11-29
 -->
 # 模板
 
@@ -58,6 +58,8 @@ agentbox template download <agent> [-o <file>]    # 保存最新暂存的模板
 - 模板不带历史，也不带人；新智能体开始时只有模板里的内容。
 - 需要连接器或密钥的模板会一直等着。东西就位后，工作会自己开始。
 - 名字是模板自己的；如果那个沙盒里已有同名智能体，会在名字后加一个数字。
+- 模板文件夹或 zip 只能放文本：最多 2,000 项，单个文件 256 KiB，总共 2 MiB。符号链接、加密或 zip64 压缩包、
+  会跑出文件夹的路径都会被拒绝，隐藏文件不会带上。`download --dir` 不会写进一个非空的文件夹。
 
 ## 接下来
 

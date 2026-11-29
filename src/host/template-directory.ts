@@ -1,221 +1,233 @@
 /**
- * Directory-based template format: read and write `BotTemplate` as a directory tree
- * where skills, routines, and standing files are real files on disk — not escaped strings
- * inside a JSON blob.
+ * The directory form of a template (`lumenbox-template/2`, docs/proposal-directory-templates.md): skills and routines are
+ * real files in folders, not escaped strings in one JSON document, so a person can edit, diff
+ * and review them. The JSON (`lumenbox-template/1`) stays the wire format; this module is the
+ * bridge, and every way in ends in `parseTemplate` — a folder or a zip is read into a file map,
+ * the map is assembled into a v1 document, and that document gets exactly the validation, the
+ * limits and the credential scan a v1 file gets. Nothing a v1 file could not carry gets through.
  *
- * The directory is the authoring form; the JSON (`lumenbox-template/1`) is the wire format.
- * This module bridges the two: `fromDirectory` assembles a `BotTemplate` from a tree,
- * `toDirectory` explodes a template into one. `toZip`/`fromZip` add zip transport with no
- * third-party dependency (minimal zip via `node:zlib`).
+ * Reading is bounded and contained: only `template.json`, `skills/` and `routines/` are read; a
+ * symbolic link or a special file anywhere in them is refused (a link is how a folder reads what
+ * is outside it); entries, each file and the whole are capped before anything is read; hidden
+ * files are left behind, as v1 refuses their paths. Writing refuses a folder that is not empty
+ * and a path that would land outside the target.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { deflateRawSync, inflateRawSync } from "node:zlib";
-import {
-  type BotTemplate,
-  type TemplateSkill,
-  type TemplateRoutine,
-  type TemplateFillIn,
-  type TemplateMemory,
-  TEMPLATE_FORMAT,
-  TEMPLATE_FILE_MAX_BYTES,
-  parseTemplate,
-} from "./template.ts";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import { type BotTemplate, type TemplateFillIn, type TemplateSkill, TEMPLATE_FILE_MAX_BYTES, TEMPLATE_FORMAT, TEMPLATE_MAX_BYTES, parseTemplate } from "./template.ts";
 import { SKILL_FILENAME, parseSkillFile } from "./skills.ts";
+import { type ZipLimits, readZip, safeRelativePath, writeZip } from "./template-zip.ts";
 
-// ── constants ───────────────────────────────────────────────────────────────────────
+type Read = { template: BotTemplate } | { problem: string };
 
+export const TEMPLATE_DIR_FORMAT = "lumenbox-template/2";
 const DIR_MANIFEST = "template.json";
 const SKILLS_SUBDIR = "skills";
 const ROUTINES_SUBDIR = "routines";
-const STANDING_SUBDIR = "standing";
+/** Files and folders a directory template may hold, counted across the whole tree. */
+const TEMPLATE_DIR_MAX_ENTRIES = 2000;
 
-/** Is this path a directory-based template? A directory with a `template.json` inside. */
+/** Is this path a directory-based template? A real directory with a `template.json` inside. */
 export function isTemplateDirectory(path: string): boolean {
   try {
-    return statSync(path).isDirectory() && existsSync(join(path, DIR_MANIFEST));
+    return lstatSync(path).isDirectory() && lstatSync(join(path, DIR_MANIFEST)).isFile();
   } catch {
     return false;
   }
 }
 
-// ── fromDirectory: directory → BotTemplate ──────────────────────────────────────────
+const LIMITS: ZipLimits = { maxEntries: TEMPLATE_DIR_MAX_ENTRIES, maxFileBytes: TEMPLATE_FILE_MAX_BYTES, maxTotalBytes: TEMPLATE_MAX_BYTES };
+/** A template file or zip on disk is read whole, so it is refused above this before it is read. */
+export const TEMPLATE_ARCHIVE_MAX_BYTES = 2 * TEMPLATE_MAX_BYTES;
+/** Longest relative path walked: a slug (64) under `routines/` plus a v1 file path (200), with room. */
+const PATH_MAX = 300;
 
-interface DirManifest {
-  format?: string;
-  profile?: {
-    name?: string;
-    title?: string;
-    description?: string;
-    descriptionZh?: string;
-    avatarColor?: string;
-    tools?: string | string[];
-  };
-  memory?: { kind?: string; text?: string; at?: string }[];
-  connectors?: string[];
-  bundles?: unknown[];
-  learnings?: unknown[];
-  gettingStarted?: { skill?: string };
-  meta?: Record<string, unknown>;
+/** Hidden files and macOS archive litter stay behind: v1 refuses a path with a dot segment, and a Mac adds `.DS_Store`. */
+function travels(path: string): boolean {
+  return !path.split("/").some(segment => segment.startsWith(".") || segment === "__MACOSX");
 }
 
-/** Recursively read all files under a directory, keyed by relative path. */
-function readFilesRecursive(dir: string, prefix = ""): Record<string, string> {
-  const files: Record<string, string> = {};
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      Object.assign(files, readFilesRecursive(full, rel));
-    } else if (entry.isFile()) {
-      const stat = statSync(full);
-      if (stat.size <= TEMPLATE_FILE_MAX_BYTES) {
-        try {
-          files[rel] = readFileSync(full, "utf8");
-        } catch {
-          // skip non-text files silently
-        }
+// ── reading ─────────────────────────────────────────────────────────────────────────
+
+/** Reads a directory template's files — the manifest, `skills/`, `routines/` — refusing links and anything over the limits. */
+function readDirectoryFiles(root: string): { files: Map<string, Buffer> } | { problem: string } {
+  const files = new Map<string, Buffer>();
+  let entries = 0;
+  let total = 0;
+  const visit = (rel: string): string | undefined => {
+    const full = join(root, rel);
+    const stat = lstatSync(full);
+    entries += 1;
+    if (entries > LIMITS.maxEntries) return `The folder holds more than ${LIMITS.maxEntries} files and folders; a template holds at most that.`;
+    if (stat.isSymbolicLink()) return `${rel} is a symbolic link; a template holds only files and folders, so nothing outside it is read through one.`;
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(full).sort()) {
+        const child = `${rel}/${name}`;
+        if (!travels(child)) continue;
+        if (child.length > PATH_MAX) return `${child.slice(0, 80)}…: the path is longer than ${PATH_MAX} characters.`;
+        const problem = visit(child);
+        if (problem !== undefined) return problem;
       }
+      return undefined;
+    }
+    if (!stat.isFile()) return `${rel} is not a regular file.`;
+    // O_NOFOLLOW: the file read is the one lstat saw, not a link swapped in since.
+    const fd = openSync(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const size = fstatSync(fd).size;
+      if (size > LIMITS.maxFileBytes) return `${rel} is ${size} bytes; a template file is at most ${LIMITS.maxFileBytes}.`;
+      total += size;
+      if (total > LIMITS.maxTotalBytes) return `The folder holds more than ${LIMITS.maxTotalBytes} bytes; a template is at most that.`;
+      files.set(rel, readFileSync(fd));
+    } finally {
+      closeSync(fd);
+    }
+    return undefined;
+  };
+  try {
+    for (const top of [DIR_MANIFEST, SKILLS_SUBDIR, ROUTINES_SUBDIR]) {
+      if (lstatSync(join(root, top), { throwIfNoEntry: false }) === undefined) continue;
+      const problem = visit(top);
+      if (problem !== undefined) return { problem };
+    }
+  } catch (error) {
+    return { problem: `Could not read ${root}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return { files };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The fill-ins of a routine: a `fillins:` frontmatter list of `id:label`, and the "Ask the importing user for:" block v1 writes. */
+function fillInsOf(text: string): TemplateFillIn[] {
+  const parsed = parseSkillFile(text);
+  const fillIns: TemplateFillIn[] = [];
+  const declared = parsed.meta.fillin ?? parsed.meta.fillins ?? parsed.meta.fill_ins;
+  for (const part of typeof declared === "string" ? declared.split(",") : []) {
+    const [id, label] = part.split(":").map(s => s.trim());
+    if (id && label) fillIns.push({ id, label });
+  }
+  const ask = parsed.body.match(/Ask the importing user for:\n((?:- .*\n?)*)/);
+  for (const line of ask?.[1]?.split("\n") ?? []) {
+    const m = /^- (.+?)(?:\s*\(`?\{(\w+)\}`?\))?$/.exec(line.trim());
+    if (m === null) continue;
+    const label = m[1]!.trim();
+    const id = m[2] ?? label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    if (!fillIns.some(f => f.id === id)) fillIns.push({ id, label });
+  }
+  return fillIns;
+}
+
+/** Assembles a v1 document from a directory template's files and hands it to `parseTemplate`. */
+function fromFiles(raw: ReadonlyMap<string, Buffer>): Read {
+  const files = new Map<string, string>();
+  const utf8 = new TextDecoder("utf-8", { fatal: true });
+  for (const [path, bytes] of raw) {
+    try {
+      files.set(path, utf8.decode(bytes));
+    } catch {
+      return { problem: `${path} is not UTF-8 text; binaries do not travel in a template.` };
     }
   }
-  return files;
-}
-
-/** Read a skill or routine from a subdirectory. Returns undefined if no SKILL.md. */
-function readSkillDir(dir: string): { slug: string; files: Record<string, string> } | undefined {
-  if (!existsSync(join(dir, SKILL_FILENAME))) return undefined;
-  const slug = basename(dir);
-  const files = readFilesRecursive(dir);
-  if (files[SKILL_FILENAME] === undefined) return undefined;
-  return { slug, files };
-}
-
-/**
- * Reads a directory-based template and returns a `BotTemplate`.
- * The directory must contain `template.json`; skills and routines are
- * discovered from `skills/` and `routines/` subdirectories.
- */
-export function fromDirectory(dir: string): { template: BotTemplate } | { problem: string } {
-  const manifestPath = join(dir, DIR_MANIFEST);
-  if (!existsSync(manifestPath)) {
-    return { problem: `No ${DIR_MANIFEST} found in ${dir}.` };
-  }
-
-  let manifest: DirManifest;
+  const manifestText = files.get(DIR_MANIFEST);
+  if (manifestText === undefined) return { problem: `No ${DIR_MANIFEST} found.` };
+  let manifest: unknown;
   try {
-    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as DirManifest;
+    manifest = JSON.parse(manifestText);
   } catch (error) {
     return { problem: `${DIR_MANIFEST} is not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
-
-  // Read skills
-  const skills: TemplateSkill[] = [];
-  const skillsDir = join(dir, SKILLS_SUBDIR);
-  if (existsSync(skillsDir)) {
-    for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const result = readSkillDir(join(skillsDir, entry.name));
-      if (result === undefined) continue;
-      const parsed = parseSkillFile(result.files[SKILL_FILENAME]!);
-      const meta = parsed.meta;
-      skills.push({
-        slug: result.slug,
-        name: (meta.name?.trim() || result.slug).slice(0, 72),
-        description: (meta.description?.trim() || "").slice(0, 400),
-        files: result.files,
-      });
-    }
+  if (!isRecord(manifest)) return { problem: `${DIR_MANIFEST} is not a JSON object.` };
+  if (manifest.format !== TEMPLATE_DIR_FORMAT) {
+    return { problem: `${DIR_MANIFEST} says format "${String(manifest.format ?? "(none)")}"; a template folder is ${TEMPLATE_DIR_FORMAT} (a ${TEMPLATE_FORMAT} file is imported as a file).` };
+  }
+  for (const key of ["skills", "routines"]) {
+    if (key in manifest) return { problem: `${DIR_MANIFEST} lists ${key}; in a template folder they are ${key}/<slug>/${SKILL_FILENAME}.` };
   }
 
-  // Read routines
-  const routines: TemplateRoutine[] = [];
-  const routinesDir = join(dir, ROUTINES_SUBDIR);
-  if (existsSync(routinesDir)) {
-    for (const entry of readdirSync(routinesDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const result = readSkillDir(join(routinesDir, entry.name));
-      if (result === undefined) continue;
-      const parsed = parseSkillFile(result.files[SKILL_FILENAME]!);
-      const meta = parsed.meta;
-      // Extract fillIns from SKILL.md frontmatter
-      const fillIns: TemplateFillIn[] = [];
-      const fillInsRaw = meta.fillin ?? meta.fillins ?? meta.fill_ins;
-      if (typeof fillInsRaw === "string") {
-        // Parse "id:label, id:label" or just use the ask-the-importing-user block
-        for (const part of fillInsRaw.split(",")) {
-          const [id, label] = part.split(":").map(s => s.trim());
-          if (id && label) fillIns.push({ id, label });
-        }
-      }
-      // Also scan the body for "Ask the importing user for:" pattern
-      const askMatch = parsed.body.match(/Ask the importing user for:\n((?:- .*\n?)*)/);
-      if (askMatch !== null) {
-        for (const line of askMatch[1]!.split("\n")) {
-          const m = /^- (.+?)(?:\s*\(`?\{(\w+)\}`?\))?$/.exec(line.trim());
-          if (m !== null) {
-            const label = m[1]!.trim();
-            const id = m[2] ?? label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-            if (!fillIns.some(f => f.id === id)) fillIns.push({ id, label });
-          }
-        }
-      }
-      routines.push({
-        slug: result.slug,
-        name: (meta.name?.trim() || result.slug).slice(0, 72),
-        description: (meta.description?.trim() || "").slice(0, 400),
-        files: result.files,
-        fillIns,
-      });
-    }
+  const groups: Record<string, Map<string, Record<string, string>>> = { [SKILLS_SUBDIR]: new Map<string, Record<string, string>>(), [ROUTINES_SUBDIR]: new Map<string, Record<string, string>>() };
+  for (const [path, text] of files) {
+    const [top, slug, ...rest] = path.split("/");
+    if (top !== SKILLS_SUBDIR && top !== ROUTINES_SUBDIR) continue;
+    if (slug === undefined || rest.length === 0) return { problem: `${path}: a file in ${top}/ belongs in a folder of its own, ${top}/<slug>/.` };
+    const group = groups[top]!.get(slug) ?? {};
+    group[rest.join("/")] = text;
+    groups[top]!.set(slug, group);
   }
-
-  // Assemble the BotTemplate as a v1 JSON object, then validate it through parseTemplate
-  const memory: TemplateMemory[] = (manifest.memory ?? [])
-    .filter((m): m is { kind: string; text: string; at?: string } => typeof m.text === "string" && m.text.trim() !== "")
-    .map(m => ({
-      kind: m.kind === "pitfall" ? "pitfall" as const : "fact" as const,
-      text: m.text.trim(),
-      ...(m.at !== undefined ? { at: m.at } : {}),
-    }));
-
-  const v1: Record<string, unknown> = {
-    format: TEMPLATE_FORMAT,
-    profile: manifest.profile ?? {},
-    memory,
-    skills,
-    routines,
-    connectors: manifest.connectors ?? [],
-    ...(manifest.bundles !== undefined ? { bundles: manifest.bundles } : {}),
-    ...(manifest.learnings !== undefined ? { learnings: manifest.learnings } : {}),
-    ...(manifest.gettingStarted !== undefined ? { gettingStarted: manifest.gettingStarted } : {}),
-    ...(manifest.meta !== undefined ? { meta: manifest.meta } : {}),
-  };
-
-  return parseTemplate(v1);
+  const entriesOf = (top: string) => [...groups[top]!.entries()].sort(([a], [b]) => a.localeCompare(b));
+  for (const top of [SKILLS_SUBDIR, ROUTINES_SUBDIR]) {
+    for (const [slug, group] of entriesOf(top)) if (group[SKILL_FILENAME] === undefined) return { problem: `${top}/${slug} has no ${SKILL_FILENAME}.` };
+  }
+  // Name and description come from each SKILL.md's frontmatter inside parseTemplate, as for a v1 file without them.
+  const skills: Pick<TemplateSkill, "slug" | "files">[] = entriesOf(SKILLS_SUBDIR).map(([slug, group]) => ({ slug, files: group }));
+  const routines = entriesOf(ROUTINES_SUBDIR).map(([slug, group]) => ({ slug, files: group, fillIns: fillInsOf(group[SKILL_FILENAME]!) }));
+  const { format: _format, ...rest } = manifest;
+  return parseTemplate({ ...rest, format: TEMPLATE_FORMAT, skills, routines });
 }
 
-// ── toDirectory: BotTemplate → directory ────────────────────────────────────────────
+/** Reads a directory template. Only `template.json`, `skills/` and `routines/` are read. */
+export function fromDirectory(dir: string): Read {
+  if (lstatSync(join(dir, DIR_MANIFEST), { throwIfNoEntry: false }) === undefined) return { problem: `No ${DIR_MANIFEST} found in ${dir}.` };
+  const read = readDirectoryFiles(dir);
+  return "problem" in read ? read : fromFiles(read.files);
+}
+
+/** Reads a zipped directory template: `template.json` at the root of the zip, or in its one top folder. */
+export function fromZip(buffer: Buffer): Read {
+  if (buffer.length > TEMPLATE_ARCHIVE_MAX_BYTES) return { problem: `The zip is over ${TEMPLATE_ARCHIVE_MAX_BYTES} bytes; a template is far smaller.` };
+  const read = readZip(buffer, LIMITS);
+  if ("problem" in read) return read;
+  const files = new Map([...read.files].filter(([path]) => travels(path)));
+  if (files.has(DIR_MANIFEST)) return fromFiles(files);
+  const tops = new Set([...files.keys()].map(path => path.split("/")[0]!));
+  const [top] = tops;
+  if (tops.size === 1 && files.has(`${top}/${DIR_MANIFEST}`)) {
+    return fromFiles(new Map([...files].map(([path, bytes]) => [path.slice(top!.length + 1), bytes])));
+  }
+  return { problem: `The zip does not hold a ${DIR_MANIFEST} at its root or in a single top folder.` };
+}
 
 /**
- * Writes a `BotTemplate` to a directory tree. Creates the directory if it doesn't exist.
- * Returns the path written to.
+ * Reads a template a person points at: a v1 file, a template folder, or a zip of one (detected
+ * by `.zip` or its `PK` signature). The server's shelf stamps a folder template through this.
  */
-export function toDirectory(template: BotTemplate, dir: string): void {
-  mkdirSync(dir, { recursive: true });
+export function readTemplateAt(path: string): Read {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return { problem: `${path} does not exist.` };
+  if (stat.isDirectory()) return fromDirectory(path);
+  if (stat.size > TEMPLATE_ARCHIVE_MAX_BYTES) return { problem: `${path} is over ${TEMPLATE_ARCHIVE_MAX_BYTES} bytes; a template is far smaller.` };
+  const bytes = readFileSync(path);
+  return isZip(path, bytes) ? fromZip(bytes) : parseTemplate(bytes.toString("utf8"));
+}
 
-  // Write template.json (without embedded skill/routine files)
-  const manifest: Record<string, unknown> = {
-    format: "lumenbox-template/2",
-    profile: {
-      name: template.profile.name,
-      ...(template.profile.title !== undefined ? { title: template.profile.title } : {}),
-      description: template.profile.description,
-      ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
-      ...(template.profile.tools !== undefined ? { tools: template.profile.tools } : {}),
-    },
+function isZip(path: string, bytes: Buffer): boolean {
+  return path.toLowerCase().endsWith(".zip") || (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b);
+}
+
+/**
+ * The template at a path, as the JSON text `agentbox template import` sends: a v1 file's own
+ * text, unchanged (the server parses it), or a folder's or zip's template as v1 JSON.
+ */
+export function readTemplatePath(path: string): { text: string } | { problem: string } {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return { problem: `${path}: no such file or directory.` };
+  if (!stat.isDirectory() && stat.size > TEMPLATE_ARCHIVE_MAX_BYTES) return { problem: `${path} is over ${TEMPLATE_ARCHIVE_MAX_BYTES} bytes; a template is far smaller.` };
+  const bytes = stat.isDirectory() ? undefined : readFileSync(path);
+  if (bytes !== undefined && !isZip(path, bytes)) return { text: bytes.toString("utf8") };
+  const read = bytes === undefined ? fromDirectory(path) : fromZip(bytes);
+  return "problem" in read ? { problem: `${bytes === undefined ? "Directory" : "Zip"} template: ${read.problem}` } : { text: JSON.stringify(read.template) };
+}
+
+// ── writing ─────────────────────────────────────────────────────────────────────────
+
+/** A template as a directory template's files. Throws on a slug or path that is not one relative name: it came from no parse. */
+function toFiles(template: BotTemplate): Map<string, Buffer> {
+  const manifest = {
+    format: TEMPLATE_DIR_FORMAT,
+    profile: template.profile,
     memory: template.memory,
     connectors: template.connectors,
     ...(template.bundles !== undefined && template.bundles.length > 0 ? { bundles: template.bundles } : {}),
@@ -223,267 +235,46 @@ export function toDirectory(template: BotTemplate, dir: string): void {
     ...(template.gettingStarted !== undefined ? { gettingStarted: template.gettingStarted } : {}),
     ...(template.meta !== undefined ? { meta: template.meta } : {}),
   };
-  writeFileSync(join(dir, DIR_MANIFEST), JSON.stringify(manifest, null, 2) + "\n", "utf8");
-
-  // Write skills
-  const writeSkillFiles = (baseDir: string, entries: readonly TemplateSkill[]) => {
-    if (entries.length === 0) return;
-    mkdirSync(baseDir, { recursive: true });
+  const files = new Map<string, Buffer>([[DIR_MANIFEST, Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8")]]);
+  for (const [top, entries] of [[SKILLS_SUBDIR, template.skills], [ROUTINES_SUBDIR, template.routines]] as const) {
     for (const entry of entries) {
-      const entryDir = join(baseDir, entry.slug);
       for (const [path, content] of Object.entries(entry.files)) {
-        const fullPath = join(entryDir, path);
-        const parentDir = fullPath.substring(0, fullPath.lastIndexOf("/"));
-        mkdirSync(parentDir, { recursive: true });
-        writeFileSync(fullPath, content, "utf8");
+        const rel = `${top}/${entry.slug}/${path}`;
+        if (entry.slug.includes("/") || !safeRelativePath(rel)) throw new Error(`"${rel}" is not a path inside the template.`);
+        files.set(rel, Buffer.from(content, "utf8"));
       }
     }
-  };
-
-  writeSkillFiles(join(dir, SKILLS_SUBDIR), template.skills);
-  writeSkillFiles(join(dir, ROUTINES_SUBDIR), template.routines);
-}
-
-// ── shelf: scan both formats ────────────────────────────────────────────────────────
-
-/**
- * Discover directory-based templates alongside the existing JSON scan.
- * Returns the same `ShelfTemplate` shape that `shelfTemplates()` returns for JSON files.
- */
-export function directoryShelfTemplates(templatesDir: string): {
-  slug: string;
-  name: string;
-  title: string;
-  description: string;
-  descriptionZh?: string;
-  skills: string[];
-  routines: string[];
-  connectors: string[];
-  memoryCount: number;
-  path: string;
-}[] {
-  if (!existsSync(templatesDir)) return [];
-  return readdirSync(templatesDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && existsSync(join(templatesDir, entry.name, DIR_MANIFEST)))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap(entry => {
-      const dir = join(templatesDir, entry.name);
-      const result = fromDirectory(dir);
-      if ("problem" in result) return [];
-      const t = result.template;
-      const profileRaw = JSON.parse(readFileSync(join(dir, DIR_MANIFEST), "utf8")) as DirManifest;
-      return [{
-        slug: entry.name,
-        name: t.profile.name,
-        title: t.profile.title ?? "",
-        description: t.profile.description,
-        ...(profileRaw.profile?.descriptionZh !== undefined ? { descriptionZh: profileRaw.profile.descriptionZh } : {}),
-        skills: t.skills.map(s => s.name),
-        routines: t.routines.map(r => r.name),
-        connectors: t.connectors,
-        memoryCount: t.memory.length,
-        path: dir,
-      }];
-    });
-}
-
-// ── zip: minimal zip create/extract using node:zlib ─────────────────────────────────
-
-function crc32(buf: Buffer): number {
-  let crc = 0xFFFFFFFF;
-  for (let i = 0; i < buf.length; i++) {
-    crc ^= buf[i]!;
-    for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xEDB88320 : 0);
   }
-  return (crc ^ 0xFFFFFFFF) >>> 0;
+  return files;
 }
 
-function u16(n: number): Buffer { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }
-function u32(n: number): Buffer { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }
+/** Writes a template as a directory template. Refuses a target that exists and is not an empty folder. */
+export function toDirectory(template: BotTemplate, dir: string): { written: string } | { problem: string } {
+  const root = resolve(dir);
+  const existing = lstatSync(root, { throwIfNoEntry: false });
+  if (existing !== undefined && (!existing.isDirectory() || readdirSync(root).length > 0)) {
+    return { problem: `${dir} already exists and is not an empty folder; choose a new path with -o.` };
+  }
+  let files: Map<string, Buffer>;
+  try {
+    files = toFiles(template);
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+  mkdirSync(root, { recursive: true });
+  for (const [rel, bytes] of files) {
+    const target = resolve(root, rel);
+    if (!target.startsWith(root + sep)) return { problem: `"${rel}" would land outside ${dir}.` };
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes, { flag: "wx" });
+  }
+  return { written: root };
+}
 
-/**
- * Pack a `BotTemplate` into a zip buffer. First writes to a temp directory via
- * `toDirectory`, then zips it up. No external dependency.
- */
+/** Packs a template as a zip of its directory form, under one top folder named for it. */
 export function toZip(template: BotTemplate): Buffer {
-  const tmp = mkdtempSync(join(tmpdir(), "lmbox-tpl-"));
-  try {
-    const slug = template.meta?.sourceName ?? template.profile.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const root = join(tmp, slug);
-    toDirectory(template, root);
-    return zipDirectory(root, slug);
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
-}
-
-/** Create a zip from a directory, keeping paths relative to the given prefix. */
-function zipDirectory(dir: string, prefix: string): Buffer {
-  const entries: { path: string; data: Buffer }[] = [];
-  const collect = (d: string, rel: string) => {
-    for (const entry of readdirSync(d, { withFileTypes: true })) {
-      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-      const childFull = join(d, entry.name);
-      if (entry.isDirectory()) {
-        collect(childFull, childRel);
-      } else if (entry.isFile()) {
-        entries.push({ path: `${prefix}/${childRel}`, data: readFileSync(childFull) });
-      }
-    }
-  };
-  collect(dir, "");
-
-  const localHeaders: Buffer[] = [];
-  const centralHeaders: Buffer[] = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const nameBuffer = Buffer.from(entry.path, "utf8");
-    const compressed = deflateRawSync(entry.data, { level: 6 });
-    const crc = crc32(entry.data);
-
-    // Local file header
-    const local = Buffer.concat([
-      Buffer.from("504b0304", "hex"),     // local file header signature
-      u16(20),                             // version needed
-      u16(0),                              // flags
-      u16(8),                              // compression: deflate
-      u16(0), u16(0),                      // mod time/date
-      u32(crc),                            // crc-32
-      u32(compressed.length),              // compressed size
-      u32(entry.data.length),              // uncompressed size
-      u16(nameBuffer.length),              // file name length
-      u16(0),                              // extra field length
-      nameBuffer,
-      compressed,
-    ]);
-    localHeaders.push(local);
-
-    // Central directory header
-    const central = Buffer.concat([
-      Buffer.from("504b0102", "hex"),      // central directory signature
-      u16(20),                             // version made by
-      u16(20),                             // version needed
-      u16(0),                              // flags
-      u16(8),                              // compression: deflate
-      u16(0), u16(0),                      // mod time/date
-      u32(crc),
-      u32(compressed.length),
-      u32(entry.data.length),
-      u16(nameBuffer.length),
-      u16(0),                              // extra field length
-      u16(0),                              // file comment length
-      u16(0),                              // disk number
-      u16(0),                              // internal attrs
-      u32(0),                              // external attrs
-      u32(offset),                         // relative offset of local header
-      nameBuffer,
-    ]);
-    centralHeaders.push(central);
-    offset += local.length;
-  }
-
-  const centralStart = offset;
-  const centralSize = centralHeaders.reduce((s, b) => s + b.length, 0);
-
-  // End of central directory
-  const eocd = Buffer.concat([
-    Buffer.from("504b0506", "hex"),
-    u16(0), u16(0),                       // disk numbers
-    u16(entries.length),                   // entries on disk
-    u16(entries.length),                   // total entries
-    u32(centralSize),
-    u32(centralStart),
-    u16(0),                               // comment length
-  ]);
-
-  return Buffer.concat([...localHeaders, ...centralHeaders, eocd]);
-}
-
-/**
- * Read a zip buffer and return a `BotTemplate`. Extracts to a temp directory,
- * reads as a directory template, then cleans up.
- */
-export function fromZip(buffer: Buffer): { template: BotTemplate } | { problem: string } {
-  const tmp = mkdtempSync(join(tmpdir(), "lmbox-tpl-"));
-  try {
-    try { unzipToDirectory(buffer, tmp); }
-    catch (error) { return { problem: `Not a template archive: ${error instanceof Error ? error.message : String(error)}` }; }
-    // Find the template root: either tmp itself has template.json, or a single
-    // subdirectory does (common when zipping a folder)
-    if (existsSync(join(tmp, DIR_MANIFEST))) {
-      return fromDirectory(tmp);
-    }
-    const children = readdirSync(tmp, { withFileTypes: true }).filter(e => e.isDirectory());
-    if (children.length === 1 && existsSync(join(tmp, children[0]!.name, DIR_MANIFEST))) {
-      return fromDirectory(join(tmp, children[0]!.name));
-    }
-    return { problem: `Zip does not contain a ${DIR_MANIFEST} at root or in a single subdirectory.` };
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
-}
-
-/**
- * What an unpacked template may come to. A template is text: personas, SKILL.md files, a few
- * scripts. The archive may come from anybody (the page takes one a person was sent), and a few
- * kilobytes of zip can claim to inflate to gigabytes, so each file and the whole are capped and
- * the inflate stops at the cap instead of filling memory first.
- */
-const UNZIP_FILE_MAX = 4 * 1024 * 1024, UNZIP_TOTAL_MAX = 16 * 1024 * 1024, UNZIP_FILES_MAX = 2_000;
-
-/** Extract a zip buffer to a directory. Minimal parser — handles deflate and store. */
-function unzipToDirectory(buffer: Buffer, dir: string): void {
-  let pos = 0, files = 0, total = 0;
-  while (pos + 4 <= buffer.length) {
-    const sig = buffer.readUInt32LE(pos);
-    if (sig !== 0x04034b50) break; // not a local file header
-    const method = buffer.readUInt16LE(pos + 8);
-    const compressedSize = buffer.readUInt32LE(pos + 18);
-    const uncompressedSize = buffer.readUInt32LE(pos + 22);
-    const nameLen = buffer.readUInt16LE(pos + 26);
-    const extraLen = buffer.readUInt16LE(pos + 28);
-    const name = buffer.subarray(pos + 30, pos + 30 + nameLen).toString("utf8");
-    const dataStart = pos + 30 + nameLen + extraLen;
-    const rawData = buffer.subarray(dataStart, dataStart + compressedSize);
-    pos = dataStart + compressedSize;
-
-    // Skip directory entries and paths that try to escape
-    if (name.endsWith("/") || name.includes("..") || name.startsWith("/")) continue;
-
-    let content: Buffer;
-    if (uncompressedSize > UNZIP_FILE_MAX) throw new Error(`${name}: ${uncompressedSize} bytes is more than a template file may be (${UNZIP_FILE_MAX})`);
-    if (++files > UNZIP_FILES_MAX) throw new Error(`more than ${UNZIP_FILES_MAX} files: not a template`);
-    if (method === 0) {
-      content = rawData;
-    } else if (method === 8) {
-      // The size in the header is the archive's own claim; the cap on the inflate is what holds.
-      try { content = inflateRawSync(rawData, { maxOutputLength: UNZIP_FILE_MAX }); }
-      catch (error) { throw new Error(`${name}: could not be unpacked within ${UNZIP_FILE_MAX} bytes (${error instanceof Error ? error.message : String(error)})`); }
-      if (content.length !== uncompressedSize) {
-        throw new Error(`${name}: inflated ${content.length} bytes, expected ${uncompressedSize}`);
-      }
-    } else {
-      continue; // unsupported compression
-    }
-
-    total += content.length;
-    if (total > UNZIP_TOTAL_MAX) throw new Error(`the archive unpacks to more than ${UNZIP_TOTAL_MAX} bytes: not a template`);
-    const target = join(dir, name);
-    mkdirSync(target.substring(0, target.lastIndexOf("/")), { recursive: true });
-    writeFileSync(target, content);
-  }
-}
-
-// ── a template as a person holds it: for the command line ──────────────────────────────
-
-/** The template at a path, as its JSON text: a `.lumenbox-template.json` file, a directory with `template.json`, or a zip of one. */
-export function readTemplatePath(path: string): { text: string } | { problem: string } {
-  const stat = statSync(path, { throwIfNoEntry: false });
-  if (stat === undefined) return { problem: `${path}: no such file or directory.` };
-  if (!stat.isDirectory() && !path.endsWith(".zip")) return { text: readFileSync(path, "utf8") };
-  const read = stat.isDirectory() ? fromDirectory(path) : fromZip(readFileSync(path));
-  return "problem" in read ? { problem: `${stat.isDirectory() ? "Directory" : "Zip"} template: ${read.problem}` } : { text: JSON.stringify(read.template) };
+  const folder = (template.meta?.sourceName ?? template.profile.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "template";
+  return writeZip(toFiles(template), folder);
 }
 
 /**
@@ -508,6 +299,29 @@ export function saveTemplate(text: string, agent: string, flags: readonly string
     return { said: `Saved ${target} (${zip.length} bytes). Hand it to someone; they can import the zip directly.` };
   }
   const target = named ?? agent;
-  toDirectory(parsed.template, target);
+  const written = toDirectory(parsed.template, target);
+  if ("problem" in written) return written;
   return { said: `Saved directory template to ${target}/. Hand it to someone; they can import the directory.` };
+}
+
+// ── shelf ───────────────────────────────────────────────────────────────────────────
+
+/** Directory templates under a folder, in the shelf's shape; one that does not read is left off. */
+export function directoryShelfTemplates(templatesDir: string): {
+  slug: string; name: string; title: string; description: string; skills: string[]; routines: string[]; connectors: string[]; memoryCount: number; path: string;
+}[] {
+  if (!existsSync(templatesDir)) return [];
+  return readdirSync(templatesDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && isTemplateDirectory(join(templatesDir, entry.name)))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap(entry => {
+      const path = join(templatesDir, entry.name);
+      const read = fromDirectory(path);
+      if ("problem" in read) return [];
+      const t = read.template;
+      return [{
+        slug: entry.name, name: t.profile.name, title: t.profile.title ?? "", description: t.profile.description,
+        skills: t.skills.map(s => s.name), routines: t.routines.map(r => r.name), connectors: t.connectors, memoryCount: t.memory.length, path,
+      }];
+    });
 }

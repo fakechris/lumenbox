@@ -210,7 +210,7 @@ import {
   crewTeam,
   expertNamed,
   profilesFor,
-  descriptionIn, shelfTemplates, summaryIn,
+  shelfListing, shelfTemplates, summaryIn,
 } from "../host/catalog.ts";
 import { rescueMessage, rescueStuck } from "../host/rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
@@ -411,6 +411,7 @@ import { PersonReach } from "../host/reach-person.ts";
 import { attachedBox, tokenOf } from "../box/boxes.ts";
 import { MemberOnboarding } from "./member-onboarding.ts";
 import { catalogTemplate, describeTemplate, parseTemplate, resolveBundleRefs, rewriteFrontmatter, templatesEnabled, unresolvedPlaceholders } from "../host/template.ts";
+import { readTemplateAt } from "../host/template-directory.ts";
 import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
 import { orgSkillRoute, startOrgSkills } from "./org-skill-routes.ts";
@@ -5155,11 +5156,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const imported = visibleAgents
             .filter(agent => agent.profile.importedFrom !== undefined && !String(agent.profile.importedFrom.id ?? "").startsWith("catalog:"))
             .map(agent => ({ agentId: agent.id, agentName: agent.profile.name, boxId: registry.boxOf(agent.id).id, from: agent.profile.importedFrom }));
-          const marketplace = shelfTemplates().map(t => ({
-            slug: t.slug, name: t.name, title: t.title, description: descriptionIn(t, localeOf(req, url)),
-            ...(t.createdBy !== undefined ? { createdBy: t.createdBy } : {}),
-            skills: t.skills, routines: t.routines, connectors: t.connectors, memoryCount: t.memoryCount,
-          }));
+          const marketplace = shelfListing(localeOf(req, url));
           const catalog = [
             ...CATALOG_EXPERTS.map(entry => ({ kind: "expert", slug: entry.slug, name: entry.name, title: entry.title, summary: summaryIn(entry, localeOf(req, url)), domain: entry.domain })),
             ...CATALOG_CREWS.map(crew => ({ kind: "crew", slug: crew.slug, name: crew.name, title: "", summary: summaryIn(crew, localeOf(req, url)), domain: crew.domain, members: crew.members })),
@@ -5190,7 +5187,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               send(res, 404, apiError("shelf-template-unknown", { slug: body.templateSlug }));
               return;
             }
-            const parsed = parseTemplate(readFileSync(entry.path, "utf8"));
+            const parsed = readTemplateAt(entry.path);
             if ("problem" in parsed) {
               send(res, 400, { error: parsed.problem });
               return;

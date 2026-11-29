@@ -125,6 +125,15 @@ export function descriptionIn(template: { description: string; descriptionZh?: s
   return locale === "zh" && template.descriptionZh !== undefined ? template.descriptionZh : template.description;
 }
 
+/** The shelf as the templates page lists it, each line in the reader's language; stamping one reads it with `readTemplateAt`, file or folder. */
+export function shelfListing(locale: Locale) {
+  return shelfTemplates().map(t => ({
+    slug: t.slug, name: t.name, title: t.title, description: descriptionIn(t, locale),
+    ...(t.createdBy !== undefined ? { createdBy: t.createdBy } : {}),
+    skills: t.skills, routines: t.routines, connectors: t.connectors, memoryCount: t.memoryCount,
+  }));
+}
+
 /** Skill-hub packages we actually vendored. Missing SKILL.md is not a skill. */
 export function hubSkillSlugs(): string[] {
   const dir = join(catalogDataDir(), "skills");

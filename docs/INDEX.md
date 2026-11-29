@@ -65,7 +65,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [manual/teams/media-desk](manual/teams/media-desk.md) | Media desk: one source, three forms | current | 2026-11-06 |
 | [manual/teams/ship](manual/teams/ship.md) | Ship: a product, an engineer and a reviewer | current | 2026-11-06 |
 | [manual/teams/starter](manual/teams/starter.md) | The starter team: a coordinator on call, with a researcher, an operator and a reviewer | current | 2026-11-06 |
-| [manual/templates](manual/templates.md) | Templates | current | 2026-11-20 |
+| [manual/templates](manual/templates.md) | Templates | current | 2026-11-29 |
 
 ## guide
 
