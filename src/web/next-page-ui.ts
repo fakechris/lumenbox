@@ -255,9 +255,10 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .preview img, .preview video { max-width: 100%; max-height: 420px; border-radius: 6px; align-self: flex-start; } .preview pre { margin: 0; overflow: auto; max-height: 320px; font-size: 12.5px; }
 .preview .report { max-height: 320px; overflow: auto; } .needbox .parts { margin: 8px 0; } .needbox input { width: 100%; margin-top: 10px; }
 .card-plain .why, .panel .why { white-space: normal; }
-/* What waits on the person: one entry that stays at the top while the conversation scrolls under it (next-dock-ui.ts). */
-.dockbar { flex: none; padding: 14px 24px 10px; border-bottom: 1px solid var(--border); background: var(--bg); } .dockbar[hidden] { display: none; }
-.needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; max-height: 56vh; overflow: auto; }
+/* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it (next-dock-ui.ts).
+   Its height leaves the box and a few lines of the thread on screen; a taller card scrolls inside it. */
+.dockbar { flex: none; padding: 10px 24px 0; border-top: 1px solid var(--border); background: var(--bg); } .dockbar[hidden] { display: none; }
+.needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; max-height: max(160px, calc(100vh - 360px)); overflow: auto; }
 .needdock > .card-need, .needdock > .card-plain, .needdock > .card-stuck { max-width: none; align-self: stretch; }
 .pager { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .pager span { margin-right: 4px; } .pager .act { padding: 3px 10px; font-size: 12px; }
@@ -383,7 +384,7 @@ body.electron-mac .side { padding-top: 40px; }
   .row { flex-wrap: wrap; } .when { display: none; }
   .board { grid-template-columns: 1fr; }
   .panel { inset: 0; width: auto; border-radius: 0; }
-  .dockbar { padding: 10px 14px 8px; } .needdock { max-height: 60vh; } .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
+  .dockbar { padding: 8px 14px 0; } .needdock { max-height: max(140px, calc(100vh - 380px)); } .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
 }
 .back { display: none; padding: 4px 8px; border-radius: 8px; color: var(--muted); }
@@ -452,8 +453,8 @@ export const NEXT_HTML = `<!doctype html>
     <span class="why" id="find-count"></span>
     <button id="find-close" aria-label="{{ui.next.card.dismiss}}">×</button>
   </div>
-  <div class="dockbar" id="dock" hidden></div>
   <section class="view" id="view"></section>
+  <div class="dockbar" id="dock" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>

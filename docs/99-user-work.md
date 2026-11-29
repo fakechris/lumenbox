@@ -244,8 +244,13 @@ unchanged: the person who was asked speaking again in that conversation settles 
 
 **What waits is one entry; what was said on it is the person's message.** Everything an agent
 waits on the person for in a conversation — results, requests, a consent it holds — is one entry
-that stays above the conversation while the conversation scrolls under it: one card on show,
-"2 of 4", and the way to the next. It is redrawn in place as the work moves. Once answered, what
+at the end of the conversation, directly above the box the person types in, where what an agent
+asks stands in any chat: one card on show, "2 of 4", and the way to the next. It is redrawn in
+place as the work moves. The thread scrolls above it and ends where it begins, so it covers no
+message and is always on screen; a person reading the end stays at the end when it appears or
+grows. Its height is capped and a tall card scrolls inside it, so the box and some of the thread
+stay in view on a small screen. Keys reach the thread, then the entry, then the box. Being always
+on screen, it needs no pointer at the top of the conversation (INV-2383). Once answered, what
 the person wrote is their bubble in the thread at the time they wrote it, quoting the work it
 answers (read from the record where the agent heard it, `transcript.ts`); a decision with no
 words — confirmed, dropped, or ended by the host with nobody's word — is one line there. The
