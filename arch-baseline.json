@@ -24,7 +24,7 @@
       "src/host/tools.ts": 5403,
       "src/host/turn.ts": 3776,
       "src/protocol/index.ts": 1063,
-      "src/web/app-html.ts": 7399,
+      "src/web/app-html.ts": 7321,
       "src/web/server.ts": 7010
     }
   },
@@ -149,7 +149,7 @@
       "src/web/a2ui-table.ts": 1,
       "src/web/a2ui-task-progress.ts": 1,
       "src/web/agent-pause-ui.ts": 1,
-      "src/web/app-html.ts": 68,
+      "src/web/app-html.ts": 62,
       "src/web/box-keeper.ts": 1,
       "src/web/box-update-routes.ts": 2,
       "src/web/box-update-ui.ts": 1,
