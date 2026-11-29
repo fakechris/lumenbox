@@ -1049,17 +1049,64 @@ test("a tool is allowed, asked about or off; a floor removes the choices below i
   assert.deepEqual(plain(toolsSaved(rows, ["bash", "ext__tool"], perms)), { tools: ["bash", "WebFetch", "edit_file", "ext__tool"], toolPermissions: { groups: { web: "ask" }, tools: { edit_file: "ask" } } }, "a tool the page does not list is kept");
 });
 
-test("every template on offer is one row with what a press sends, and is found by its name or its note", () => {
-  const shelfRows = pageFunction("shelfRows", {}), shelfFound = pageFunction("shelfFound", {});
-  const rows = JSON.parse(JSON.stringify(shelfRows({
-    marketplace: [{ slug: "support-desk", name: "Support desk", title: "Answers tickets" }],
-    mine: [{ agentId: "a1", agentName: "Mia", version: 3, name: "Weekly reporter" }],
-    catalog: [{ kind: "expert", slug: "analyst", name: "Analyst", title: "Reads the numbers" }, { kind: "crew", slug: "content", name: "Content crew", summary: "Five roles", members: [{ name: "Scout" }, { name: "Writer" }] }],
-  }))) as { group: string; name: string; note: string; send: unknown }[];
-  assert.deepEqual(rows.map(row => [row.group, row.send]), [["ready", { templateSlug: "support-desk" }], ["mine", { agentId: "a1", version: 3 }], ["role", { catalogSlug: "analyst" }], ["crew", { catalogSlug: "content" }]]);
-  assert.equal(rows[3]!.note, "Five roles · Scout, Writer", "a crew says who is in it");
-  assert.deepEqual((shelfFound(rows, " WRITER ") as { name: string }[]).map(row => row.name), ["Content crew"]);
-  assert.equal((shelfFound(rows, "") as unknown[]).length, 4);
+// INV-2370: one word for what an agent is made from. The rows were four groups under four names (ready-made, made
+// here, roles, crews); a team's line ended "· , ," because members were read as objects; a title equal to the name was said twice.
+test("every template is one row: the person's own first, a team template with who is on it, and nothing said twice", () => {
+  const t = (key: string, vars?: Record<string, unknown>) => key + (vars ? ":" + Object.values(vars).join("/") : "");
+  const templateRows = pageFunction("templateRows", {}), templatesFound = pageFunction("templatesFound", {}), templateDomains = pageFunction("templateDomains", {});
+  const templateHolds = pageFunction("templateHolds", { t });
+  type Row = { kind: string; name: string; title: string; note: string; domain: string; team: unknown; own?: unknown; send: unknown };
+  const rows = JSON.parse(JSON.stringify(templateRows({
+    marketplace: [{ slug: "x-brief", name: "X Brief", title: "X Brief", description: "", skills: ["a", "b"], routines: ["daily"], connectors: ["feishu"] }],
+    mine: [{ agentId: "a1", agentName: "Mia", version: 3, name: "Weekly reporter", description: "Writes the weekly report." }],
+    catalog: [
+      { kind: "expert", slug: "lin", name: "Lin", title: "工程师", summary: "Builds what was specified.", domain: "engineering", skills: ["code-work"] },
+      { kind: "crew", slug: "ship", name: "研发团队", summary: "Product specifies, engineering builds.", domain: "engineering", members: ["mo", "lin"], team: [{ name: "Mo", title: "产品" }, { name: "Lin", title: "工程师" }] },
+      { kind: "crew", slug: "media-desk", name: "内容团队", summary: "One source, three forms.", domain: "media", members: ["jian"], team: [{ name: "Jian", title: "主笔" }] },
+    ],
+  }))) as Row[];
+  assert.deepEqual(rows.map(row => [row.kind, row.name, row.send]), [
+    ["agent", "Weekly reporter", { agentId: "a1", version: 3 }], ["agent", "Lin", { catalogSlug: "lin" }],
+    ["team", "研发团队", { catalogSlug: "ship" }], ["team", "内容团队", { catalogSlug: "media-desk" }], ["agent", "X Brief", { templateSlug: "x-brief" }],
+  ], "two kinds only: the person's own first, then the built-in ones, then the template files");
+  assert.deepEqual([rows[4]!.title, rows[4]!.note], ["", ""], "a title that repeats the name is not said again");
+  assert.equal(templateHolds(rows[2]), "Mo（产品） · Lin（工程师）", "a team template says who is on it, by name and by what each does");
+  assert.equal(templateHolds(rows[4]), "ui.next.new.skills:2 · ui.next.new.routines:1 · ui.next.new.needs:feishu");
+  assert.equal(templateHolds(rows[0]), "ui.next.new.yours:Mia/3");
+  assert.equal(templateHolds(rows[1]), "ui.next.new.skills:1", "nothing is listed that is not there");
+  const names = (found: unknown) => (found as Row[]).map(row => row.name);
+  assert.deepEqual(names(templatesFound(rows, " 主笔 ", "")), ["内容团队"], "found by a team member's work");
+  assert.deepEqual(names(templatesFound(rows, "", "engineering")), ["Lin", "研发团队"], "narrowed to one field of work");
+  assert.deepEqual(names(templatesFound(rows, "lin", "media")), []);
+  assert.equal((templatesFound(rows, "", "") as unknown[]).length, 5);
+  assert.deepEqual(JSON.parse(JSON.stringify(templateDomains(rows))), ["engineering", "media"]);
+});
+
+test("a template file is refused by kind and by size before it is sent; a zip goes as an archive, anything else as text", () => {
+  const templateFileBody = pageFunction("templateFileBody", { t: (key: string) => key });
+  const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(templateFileBody("bot.lumenbox-template.json", 900, "{}", "e30=")), { template: "{}" });
+  assert.deepEqual(plain(templateFileBody("Bot.ZIP", 900, "PK…", "UEs=")), { archive: "UEs=" });
+  assert.deepEqual(plain(templateFileBody("notes.txt", 900, "x", "eA==")), { problem: "ui.next.new.wrongKind" });
+  assert.deepEqual(plain(templateFileBody("big.zip", 700 * 1024 + 1, "", "")), { problem: "ui.next.new.tooBig" });
+});
+
+test("the plus opens on the three ways to make an agent; each way is its own page, and a shared link arrives at Import", () => {
+  const made: string[] = [], inner = fakeEl("div"), title = fakeEl("h2");
+  const member = { id: "", creating: true, way: "", boxId: "box", paused: {}, allTools: [], open: "" };
+  const renderMember = pageFunction("renderMember", {
+    member, next: { agents: {} }, $: (id: string) => (id === "member-inner" ? Object.assign(inner, { replaceChildren: () => { inner.kids.length = 0; } }) : title), t: (key: string) => key,
+    newAgentChoices: () => (made.push("choices"), fakeEl("div")), newAgentBack: () => (made.push("back"), fakeEl("button")),
+    templateList: () => (made.push("templates"), fakeEl("div")), importBlock: () => (made.push("import"), fakeEl("div")),
+    closeMember: () => {}, el: fakeEl, field: () => { throw new Error("the blank form is not drawn until it is chosen"); },
+  });
+  renderMember(); member.way = "template"; renderMember(); member.way = "import"; renderMember();
+  assert.deepEqual(made, ["choices", "back", "templates", "back", "import"]);
+
+  const opened = { id: "", creating: false, way: "x", boxId: "", open: "" }, shelf = { shared: null as unknown };
+  const openMember = pageFunction("openMember", { member: opened, shelf, chat: { box: "box" }, canDriveAgents: () => true, $: () => ({ hidden: true }), renderMember: () => {} });
+  openMember(""); assert.equal(opened.way, "", "the plus starts at the three ways");
+  shelf.shared = { shareId: "s" }; openMember(""); assert.equal(opened.way, "import");
 });
 
 test("the agent list narrows to a team; agents in none are their own choice, and a team nobody here is in narrows nothing", () => {

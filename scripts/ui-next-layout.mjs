@@ -205,6 +205,36 @@ try {
   await settings.goBack();
   await settings.getByRole("heading", { name: "Chat channels", exact: true }).waitFor();
 
+  // Making an agent (INV-2370): the plus beside the team picker and not over it, the three ways, and each template's button inside the panel.
+  for (const lang of ["en", "zh"]) for (const [width, height] of [[1360, 840], [1120, 720]]) {
+    const where = `new agent, ${lang} ${width}`, making = await admin.newPage();
+    await making.setViewportSize({ width, height });
+    await making.goto(`${meta.base}/?ui=next&lang=${lang}`);
+    await making.waitForSelector(".agent");
+    // The team picker is drawn once agents are on teams.
+    await making.evaluate(() => { Object.keys(next.agents).forEach((id, i) => { next.agents[id].tags = [i % 2 ? "ship" : "media-desk"]; }); render(); });
+    const rect = selector => making.evaluate(wanted => { const r = document.querySelector(wanted).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }, selector);
+    const plus = await rect("#agent-new"), picker = await rect("#teams select");
+    assert.ok(plus.w > 0 && picker.w > 0, `${where}: the plus and the team picker are both shown`);
+    assert.ok(plus.x >= picker.x + picker.w || plus.x + plus.w <= picker.x || plus.y >= picker.y + picker.h || plus.y + plus.h <= picker.y, `${where}: the plus covers the team picker`);
+    await making.click("#agent-new");
+    await making.waitForSelector(".ways .way");
+    assert.equal(await making.locator(".ways .way").count(), 3, `${where}: three ways to make an agent`);
+    const panel = await rect("#member");
+    for (const way of await making.locator(".ways .way").all()) {
+      const b = await way.boundingBox();
+      assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1, `${where}: a way leaves the panel`);
+    }
+    await making.click('.way[data-way="template"]');
+    await making.waitForSelector(".template");
+    for (const press of await making.locator(".template button.act").all()) {
+      const b = await press.boundingBox();
+      assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1, `${where}: a template's button leaves the panel`);
+    }
+    assert.ok(await making.locator(".template .chip").count() >= 1, `${where}: a team template is marked`);
+    await making.close(); cases++;
+  }
+
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
   await deepLink.getByRole("heading", { name: "Other settings", exact: true }).waitFor();

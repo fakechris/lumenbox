@@ -324,7 +324,7 @@ export const CATALOG_CREWS: readonly CatalogCrew[] = [
   {
     slug: "ship",
     domain: "engineering",
-    name: "研发小队",
+    name: "研发团队",
     summary: "Product specifies, engineering builds, review is a different person.",
     summaryZh: "产品写需求，工程来实现，审查由另一个人来做。",
     members: ["mo", "lin", "heng"],
@@ -332,7 +332,7 @@ export const CATALOG_CREWS: readonly CatalogCrew[] = [
   {
     slug: "media-desk",
     domain: "media",
-    name: "内容小队",
+    name: "内容团队",
     summary: "One source, three forms: long article, Xiaohongshu note, short-video script.",
     summaryZh: "一份素材，三种形式：长文、小红书笔记、短视频脚本。",
     members: ["jian", "he", "jing"],

@@ -299,6 +299,19 @@ button.fact { width: 100%; text-align: left; }
 .teams { display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; } .teams[hidden] { display: none; }
 .teams select, .teams input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
 .teams button { font-size: 12px; color: var(--muted); }
+/* The plus sits at the right of the row under it (first-screen-ui.ts .side-add); the team picker leaves it that room (INV-2370). */
+.teams:not([hidden]) { padding-right: 34px; }
+/* Making an agent (INV-2370): the three ways, then the templates, each row saying what it brings. */
+.ways { display: flex; flex-direction: column; gap: 10px; }
+.way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
+.way:hover { border-color: var(--text); } .way b { font-size: 15px; } .way .why { white-space: normal; }
+.way-back { align-self: flex-start; color: var(--muted); font-size: 13px; padding: 2px 0 8px; } .way-back:hover { color: var(--text); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; } button.chip.on { background: var(--text); color: var(--bg); }
+.setting #template-find { width: 100%; box-sizing: border-box; }
+.template { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.template .about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.template .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; } .template .why { white-space: normal; }
+.template .act { flex: none; }
 #panel-inner .fold-body label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--soft); }
 #panel-inner .fold-body select, #panel-inner .fold-body input { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .fact .bad { color: var(--bad); } .fact .warn { color: var(--warn); } .fact code { font-size: 12px; overflow-wrap: anywhere; text-align: right; }
