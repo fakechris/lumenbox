@@ -2,7 +2,7 @@
      title: Where a box runs is a second axis: personal machine, personal + organisation, organisation node
      family: decision
      status: current
-     updated: 2026-11-06
+     updated: 2026-11-30
 -->
 # Where a box runs is a second axis: personal machine, personal + organisation, organisation node
 
@@ -288,3 +288,48 @@ and §0 sentence 3 forbids registering it with an organisation.
    (§6, question 3). Is that the intended meaning of "guest", or should the Owner's agent answer
    a guest without taking instructions from them? Answering would need a change to the
    admission path in `src/channels/manager.ts`.
+
+## 9. Later: the desktop app runs this computer's native environment (INV-2393, 2026-11-30)
+
+Added after Chris's decisions on INV-2389 (2026-11-30). It does not rewrite §0–§8; it records
+what the personal desktop app now does with the `host` box kind §5 describes, and the one place
+it departs from §5.
+
+**Who starts it.** On a personal machine the LumenBox app starts the native-environment daemon
+(the same headless boxd `agentbox host up` and an organisation node start, `src/box/headless-boxd.ts`)
+while the person has "Let agents use this computer" (让智能体使用本机) on in Settings → 本机. It
+listens on `127.0.0.1:13386` only. The app restarts it after a death on a bounded wait (2, 4, 8,
+16, 32 s), and after the sixth death in a row leaves it stopped and says why on the page; where
+the OS sandbox is unavailable it is not run at all. Quitting the app stops it, so "the app is
+closed" and "this computer is not online" are the same thing. `agentbox host up` keeps working
+as before, for a native environment of its own with the folders it is given on the command line.
+
+**One list, per agent — the departure from §5.** §5 says agents in a native environment box all
+reach the same directories. Chris decided the opposite for this computer: a folder is connected
+for one agent, read-only until the person allows changes, and a folder connected for Ada is not
+available to Bob. The daemon is one process, so its roots are the union of every connection
+(re-read from a file on the next call, `rootsFrom`); the per-agent rule is a check in the host
+before any call for an agent reaches the daemon (`src/host/local-access.ts`, `localAccess`).
+Nobody lives in this box (`members: []`), so it has no heading in the sidebar.
+
+**Where the list lives, and how a path gets in.** In the personal installation's home on that
+Mac (`this-computer.json`, format 1). A path enters it only from the system folder picker in
+the app's main process: every route that changes the list answers only the app's shell token,
+which the app hands its server on a pipe at start and no page, agent, chat or API client holds.
+`.env` files, keys and certificates inside a connected folder are not read
+(`SECRET_FILE_PATTERNS`, the one list). Each change is an administration act, naming the folder
+by its last component, never its path.
+
+**The organisation edition is not built.** There the server is somewhere else, and a member's
+connected folders must not reach it: an Admin may not see paths or connect on a member's
+behalf. Today an organisation's server answers `this-computer-organisation` to all of it. What
+the remote case needs, for whoever builds it:
+
+1. The list stays in the app's own data on the member's Mac, and the per-agent check runs there,
+   in the app, not in the organisation's server.
+2. The app connects outward to the organisation (as `box connect` and a node do), registering
+   the daemon as the member's native environment, reachable only through that connection.
+3. The organisation sees only that a member connected their own Mac, and how many folders —
+   never a path, a file name or a command.
+4. Calls for the member's agents go to the app, which checks them against its list before the
+   daemon sees them; a routine never runs a command there.

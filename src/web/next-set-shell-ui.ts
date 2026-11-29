@@ -1,14 +1,14 @@
 /**
  * The two settings that belong to the desktop app rather than to a server, on the rebuilt page
- * (INV-1825): what this machine is for, and the organisations it is connected to. They are asked of
+ * (INV-1825): what this machine is for (at the foot of Settings → 本机, INV-2393), and the organisations it is connected to. They are asked of
  * the app's own shell, not over HTTP, and are simply absent in a browser. The words are the ones the
  * classic page already has for them.
  */
 export const NEXT_SET_SHELL_JS = `
 var shellSet = { machine: null, connections: null, note: "" };
 function appShell() { return window.lumenboxShell || {}; }
-/** The panes the desktop app adds to the list: none in a browser. */
-function shellPanes() { var shell = appShell(); return (shell.machine ? ["machine"] : []).concat(shell.organisations ? ["organisations"] : []); }
+/** The panes beside the server's: 本机 on a personal installation, in the app and in a browser alike (INV-2393), and the organisations only in the app. */
+function shellPanes() { var shell = appShell(); return (isOrganisation() ? [] : ["machine"]).concat(shell.organisations ? ["organisations"] : []); }
 /** Why the shell refused, in the words there are for it; a refusal with no words of its own is said plainly to have failed. */
 function machineWhy(answer) { var code = (answer && answer.error) || "failed"; return MSG["ui.machine.why-" + code] ? t("ui.machine.why-" + code) : t("ui.machine.why-failed"); }
 function organisationWhy(answer) {
@@ -16,13 +16,15 @@ function organisationWhy(answer) {
   return MSG["ui.organisations.why-" + code] ? t("ui.organisations.why-" + code) : t("ui.organisations.why-failed");
 }
 
-function renderMachinePane(view) {
+/** What this machine is for, at the foot of Settings → 本机 in the app (next-set-this-computer-ui.ts). */
+function machineUseBlock(view) {
   var shell = appShell().machine, box = el("section", "setting");
-  if (!shell) { view.appendChild(el("p", "empty", t("ui.next.shell.appOnly"))); return; }
+  if (!shell) return;
   if (!shellSet.machine) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); shell.get().then(function (got) { shellSet.machine = got || {}; render(); }); return; }
   var state = shellSet.machine, acts = el("div", "acts"), again = function () { shellSet.machine = null; render(); };
-  box.appendChild(el("h2", "group", t("ui.machine.use." + state.use)));
-  box.appendChild(el("p", "why", t("ui.machine.use." + state.use + "-about")));
+  box.appendChild(el("h2", "group", t("ui.machine.what-this-machine-is-for")));
+  box.appendChild(el("b", "", t("ui.machine.use." + state.use)));
+  box.appendChild(el("p", "tc-note", t("ui.machine.use." + state.use + "-about")));
   box.appendChild(fact(t("ui.machine.organisations-connected"), String(state.connections || 0)));
   if (shellSet.note) box.appendChild(el("p", "why", shellSet.note));
   if (state.use === "personal") {

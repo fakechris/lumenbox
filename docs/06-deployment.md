@@ -31,6 +31,7 @@ sizing across Kubernetes clusters, box desktops and the Electron desktop app, se
 | 8790 | the operator's machine | n/a | The egress relay |
 | 1337, 8790, 7777 | the gate container of a confined box | 1337 to `127.0.0.1`, ephemeral | Forwarding only: the daemon inwards, the relay and the web port outwards (§3.4) |
 | 7766 | the operator's tailnet IPv4 | n/a | The tailmsg door (docs/82), only when a `tailmsg` channel record exists |
+| 13386 | `127.0.0.1` on the Mac | n/a | This computer's native environment, started by the desktop app while "Let agents use this computer" is on (docs/96 §9) |
 
 Only 1337 and, in the self-contained shape, 7777 leave the container. Everything per-desktop is
 proxied, so adding a desktop does not need a port mapping decided at create time.
