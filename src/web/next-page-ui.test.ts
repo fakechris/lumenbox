@@ -313,6 +313,18 @@ const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
   return node;
 };
 
+test("the working line says what the tool is doing in the reader's language, never the phrase object", () => {
+  const f = chatComposerTest();
+  f.context.render = () => {};
+  f.context.ownTurn = () => true;
+  const say = (event: Record<string, unknown>) => { vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", ...event }); return (f.chat.live as { doing: unknown }).doing; };
+  say({ type: "turn_started" });
+  const doing = say({ type: "tool_start", tool: "Bash", phrase: { en: "running a command (python)", zh: "正在运行命令（python）" } });
+  assert.equal(typeof doing, "string", "the server sends the phrase in both languages; the page shows one of them");
+  assert.ok(doing === "running a command (python)" || doing === "正在运行命令（python）");
+  assert.equal(say({ type: "tool_start", tool: "Bash" }), "Bash", "no phrase: the tool's name");
+});
+
 function chatComposerTest() {
   const input = { value: "", style: { height: "" }, scrollHeight: 70 };
   const status = { hidden: true, textContent: "" }, send = { disabled: false }, navigator = { onLine: true };
@@ -345,7 +357,7 @@ function chatComposerTest() {
   const withCard = (id = "card", assigneeId = "ada") => rows.push({ id, assigneeId });
   const replyTarget = () => vm.runInContext("replyTarget()", context) as { id: string } | null;
   go("ada");
-  return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget };
+  return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context };
 }
 
 test("drafts follow the exact agent and conversation, including explicit @ routing (INV-2106)", async () => {
