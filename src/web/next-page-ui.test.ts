@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { NEXT_PAGE } from "./page-locale.ts";
+import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
 import { ASK_SENTENCES, askLabel, askProse, splitAsk } from "../host/person-ask.ts";
@@ -325,6 +326,10 @@ test("the working line says what the tool is doing in the reader's language, nev
   assert.equal(typeof doing, "string", "the server sends the phrase in both languages; the page shows one of them");
   assert.ok(doing === "running a command (python)" || doing === "正在运行命令（python）");
   assert.equal(say({ type: "tool_start", tool: "Bash" }), "Bash", "no phrase: the tool's name");
+  // INV-2398: a page opened mid-turn says the step it is on, as the live line did, not "working"; a step in another conversation is not this one's.
+  const doingNow = pageFunction("doingNow", { chat: { conversation: "main" } }) as (agent: unknown) => string;
+  const on = (conversation: string) => ({ facts: { doing: { conversation, phrase: { en: "running a command (python)", zh: "运行命令(python)" } } } });
+  assert.deepEqual([doingNow(on("main")), doingNow(on("goal-3")), doingNow({ facts: {} })], ["running a command (python)", "", ""]);
   // INV-2380: what it said before a step stayed on screen only until the step began, then came back when the turn ended.
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "text", delta: "能建。我先看一下任务板。" });
   say({ type: "tool_start", tool: "Tasks" });
@@ -1011,7 +1016,8 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const document = { createTextNode: (text: string) => fakeEl("#text", "", text) };
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
-  const shared = { t, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) };
+  const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
   const long = "Checked the DST branch. ".repeat(20).trim();
   const entries = [
@@ -1053,6 +1059,12 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const untimed = fakeEl("div", "thread");
   drawEntries(untimed, [{ kind: "tools", tools: [{ name: "bash" }, { name: "read_file" }] }, { kind: "text", role: "assistant", text: "done" }]);
   assert.equal(untimed.kids[0]!.kids[0]!.text, "ui.next.chat.steps(2)", "a run nobody timed (a live one) still says how many steps");
+  // INV-2398: "1 steps", "1 turns": one is said as one wherever English says it differently.
+  const one = fakeEl("div", "thread");
+  drawEntries(one, [{ kind: "tools", tools: [{ name: "bash" }] }, { kind: "text", role: "assistant", text: "done" }]);
+  assert.equal(one.kids[0]!.kids[0]!.text, "ui.next.chat.stepsOne(1)");
+  const fill = (key: string, n: number, locale: "en" | "zh") => MESSAGES[locale][key]!.replace("{n}", String(n));
+  assert.deepEqual([fill("ui.next.chat.stepsOne", 1, "en"), fill("ui.next.diag.turnsOne", 1, "en"), fill("ui.next.chat.steps", 2, "en"), fill("ui.next.chat.stepsOne", 1, "zh")], ["1 step", "1 turn", "2 steps", "1步"]);
   // A question put to the person is recorded with its delivery as the call's result; the card waited for "no result" and so
   // never showed after the turn (INV-2382). Asked and not refused, it is the question; the person speaking next answers it.
   const question = { name: "AskUser", question: { question: "Which template?" }, result: "Asked in the app. Your turn ends here." };
@@ -1485,13 +1497,21 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const first = needDock(page.agents.mia)!;
   assert.deepEqual([first.dataset.dock, first.kids[0]!.kids[0]!.text], ["t0", "ui.next.need.page(1|4)"], "longest-waiting first, and it says how many: the result, two requests and a consent it holds; not the one put off, the one answered, or another conversation's");
   assert.equal(first.kids.length, 2, "one card on show");
-  assert.equal(first.kids[0]!.kids[2]!.text, "ui.next.need.next(2|4) ›", "the way to the next one is a button that says where it goes, not a bare arrow");
+  assert.deepEqual(first.kids[0]!.kids.map(kid => kid.text).filter(text => /\d/.test(text)), ["ui.next.need.page(1|4)"], "the way to the next one is a button, not a bare arrow, and the count is said once (INV-2398)");
+  assert.equal(first.kids[0]!.kids[2]!.text, "ui.next.need.next ›");
   await press(first.kids[0]!.kids[2]!);
   assert.equal(needDock(page.agents.mia)!.dataset.dock, "t2", "the next one, in the same place");
   page.rows = page.rows.filter(row => row.id !== "t0"); // the result was settled meanwhile
   assert.deepEqual([needDock(page.agents.mia)!.dataset.dock, needDock(page.agents.mia)!.kids[0]!.kids[0]!.text], ["t2", "ui.next.need.page(1|3)"], "the entry is redrawn in place: still on what the person was reading");
   page.rows = [act]; held.length = 0;
   assert.equal(needDock(page.agents.mia)!.kids.length, 1, "one thing waiting needs no paging");
+  // INV-2398: at the end of the thread the browser's scroll anchoring is off, so a window resized there stays at the end;
+  // read further up, it is on, so what is being read holds still.
+  const pane = { scrollHeight: 2000, scrollTop: 1100, clientHeight: 900, style: { overflowAnchor: "" }, scrolled: () => {}, addEventListener(_name: string, run: () => void) { pane.scrolled = run; } };
+  pageFunction("dockStart", { $: () => pane, window: {}, next: page })();
+  assert.equal(pane.style.overflowAnchor, "none");
+  pane.scrollTop = 300; pane.scrolled();
+  assert.equal(pane.style.overflowAnchor, "");
   // What typing below answers (INV-2384): the newest request for words still waiting here, as the host picks it; never a request to act.
   const typedAnswers = pageFunction("typedAnswers", { ...world, waitsHere }) as () => { id: string } | null;
   const asking = (id: string, at: string) => ({ ...tell, id, history: [{ by: "mia", status: "blocked", at }] as { by: string; status: string; at: string; options?: string[] }[] });
@@ -1537,18 +1557,30 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const { MESSAGES } = await import("../i18n/messages.ts");
   const consentMeta = pageFunction("consentMeta", { t, MSG: MESSAGES.en, agoText: () => "10:42" });
-  const consentLine = pageFunction("consentLine", { el: fakeEl, t, clip: (text: string) => text, consentMeta }) as (entry: unknown) => Fake;
-  const line = (decision: string, by: Record<string, unknown>, reason?: string) => consentLine({ kind: "consent", id: "a1", at: "2026-11-29T10:42:00.000Z", decision, detail: "Ada: bash — rm build/a.txt", by, ...(reason ? { reason } : {}) });
+  const consentWords = pageFunction("consentWords", { clip: (text: string, n: number) => text.slice(0, n) }) as (item: unknown) => string;
+  const consentLine = pageFunction("consentLine", { el: fakeEl, t, clip: (text: string) => text, consentMeta, consentWords }) as (entry: unknown) => Fake;
+  const said = { en: "Run a command: rm build/a.txt", zh: "运行命令：rm build/a.txt" };
+  const line = (decision: string, by: Record<string, unknown>, reason?: string) => consentLine({ kind: "consent", id: "a1", at: "2026-11-29T10:42:00.000Z", decision, detail: "Ada: bash — rm build/a.txt", phrase: said, by, ...(reason ? { reason } : {}) });
   const words = (box: Fake) => [box.kids[0]!.kids.map(kid => kid.text), ...box.kids.slice(1).map(kid => kid.text)];
-  assert.deepEqual(words(line("always", { door: "web", name: "Chris", you: true })), [["✓", "ui.next.consent.allowed(Ada: bash — rm build/a.txt)", "ui.next.consent.scope.always · ui.next.consent.you · 10:42"]], "allowed, for good, by you");
-  assert.deepEqual(words(line("once", { door: "feishu", name: "Dee" })), [["✓", "ui.next.consent.allowed(Ada: bash — rm build/a.txt)", "ui.next.consent.scope.once · Dee · ui.next.receipt.door.feishu · 10:42"]], "answered in a chat says which");
+  assert.deepEqual(words(line("always", { door: "web", name: "Chris", you: true })), [["✓", "ui.next.consent.allowed(Run a command: rm build/a.txt)", "ui.next.consent.scope.always · ui.next.consent.you · 10:42"]], "allowed, for good, by you");
+  assert.deepEqual(words(line("once", { door: "feishu", name: "Dee" })), [["✓", "ui.next.consent.allowed(Run a command: rm build/a.txt)", "ui.next.consent.scope.once · Dee · ui.next.receipt.door.feishu · 10:42"]], "answered in a chat says which");
   assert.deepEqual(words(line("refused", { door: "phone", name: "Dee" }, "Not before the numbers are checked")),
-    [["↩", "ui.next.consent.refused(Ada: bash — rm build/a.txt)", "Dee · ui.next.consent.door.phone · 10:42"], "ui.next.consent.reason(Not before the numbers are checked)"], "a refusal has no scope, and says why when the person did");
-  assert.deepEqual(words(line("expired", { door: "host" })), [["↩", "ui.next.consent.expired(Ada: bash — rm build/a.txt)", "ui.next.receipt.host · 10:42"]], "nobody answered: LumenBox ended it");
+    [["↩", "ui.next.consent.refused(Run a command: rm build/a.txt)", "Dee · ui.next.consent.door.phone · 10:42"], "ui.next.consent.reason(Not before the numbers are checked)"], "a refusal has no scope, and says why when the person did");
+  assert.deepEqual(words(line("expired", { door: "host" })), [["↩", "ui.next.consent.expired(Run a command: rm build/a.txt)", "ui.next.receipt.host · 10:42"]], "nobody answered: LumenBox ended it");
   const box = line("session", { door: "web", name: "Chris" });
   assert.equal(box.kids[0]!.kids.length, 3); box.kids[0]!.press!();
   assert.deepEqual([box.kids.at(-1)!.cls, box.kids.at(-1)!.text], ["card-code", "Ada: bash — rm build/a.txt"], "the exact text, on demand");
-  for (const key of ["allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
+  // INV-2398: the card and its line say the action in one sentence of the reader's language; the raw call only on demand, and a
+  // call with no sentence of its own (or recorded before there was one) is never a whole JSON blob.
+  const { consentPhrases } = await import("../host/activity-phrase.ts");
+  assert.deepEqual(consentPhrases("CreateAgent", { name: "OpsOne", role: "Runs the ops checklist" }), { en: "Create the agent OpsOne", zh: "新建智能体 OpsOne" });
+  const unknown = consentPhrases("linear__create_issue", { title: "x".repeat(400) });
+  assert.ok(unknown.en.startsWith("create_issue on linear {") && unknown.en.length < 120 && unknown.zh.startsWith("linear 的 create_issue"), unknown.en);
+  assert.equal(consentWords({ description: `Ada: Legacy — {"a":"${"y".repeat(400)}"}` }).length, 120, "an old record without a sentence is cut short");
+  const card = pageFunction("approvalCard", { el: fakeEl, t, consentWords, cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head), postJson: () => Promise.resolve() })(
+    { id: "a2", agentId: "ada", description: 'Ada: CreateAgent — {"name":"OpsOne"}', action: "create a new agent with its own tools", phrase: consentPhrases("CreateAgent", { name: "OpsOne" }) }, { name: "Ada" }) as Fake;
+  assert.deepEqual([card.kids[0]!.text, card.kids[1]!.cls, card.kids[1]!.kids.map(kid => kid.text)], ["Create the agent OpsOne", "exact", ["ui.next.consent.exact", 'Ada: CreateAgent — {"name":"OpsOne"}']], "one sentence; the exact text behind it");
+  for (const key of ["exact", "allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
 
   // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
   const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };

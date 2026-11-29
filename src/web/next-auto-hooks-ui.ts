@@ -118,7 +118,9 @@ function autoModeBlock(routine) {
   body.appendChild(el("span", "why", words));
   if (observed.length) {
     var last = new Date(observed[0].at).toLocaleString();
-    body.appendChild(el("span", "why", t("ui.next.auto.mode.wouldHave", { n: observed.length, when: last, what: observed[0].would })));
+    // Said in the reader's words, naming the agent as people know it (INV-2398): the host's English line and the agent's id are the log's.
+    var who = next.agents && next.agents[observed[0].agent] ? next.agents[observed[0].agent].name : "";
+    body.appendChild(el("span", "why", t("ui.next.auto.mode.wouldHave" + (who ? "" : "Someone") + (observed.length === 1 ? "One" : ""), { n: observed.length, when: last, name: who })));
   }
   line.appendChild(body);
   if (canDriveAgents()) {

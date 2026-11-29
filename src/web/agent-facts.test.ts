@@ -33,7 +33,11 @@ test("a turn's prose counts once per conversation until the turn ends; the perso
   assert.equal(facts.forAgent("vic").unreadCount, 2);
   assert.deepEqual(facts.forAgent("vic").unreadIn, [{ conversation: "main", count: 1 }, { conversation: "goal-3", count: 1 }], "and the row says where, so a count is never one the page cannot lead to: a fork's thread is not counted");
   assert.equal(facts.forAgent("vic").marker, "unread", "unread outranks working");
+  // INV-2398: the step it is on, as the working line says it, for a page opened mid-turn; gone with the turn.
+  facts.noteTurnEvent({ type: "tool_start", agentId: "vic", tool: "bash", input: { command: "python report.py" } });
+  assert.deepEqual(facts.forAgent("vic").doing, { conversation: "main", phrase: { en: "running a command (python)", zh: "运行命令(python)" } });
   facts.noteTurnEvent({ type: "turn_finished", agentId: "vic" });
+  assert.equal(facts.forAgent("vic").doing, undefined);
   working.delete("vic");
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
   assert.equal(facts.forAgent("vic").unreadCount, 3);

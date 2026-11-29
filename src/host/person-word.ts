@@ -40,7 +40,7 @@ function askedAt(task: Pick<Task, "history" | "assigneeId">): number {
 /** A change read as an answer to a wait, or undefined when it is not one. */
 function answerIn(change: TaskChange, waited: string | undefined, task: Pick<Task, "assigneeId">, isAgent: (id: string) => boolean): ReceiptKind | undefined {
   if (change.closed !== undefined) return change.closed === "lapsed" ? "lapsed" : "closed";
-  if (change.by === task.assigneeId || BOOKKEEPERS.has(change.by) || isAgent(change.by)) return undefined;
+  if (change.by === task.assigneeId || BOOKKEEPERS.has(change.by) || isAgent(change.by) || change.putOff) return undefined; // put off: not an answer
   if (change.status === "done") return "accepted";
   if (change.status === "dropped") return "dropped";
   if ((change.status === "doing" || change.status === "open") && waited === "review") return "returned";
@@ -136,8 +136,11 @@ export function watchPersonWord(
   });
 }
 
-/** The work a task is part of, by id: what a person's message must have been admitted to for it to answer the task's request. */
-const workOf = (task: Task): string | undefined => task.workRoot?.state.id ?? task.pursuit?.workId ?? task.progress?.active?.workId;
+/**
+ * The work a task is part of, by id: what a person's message must have been admitted to for it to answer the task's request,
+ * and what a wake about the task is admitted under (task-attention.ts), including a cancelled one.
+ */
+export const workOf = (task: Task): string | undefined => task.workRoot?.state.id ?? task.pursuit?.workId ?? task.progress?.active?.workId;
 
 /**
  * Whom a request waits on (INV-2329/2340, as for a question): the person whose work it is, else the person who asked for the

@@ -866,6 +866,7 @@ test("observe mode records what would have run and runs nothing; off is never ev
   assert.equal(runs.length, 2, "no listener run started");
   assert.deepEqual(observed.map(o => o.slug), ["watch", "ears"]);
   const status = await scheduler.status();
+  assert.equal(status.find(row => row.slug === "watch")?.observed[0]?.agent, "agent-ada", "the page names the agent who would have run it, in its own words (INV-2398)");
   const by = Object.fromEntries(status.map(row => [row.slug, { mode: row.mode, defaulted: row.modeDefaulted }]));
   assert.deepEqual(by.watch, { mode: "observe", defaulted: false });
   assert.deepEqual(by.old, { mode: "auto", defaulted: true });

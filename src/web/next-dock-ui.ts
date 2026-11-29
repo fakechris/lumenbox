@@ -48,8 +48,9 @@ function needDock(agent) {
   var dock = el("div", "needdock"), entry = shown.entry;
   dock.dataset.dock = entry.id;
   if (total > 1) {
-    // How many wait, and the way to the next said as a button: two small arrows were missed, and what they hid was too.
-    var pager = el("div", "pager"), back = el("button", "act", "‹"), on = el("button", "act", t("ui.next.need.next", { n: (shown.at + 1) % total + 1, m: total }) + " ›");
+    // How many wait, and the way to the next said as a button: two small arrows were missed, and what they hid was too. The count is
+    // said once, beside it (INV-2398): "Next (2/2)" next to "1 of 2" was two numbers to reconcile.
+    var pager = el("div", "pager"), back = el("button", "act", "‹"), on = el("button", "act", t("ui.next.need.next") + " ›");
     var turn = function (by) { need.page[agent.id] = shown.entries[(shown.at + by + total) % total].id; need.replying = ""; render(); };
     back.setAttribute("aria-label", t("ui.next.need.previous"));
     back.addEventListener("click", function () { turn(-1); }); on.addEventListener("click", function () { turn(1); });
@@ -72,7 +73,12 @@ function placeDock(dock) { var bar = $("dock"); bar.replaceChildren(); bar.hidde
  */
 function dockStart() {
   var view = $("view"), atEnd = true;
-  view.addEventListener("scroll", function () { atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; });
+  // At the end the browser's scroll anchoring is off (INV-2398): a narrower window reflowed the thread, the browser held an
+  // older message in place, its scroll said "not at the end", and the view stopped 100-270 px short. Further up it stays on,
+  // so what a person is reading holds still while the window changes.
+  var anchor = function () { view.style.overflowAnchor = atEnd ? "none" : ""; };
+  view.addEventListener("scroll", function () { atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; anchor(); });
+  anchor();
   if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; }).observe(view);
 }
 
@@ -117,13 +123,13 @@ function receiptLine(row) {
 
 /**
  * A consent answered or ended (INV-2385): what was allowed or refused, for how long, who answered and when, at the time it was.
- * The line says the action as the card did, cut to the width; pressed, it opens to the exact text the consent covered.
+ * The line says the action as the card did, in one sentence; pressed, it opens to the exact text the consent covered.
  */
 function consentLine(entry) {
   var box = el("div", "consent"), line = el("button", "receipt"), allowed = ["once", "session", "always"].indexOf(entry.decision) >= 0, exact = null;
   box.dataset.consent = entry.id; line.title = entry.detail;
   line.appendChild(el("span", allowed ? "mark" : "mark-off", allowed ? "✓" : "↩"));
-  line.appendChild(el("span", "what", t("ui.next.consent." + (allowed ? "allowed" : entry.decision), { what: clip(entry.detail, 160) })));
+  line.appendChild(el("span", "what", t("ui.next.consent." + (allowed ? "allowed" : entry.decision), { what: consentWords(entry) })));
   line.appendChild(el("span", "why", consentMeta(entry, allowed)));
   line.addEventListener("click", function () {
     if (exact) { exact.remove(); exact = null; return; }

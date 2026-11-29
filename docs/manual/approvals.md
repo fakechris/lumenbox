@@ -33,8 +33,9 @@ rule ([Rules reference](reference-rules.md)).
 ### In the app
 
 - **Answer a request:** the card in the chat says "Consent needed — <agent> is waiting", what
-  the action is, and what the agent says about it in its own words. Press *Allow once*, *This
-  session*, *Always* or *Refuse*.
+  the action is in one sentence ("Create the agent OpsOne"), and what the agent says about it in
+  its own words. *Exact action* opens the exact text you are allowing, which is what *Always*
+  covers. Press *Allow once*, *This session*, *Always* or *Refuse*.
 - **Set what an agent may use:** Configure → Tools. Click a tool to cycle allowed → ask me →
   off; an *off* tool is not offered to the agent at all. The row above sets a whole group —
   Desk, Web, Code, Team, Other — to *allow*, *ask me* or *off*. A dashed chip is one your
@@ -73,7 +74,7 @@ rule ([Rules reference](reference-rules.md)).
 ## Where to see the result
 
 - Once a request is answered, the conversation keeps one line where it was answered: "Allowed:
-  <the action> · this once · you · 10:42", or "Refused: …" with your reason. It says who answered
+  <the action, in one sentence> · this once · you · 10:42", or "Refused: …" with your reason. It says who answered
   and where (in Feishu, on a phone), and also when nobody answered in time. Click the line to see
   the exact text you allowed. It is still there after a reload, and everyone who can read the
   conversation sees it. The phone app does not show it yet.

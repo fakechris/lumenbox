@@ -96,7 +96,7 @@ function planIsMine() {
 /** Work nobody asked for in this conversation, as one line: how much there was, and the way into it. */
 function backgroundRow(entry, conversation) {
   var box = el("details", "fold"), body = el("ul"), when = entry.to || entry.from;
-  box.appendChild(el("summary", "", t("ui.next.chat.background", { turns: entry.turns, steps: entry.steps }) + (when ? " · " + agoText(when) : "")));
+  box.appendChild(el("summary", "", t("ui.next.chat.background", { turns: tCount("ui.next.diag.turns", entry.turns), steps: tCount("ui.next.chat.steps", entry.steps) }) + (when ? " · " + agoText(when) : "")));
   box.appendChild(el("div", "why", t("ui.next.chat.backgroundWhy")));
   box.appendChild(body);
   box.addEventListener("toggle", function () {

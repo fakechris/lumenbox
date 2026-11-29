@@ -147,7 +147,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.chat.with": ["与{who}的{n}条往来", "{n} messages with {who}"],
   "ui.next.chat.sep": ["、", ", "],
   "ui.next.chat.earlier": ["还有更早的{n}条 · 加载", "{n} earlier entries · load them"],
-  "ui.next.chat.background": ["后台活动 · {turns}轮 · {steps}步", "Background activity · {turns} turns · {steps} steps"],
+  "ui.next.chat.background": ["后台活动 · {turns} · {steps}", "Background activity · {turns} · {steps}"],
   "ui.next.chat.backgroundWhy": ["不是你在这个对话里提的：LumenBox 自动派的审计，以及由它引出的同事消息和命令。", "Not something you asked for here: audits LumenBox dispatched on its own, and the teammate messages and commands that followed from them."],
   "ui.next.chat.backgroundMore": ["更早的{n}条没有列出", "{n} earlier entries are not listed"],
   "ui.next.chat.ended.stopped": ["你停止了这一轮", "You stopped this turn"],

@@ -18,6 +18,7 @@ import { type DecisionWorld, decisionsFor, type Viewer } from "./decisions.ts";
 import { apiError } from "./api-error.ts";
 import { isForkChild } from "../host/pending-work.ts";
 import type { MemberNow } from "./member-now.ts";
+import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 
 export interface AgentFactsDeps {
   /** Mid-turn right now. */
@@ -39,6 +40,8 @@ export interface AgentRowFacts {
   marker?: "blocked" | "unread" | "working";
   /** The row's line in the agent's own words, when it has said what it is doing and is still doing it. */
   now?: MemberNow;
+  /** The step its turn is on, as the working line says it (INV-2398): a page opened mid-turn says the same, not "working". */
+  doing?: { conversation: string; phrase: Phrase };
 }
 
 /** What a row says the agent waits on this person for: the item's kind and its one line. */
@@ -97,20 +100,24 @@ function readOnce(world: DecisionWorld): DecisionWorld {
 export class AgentFacts {
   /** Conversations the agent has spoken in since its turn began, so a streamed reply counts once. */
   private readonly spoke = new Set<string>();
+  /** The step each agent's running turn is on, until the turn ends. */
+  private readonly doing = new Map<string, { conversation: string; phrase: Phrase }>();
 
   constructor(readonly state: ConversationState, private readonly deps: AgentFactsDeps) {}
 
   /** A turn's events: the first prose of a turn in a conversation is the agent speaking; the turn's end resets. */
-  noteTurnEvent(event: { type: string; agentId?: string; conversation?: string }): void {
+  noteTurnEvent(event: { type: string; agentId?: string; conversation?: string; tool?: string; input?: unknown }): void {
     if (event.agentId === undefined) return;
     const conversation = event.conversation ?? "main";
     const key = `${event.agentId}\u0000${conversation}`;
-    if (event.type === "text") {
+    if (event.type === "tool_start" && event.tool !== undefined) this.doing.set(event.agentId, { conversation, phrase: activityPhrases(event.tool, event.input) });
+    else if (event.type === "text") {
       if (this.spoke.has(key)) return;
       this.spoke.add(key);
       this.state.note({ kind: "agentSaid", agentId: event.agentId, conversation });
     } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
       for (const had of [...this.spoke]) if (had.startsWith(`${event.agentId}\u0000`)) this.spoke.delete(had);
+      this.doing.delete(event.agentId);
     }
   }
 
@@ -132,9 +139,9 @@ export class AgentFacts {
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);
     const awaiting = waits?.awaiting.get(agentId), waitingOn = awaiting === undefined ? waits?.waitingOn.get(agentId) : undefined;
     const marker = awaiting !== undefined ? "blocked" : rowMarker({ unreadCount }, this.deps.working(agentId));
-    const now = this.deps.now?.(agentId); // read only where a turn is running, so an idle agent has none
+    const now = this.deps.now?.(agentId), doing = this.deps.working(agentId) ? this.doing.get(agentId) : undefined; // read only where a turn is running, so an idle agent has none
     return {
-      ...(now !== undefined ? { now } : {}),
+      ...(now !== undefined ? { now } : {}), ...(doing !== undefined ? { doing } : {}),
       ...(latest(f => f.lastActivityAt) !== undefined ? { lastActivityAt: latest(f => f.lastActivityAt) } : {}),
       ...(latest(f => f.lastViewedAt) !== undefined ? { lastViewedAt: latest(f => f.lastViewedAt) } : {}),
       unreadCount,

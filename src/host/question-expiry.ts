@@ -202,6 +202,21 @@ export class QuestionWatch {
   }
 
   /**
+   * A person's message just reached the conversation (INV-2398): a question it answers is answered now, by the transcript's
+   * own rule (`spokeSince`), not when the next sweep reads the transcript, up to a minute later, with the question still in
+   * "needs you" meanwhile. One put to somebody at a door waits for their bound reply, as in the sweep.
+   */
+  noteSaid(agentId: string, conversation: string, by: string | undefined, resolve: (id: string) => string, operator: string | undefined, now = Date.now()): void {
+    const said = [{ role: "user", text: "", at: new Date(now).toISOString(), fromPerson: true, ...(by !== undefined ? { by: [by] } : {}) }];
+    for (const question of this.pending.values()) {
+      if (question.agentId !== agentId || question.conversation !== conversation || question.asker !== undefined || this.answered.has(question.id)) continue;
+      if (question.expiresAt <= now || !spokeSince(said, question, resolve, operator)) continue;
+      this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), verdict: "answered" });
+      this.answered.add(question.id);
+    }
+  }
+
+  /**
    * Settles what is due. `answeredSince(question)` says whether the conversation moved on —
    * the caller reads it off the transcript, by anyone for a question put to nobody, by its
    * `forPerson` for one put to the person whose turn asked — and it is not consulted for a

@@ -241,7 +241,7 @@ function drawEntries(target, entries, between, conversation) {
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "";
   function flush(until) {
     if (steps.length === 0) return;
-    var summary = workedFor(since, until || lastAt) || t("ui.next.chat.steps", { n: steps.length });
+    var summary = workedFor(since, until || lastAt) || tCount("ui.next.chat.steps", steps.length);
     target.appendChild(fold(summary, steps.map(function (tool) { return { head: (tool.phrase && tool.phrase["{{@locale}}"]) || tool.name, text: clip(tool.detail, 160), bad: tool.isError }; })));
     steps = [];
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
@@ -434,7 +434,7 @@ function loadThread() {
   chat.loading = id;
   getJson("/api/transcript?sent=1&requests=1&unread=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
     if (chat.agentId !== id || request !== chat.request) return; // a newer read is on its way
-    if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: "" } : null; }
+    if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: doingNow(next.agents[id]) } : null; }
     var merged = withSent(entries, chat.sent, id, chat.conversation, next.agents[id] && next.agents[id].running); chat.sent = merged.sent; // INV-2367
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread; });
     chat.loadedFor = id; chat.loading = "";
@@ -444,6 +444,12 @@ function loadThread() {
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
     loadConversations(id, 0);
   }, function (error) { if (request === chat.request) chat.loading = ""; failed(error); });
+}
+
+/** The step a running turn is on, as the live line said it before a reload (INV-2398): "" until the first step, as live. */
+function doingNow(agent) {
+  var doing = agent.facts && agent.facts.doing;
+  return doing && doing.conversation === chat.conversation ? doing.phrase["{{@locale}}"] || doing.phrase.en : "";
 }
 
 /** "@Bob …" typed to Ada is said to Bob: the agent whose name leads the message, when it is another one. */

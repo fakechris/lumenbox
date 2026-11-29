@@ -5414,6 +5414,40 @@ test("an answer written on a request the member parked on the person starts the 
   } finally { result.cleanup(); }
 });
 
+// INV-2398: Mia parked work on the person, who pressed "Put off" on its card. Putting off wrote a note the board read as their
+// answer: Mia was told "the person answered", got a turn for nothing, and when the time passed the card never came back.
+test("putting a request off is not an answer: nobody is woken, and the card is back in needs-you once the time is up", async () => {
+  const { receiptOf } = await import("./person-word.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const tasks = new TaskStore(null), read: string[] = [];
+  const replies = [
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。" } },
+    { say: "发票要你来下。" },
+  ];
+  const until = new Date(Date.now() + 3_600_000);
+  let before = 0;
+  const result = await runEpisode({
+    team: [{ name: "Mia" }], says: [], tasks,
+    script: ({ messages }) => { read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
+    drive: async ({ frontId, say, bus }) => {
+      tasks.create({ title: "十月对账", requester: "web", assigneeId: frontId }); tasks.update("t1", { status: "doing" }, frontId);
+      await say("十月对账推进一下。");
+      before = read.length;
+      tasks.update("t1", { snoozeUntil: until.toISOString() }, "web"); // what "Put off" on the card posts
+      await bus.idle();
+    },
+  });
+  try {
+    const needs = (now: Date) => attentionFor({ principalId: "web", identities: [], tasks: tasks.list(), questions: [], nameOf: id => id, now }).mine.map(item => item.ref);
+    assert.equal(before, 2, "parked on the person, and the turn ended");
+    assert.equal(read.length, before, "putting it off woke nobody");
+    assert.doesNotMatch(read.join("\n"), /The person answered/, "and nobody was told it was answered");
+    assert.equal(receiptOf(tasks.get("t1")!), undefined, "the card is not settled: it is only later");
+    assert.deepEqual([needs(new Date()), needs(new Date(until.getTime() + 60_000))], [[], ["t1"]], "out of needs-you until the time it was put off to, then back");
+    assert.equal(tasks.get("t1")!.status, "blocked", "still the person's to do");
+  } finally { result.cleanup(); }
+});
+
 // INV-2384: Ada needed words from Chris ("paste the template here") and the card offered "I've done it / Skip for now":
 // nowhere to put them. Asked something in a chat, you reply. So a request for words says "reply below", and his next
 // message in the conversation is the answer: his own bubble, read by Ada once, as his message, under the work it answers;

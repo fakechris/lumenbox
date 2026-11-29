@@ -28,7 +28,15 @@ import { MCP_SEPARATOR } from "./mcp.ts";
 interface Template {
   en: string;
   zh: string;
+  /**
+   * The same call as what a person is asked to allow, one sentence for the consent card and the line it leaves (INV-2398):
+   * "Create the agent OpsOne", not `Ada: CreateAgent — {"name":…}`. The exact text the consent covers is shown on demand.
+   */
+  ask?: Phrase;
 }
+
+/** One sentence in both languages. */
+export interface Phrase { en: string; zh: string }
 
 /** Longest detail shown; anything past it is not something a person reads at a glance. */
 const DETAIL_MAX = 40;
@@ -39,38 +47,38 @@ const DETAIL_MAX = 40;
  * `Ada → NewTool`.
  */
 const TEMPLATES: Record<string, Template> = {
-  bash: { en: "running a command ({detail})", zh: "运行命令({detail})" },
-  RunOnHost: { en: "running a command on the host ({detail})", zh: "在主机上运行命令({detail})" },
+  bash: { en: "running a command ({detail})", zh: "运行命令({detail})", ask: { en: "Run a command: {detail}", zh: "运行命令：{detail}" } },
+  RunOnHost: { en: "running a command on the host ({detail})", zh: "在主机上运行命令({detail})", ask: { en: "Run a command on your own computer: {detail}", zh: "在你自己的电脑上运行命令：{detail}" } },
   read_file: { en: "reading {detail}", zh: "读取文件 {detail}" },
-  write_file: { en: "writing {detail}", zh: "写入文件 {detail}" },
-  edit_file: { en: "editing {detail}", zh: "编辑文件 {detail}" },
+  write_file: { en: "writing {detail}", zh: "写入文件 {detail}", ask: { en: "Write the file {detail}", zh: "写入文件 {detail}" } },
+  edit_file: { en: "editing {detail}", zh: "编辑文件 {detail}", ask: { en: "Edit the file {detail}", zh: "编辑文件 {detail}" } },
   list_dir: { en: "listing a folder ({detail})", zh: "查看目录({detail})" },
-  computer: { en: "using the desktop ({detail})", zh: "操作桌面({detail})" },
+  computer: { en: "using the desktop ({detail})", zh: "操作桌面({detail})", ask: { en: "Use the desktop ({detail})", zh: "操作桌面（{detail}）" } },
   HandOverDesktop: { en: "handing the desktop over to you", zh: "把桌面交给你" },
   WaitForControl: { en: "waiting for the desktop back", zh: "等待桌面交还" },
-  browser_open: { en: "opening {detail}", zh: "打开网站 {detail}" },
+  browser_open: { en: "opening {detail}", zh: "打开网站 {detail}", ask: { en: "Open {detail}", zh: "打开网站 {detail}" } },
   browser_pages: { en: "switching browser tabs", zh: "切换浏览器标签页" },
   browser_snapshot: { en: "looking at the page", zh: "查看网页" },
   browser_verify_write: { en: "checking whether a submission went through", zh: "核对提交是否生效" },
-  RunOperation: { en: "running a taught operation", zh: "运行已教会的操作" },
+  RunOperation: { en: "running a taught operation", zh: "运行已教会的操作", ask: { en: "Run a taught browser operation", zh: "运行一个已教会的浏览器操作" } },
   browser_read: { en: "reading the page", zh: "阅读网页" },
-  browser_act: { en: "acting on the page ({detail})", zh: "操作网页({detail})" },
+  browser_act: { en: "acting on the page ({detail})", zh: "操作网页({detail})", ask: { en: "Act on the page ({detail})", zh: "操作网页（{detail}）" } },
   browser_scroll: { en: "scrolling the page", zh: "滚动网页" },
   browser_wait_for: { en: "waiting for the page", zh: "等待网页加载" },
-  browser_upload: { en: "uploading {detail} to the page", zh: "向网页上传 {detail}" },
-  browser_fill_secret: { en: "filling in a credential on the page", zh: "在网页上填入凭据" },
+  browser_upload: { en: "uploading {detail} to the page", zh: "向网页上传 {detail}", ask: { en: "Upload {detail} to a web page", zh: "向网页上传 {detail}" } },
+  browser_fill_secret: { en: "filling in a credential on the page", zh: "在网页上填入凭据", ask: { en: "Type a stored credential into the page", zh: "在网页上填入保存的凭据" } },
   NoteSiteLearning: { en: "noting how a website works", zh: "记下网站的使用方法" },
-  WebFetch: { en: "fetching {detail}", zh: "抓取网页 {detail}" },
+  WebFetch: { en: "fetching {detail}", zh: "抓取网页 {detail}", ask: { en: "Fetch {detail}", zh: "抓取网页 {detail}" } },
   PoppyDiscover: { en: "checking whether a site has a company agent", zh: "查看网站是否有企业 agent" },
-  PoppyRequest: { en: "sending a signed request to a company", zh: "向企业发送签名请求" },
-  PoppyConverse: { en: "talking to a company's agent", zh: "与企业的 agent 对话" },
+  PoppyRequest: { en: "sending a signed request to a company", zh: "向企业发送签名请求", ask: { en: "Send a signed request to a company", zh: "向企业发送签名请求" } },
+  PoppyConverse: { en: "talking to a company's agent", zh: "与企业的 agent 对话", ask: { en: "Send a message to a company's agent", zh: "给企业的智能体发消息" } },
   PoppyStatus: { en: "checking company connections", zh: "查看与企业的连接" },
   WebSearch: { en: "searching the web", zh: "搜索网络" },
   ReadFeishuDoc: { en: "reading a Feishu document", zh: "阅读飞书文档" },
-  connector_request: { en: "calling {detail}", zh: "调用 {detail}" },
-  Fork: { en: "sending out {detail} subtasks", zh: "派出 {detail} 个子任务" },
-  Orchestrate: { en: "running a plan over {detail} items", zh: "按计划处理 {detail} 个条目" },
-  Delegate: { en: "handing work to a specialist engine", zh: "把工作交给专用引擎" },
+  connector_request: { en: "calling {detail}", zh: "调用 {detail}", ask: { en: "Call {detail}", zh: "调用 {detail}" } },
+  Fork: { en: "sending out {detail} subtasks", zh: "派出 {detail} 个子任务", ask: { en: "Send out {detail} subtasks", zh: "派出 {detail} 个子任务" } },
+  Orchestrate: { en: "running a plan over {detail} items", zh: "按计划处理 {detail} 个条目", ask: { en: "Run a plan over {detail} items", zh: "按计划处理 {detail} 个条目" } },
+  Delegate: { en: "handing work to a specialist engine", zh: "把工作交给专用引擎", ask: { en: "Hand work to a specialist engine", zh: "把工作交给专用引擎" } },
   Jobs: { en: "checking on background jobs", zh: "查看后台任务" },
   AskUser: { en: "asking you a question", zh: "向你提问" },
   AskSecret: { en: "asking you for a credential", zh: "向你请求凭据" },
@@ -78,9 +86,9 @@ const TEMPLATES: Record<string, Template> = {
   Tell: { en: "telling you something", zh: "告诉你一件事" },
   Reminder: { en: "setting itself a reminder", zh: "给自己设提醒" },
   Teammates: { en: "looking up teammates", zh: "查看队友" },
-  SendToAgent: { en: "messaging a teammate", zh: "给队友发消息" },
-  CreateAgent: { en: "creating a teammate", zh: "创建队友" },
-  UpdateAgent: { en: "updating a teammate", zh: "更新队友" },
+  SendToAgent: { en: "messaging a teammate", zh: "给队友发消息", ask: { en: "Send a message to a teammate", zh: "给队友发消息" } },
+  CreateAgent: { en: "creating a teammate", zh: "创建队友", ask: { en: "Create the agent {detail}", zh: "新建智能体 {detail}" } },
+  UpdateAgent: { en: "updating a teammate", zh: "更新队友", ask: { en: "Change the agent {detail}", zh: "修改智能体 {detail}" } },
   SetPlan: { en: "writing down the plan", zh: "写下计划" },
   Checkpoint: { en: "saving a checkpoint", zh: "保存进度点" },
   SetTodos: { en: "updating the to-do list ({detail})", zh: "更新待办清单({detail})" },
@@ -97,7 +105,7 @@ const TEMPLATES: Record<string, Template> = {
   ClaimWork: { en: "taking a piece of work", zh: "领取一项工作" },
   TaskProgress: { en: "recording task progress", zh: "记录任务进度" },
   Tasks: { en: "checking the task board", zh: "查看任务板" },
-  DeliverFile: { en: "handing over a finished file", zh: "交付文件" },
+  DeliverFile: { en: "handing over a finished file", zh: "交付文件", ask: { en: "Hand over a file", zh: "交付文件" } },
   Verify: { en: "verifying with a recording", zh: "录像验证" },
   HandBack: { en: "handing a follow-up back", zh: "退回跟进消息" },
   Goal: { en: "working on the goal's checklist", zh: "整理目标清单" },
@@ -239,6 +247,28 @@ export function activityPhrase(tool: string, input: unknown, locale: Locale): st
   const template = TEMPLATES[tool];
   if (template === undefined) return fill(GENERIC[locale], displayNameOf(tool, locale));
   return fill(template[locale], safeDetailOf(tool, input));
+}
+
+/** The argument a consent sentence names: the command itself (it is what is consented to), an agent's name, else the safe one. */
+function askDetailOf(tool: string, input: unknown): string | undefined {
+  const record = asRecord(input);
+  if (tool === "bash" || tool === "RunOnHost") return clip(stringAt(record, "command"), ASK_DETAIL_MAX);
+  if (tool === "CreateAgent" || tool === "UpdateAgent") return clip(stringAt(record, "name"), DETAIL_MAX);
+  return safeDetailOf(tool, input);
+}
+
+const ASK_DETAIL_MAX = 80;
+const clip = (text: string | undefined, max: number): string | undefined => text === undefined || text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+
+/**
+ * What a person is asked to allow, in both languages (INV-2398). A tool with no sentence of its own is named with its
+ * arguments cut short: never a whole JSON blob, and never nothing.
+ */
+export function consentPhrases(tool: string, input: unknown): Phrase {
+  const ask = TEMPLATES[tool]?.ask, detail = ask === undefined ? undefined : askDetailOf(tool, input);
+  if (ask !== undefined) return { en: fill(ask.en, detail), zh: fill(ask.zh, detail) };
+  const args = clip(JSON.stringify(input ?? {}), ASK_DETAIL_MAX);
+  return { en: `${displayNameOf(tool, "en")} ${args}`, zh: `${displayNameOf(tool, "zh")} ${args}` };
 }
 
 /** Both languages at once, for an event that is stored before anyone's language is known. */

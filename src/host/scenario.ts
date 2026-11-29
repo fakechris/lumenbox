@@ -1,6 +1,7 @@
 import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, continueAcrossBudget, longRequestLimits } from "./long-request.ts";
-import { taskAttentionChanged, taskWorkId, wakeOnPersonWord } from "./task-attention.ts";
+import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
+import { workOf } from "./person-word.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
 /**
@@ -597,7 +598,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         })
       : undefined;
   // A task whose last blocker closed wakes its assignee (INV-1740), wired as the orchestrator wires it.
-  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", taskWorkId(task,bus)); });
+  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", workOf(task)); });
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
   if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
