@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -733,12 +733,36 @@ async function cmdTemplate(argv: string[]): Promise<number> {
     if (sub === "import") {
       const [file, ...flags] = args;
       if (!file) {
-        err("Usage: agentbox template import <file> [--name N]");
+        err("Usage: agentbox template import <path> [--name N]");
+        err("  <path> can be a .lumenbox-template.json file, a directory with template.json, or a .zip file.");
         return 1;
       }
       const nameAt = flags.indexOf("--name");
       const name = nameAt >= 0 ? flags[nameAt + 1] : undefined;
-      const template = readFileSync(file, "utf8");
+      let template: string;
+      if (statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+        // v2 directory-based template
+        const { fromDirectory } = await import("./host/template-directory.ts");
+        const result = fromDirectory(file);
+        if ("problem" in result) {
+          err(`Directory template: ${result.problem}`);
+          return 1;
+        }
+        template = JSON.stringify(result.template);
+        out(dim(`  Read directory template: ${result.template.profile.name}`));
+      } else if (file.endsWith(".zip")) {
+        // zip: extract to temp dir, read as directory
+        const { fromZip } = await import("./host/template-directory.ts");
+        const result = fromZip(readFileSync(file));
+        if ("problem" in result) {
+          err(`Zip template: ${result.problem}`);
+          return 1;
+        }
+        template = JSON.stringify(result.template);
+        out(dim(`  Read zip template: ${result.template.profile.name}`));
+      } else {
+        template = readFileSync(file, "utf8");
+      }
       const result = await call("/api/templates/import", { template, ...(name !== undefined ? { name } : {}) });
       if (!result.ok) {
         err(String(result.json.error ?? `import failed (${result.status})`));
@@ -770,7 +794,7 @@ async function cmdTemplate(argv: string[]): Promise<number> {
       const [agent, ...flags] = args;
       const id = agent === undefined ? undefined : await agentIdOf(agent);
       if (id === undefined) {
-        err("Usage: agentbox template download <agent> [-o file]");
+        err("Usage: agentbox template download <agent> [-o file|dir] [--dir] [--zip]");
         return 1;
       }
       const result = await call(`/api/templates/download?agent=${encodeURIComponent(id)}`);
@@ -778,10 +802,35 @@ async function cmdTemplate(argv: string[]): Promise<number> {
         err(String(result.json.error ?? `download failed (${result.status})`));
         return 1;
       }
+      const isDir = flags.includes("--dir");
+      const isZip = flags.includes("--zip");
       const outAt = flags.indexOf("-o");
-      const target = outAt >= 0 && flags[outAt + 1] !== undefined ? flags[outAt + 1]! : `${agent}.lumenbox-template.json`;
-      writeFileSync(target, result.text);
-      out(`Saved ${bold(target)} (${result.text.length} bytes). Hand it to someone; they import it the same way.`);
+      const outArg = outAt >= 0 ? flags[outAt + 1] : undefined;
+      if (isDir || isZip) {
+        // Parse the JSON template, then write as directory or zip
+        const { parseTemplate } = await import("./host/template.ts");
+        const parsed = parseTemplate(result.text);
+        if ("problem" in parsed) {
+          err(`Template parse error: ${parsed.problem}`);
+          return 1;
+        }
+        if (isZip) {
+          const { toZip } = await import("./host/template-directory.ts");
+          const target = outArg ?? `${agent}.lumenbox-template.zip`;
+          const zipBuffer = toZip(parsed.template);
+          writeFileSync(target, zipBuffer);
+          out(`Saved ${bold(target)} (${zipBuffer.length} bytes). Hand it to someone; they can import the zip directly.`);
+        } else {
+          const { toDirectory } = await import("./host/template-directory.ts");
+          const target = outArg ?? agent!;
+          toDirectory(parsed.template, target);
+          out(`Saved directory template to ${bold(target)}/. Hand it to someone; they can import the directory.`);
+        }
+      } else {
+        const target = outArg ?? `${agent}.lumenbox-template.json`;
+        writeFileSync(target, result.text);
+        out(`Saved ${bold(target)} (${result.text.length} bytes). Hand it to someone; they import it the same way.`);
+      }
       return 0;
     }
     err(`Unknown template command: ${sub ?? "(none)"}. One of: import, share, download.`);
@@ -1331,12 +1380,14 @@ Agents:
   routines runs <slug>      A routine's last 20 runs, and whether the host paused it
 
 Templates (through the running web server; docs/29):
-  template import <file> [--name N]
-                            Create a bot from a template file; it installs the
-                            recipe on its first turn and asks for what it needs.
+  template import <path> [--name N]
+                            Create a bot from a template. <path> can be a JSON
+                            file, a directory with template.json, or a .zip file.
   template share <agent>    Ask a bot to draft a template of itself (watch the chat).
-  template download <agent> [-o file]
-                            Save the latest staged template as a file to share.
+  template download <agent> [-o path] [--dir] [--zip]
+                            Save the latest staged template. Default: JSON file.
+                            --dir  saves as a directory tree (editable, git-friendly).
+                            --zip  saves as a zip (easy to share).
 
 State:
   backup [dir]              Snapshot ~/.agentbox without stopping anything.

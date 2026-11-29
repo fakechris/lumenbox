@@ -20,7 +20,7 @@ docker/box/a2ui.js
 *.webp
 
 # SecOps DingTalk template — local only, not pushed
-src/host/catalog-data/templates/secops-dingtalk.lumenbox-template.json
+src/host/catalog-data/templates/secops-dingtalk/
 .DS_Store
 # Research and competitive analysis stay out of the repo (c11f918, 2026-08-18): useful to keep,
 # not useful to ship, and the reasoning they support belongs in commits and code comments
