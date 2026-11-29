@@ -385,8 +385,9 @@ test("the client API builds documented resources: client-api/ imports no interna
  * Every Admin route that changes state says what it leaves behind (docs/111 §3, §7; INV-2313).
  *
  * The routes are found, not listed by hand: an inline route in server.ts whose block asks `refusedRole("admin")`,
- * and every route a module serves when the module takes an Admin check (`refusedAdmin`, `refused("admin")`) or writes
- * the administration ledger. Each must be in ADMIN_ROUTES, and the table says which of four things it is:
+ * and every route a module serves when the module takes an Admin check (`refusedAdmin`, `refused("admin")`), writes
+ * the administration ledger, or is handed `refusedRole("admin")` by the server under any other name (INV-2366: the
+ * work-management and held-reply modules took it as `refused` and were never scanned). Each must be in ADMIN_ROUTES, and the table says which of four things it is:
  * - `acts`: written to administration.jsonl before it takes effect; the handler (its server.ts block, its module, or
  *   the module named by `via`) names each act, and a server.ts block writes through the request's `adminAct`.
  *   That it is written first and refused on a failed write is proved by the route's own test (people-routes.test.ts,
@@ -485,6 +486,10 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/memory/team-review/setting": { acts: ["memory.team-review-setting"] },
   "POST /api/memory/team-review": { not: "the prefix team-memory-review-routes.ts matches on" },
   "POST /api/diagnostics/heap-snapshot": { acts: ["diagnostics.heap-snapshot"] },
+  // Work (INV-2366): disposing of other people's work in bulk, and deciding whether a held reply is sent
+  "POST /api/work-management/apply": { acts: ["work.dispose", "work.dispose-result"] },
+  "POST /api/work-management/preview": { not: "shows what a disposal would do and holds that for ten minutes; nothing is barred or stopped" },
+  "POST /api/deliveries/recovery": { acts: ["delivery.send", "delivery.discard"] },
   "POST /api/audit/export": { acts: ["audit.export"] }, // reading the whole organisation's audit is itself on the record (INV-2314)
   // Guests (docs/97): who an agent answers in a group chat and what it may tell them
   "POST /api/guests/answers": { acts: ["guest.answers"] },
@@ -512,6 +517,35 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/supervision/onboarding": { not: "the supervisor's first-run questions" },
 };
 
+/** The text of the parenthesised arguments that open at `at`, counting parentheses outside strings and comments. */
+function argumentsAt(text: string, at: number): string {
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"' || c === "'" || c === "`") { for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++; }
+    else if (c === "/" && text[i + 1] === "/") i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return text.slice(at, i + 1);
+  }
+  return text.slice(at);
+}
+
+/** The text with its comments taken out; a string, quoted or templated, is kept whole. */
+function withoutComments(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"' || c === "'" || c === "`") {
+      const start = i;
+      for (i++; i < text.length && text[i] !== c; i++) if (text[i] === "\\") i++;
+      out += text.slice(start, i + 1);
+    } else if (c === "/" && text[i + 1] === "/") i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i) - 1;
+    else if (c === "/" && text[i + 1] === "*") i = text.indexOf("*/", i) < 0 ? text.length : text.indexOf("*/", i) + 1;
+    else out += c;
+  }
+  return out;
+}
+
 /** The Admin routes that change state, each with the text that handles it. */
 function adminRoutes(files: readonly { path: string; text: string }[]): Map<string, { path: string; text: string }> {
   const MUTATING = /"((?:POST|DELETE|PUT|PATCH) \/api\/[^"]*)"/g;
@@ -529,6 +563,15 @@ function adminRoutes(files: readonly { path: string; text: string }[]): Map<stri
     }
     return text.slice(at);
   };
+  // A module the server hands an Admin check under any name (`refused: () => refusedRole("admin")`) is an Admin module:
+  // the call is found by its argument, the module by the import that names the function (INV-2366).
+  const handed = new Set<string>();
+  const server = files.find(file => file.path === "web/server.ts")?.text ?? "";
+  for (const call of server.matchAll(/\b(\w+)\(route\b/g)) {
+    if (!/refusedRole\("admin"/.test(argumentsAt(server, call.index + call[1]!.length))) continue;
+    const from = new RegExp(`import\\s*\\{[^}]*\\b${call[1]}\\b[^}]*\\}\\s*from\\s*"\\./([^"]+)"`).exec(server);
+    if (from !== null) handed.add(`web/${from[1]}`);
+  }
   for (const file of files) {
     if (file.path === "web/server.ts") {
       for (const head of file.text.matchAll(/if \((route === "[A-Z]+ \/[^"]*"(?: \|\| route === "[A-Z]+ \/[^"]*")*)\) \{/g)) {
@@ -536,7 +579,7 @@ function adminRoutes(files: readonly { path: string; text: string }[]): Map<stri
         if (!/refusedRole\("admin"/.test(block)) continue;
         for (const route of head[1]!.matchAll(MUTATING)) found.set(route[1]!, { path: file.path, text: block });
       }
-    } else if (file.path.startsWith("web/") && !file.path.startsWith("web/client-api/") && /refusedAdmin|refused\("admin"\)|admin-ledger\.ts/.test(file.text)) {
+    } else if (file.path.startsWith("web/") && !file.path.startsWith("web/client-api/") && (handed.has(file.path) || /refusedAdmin|refused\("admin"\)|admin-ledger\.ts/.test(file.text))) {
       for (const route of file.text.matchAll(MUTATING)) if (!found.has(route[1]!)) found.set(route[1]!, file);
     }
   }
@@ -553,7 +596,8 @@ function adminRouteProblems(files: readonly { path: string; text: string }[], ta
       if (!writer.includes(entry.ledger) || !/appendLineDurably|appendTokenRecord/.test(writer)) problems.push(`${route}: ${entry.writer} does not append ${entry.ledger} durably`);
     }
     if (!("acts" in entry)) continue;
-    const text = handler.text + (entry.via === undefined ? "" : files.find(file => file.path === entry.via)?.text ?? "");
+    // Code, not prose: an act a comment names is not an act the handler writes.
+    const text = withoutComments(handler.text + (entry.via === undefined ? "" : files.find(file => file.path === entry.via)?.text ?? ""));
     // An act is a whole literal; one ending in "." is a family written from a template (`personal-box.${action}`).
     const literal = (act: string) => new RegExp(`["'\`]${act.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${act.endsWith(".") ? "" : "[\"'\`]"}`);
     for (const act of entry.acts) if (!literal(act).test(text)) problems.push(`${route} (${handler.path}): never writes ${act}`);
@@ -578,6 +622,12 @@ test("every Admin route that changes state writes the administration ledger firs
   assert.deepEqual(adminRouteProblems(server(`if (!recorded(adminAct, { act: "thing.changed" })) return;`), { "POST /api/new-thing": { acts: ["thing.change"] } }), [
     "POST /api/new-thing (web/server.ts): never writes thing.change",
   ], "another act's name is not this one");
+  // A module handed the Admin check under another name is an Admin module; the work-management apply stops writing, and fails.
+  const handed = [{ path: "web/server.ts", text: `import { thingRoute } from "./thing-routes.ts";\nconst reply = await thingRoute(route, { refused: () => refusedRole("admin") });` },
+    { path: "web/thing-routes.ts", text: `if (route === "POST /api/thing") thing.change();` }];
+  assert.deepEqual(adminRouteProblems(handed, {}), ["POST /api/thing (web/thing-routes.ts): an Admin route that changes state and says nothing about its record"]);
+  const unwritten = files.map(file => (file.path === "web/work-governance-routes.ts" ? { ...file, text: file.text.replaceAll('"work.dispose"', '"work.other"') } : file));
+  assert.deepEqual(adminRouteProblems(unwritten, ADMIN_ROUTES), ["POST /api/work-management/apply (web/work-governance-routes.ts): never writes work.dispose"]);
   const quoted = [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  const marker = "}"; // }\n  if (refusedRole("admin")) return;\n  thing.change();\n}` }];
   assert.equal(adminRouteProblems(quoted, {}).length, 1, "a brace in a string or a comment does not end the handler");
 });

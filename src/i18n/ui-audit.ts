@@ -71,6 +71,8 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.area.installation": ["安装", "Installation"],
   "ui.next.audit.area.diagnostics": ["诊断", "Diagnostics"],
   "ui.next.audit.area.ledger": ["审计记录", "Audit record"],
+  "ui.next.audit.area.work": ["批量处置", "Bulk disposal"],
+  "ui.next.audit.area.delivery": ["暂存的回复", "Held reply"],
   "ui.next.audit.act.people.add": ["加入了一个人", "added a person"],
   "ui.next.audit.act.people.role": ["改了角色", "changed a role"],
   "ui.next.audit.act.people.remove": ["移除了一个人", "removed a person"],
@@ -103,4 +105,9 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.act.personal-box.transfer": ["转交了个人沙盒", "handed a personal sandbox over"],
   "ui.next.audit.act.personal-box.keep": ["保留了个人沙盒", "kept a personal sandbox"],
   "ui.next.audit.act.personal-box.delete": ["删除了个人沙盒", "deleted a personal sandbox"],
+  "ui.next.audit.act.work.dispose": ["批量处置了工作", "disposed of work in bulk"],
+  "ui.next.audit.act.work.dispose-result": ["批量处置有了结果", "saw a bulk disposal through"],
+  "ui.next.audit.act.delivery.send": ["发出了一条暂存的回复", "sent a held reply"],
+  "ui.next.audit.act.delivery.discard": ["丢弃了一条暂存的回复", "discarded a held reply"],
+  "ui.next.audit.items": ["{n}项", "{n} items"],
 };

@@ -10,7 +10,7 @@
  */
 
 import { join } from "node:path";
-import { ADMINISTRATION_LEDGER } from "./admin-ledger.ts";
+import { ADMINISTRATION_LEDGER, type AdminItem } from "./admin-ledger.ts";
 import { redactLine } from "./audit-export.ts";
 import { ledgerSources, streamLines } from "./audit-package.ts";
 
@@ -48,6 +48,8 @@ export interface AuditRow {
   input?: boolean;
   /** When a line that had to wait was written (admin-ledger.ts): `at` is when the act happened. */
   recordedLate?: string;
+  /** What an act on many things was done to, each by name (a bulk disposal of work, INV-2366). */
+  items?: AdminItem[];
 }
 
 export interface AuditQuery {
@@ -78,13 +80,20 @@ export interface TimelineNames {
 
 type Line = Record<string, unknown>;
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+/** The items an act names, each with only the fields an item has, as strings. */
+const itemsOf = (value: unknown): AdminItem[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const fields = ["kind", "title", "action", "outcome", "detail", "box", "agent"] as const;
+  return value.filter((item): item is Line => typeof item === "object" && item !== null)
+    .map(item => Object.fromEntries(fields.flatMap(field => (text(item[field]) === undefined ? [] : [[field, text(item[field])]]))) as unknown as AdminItem);
+};
 
 /** The ledgers the timeline reads, and how each line becomes a row. Undefined: not an act worth a line. */
 const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Omit<AuditRow, "key" | "at" | "ledger"> | undefined> = {
   [ADMINISTRATION_LEDGER]: line => ({
     act: text(line.act) ?? "administration", by: text(line.by), person: text(line.person), subject: text(line.subject),
     box: text(line.box), boxName: text(line.boxName), before: text(line.before), after: text(line.after),
-    address: text(line.address), door: text(line.door), note: text(line.reason), recordedLate: text(line.recordedLate),
+    address: text(line.address), door: text(line.door), note: text(line.reason), recordedLate: text(line.recordedLate), items: itemsOf(line.items),
     ...(line.act === "personal-box.transfer" ? { person: text(line.to), before: text(line.from) } : {}),
   }),
   "sign-ins.jsonl": line => ({
@@ -155,7 +164,7 @@ export async function auditTimeline(home: string, query: AuditQuery, names: Time
       if (shaped === undefined) continue;
       const row = withNames({ key: `${ledger}:${position}`, at, ledger, ...defined(shaped) }, names);
       if (query.person !== undefined && row.by !== query.person && row.person !== query.person && row.owner !== query.person) continue;
-      if (query.box !== undefined && row.box !== query.box) continue;
+      if (query.box !== undefined && row.box !== query.box && !row.items?.some(item => item.box === query.box)) continue;
       kinds.add(row.act.split(".")[0]!);
       if (query.kind !== undefined && row.act !== query.kind && !row.act.startsWith(`${query.kind}.`)) continue;
       if (cursor !== undefined && !olderThan(row, cursor)) continue;

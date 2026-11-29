@@ -159,6 +159,12 @@ On the rebuilt page past operations (`GET /api/work-management/operations`, newe
 ones included, 50 to a page) and an operation's detail (`GET /api/work-management/operation`) are
 read-only: who, when, each selection's action and result. Both answer only the Admin who made the
 operation, while every selected resource is still readable to them: one rule in `WorkGovernance`.
+Every apply, and every retry of one, is an Admin act (docs/111 §2.1, INV-2366): `work.dispose`, naming
+each item and its action, is written to `administration.jsonl` before the first item is barred, and
+when it cannot be written nothing is done (`admin-ledger-failed`); `work.dispose-result` follows with
+each item's outcome. Another Admin reads a colleague's disposal in Settings → Audit, which the
+organisation's audit export carries too, not through the operation's detail. After the first save
+of an operation the ledger appends only what changed (`update: true`), so it grows with the items.
 An unfinished member-pause reservation restores the real pause authority before inbox recovery;
 a completed pause never overrides a later explicit resume.
 Read/search/preview cannot execute a model, resend a reply, or mutate real work.
