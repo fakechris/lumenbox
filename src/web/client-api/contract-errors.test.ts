@@ -153,17 +153,19 @@ test("every error the document lists for an operation is provoked on it, and an 
       const anonymous = operation.auth === "none";
       if (!anonymous && busy.token === undefined) busy.token = (await box.mint({ principalId: "dee", label: "busy", scopes: SCOPE_NAMES })).token;
       const over = { from: busy.from, ...(anonymous ? {} : { token: busy.token }) };
-      const first = await box.call(operation, over);
-      if (first.status === 429) return first;
-      await first.body?.cancel();
-      // Not spent yet (or its window is over): spend it, and ask this operation again.
       const cheapest = box.op(anonymous ? "getMeta" : "getMe");
-      for (let sent = 0; sent < 700; sent += 50) {
-        const answers = await Promise.all(Array.from({ length: 50 }, () => box.call(cheapest, over)));
-        for (const answer of answers) await answer.body?.cancel();
-        if (answers.some(answer => answer.status === 429)) return box.call(operation, over);
+      // Not spent yet, or its window ended in between: spend it, and ask this operation again.
+      for (let round = 0; round < 3; round += 1) {
+        const answer = await box.call(operation, over);
+        if (answer.status === 429) return answer;
+        await answer.body?.cancel();
+        for (let sent = 0; sent < 700; sent += 50) {
+          const answers = await Promise.all(Array.from({ length: 50 }, () => box.call(cheapest, over)));
+          for (const spent of answers) await spent.body?.cancel();
+          if (answers.some(spent => spent.status === 429)) break;
+        }
       }
-      throw new Error("never limited");
+      throw new Error(`${operation.operationId} never limited`);
     },
     "api-param-invalid": async operation => {
       const token = (await box.mint({ principalId: "dee", label: "p", scopes: SCOPE_NAMES })).token;
