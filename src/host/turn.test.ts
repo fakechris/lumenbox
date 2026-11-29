@@ -651,7 +651,7 @@ test("the transcript records what tools a turn actually ran", async () => {
 
     await runTurn(
       ada,
-      [{ id: "m-test", fromId: "user", fromName: "user", text: "make a dir", priority: false, receivedAt: "" }],
+      [{ id: "m-test", fromId: "user", fromName: "user", text: "make a dir", priority: false, receivedAt: "", principalId: "dee" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined }
     );
@@ -685,6 +685,10 @@ test("the transcript records what tools a turn actually ran", async () => {
       entry => !("kind" in entry) && /Done — created/.test(entry.text)
     );
     assert.ok(transcript.indexOf(call) < claimIndex, "work comes before the claim");
+
+    // Who asked is on the record (INV-2340): a question put to Dee is answered by Dee, not by whoever else speaks here.
+    const asked = transcript.find(entry => entry.role === "user" && !("kind" in entry) && entry.text.includes("make a dir"));
+    assert.deepEqual(asked && "by" in asked ? asked.by : undefined, ["dee"]);
   } finally {
     cleanup();
   }
