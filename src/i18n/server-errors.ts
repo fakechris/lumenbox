@@ -131,6 +131,8 @@ export const SERVER_ERRORS = {
   "err.personal-box-transfer-none": ["这个沙盒没有等你答复的转交请求。", "Nobody has asked to hand this sandbox over."],
   "err.personal-box-transfer-gone": ["要接收这个沙盒的人已经不在团队里，转交没有进行。", "The person it was to go to is no longer on the team, so it was not handed over."],
   "err.admin-ledger-failed": ["管理记录写不进去，所以这次操作没有执行。请检查服务器磁盘后重试。", "The administration record could not be written, so nothing was done. Check the server’s disk and try again."],
+  "err.audit-window": ["导出的时间范围不对：需要两个先后有序的时间。", "The export's range is not two times in order."],
+  "err.audit-export-gone": ["这个导出链接已失效：它只能用一次、五分钟内有效，并且只给生成它的管理员。请重新导出。", "This export link has ended: it works once, for five minutes, for the Admin who asked for it. Export again."],
   "err.personal-box-sign-in": ["请先以成员身份登录，再管理你的沙盒。", "Sign in as a member to manage your sandbox."],
   "err.personal-box-action-unknown": ["沙盒没有这个操作。", "There is no such action for a sandbox."],
   "err.personal-box-revoked": ["你管理沙盒的权限已被收回。", "Your permission to manage sandboxes was revoked."],

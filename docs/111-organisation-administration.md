@@ -56,6 +56,7 @@ Three rules follow, and every capability in §2 is checked against them:
 | Policy | Rules, scopes, bundles, hooks, the vault's entries (never their values), what every agent is told (prompt parts, approved teaching), team-memory review | `administration.jsonl` (`policy.*`, `vault.*`, `prompt.part`, `teaching.*`, `memory.team-review*`); a webhook's secret rotated or its previous one revoked: `tokens.jsonl`; reads of a secret: `vault-audit.jsonl` |
 | Guests | Who an agent answers in group chats, the daily cap, the window, collections and ticks, public knowledge (by title), holds, approving or discarding a held answer | `administration.jsonl` (`guest.*`) |
 | Diagnostics | A heap snapshot, which holds everything the process holds | `administration.jsonl` (`diagnostics.heap-snapshot`) |
+| Audit | Export the organisation's audit for a window (§3.1) | `administration.jsonl` (`audit.export`) |
 | Tokens | Mint a side-door or client token, show a pairing code, sign a device in; revoke anybody's | `tokens.jsonl`: a mint's line before the credential exists, refused when it cannot be written; a revocation's after it, logged when it cannot be (§7) |
 | Watching | Spend, network events, behaviour audit, guest audit, approvals in every box (`seesAgent`) | — |
 
@@ -116,12 +117,61 @@ Which ledger each Admin route writes, or why it writes none, is a table the buil
 not in it fails the build.
 
 **Gaps** (§8): five ledgers are shown nowhere; `org-knowledge` and `receipts` are not in the
-export; the export is a CLI command on the server with no role of its own and covers one box at a
-time.
+export.
 
 **Retention.** Records are append-only and kept; three are compacted with archives the export
 reads (`policy`, `turns`, `ingress`), `usage` keeps 48 hours plus 5,000 lines, `network-events`
 keeps one rotated generation. An organisation's retention period is not configurable today.
+
+### 3.1 The organisation's audit package
+
+An Admin exports the whole installation's audit for a time window from Settings → Audit; the
+operator does the same with `agentbox audit export --all [--from] [--to] [--out file.tar.gz]`
+(`src/host/org-audit-export.ts`, `src/web/audit-export-routes.ts`). The export is an audit act:
+`audit.export` (`subject` is the window, `<from>/<to>`) is written to `administration.jsonl`
+before anything is read, and when it cannot be written nothing is exported. The page's request
+answers a link that works once, for five minutes, for the Admin who asked; anybody who is not an
+Admin is refused at both steps. The package is streamed from the ledgers to the download (or the
+file): it is never copied to the server's disk, and never held whole in memory.
+
+**What is in it** — one `.tar.gz` holding `audit/manifest.json` and one file per ledger, every
+box together: `administration`, `tokens`, `sign-ins`, `desktop-sessions`, `activations`,
+`org-skills` (members' offers too: an Admin reviews them), `org-skill-setup`, `policy`,
+`vault-audit`, `memory-audit`, `network-events`, `usage`, `auto-review`, `answer-review`,
+`delegate-calls`, `ingress` (`ORGANISATION_LEDGERS`). Every value the config and the vault hold,
+and anything shaped like a credential, is redacted as in the per-box export, and the manifest
+counts the redactions. The manifest also lists every box and its agents by name, and the windows
+a ledger was written late or lost (`gaps`).
+
+**What is not in it** (rule 1; `ORGANISATION_OMITS`, also in the manifest): conversations
+(`transcripts/`), what people said through the doors (`messages.jsonl`), each turn's opening
+words (`turns.jsonl`), pages an agent fetched, the tool results kept whole, and the text of a
+memory entry — a `memory-audit` line keeps who changed which entry of whose agent and the
+versions, without `before` and `after`. A per-box export (`--box`) still carries transcripts and
+messages: it is the operator's, run on the server, for one box.
+
+**What the manifest says, per file**: `lines`, `bytes`, `firstAt` and `lastAt` (the time of the
+first and last line), `sha256`, and under `continuity` where the file sits in its ledger
+(`first`, `last`), `before` and `head`. A file is one contiguous run of its ledger — from the
+first line whose time falls in the window to the last that does, in the ledger's own order
+(archives, the rotated generation, the live file) — so a line inside the run whose own time is
+outside the window (a revocation written late, a standing grant re-stated by a compaction) stays
+in rather than leaving a hole. The chain starts from `before`, the SHA-256 of the ledger's line
+just before `first` (null when the run starts at the ledger's first line), and each line `l`
+moves it to `SHA-256(previous + "\n" + l)`; `head` is where it ends. `agentbox audit verify
+<package>` (a `.tar.gz`, or the directory it unpacks to) checks every file's count, bytes,
+digest and chain with nothing but the package, and fails naming the file when a line is missing,
+added, changed or moved.
+
+**What that proves, and what it does not.** It proves that each file holds lines `first..last` of
+its ledger as the ledger stood when the export was made, in order, none left out of the middle,
+none changed since. It does not prove that the ledger was never edited before the export: the
+operator holds the disk (§6), and the package is not signed — a manifest rewritten together with
+its files passes. Its weight over time comes from keeping packages off the machine: an export
+whose run starts where an earlier one ended names, in `before`, the earlier's last line, so a
+line removed from that stretch since the earlier export shows. Positions are the ledger's as it
+stood: a record ledger's compaction, `usage`'s trimming and `network-events`' rotation renumber
+lines, so two exports compare by position only across a stretch nothing compacted or rotated.
 
 ## 4. How an Admin uses it
 
@@ -149,7 +199,7 @@ ledgers:
 | **Boxes** | Every box: owner, state, image, quota, sync of organisation skills; stop, keep, delete, hand over | Built; hand-over to be made safe (INV-2298) |
 | **Organisation** | Channels, model and keys, quotas, spend limits | Built across Model, Channels and Team |
 | **What everyone has** | Organisation skills (with consent status) and organisation knowledge | Built in Team and Memory |
-| **Audit** (new) | One time-ordered view of audit acts across ledgers: filter by person (as actor or subject), box, kind of act and time; each line says who, what, to whom, when, from where; export the filtered window | Not built |
+| **Audit** | One time-ordered view of audit acts across ledgers: filter by person (as actor or subject), box, kind of act and time; each line says who, what, to whom, when, from where; export the filtered window | The export is built (§3.1, INV-2314); the view is not (INV-2315) |
 | **Security** (new) | Sign-ins failed and limited, sessions per person with "sign out", side-door tokens with "revoke", box tokens with "rotate", the exposure level and what it requires | Partly built in pieces |
 
 Two design rules: an audit line never shows a value a reader could not see otherwise (a secret's
@@ -175,7 +225,8 @@ machine — the export is the way out.
   its line is written late or its loss is counted (§3).
 - No audit line holds a credential, a secret's value, or the content of a box.
 - The export can be produced for the whole organisation for a time window, and a reader can tell
-  from its manifest that nothing was removed from the middle of a ledger.
+  from its manifest that nothing was removed from the middle of a ledger (§3.1, `audit verify`) —
+  as the ledger stood when it was exported; not that the operator never edited it.
 - §2.2's refusals each have a test that an Admin is refused.
 
 ## 8. Gaps and the order to close them
@@ -186,7 +237,7 @@ machine — the export is the way out.
 | 2 | ~~An Admin can transfer a personal box to themselves; personal-box acts record nothing~~ | Closed by INV-2298 |
 | 3 | ~~Admin acts other than activations and organisation skills were log only~~ | Closed by INV-2313: every Admin route that changes state is in `ADMIN_ROUTES` |
 | 4 | ~~`activations`, `org-skills`, `memory-audit` and the administration ledger not in the export; `network-events.1` not read~~ | Closed by INV-2313 |
-| 5 | The export is per box, CLI only, with no role | To propose: an organisation-wide export, Admin-only, from the page as well |
+| 5 | ~~The export is per box, CLI only, with no role~~ | Closed by INV-2314: the organisation's package, Admin-only, from Settings → Audit and `audit export --all` (§3.1) |
 | 6 | No audit view; five ledgers shown nowhere | To propose: the Audit pane (§5) |
 | 7 | Retention not configurable; no off-machine shipping | Later |
 | 8 | The rest of R8 (tokens minted and revoked, API decisions) and box token rotation | INV-2204 part 4, in progress |
