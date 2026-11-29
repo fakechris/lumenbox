@@ -9,9 +9,9 @@ import { notConnectedCue, routineNeeds, routinesWaiting } from "./template-needs
 
 const routine = (name: string, needs: string) => ({
   slug: name.toLowerCase().replace(/\s+/g, "-"), name, description: "Runs.", fillIns: [],
-  files: { "SKILL.md": `---\nname: ${name}\ndescription: Runs.\nschedule: "0 9 * * 1-5"\n${needs}paused: true\n---\n\nRun. needs: mcp:not-this\n` },
+  files: { "SKILL.md": `---\nname: ${name}\ndescription: Runs.\nschedule: "0 9 * * 1-5"\n${needs}paused: true\n---\n\nRun. connectors: mcp:not-this\n` },
 });
-const TEMPLATE = { routines: [routine("Morning sales brief", "needs: mcp:crm\n"), routine("Weekly review", "needs: mcp:crm, mcp:calendar\n"), routine("Tidy the notes", "")] };
+const TEMPLATE = { routines: [routine("Morning sales brief", "connectors: mcp:crm\n"), routine("Weekly review", "connectors: mcp:crm, mcp:calendar\n"), routine("Tidy the notes", "")] };
 
 test("a routine names what it needs in its frontmatter, and only there", () => {
   assert.deepEqual(routineNeeds(TEMPLATE.routines[0]!.files["SKILL.md"]), ["mcp:crm"]);

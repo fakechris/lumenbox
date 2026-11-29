@@ -1,18 +1,17 @@
 /**
- * What a template's routines need connected (INV-2371): a routine names the connectors it cannot run without in its
- * frontmatter (`needs: mcp:crm, mcp:calendar`), so an import can say which routines wait and for what, by name.
+ * Which of a template's routines wait for a connector (INV-2371): a routine names the connectors it cannot run
+ * without in its frontmatter, with the key every skill uses (`connectors: mcp:crm, mcp:calendar`, read by
+ * `skillNeedsFrom`), so an import can say which routines wait and for what, by name.
  *
- * The line is read here and nowhere else: the routine loader ignores a key it does not know, so `needs:` changes
- * nothing about when a routine fires. The routine's own text says what to answer when it runs without the connector.
+ * The routine's own text says what to answer when it runs without the connector.
  */
 
+import { parseSkillFile, skillNeedsFrom } from "./skills.ts";
 import type { BotTemplate } from "./template.ts";
 
 /** The connectors a routine file says it needs. */
 export function routineNeeds(text: string): string[] {
-  const head = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
-  const line = /^needs:\s*(.+)$/m.exec(head)?.[1] ?? "";
-  return line.split(",").map(part => part.trim().replace(/^["']|["']$/g, "")).filter(part => part !== "");
+  return [...(skillNeedsFrom(parseSkillFile(text).meta)?.connectors ?? [])];
 }
 
 /** The routines of a template that wait for a connector this installation does not have: each with what it waits for. */
