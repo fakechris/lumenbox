@@ -5412,6 +5412,46 @@ test("an answer written on a request the member parked on the person starts the 
   } finally { result.cleanup(); }
 });
 
+// INV-2387: Ada parked Chris's request on him and, in the same conversation, asked him with AskUser, naming a default.
+// He answered on the card. The answer reached Ada in the host's voice, so the question watch never saw him speak: the
+// question stayed in "needs you", and four hours later Ada was woken with "nobody answered, go with your default".
+test("an answer written on a card answers the question the member asked beside it: it stops waiting and never wakes the member with its default", async () => {
+  const { QuestionWatch, QUESTION_TTL_MS, spokeSince } = await import("./question-expiry.ts");
+  const tasks = new TaskStore(null), watch = new QuestionWatch();
+  const replies = [
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "需要你：把模板贴给我\n为什么是你：模板在你那里。" } },
+    { call: "AskUser", input: { question: "建一个还是两个？", options: ["一个", "两个"], default: "一个" } },
+    { say: "等你的模板和数量。" },
+    { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "拿到模板，建两个。" } },
+    { say: "收到，建两个。" },
+  ];
+  let calls = 0, before = 0, waiting = 0, registry!: AgentRegistry, front = "";
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, principalId: "chris",
+    script: () => { calls++; return (replies.shift() ?? { say: "…" }) as never; },
+    // What the server's askUser does with the watch: the question waits on the person whose turn asked, else the sole Admin.
+    askUser: input => { const asked = input as typeof input & { conversation?: string; principalId?: string }; watch.ask({ ...input, conversation: asked.conversation ?? "main", fallback: "一个", forPerson: asked.principalId ?? "chris" }); return undefined; },
+    drive: async ({ say, bus, registry: agents, frontId }) => {
+      registry = agents; front = frontId;
+      await say("帮我按我的模板建 agent");
+      before = calls; waiting = watch.list().length;
+      // A reply written under the card: a note on the work, by the person, nothing typed in the conversation.
+      tasks.update("t1", { note: "模板在 templates/ops.md，建两个。" }, "chris");
+      await bus.idle();
+    },
+  });
+  try {
+    assert.equal(waiting, 1, "the question waited on Chris beside the request");
+    assert.equal(calls - before, 2, "his answer started one turn, under the request it answers");
+    // The server's sweep, a minute later and again past the question's window: the transcript says Chris spoke.
+    const answered = (question: Parameters<typeof spokeSince>[1]) => spokeSince(registry.readTranscript(front) as Parameters<typeof spokeSince>[0], question, id => id, "chris");
+    assert.deepEqual(watch.sweep(answered).map(expiry => expiry.verdict), ["answered"], "his words on the card answer the question");
+    assert.deepEqual(watch.list(), [], "so it no longer waits on him");
+    assert.deepEqual(watch.sweep(answered, Date.now() + QUESTION_TTL_MS + 1), [], "and its window passing wakes nobody with the default");
+    assert.equal(calls - before, 2, "no turn but the one his answer started");
+  } finally { result.cleanup(); }
+});
+
 // ── INV-741: the morning brief that kept arriving after everybody had left ───────────────────
 //
 // A person stops using a box and its routines carry on: each window a turn is run, billed and
