@@ -152,9 +152,13 @@ export function attentionFor(input: AttentionInput): Attention {
   }
 
   // A question with my name on it. The default and the deadline travel with it, because
-  // "answer this or it decides for you" is the whole point of the clock (INV-526/533).
+  // "answer this or it decides for you" is the whole point of the clock (INV-526/533). Put to
+  // somebody — the identity a chat reached, or the person whose turn asked — it waits on them
+  // alone; the others in the sandbox still read it in the conversation (INV-2329). Put to
+  // nobody in particular, it waits on everyone who reaches its agent (web/decisions.ts).
   for (const question of input.questions) {
-    if (question.asker !== undefined && !isMe(question.asker)) continue;
+    const putTo = question.asker ?? question.forPerson;
+    if (putTo !== undefined && !isMe(putTo)) continue;
     mine.push({
       kind: "question",
       ref: question.conversation,

@@ -59,15 +59,16 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   await (await call(op("sendMessage"), { token: dee, body: { clientMessageId: "push-ask-0001", text: "Ask me about the font." } })).body?.cancel();
   for (let tries = 0; tries < 100 && !box.model.requests.some(request => /"tu-ask"/.test(request.last)); tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
   await look();
-  // Two things now wait, as the page's "waiting on you" lists them: the Writer's question, shown to everyone who reaches the
-  // Writer (Ivy too), and the work Dee's message made, which is Dee's alone. One wake each, to exactly the phones they concern.
+  // Two things now wait, as the page's "waiting on you" lists them: the Writer's question, put to Dee because her turn asked
+  // it, and the work Dee's message made. Both are Dee's alone: Ivy shares the sandbox and reads the exchange in the
+  // conversation, but it does not wait on her and does not wake her (INV-2329). One wake each, to exactly the phones they concern.
   const wakes = await next(2, from);
   const changes = await (await call(op("getChanges"), { token: dee, query: "?since=0&limit=1000" })).json() as { items: { seq: number; type: string; id: string }[] };
   const about = (seq: number) => changes.items.find(item => item.seq === seq)?.id ?? "";
   const asked = wakes.find(wake => /^question:task:/.test(about(wake[0]!.seq)))!, question = wakes.find(wake => wake !== asked)!;
   const seq = asked[0]!.seq;
   assert.deepEqual(asked, [{ to: tokenOf("A"), connId: "conn_all", seq }, { to: tokenOf("B"), connId: "conn_needs", seq }], "Dee's two phones not in quiet hours; not Ivy's, whom it does not concern");
-  assert.deepEqual(question.map(wake => wake.to), [tokenOf("A"), tokenOf("B"), tokenOf("I")]);
+  assert.deepEqual(question.map(wake => wake.to), [tokenOf("A"), tokenOf("B")], "Dee's question wakes Dee's phones, not Ivy's");
   for (const wake of wakes.flat()) assert.deepEqual(Object.keys(wake).sort(), ["connId", "seq", "to"], "no title, no text, no address: only who and which change");
   // The words, on the phone, while it waits on her; to anybody else it is not there.
   const words = await call(op("getNotification"), { token: dee, id: String(question[0]!.seq) });
@@ -76,6 +77,21 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   assert.deepEqual([said.kind, said.title], ["question", "Which font, serif or sans?"]);
   assert.equal((await call(op("getNotification"), { token: dee, id: String(seq) })).status, 200);
   assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(seq) })).status, 404);
+  assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(question[0]!.seq) })).status, 404, "Dee's question is not Ivy's to read on her lock screen");
+  const inboxOf = async (token: string) => ((await (await call(op("listInbox"), { token })).json()) as { items: { kind: string; title: string }[] }).items.filter(item => item.kind === "question").map(item => item.title);
+  assert.ok((await inboxOf(dee)).includes("Which font, serif or sans?"));
+  assert.ok(!(await inboxOf(ivy.tokens.accessToken)).includes("Which font, serif or sans?"), "nor in Ivy's inbox");
+
+  // A question put to nobody in particular — the installation's own credential drove the turn — waits on everyone in the sandbox.
+  from = gateway.sent.length;
+  const prompted = await fetch(`${box.base}/api/prompt`, { method: "POST", headers: box.operator, body: JSON.stringify({ agent: box.ids.writer, conversation: "anyone", text: "Ask me about the font." }) });
+  assert.equal(prompted.status, 202, await prompted.text());
+  for (let tries = 0; tries < 100 && box.model.requests.filter(request => /"tu-ask"/.test(request.last)).length < 2; tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  await look();
+  const shared = (await next(1, from))[0]!;
+  assert.deepEqual(shared.map(wake => wake.to), [tokenOf("A"), tokenOf("B"), tokenOf("I")], "Dee's phones and Ivy's");
+  assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(shared[0]!.seq) })).status, 200);
+  assert.equal((await inboxOf(ivy.tokens.accessToken)).filter(title => title === "Which font, serif or sans?").length, 1, "Ivy may answer it");
 
   // Work Dee asked for ends: only the phone that asked for completions, and the words name the work while it stays ended.
   from = gateway.sent.length;

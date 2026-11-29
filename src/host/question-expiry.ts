@@ -38,6 +38,12 @@ export interface WatchedQuestion {
   recommended?: string;
   /** Who was asked, when a person was: only their reply answers it. */
   asker?: string;
+  /**
+   * The person whose turn asked, by the id the turn ran for (INV-2329): the question waits on them
+   * alone, wherever it was put. With neither this nor `asker` it is nobody's in particular, and
+   * waits on whoever may enter the agent's sandbox.
+   */
+  forPerson?: string;
   askedAt: number;
   expiresAt: number;
 }
@@ -85,7 +91,7 @@ export class QuestionWatch {
    * the ledger, because a question that vanished without a verdict is exactly the hole
    * this file exists to close.
    */
-  ask(input: { work?: import("../agents/work-attention.ts").WorkStamp; agentId: string; agentName: string; conversation: string; question: string; fallback?: string; recommended?: string; asker?: string; ttlMs?: number; now?: number }): { question: WatchedQuestion; superseded?: WatchedQuestion } {
+  ask(input: { work?: import("../agents/work-attention.ts").WorkStamp; agentId: string; agentName: string; conversation: string; question: string; fallback?: string; recommended?: string; asker?: string; forPerson?: string; ttlMs?: number; now?: number }): { question: WatchedQuestion; superseded?: WatchedQuestion } {
     const now = input.now ?? Date.now();
     const ttl = Math.min(QUESTION_TTL_MAX_MS, Math.max(QUESTION_TTL_MIN_MS, input.ttlMs ?? QUESTION_TTL_MS));
     const key = this.keyOf(input.agentId, input.conversation);
@@ -101,7 +107,7 @@ export class QuestionWatch {
       conversation: input.conversation,
       question: input.question,
       ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
-      ...(input.asker !== undefined ? { asker: input.asker } : {}),
+      ...(input.asker !== undefined ? { asker: input.asker } : {}), ...(input.forPerson !== undefined ? { forPerson: input.forPerson } : {}),
       askedAt: now,
       expiresAt: now + ttl,
     };

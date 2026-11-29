@@ -146,6 +146,15 @@ test("what the review found: a question settles only once its answer is admitted
   assert.deepEqual((await decisionsFor(world, viewing("a9"))).mine.map(item => item.kind), [], "neither agent");
   assert.deepEqual((await decisionsFor(world, viewing("a2"))).mine.map(item => item.kind), ["paused"], "one of them");
 
+  // One sandbox everyone may enter, two people in it (INV-2329): a question put to Dee is hers alone, on the page and in /inbox
+  // alike; one put to nobody in particular waits on both.
+  const asked = (id: string, more: Record<string, string>) => ({ id, agentId: "a1", agentName: "A", conversation: id, question: `${id}?`, askedAt: 0, expiresAt: Date.now() + 60_000, ...more });
+  const shared = { ...world, paused: () => [], questions: () => [asked("to-dee", { forPerson: "dee" }), asked("to-dee-in-chat", { asker: "feishu:ou_dee" }), asked("to-anyone", {})] } as DecisionWorld;
+  const everyone = { agent: () => true, box: () => true, task: () => true };
+  const titles = async (principalId: string, identities: string[]) => (await decisionsFor(shared, { principalId, identities, all: false, sees: everyone })).mine.map(item => item.title);
+  assert.deepEqual(await titles("dee", ["feishu:ou_dee"]), ["to-dee?", "to-dee-in-chat?", "to-anyone?"]);
+  assert.deepEqual(await titles("ivy", ["ding:ivy-staff"]), ["to-anyone?"], "Ivy shares the sandbox; only the question to nobody in particular waits on her");
+
   // An item that moves to another agent is told again, routed to its new audience; one that goes is told as gone.
   const last = new Map([["nudged:t1", { op: "upsert" as const, assigneeId: "a1" }], ["question:q1", { op: "upsert" as const, assigneeId: "a1" }]]);
   assert.deepEqual(inboxChanges(last, [{ id: "nudged:t1", agentId: "a2" }]), [

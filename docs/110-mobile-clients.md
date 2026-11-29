@@ -342,7 +342,10 @@ keeps the capability, `connId`, `level` (`needs-you`, `needs-you-and-completions
 (`quietFrom`, `quietUntil`, `timeZone`) on the device in `devices.json`; a new item in the person's
 `inbox`, or work they asked for reaching `done` or `dropped`, sends `{ to, connId, seq }` — `seq` a change
 record's — to the devices it concerns; `GET /api/v1/notifications/{seq}` gives the words while it still
-concerns them (an item still waiting, work still ended), with `kind: work` for work. A device's end, a
+concerns them (an item still waiting, work still ended), with `kind: work` for work. A question an agent put
+to one person wakes only that person's devices; the others who share the sandbox read it in the conversation
+and are not woken, and a question put to nobody in particular wakes everyone who reaches its agent
+(INV-2329). A device's end, a
 person's removal and a `DeviceNotRegistered` ticket each forget the capability. The decisions are in
 docs/106 §8.1, **Push (INV-2326)**.
 
