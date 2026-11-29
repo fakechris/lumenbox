@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_MCP_TOOLS } from "./scopes.ts";
 import type { Locale } from "../i18n/locale.ts";
-import { directoryShelfTemplates } from "./template-directory.ts";
 
 /** On disk next to this module: hub skills and expert personas. */
 export function catalogDataDir(): string {
@@ -77,7 +76,44 @@ export function shelfTemplates(): ShelfTemplate[] {
     });
 
   // v2: directory-based templates (a directory with template.json inside)
-  const dirTemplates: ShelfTemplate[] = directoryShelfTemplates(dir);
+  // Scanned inline to avoid circular dependency (template-directory → template → catalog).
+  const dirTemplates: ShelfTemplate[] = readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(join(dir, entry.name, "template.json")))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap(entry => {
+      try {
+        const tplDir = join(dir, entry.name);
+        const manifest = JSON.parse(readFileSync(join(tplDir, "template.json"), "utf8")) as {
+          profile?: { name?: string; title?: string; description?: string; descriptionZh?: string };
+          memory?: unknown[];
+          connectors?: unknown[];
+          meta?: { createdBy?: string };
+        };
+        const profile = manifest.profile ?? {};
+        const scanSubdir = (sub: string) => {
+          const subDir = join(tplDir, sub);
+          if (!existsSync(subDir)) return [] as string[];
+          return readdirSync(subDir, { withFileTypes: true })
+            .filter(e => e.isDirectory() && existsSync(join(subDir, e.name, "SKILL.md")))
+            .map(e => e.name);
+        };
+        return [{
+          slug: entry.name,
+          name: profile.name ?? entry.name,
+          title: profile.title ?? "",
+          description: profile.description ?? "",
+          ...(typeof profile.descriptionZh === "string" && profile.descriptionZh.trim() !== "" ? { descriptionZh: profile.descriptionZh } : {}),
+          ...(manifest.meta?.createdBy !== undefined ? { createdBy: manifest.meta.createdBy } : {}),
+          skills: scanSubdir("skills"),
+          routines: scanSubdir("routines"),
+          connectors: (manifest.connectors ?? []).map(c => (typeof c === "string" ? c : String((c as { name?: string }).name ?? ""))).filter(c => c !== ""),
+          memoryCount: (manifest.memory ?? []).length,
+          path: tplDir,
+        }];
+      } catch {
+        return [];
+      }
+    });
 
   // Merge, dedup by slug (JSON wins if both exist), sort by slug
   const seen = new Set(jsonTemplates.map(t => t.slug));
