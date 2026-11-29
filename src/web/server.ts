@@ -207,8 +207,7 @@ import {
   CATALOG_CONNECTORS,
   CATALOG_CREWS,
   CATALOG_EXPERTS,
-  crewTeam,
-  expertNamed,
+  crewTeam, expertNamed,
   profilesFor,
   shelfTemplates, summaryIn,
 } from "../host/catalog.ts";

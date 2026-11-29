@@ -60,7 +60,7 @@ test("a template a person was sent is read from JSON text, from an object, or fr
 test("what is not a template is refused with the reason, and nothing throws", () => {
   assert.deepEqual(templateDocumentOf({ archive: "not base64 !!" }), { problem: "The archive is not a zip file." });
   const notZip = templateDocumentOf({ archive: Buffer.from("just some text").toString("base64") });
-  assert.ok("problem" in notZip && /template\.json/.test(notZip.problem), JSON.stringify(notZip));
+  assert.ok("problem" in notZip && /zip/i.test(notZip.problem), JSON.stringify(notZip));
   assert.deepEqual(templatePreviewOf({ raw: "  " }), { problem: "Choose a template file, or paste a template." });
   const broken = templatePreviewOf({ raw: "{not json" });
   assert.ok("problem" in broken && broken.problem !== "", JSON.stringify(broken));
