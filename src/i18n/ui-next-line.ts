@@ -14,6 +14,7 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.await.routine-paused": ["它的例行任务被暂停了，等你恢复", "Its routine is paused; waiting for you to resume it"],
   "ui.next.line.await.other": ["等你", "Waiting for you"],
   "ui.next.line.waiting-on": ["在等{name}", "Waiting on {name}"],
+  "ui.next.line.waiting-on-other": ["在等其他人", "Waiting on someone else"],
   "ui.next.line.reason.proposal": ["等你同意后才开始", "Starts once you agree to it"],
   "ui.next.line.reason.queued": ["排着队，还没开始", "Queued, not started yet"],
   "ui.next.line.reason.working": ["正在做", "Working on it"],

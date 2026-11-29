@@ -1305,6 +1305,7 @@ test("a row's one line: what the member asks of the person, else what it says it
   const idle = (awaiting: unknown) => memberLine({ ...mia, running: false, facts: { unreadCount: 0, awaiting } });
   assert.deepEqual([idle({ kind: "question", reason: "Which region?" }), idle({ kind: "approval", reason: "bash: rm -rf build" }), idle({ kind: "outbox", reason: "Ada: message to the team" })], ["Which region?", "ui.next.line.await.approval", "ui.next.line.await.outbox"]);
   assert.equal(memberLine({ ...mia, running: false, facts: { unreadCount: 0, waitingOn: { kind: "question", name: "Ann" } } }), "ui.next.line.waiting-on(Ann)", "waiting on somebody else is said, and is not waiting for this person");
+  assert.equal(memberLine({ ...mia, running: false, facts: { unreadCount: 0, waitingOn: { kind: "question" } } }), "ui.next.line.waiting-on-other", "nobody's name to give: said without one");
   // One line, the whole of it on hover.
   const long = "x".repeat(300), node = pageFunction("lineNode", { el: fakeEl })("why", long) as Fake & { title?: string };
   assert.deepEqual([node.cls, node.text.length, node.title], ["why", 300, long]);

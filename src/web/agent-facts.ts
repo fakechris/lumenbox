@@ -43,8 +43,8 @@ export interface AgentRowFacts {
 
 /** What a row says the agent waits on this person for: the item's kind and its one line. */
 export interface RowAwaiting { kind: AttentionItem["kind"]; reason: string }
-/** Whom else it waits on, by name, and for what kind of thing. */
-export interface RowWaitingOn { kind: AttentionItem["kind"]; name: string }
+/** Whom else it waits on, by name when they are a person on the roster, and for what kind of thing; never an account id. */
+export interface RowWaitingOn { kind: AttentionItem["kind"]; name?: string }
 /** Every agent's waits for one person, read once per request (`agentWaits`) and handed to each row. */
 export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitingOn: ReadonlyMap<string, RowWaitingOn> }
 
@@ -70,7 +70,10 @@ export async function agentWaits(world: DecisionWorld, viewer: Viewer, extra: re
     if (other === viewer.principalId || viewer.identities.includes(other) || !viewer.sees.agent(item.agentId)) continue;
     const task = item.stage !== undefined ? tasks.get(item.ref) : undefined;
     if (task !== undefined && !viewer.sees.task(task)) continue; // somebody's work this person may not see says nothing about them
-    waitingOn.set(item.agentId, { kind: item.kind, name: read.nameOf(other) });
+    // A chat identity nobody on the roster answers to reads back as itself ("feishu:ou_…"): an account id on a row the whole
+    // sandbox sees is a disclosure, and unreadable besides. Then the row says only that it waits on somebody else.
+    const name = read.nameOf(other);
+    waitingOn.set(item.agentId, { kind: item.kind, ...(name !== other ? { name } : {}) });
   }
   return { awaiting, waitingOn };
 }

@@ -5703,7 +5703,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // person glancing at the top bar is asking.
           const midnight = new Date();
           midnight.setHours(0, 0, 0, 0);
-          const waits = await agentWaits(decisionWorld, viewerOf(caller.userId === undefined ? undefined : principals.resolve(caller.userId), readable), callerRole === "admin" ? listedItem.spendLimits(spendLimits.pausedForSpend(), decisionWorld.nameOf) : []); // INV-2350
+          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId); // whom the rows' waits are for, decided as GET /api/attention decides it
+          const waits = await agentWaits(decisionWorld, viewerOf(me, readable), me === undefined || roleAtLeast(principals.roleOf(me.id), "admin") ? listedItem.spendLimits(spendLimits.pausedForSpend(), decisionWorld.nameOf) : []); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
             build,

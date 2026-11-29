@@ -84,6 +84,9 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   questions.push({ id: "q1", agentId: "ada", agentName: "Ada", conversation: "feishu-1", question: "Which account?", askedAt: 0, expiresAt: Date.now() + 60_000, forPerson: "ann" } as WatchedQuestion);
   assert.equal(facts.forAgent("ada", await agree(ann)).awaiting?.reason, "Which account?");
   assert.deepEqual(facts.forAgent("ada", await agree(bea)).waitingOn, { kind: "question", name: "Ann" });
+  // Asked in a chat by an account nobody on the roster answers to: Bea is told it waits on somebody else, never the account id.
+  questions[0] = { ...questions[0]!, forPerson: undefined, asker: "feishu:ou_stranger" } as WatchedQuestion;
+  assert.deepEqual(facts.forAgent("ada", await agree(bea)).waitingOn, { kind: "question" });
   questions.length = 0;
 
   // Nobody signed in, the desktop on its own: the operator is waited on for everything, as before, and for an agent at its spend line.
