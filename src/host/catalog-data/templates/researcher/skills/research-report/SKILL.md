@@ -42,6 +42,8 @@ Sources
 - Use a table only when you compare several things on the same points.
 - If the full report is longer than a phone screen or two, send the Answer and What is
   uncertain in chat, and attach or name the full file.
+- Name a file only after the write succeeded. If writing was refused, put the whole
+  report in chat and say in one line that the notes were not kept and why.
 
 ## Citing
 
