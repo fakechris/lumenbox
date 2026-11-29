@@ -13,7 +13,7 @@
   <a href="docs/37-onboarding.md">Getting started</a> ·
   <a href="docs/manual/README.md">Manual</a> ·
   <a href="docs/38-operators-guide.md">Operator's guide</a> ·
-  <a href="docs/03-architecture.md">Architecture</a> ·
+  <a href="docs/113-system-overview.md">Architecture</a> ·
   <a href="docs/89-thesis.md">Design</a> (<a href="docs/89-thesis.zh.md">中文</a>)
 </p>
 
@@ -175,7 +175,7 @@ makes sure a promise is followed by an action.
 - [Manual](docs/manual/README.md) — how to use each thing, one page per concept.
 - [Operator's guide](docs/38-operators-guide.md) — every command, every setting, providers, testing.
 - [The design of LumenBox](docs/89-thesis.md) ([中文](docs/89-thesis.zh.md)) — the layers, principles and decisions in one argument.
-- [Architecture](docs/03-architecture.md) and [the design docs](docs/) — how it works and why.
+- [Architecture](docs/113-system-overview.md) and [the design docs](docs/) — how it works and why.
 - [Security](docs/10-security-backlog.md) — what is and is not a boundary, stated plainly.
 - [Release notes](docs/releases/) — what changed in each version, and how to upgrade.
 

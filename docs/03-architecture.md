@@ -1,9 +1,11 @@
 <!-- doc: 03-architecture
      title: Architecture
      family: spec
-     status: current
+     status: superseded
+     superseded-by: 113-system-overview
+     why: four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there
      domain: architecture
-     updated: 2026-11-19
+     updated: 2026-11-29
 -->
 # Architecture
 
