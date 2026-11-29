@@ -7,9 +7,12 @@
  * from one of the person's own agents) is a line on its row, not another name for it. Each row says
  * what pressing it brings — its skills, its routines, what it needs connected, or who is on the team
  * — and a template file is read and shown before anything is made from it.
+ *
+ * After a create that lacks a connector the panel stays and says so (INV-2397): which connector is
+ * missing, which routines do not run until it is connected, and the way to where it is connected.
  */
 export const NEXT_SHELF_JS = `
-var shelf = { data: null, error: "", find: "", domain: "", shared: null, incoming: null, importError: "", reading: false };
+var shelf = { data: null, error: "", find: "", domain: "", shared: null, incoming: null, importError: "", reading: false, made: null };
 
 /**
  * Every template on offer as one list of rows: what it is called, one line about it, what it holds, and what a
@@ -25,7 +28,7 @@ function templateRows(data) {
   (data.catalog || []).forEach(function (row) {
     var team = row.kind === "crew";
     rows.push({ kind: team ? "team" : "agent", name: row.name, title: said(row.name, row.title), note: said(row.name, row.summary), domain: row.domain || "",
-      holds: team ? null : { skills: (row.skills || []).length, routines: 0, needs: [] }, team: team ? row.team || [] : null, send: { catalogSlug: row.slug } });
+      holds: team ? { needs: row.needs || [] } : { skills: (row.skills || []).length, routines: 0, needs: [] }, team: team ? row.team || [] : null, send: { catalogSlug: row.slug } });
   });
   (data.marketplace || []).forEach(function (row) {
     rows.push({ kind: "agent", name: row.name, title: "", note: said(row.name, row.description) || said(row.name, row.title), domain: row.domain || "",
@@ -51,22 +54,57 @@ function templateDomains(rows) {
   return seen;
 }
 
-/** What a press on the row brings, as one line: who is on the team, or the skills, routines and connections of one agent. */
+/** What a press on the row brings, as one line: who is on the team and what they need connected, or the skills, routines and connections of one agent. */
 function templateHolds(row) {
-  if (row.team) return row.team.map(function (one) { return one.title ? one.name + "（" + one.title + "）" : one.name; }).join(" · ");
   if (row.own) return t("ui.next.new.yours", { agent: row.own.agent, version: row.own.version });
-  var parts = [], holds = row.holds || {};
+  var parts = (row.team || []).map(function (one) { return one.title ? one.name + "（" + one.title + "）" : one.name; }), holds = row.holds || {};
   if (holds.skills) parts.push(t("ui.next.new.skills", { n: holds.skills }));
   if (holds.routines) parts.push(t("ui.next.new.routines", { n: holds.routines }));
   if ((holds.needs || []).length) parts.push(t("ui.next.new.needs", { list: holds.needs.join(", ") }));
   return parts.join(" · ");
 }
 
-function shelfMade(created) {
-  var first = (created || [])[0];
+/**
+ * What is missing after a create, one entry for each agent that lacks a connector: its name, the line naming the
+ * connector, and the line naming the routines that do not run without it. Empty when nothing is missing.
+ */
+function waitingNotes(waiting) {
+  return (waiting || []).filter(function (row) { return (row.connectors || []).length > 0; }).map(function (row) {
+    var routines = row.routines || [];
+    return { agent: row.name, lacks: t(row.connectors.length > 1 ? "ui.next.new.lacksN" : "ui.next.new.lacks", { list: row.connectors.join(", ") }),
+      idle: routines.length ? t("ui.next.new.idle", { list: routines.join(", ") }) : "" };
+  });
+}
+
+/** After a create: the conversation with the first agent made, unless a connector is missing — then the panel stays and says what waits. */
+function shelfMade(created, waiting) {
+  var first = (created || [])[0], notes = waitingNotes(waiting);
   toast(t("ui.next.shelf.made", { names: (created || []).map(function (row) { return row.name; }).join(", ") }));
-  closeMember();
-  refresh().then(function () { if (first) openChat(first.id); });
+  if (!notes.length) { closeMember(); refresh().then(function () { if (first) openChat(first.id); }); return; }
+  shelf.made = { first: first ? first.id : "", names: (created || []).map(function (row) { return row.name; }).join(", "), notes: notes };
+  renderMember(); refresh();
+}
+
+/** What a create left waiting, said in the panel: each agent, the connector it lacks, the routines that do not run yet, and the way to Settings. */
+function madeNotice() {
+  var made = shelf.made, box = el("div", "setting"), card = el("div", "needbox"), acts = el("div", "acts");
+  var connect = el("button", "act-primary", t("ui.next.new.connect")), open = el("button", "act", t("ui.next.new.openChat"));
+  box.id = "made-notice";
+  card.appendChild(el("div", "card-head", t("ui.next.shelf.made", { names: made.names })));
+  made.notes.forEach(function (note) {
+    var one = el("div", "parts");
+    one.appendChild(el("b", "", note.agent)); one.appendChild(el("div", "", note.lacks));
+    if (note.idle) one.appendChild(el("div", "", note.idle));
+    card.appendChild(one);
+  });
+  var mayConnect = settingsPanes().indexOf("doors") >= 0;
+  card.appendChild(el("div", "why", t(mayConnect ? "ui.next.new.connectWhere" : "ui.next.new.connectAdmin")));
+  var leave = function (then) { return function () { shelf.made = null; closeMember(); then(); }; };
+  connect.addEventListener("click", leave(function () { openSettingsPane("doors"); }));
+  open.addEventListener("click", leave(function () { if (made.first) openChat(made.first); }));
+  if (mayConnect) acts.appendChild(connect);
+  acts.appendChild(open); card.appendChild(acts); box.appendChild(card);
+  return box;
 }
 
 /**
@@ -133,7 +171,7 @@ function templateList() {
       use.disabled = !member.boxId;
       use.addEventListener("click", function () {
         use.disabled = true;
-        postJson("/api/templates/stamp", Object.assign({ boxId: member.boxId }, row.send)).then(function (got) { shelfMade(got.created); }, function (error) {
+        postJson("/api/templates/stamp", Object.assign({ boxId: member.boxId }, row.send)).then(function (got) { shelfMade(got.created, got.waiting); }, function (error) {
           use.disabled = false; failed(error);
         });
       });
@@ -189,7 +227,7 @@ function importBlock() {
     go.addEventListener("click", function () {
       go.disabled = true;
       var body = Object.assign({ template: shared ? shared.document : got.document, boxId: member.boxId }, shared ? { shareId: shared.shareId } : {}, shared && shared.name ? { name: shared.name } : {});
-      postJson("/api/templates/import", body).then(function (made) { shelf.shared = null; shelf.incoming = null; shelfMade([{ id: made.id, name: made.name }]); }, function (error) { go.disabled = false; failed(error); });
+      postJson("/api/templates/import", body).then(function (made) { shelf.shared = null; shelf.incoming = null; shelfMade([{ id: made.id, name: made.name }], made.waiting); }, function (error) { go.disabled = false; failed(error); });
     });
     no.addEventListener("click", function () { shelf.shared = null; shelf.incoming = null; renderMember(); });
     acts.appendChild(go); acts.appendChild(no); card.appendChild(acts); box.appendChild(card);

@@ -9,9 +9,11 @@
  */
 
 import { CATALOG_CREWS, CATALOG_EXPERTS, shelfListing, summaryIn } from "../host/catalog.ts";
-import { parseTemplate } from "../host/template.ts";
+import { type BotTemplate, parseTemplate } from "../host/template.ts";
 import { fromZip } from "../host/template-directory.ts";
 import { catalogMembers } from "../host/catalog-install.ts";
+import { connectorSatisfied } from "../host/mcp-connectors.ts";
+import { routinesWaiting } from "../host/template-needs.ts";
 import type { Locale } from "../i18n/locale.ts";
 
 /** The built-in templates in the reader's language: template files, and the catalogue's entries for one agent and for a team. */
@@ -19,13 +21,43 @@ export function shelfLists(locale: Locale) {
   const marketplace = shelfListing(locale);
   const catalog = [
     ...CATALOG_EXPERTS.map(entry => ({ kind: "expert", slug: entry.slug, name: entry.name, title: entry.title, summary: summaryIn(entry, locale), domain: entry.domain, skills: entry.skills })),
-    ...CATALOG_CREWS.map(crew => ({
-      kind: "crew", slug: crew.slug, name: locale === "zh" ? crew.name : crew.nameEn ?? crew.name, title: "", summary: summaryIn(crew, locale), domain: crew.domain, members: crew.members,
-      // Who a team template makes, by name and by what each does: the page lists them before the press.
-      team: (catalogMembers(crew.slug) ?? []).map(member => ({ name: member.name, title: locale === "zh" ? member.titleZh ?? member.title : member.title })),
-    })),
+    ...CATALOG_CREWS.map(crew => {
+      const members = catalogMembers(crew.slug) ?? [];
+      return {
+        kind: "crew", slug: crew.slug, name: locale === "zh" ? crew.name : crew.nameEn ?? crew.name, title: "", summary: summaryIn(crew, locale), domain: crew.domain, members: crew.members,
+        // Who a team template makes, by name and by what each does: the page lists them before the press.
+        team: members.map(member => ({ name: member.name, title: locale === "zh" ? member.titleZh ?? member.title : member.title })),
+        // What its members need connected, each connector once: the row says it as a single template's row does (INV-2397).
+        needs: [...new Set(members.flatMap(member => member.template.connectors))],
+      };
+    }),
   ];
   return { marketplace, catalog };
+}
+
+/**
+ * What this installation has, as a template import counts it: the browser, its chat channels, and every connector the
+ * template names that a running server or a connector with its credential set answers for. The rest are missing.
+ */
+export function connectedFor(connectors: readonly string[], channels: readonly string[], servers: readonly string[]): string[] {
+  return ["browser", ...channels, ...connectors.filter(connector => connectorSatisfied(connector, servers))];
+}
+
+/** One agent a create made, with what it waits for: the connectors that are not here and the routines that do not run without them. */
+export interface CreatedRow { id: string; name: string; connectors: string[]; routines: string[] }
+
+/** The row for one agent just made from a template: the missing connectors are the ones its first turn was told about. */
+export function createdRow(template: Pick<BotTemplate, "routines">, made: { agent: { id: string; profile: { name: string } }; pending: { connectors: string[] } }): CreatedRow {
+  const { connectors } = made.pending;
+  return { id: made.agent.id, name: made.agent.profile.name, connectors, routines: routinesWaiting(template, connectors).map(entry => entry.routine) };
+}
+
+/**
+ * What a create answers (INV-2397): who was made, and for each of them what is missing, so the page can say which
+ * routines do not run without waiting for the new agent to say it. An agent that lacks nothing has two empty lists.
+ */
+export function createdReply(rows: readonly CreatedRow[]): { created: { id: string; name: string }[]; waiting: CreatedRow[] } {
+  return { created: rows.map(row => ({ id: row.id, name: row.name })), waiting: [...rows] };
 }
 
 /** A zip a browser sends is base64 inside JSON; the request body is capped at 1 MB, so the archive at about 700 KB. */
