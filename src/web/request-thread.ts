@@ -11,7 +11,8 @@
  * where it happened into one line that says how much there was, and opens to it.
  */
 
-import type { DisplayEntry } from "./transcript.ts";
+import type { NotReadYet } from "../agents/not-read-yet.ts";
+import { DISPLAY_TAIL, latestForDisplay, type DisplayEntry } from "./transcript.ts";
 
 /** Runs of background entries become one entry each; everything else is left exactly as it was. */
 export function asRequests(display: readonly DisplayEntry[]): DisplayEntry[] {
@@ -43,4 +44,22 @@ export function spanOf(display: readonly DisplayEntry[], first: number, last: nu
   if (!(to >= from)) return { entries: [], more: 0 };
   const start = Math.max(from, to - SPAN_SHOWN + 1);
   return { entries: display.slice(start, to + 1), more: start - from };
+}
+
+/**
+ * What `GET /api/transcript` answers from `shown`, the record mapped for reading rather than replayed raw (the stored form is
+ * written for the model, and the roster is what lets a wake prompt be split back into the messages that caused it): one
+ * folded line's span, or the thread — by request when asked, with what the
+ * chat was sent and the consents answered beside it when asked (`beside`) — whole or its newest part (INV-1624). With
+ * `unread=1` the newest part ends with what the person sent that the agent has not taken in yet (INV-2386,
+ * agents/not-read-yet.ts): their words, marked `unread`, the message's id in `causedBy` so the page knows its own copy.
+ */
+export type UnreadEntry = { kind: "text"; role: "user"; text: string; at: string; causedBy: string[]; unread: true };
+export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[], unread: () => readonly NotReadYet[] = () => []) {
+  const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
+  if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
+  const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
+  const newest: (DisplayEntry | UnreadEntry)[] = params.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000));
+  if (params.get("unread") !== "1") return newest;
+  return newest.concat(unread().map(row => ({ kind: "text", role: "user", text: row.text, at: row.at, causedBy: [row.messageId], unread: true })));
 }

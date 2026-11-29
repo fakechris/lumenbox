@@ -200,8 +200,9 @@ import { ownerOf } from "../host/follow-up.ts";
 import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
-import { threadRead } from "./thread-read.ts";
-import { notReadYet } from "../agents/not-read-yet.ts";
+import { withSent } from "./sent-in-thread.ts";
+import { threadAnswer } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
+import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
   CATALOG_CONNECTORS,
@@ -3127,6 +3128,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id,
   };
   const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
+  const consentLines = consentsIn(orchestrator.policy.path, principals); // what was allowed or refused, a line where it was (INV-2385)
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string) => toDisplayEntries(registry.readTranscript(id, conversation), registry.list().map(record => ({ id: record.id, name: record.profile.name })),
     callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? []);
@@ -3147,7 +3149,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
       drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, answered: (draft, how) => broadcast({ type: "approval_settled", id: draft.approvalId, agentId: draft.agentId, how }) } },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.policy.stop(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
-      unread: (id, conversation) => notReadYet(orchestrator.bus.snapshot().queued, id, conversation).map(row => row.messageId), // not read yet (INV-2386)
+      unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
     deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)), pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
@@ -5897,10 +5899,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          // Mapped for reading, not replayed raw: the stored form is written for the
-          // model, and the roster is what lets a wake prompt be split back into the
-          // messages that caused it.
-          send(res, 200, threadRead(url.searchParams, displayOf(id, conversation), () => sentLedger.in(conversation), () => notReadYet(orchestrator.bus.snapshot().queued, id, conversation))); // thread-read.ts
+          const shown = displayOf(id, conversation); send(res, 200, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)), () => unreadIn(orchestrator.bus, id, conversation))); // newest part (INV-1624); what the chat was sent (INV-1841), consents answered (INV-2385), not read yet (INV-2386)
           return;
         }
 

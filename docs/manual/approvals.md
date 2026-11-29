@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # Approvals
 
@@ -19,7 +19,7 @@ A **credential check** runs before work starts: if the work needs a secret or a 
 is not there, nothing starts and a card says what is missing.
 
 "Always" is not a blanket yes: it allows that one exact action, for that agent only, until you
-revoke it. Check Settings → Mine → Standing approvals.
+revoke it; anything else still asks. Check Settings → Mine → Standing approvals.
 
 A write to a **file that is run later** always asks, whatever the agent's tool permissions: a
 git hook, a CI workflow, a script in `package.json`, a Makefile, a shell startup file, a
@@ -72,6 +72,11 @@ rule ([Rules reference](reference-rules.md)).
 
 ## Where to see the result
 
+- Once a request is answered, the conversation keeps one line where it was answered: "Allowed:
+  <the action> · this once · you · 10:42", or "Refused: …" with your reason. It says who answered
+  and where (in Feishu, on a phone), and also when nobody answered in time. Click the line to see
+  the exact text you allowed. It is still there after a reload, and everyone who can read the
+  conversation sees it. The phone app does not show it yet.
 - Each tool step in the chat carries a mark: `allowed`, `asked you`, `waiting for you` or
   `refused`. Click it to see which rule or setting decided.
 - Settings → Mine: your standing approvals, and *Would have asked (last 7 days)* — what

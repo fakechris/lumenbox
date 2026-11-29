@@ -29,8 +29,8 @@ export interface ChatWorld {
   stop(agentId: string, by: string): void;
   /** Whether the agent is in a turn in this conversation now. */
   active(agentId: string, conversation: string): boolean;
-  /** The `messageId`s of what a person sent that the agent has not taken in yet (agents/not-read-yet.ts). */
-  unread(agentId: string, conversation: string): readonly string[];
+  /** What a person sent that the agent has not taken in yet (agents/not-read-yet.ts). */
+  unread(agentId: string, conversation: string): readonly { messageId: string }[];
   /** What the page draws of a conversation (transcript.ts `toDisplayEntries`, as `GET /api/transcript` reads it). */
   display(agentId: string, conversation: string): readonly DisplayEntry[];
   /** The outside chat a conversation belongs to, when it belongs to one. */
@@ -134,7 +134,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     firstLine: (agentId, conversation) => registry.conversationFirstLine(agentId, conversation),
     kindOf: conversation => (conversation === MAIN_CONVERSATION ? "main" : world.chatKeyFor(conversation) !== undefined ? "chat" : "other"),
     running: (agentId, conversation) => world.active(agentId, conversation),
-    unread: (agentId, conversation) => world.unread(agentId, conversation),
+    unread: (agentId, conversation) => world.unread(agentId, conversation).map(row => row.messageId),
     display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
     send: input => world.send(input),
     record: entry => world.record(entry),

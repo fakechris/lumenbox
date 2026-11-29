@@ -19,6 +19,10 @@ export interface NotReadYet {
   at: string;
 }
 
+/** What one of an agent's conversations has not read yet, from the bus that holds the queue. */
+export const unreadIn = (bus: { snapshot(): { queued: { agentId: string; message: InboundMessage }[] } }, agentId: string, conversation: string): NotReadYet[] =>
+  notReadYet(bus.snapshot().queued, agentId, conversation);
+
 /** The person's messages queued for one of an agent's conversations, oldest first. */
 export function notReadYet(queued: readonly { agentId: string; message: InboundMessage }[], agentId: string, conversation: string): NotReadYet[] {
   return queued

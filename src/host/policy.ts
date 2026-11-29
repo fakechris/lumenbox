@@ -222,7 +222,7 @@ const SHADOW_KEEP = 2_000;
 // ── the record ────────────────────────────────────────────────────────────────────────
 
 /** One line of the policy log. Append-only, replayed to derive current state. */
-type PolicyEvent =
+export type PolicyEvent =
   | {
       at: string;
       kind: "checked";
@@ -334,7 +334,7 @@ export interface PolicyGateOptions {
  * order they happened in.
  */
 export class PolicyGate {
-  private readonly path: string;
+  readonly path: string;
   private readonly limits: PolicyLimits;
   private readonly now: () => Date;
   private readonly log: (line: string) => void;

@@ -23,6 +23,7 @@ import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases } from "../host/activity-phrase.ts";
 import type { HistoryEntry } from "../host/compaction.ts";
 import { personWordsIn } from "../host/person-word.ts";
+import type { ConsentDecision } from "../host/consent-record.ts";
 
 export interface DisplayTool {
   turnId?: string;
@@ -112,6 +113,8 @@ function stamp(raw: unknown): { at?: string; turnId?: string; executionId?: stri
 export type DisplayEntry = (
   /** Something a chat door sent that the transcript does not hold: a notice, a card, a file (sent-in-thread.ts). */
   | { kind: "sent"; what: "text" | "image" | "file" | "card"; door: string; at: string; card?: string; text?: string; name?: string }
+  /** A consent card answered or ended, at the time it was (consent-in-thread.ts, INV-2385): the exact text it covered is `detail`. */
+  | { kind: "consent"; id: string; at: string; decision: ConsentDecision; detail: string; action?: string; by: ConsentBy; reason?: string }
   | {
       kind: "text";
       role: "user" | "assistant"; provenance?: "unknown";
@@ -155,6 +158,9 @@ export type DisplayEntry = (
   /** Part of a turn that no person's request opened: an audit the host dispatched, and what followed from it. */
   background?: true;
 };
+
+/** Who answered a consent, as a reader is told: a name (or "you") and the door it came through; the host has neither. */
+export interface ConsentBy { door: "web" | "phone" | "app" | "feishu" | "dingtalk" | "telegram" | "chat" | "host"; name?: string; you?: true }
 
 export interface RosterEntry {
   id: string;
