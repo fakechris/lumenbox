@@ -65,13 +65,38 @@ the JSON is the wire format for API transport.
     { "kind": "fact", "text": "..." }
   ],
   "connectors": [],
+  "skills": ["incident-triage", "weekly-report"],
+  "routines": [
+    { "slug": "daily-check", "fillIns": [{ "id": "timezone", "label": "Timezone" }] },
+    "weekly-review"
+  ],
   "meta": { ... }
 }
 ```
 
-Skills and routines are discovered from the directory structure — no need to
-list them in JSON. Each `SKILL.md` frontmatter provides slug, name, description,
-schedule (for routines), and fillIns.
+The content of a skill or a routine is its folder, and only its folder. `template.json`
+holds the two things a folder has no place for:
+
+- **Order.** `skills` and `routines` list the folder names in order. A folder the list does
+  not name follows the listed ones, by name, so a skill folder added by hand still counts.
+- **Fill-ins.** A routine that asks the person for something is listed as
+  `{ "slug", "fillIns": [{ "id", "label" }] }`. A fill-in is the template's business, not
+  the skill file's, so it is not in the `SKILL.md` frontmatter.
+
+An entry names a folder and never holds one. An entry with anything else in it, an entry
+named twice, or an entry with no folder is refused: what it carried would be dropped.
+
+A name and a description are said once, in each `SKILL.md` frontmatter. A v1 file can hold a
+description that differs from the frontmatter; the folder form keeps the frontmatter's. That
+is the one thing a change of form changes, and it changes nothing the agent runs.
+
+Everything else is the same in all three forms. A template saved as a file, a folder or a
+zip installs the same agent: the same skills and routines in the same order, the same
+fill-ins, the same files.
+
+A folder written before `template.json` held the order and the fill-ins still reads: its
+skills and routines come by name, and a routine's fill-ins come from the "Ask the importing
+user for:" block in its text.
 
 ### Conversion
 

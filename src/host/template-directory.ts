@@ -101,15 +101,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The fill-ins of a routine: a `fillins:` frontmatter list of `id:label`, and the "Ask the importing user for:" block v1 writes. */
+/**
+ * The fill-ins a routine's own text names, in the "Ask the importing user for:" block a v1 export writes. Read only for
+ * a folder whose manifest does not list them: one written before the manifest held them.
+ */
 function fillInsOf(text: string): TemplateFillIn[] {
   const parsed = parseSkillFile(text);
   const fillIns: TemplateFillIn[] = [];
-  const declared = parsed.meta.fillin ?? parsed.meta.fillins ?? parsed.meta.fill_ins;
-  for (const part of typeof declared === "string" ? declared.split(",") : []) {
-    const [id, label] = part.split(":").map(s => s.trim());
-    if (id && label) fillIns.push({ id, label });
-  }
   const ask = parsed.body.match(/Ask the importing user for:\n((?:- .*\n?)*)/);
   for (const line of ask?.[1]?.split("\n") ?? []) {
     const m = /^- (.+?)(?:\s*\(`?\{(\w+)\}`?\))?$/.exec(line.trim());
@@ -119,6 +117,37 @@ function fillInsOf(text: string): TemplateFillIn[] {
     if (!fillIns.some(f => f.id === id)) fillIns.push({ id, label });
   }
   return fillIns;
+}
+
+/** One line of the manifest's `skills` or `routines`: which folder, and for a routine what it asks the person for. */
+type Listed = { slug: string; fillIns?: TemplateFillIn[] };
+
+/**
+ * The manifest's list for `skills/` or `routines/`: the order, and a routine's fill-ins. An entry is a folder's name, or
+ * `{ slug, fillIns }`. It names folders and never holds one: an entry with anything else in it is refused, since what it
+ * carried would be dropped.
+ */
+function listedIn(value: unknown, top: string): { listed: Listed[] } | { problem: string } {
+  if (value === undefined) return { listed: [] };
+  const wrong = (why: string) => ({ problem: `${DIR_MANIFEST} lists ${top} ${why}; an entry is a folder name under ${top}/, or { "slug", "fillIns" }, and the content is ${top}/<slug>/${SKILL_FILENAME}.` });
+  if (!Array.isArray(value)) return wrong("as something that is not a list");
+  const listed: Listed[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry === "string") { listed.push({ slug: entry }); continue; }
+    if (!isRecord(entry) || typeof entry.slug !== "string") return wrong("with an entry that names no folder");
+    const extra = Object.keys(entry).find(key => key !== "slug" && key !== "fillIns");
+    if (extra !== undefined) return wrong(`with "${extra}" in an entry`);
+    if (entry.fillIns === undefined) { listed.push({ slug: entry.slug }); continue; }
+    if (top !== ROUTINES_SUBDIR || !Array.isArray(entry.fillIns)) return wrong("with fill-ins that are not a routine's list");
+    const fillIns: TemplateFillIn[] = [];
+    for (const fillIn of entry.fillIns as unknown[]) {
+      if (!isRecord(fillIn) || typeof fillIn.id !== "string" || typeof fillIn.label !== "string") return wrong("with a fill-in that has no id and label");
+      fillIns.push({ id: fillIn.id, label: fillIn.label });
+    }
+    listed.push({ slug: entry.slug, fillIns });
+  }
+  const twice = listed.find((entry, i) => listed.findIndex(other => other.slug === entry.slug) !== i);
+  return twice === undefined ? { listed } : wrong(`with "${twice.slug}" twice`);
 }
 
 /** Assembles a v1 document from a directory template's files and hands it to `parseTemplate`. */
@@ -144,8 +173,11 @@ function fromFiles(raw: ReadonlyMap<string, Buffer>): Read {
   if (manifest.format !== TEMPLATE_DIR_FORMAT) {
     return { problem: `${DIR_MANIFEST} says format "${String(manifest.format ?? "(none)")}"; a template folder is ${TEMPLATE_DIR_FORMAT} (a ${TEMPLATE_FORMAT} file is imported as a file).` };
   }
-  for (const key of ["skills", "routines"]) {
-    if (key in manifest) return { problem: `${DIR_MANIFEST} lists ${key}; in a template folder they are ${key}/<slug>/${SKILL_FILENAME}.` };
+  const listed: Record<string, Listed[]> = {};
+  for (const top of [SKILLS_SUBDIR, ROUTINES_SUBDIR]) {
+    const read = listedIn(manifest[top], top);
+    if ("problem" in read) return read;
+    listed[top] = read.listed;
   }
 
   const groups: Record<string, Map<string, Record<string, string>>> = { [SKILLS_SUBDIR]: new Map<string, Record<string, string>>(), [ROUTINES_SUBDIR]: new Map<string, Record<string, string>>() };
@@ -157,14 +189,22 @@ function fromFiles(raw: ReadonlyMap<string, Buffer>): Read {
     group[rest.join("/")] = text;
     groups[top]!.set(slug, group);
   }
-  const entriesOf = (top: string) => [...groups[top]!.entries()].sort(([a], [b]) => a.localeCompare(b));
+  // The order is the manifest's; a folder it does not name follows, by name, so a skill folder added by hand still counts.
+  const ordered: Record<string, { slug: string; files: Record<string, string>; fillIns?: TemplateFillIn[] }[]> = {};
   for (const top of [SKILLS_SUBDIR, ROUTINES_SUBDIR]) {
-    for (const [slug, group] of entriesOf(top)) if (group[SKILL_FILENAME] === undefined) return { problem: `${top}/${slug} has no ${SKILL_FILENAME}.` };
+    const found = groups[top]!;
+    for (const [slug, group] of found) if (group[SKILL_FILENAME] === undefined) return { problem: `${top}/${slug} has no ${SKILL_FILENAME}.` };
+    const missing = listed[top]!.find(entry => !found.has(entry.slug));
+    if (missing !== undefined) return { problem: `${DIR_MANIFEST} lists ${top} "${missing.slug}", and there is no ${top}/${missing.slug}/${SKILL_FILENAME}.` };
+    const named = new Set(listed[top]!.map(entry => entry.slug));
+    const rest = [...found.keys()].filter(slug => !named.has(slug)).sort((a, b) => a.localeCompare(b)).map(slug => ({ slug }) as Listed);
+    ordered[top] = [...listed[top]!, ...rest].map(entry => ({ slug: entry.slug, files: found.get(entry.slug)!, ...(entry.fillIns !== undefined ? { fillIns: entry.fillIns } : {}) }));
   }
   // Name and description come from each SKILL.md's frontmatter inside parseTemplate, as for a v1 file without them.
-  const skills: Pick<TemplateSkill, "slug" | "files">[] = entriesOf(SKILLS_SUBDIR).map(([slug, group]) => ({ slug, files: group }));
-  const routines = entriesOf(ROUTINES_SUBDIR).map(([slug, group]) => ({ slug, files: group, fillIns: fillInsOf(group[SKILL_FILENAME]!) }));
-  const { format: _format, ...rest } = manifest;
+  const skills: Pick<TemplateSkill, "slug" | "files">[] = ordered[SKILLS_SUBDIR]!.map(({ slug, files: group }) => ({ slug, files: group }));
+  // A routine's fill-ins are the manifest's; a folder written before it held them has them in its SKILL.md.
+  const routines = ordered[ROUTINES_SUBDIR]!.map(entry => ({ slug: entry.slug, files: entry.files, fillIns: entry.fillIns ?? fillInsOf(entry.files[SKILL_FILENAME]!) }));
+  const { format: _format, skills: _skills, routines: _routines, ...rest } = manifest;
   return parseTemplate({ ...rest, format: TEMPLATE_FORMAT, skills, routines });
 }
 
@@ -223,6 +263,12 @@ export function readTemplatePath(path: string): { text: string } | { problem: st
 
 // ── writing ─────────────────────────────────────────────────────────────────────────
 
+/** A routine as the manifest lists it: with its fill-ins when it has any, or when its own text would be read as having some. */
+function listedRoutine(routine: BotTemplate["routines"][number]): string | Listed {
+  const says = routine.fillIns.length > 0 || fillInsOf(routine.files[SKILL_FILENAME] ?? "").length > 0;
+  return says ? { slug: routine.slug, fillIns: routine.fillIns } : routine.slug;
+}
+
 /** A template as a directory template's files. Throws on a slug or path that is not one relative name: it came from no parse. */
 function toFiles(template: BotTemplate): Map<string, Buffer> {
   const manifest = {
@@ -230,6 +276,9 @@ function toFiles(template: BotTemplate): Map<string, Buffer> {
     profile: template.profile,
     memory: template.memory,
     connectors: template.connectors,
+    // The order, and what each routine asks the person for: neither has another place in a folder.
+    ...(template.skills.length > 0 ? { skills: template.skills.map(skill => skill.slug) } : {}),
+    ...(template.routines.length > 0 ? { routines: template.routines.map(listedRoutine) } : {}),
     ...(template.bundles !== undefined && template.bundles.length > 0 ? { bundles: template.bundles } : {}),
     ...(template.learnings !== undefined && template.learnings.length > 0 ? { learnings: template.learnings } : {}),
     ...(template.gettingStarted !== undefined ? { gettingStarted: template.gettingStarted } : {}),
