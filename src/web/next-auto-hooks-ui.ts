@@ -112,7 +112,8 @@ function autoModeChip(routine) {
 
 /** How far it is trusted to act, what it would have done meanwhile, and the one switch: Observe, or Let it run. */
 function autoModeBlock(routine) {
-  var mode = routine.mode || "auto", line = el("div", "fact auto-mode"), body = el("div", "body"), observed = routine.observed || [];
+  var mode = routine.mode || "auto", line = el("div"), body = el("div", "body"), observed = routine.observed || [];
+  line.className = "fact auto-mode";
   var words = mode === "auto" ? t(routine.modeDefaulted ? "ui.next.auto.mode.defaulted" : "ui.next.auto.mode.auto") : t("ui.next.auto.mode." + mode + ".note");
   body.appendChild(el("span", "why", words));
   if (observed.length) {
