@@ -13,6 +13,7 @@ import { toDisplayEntries } from "./transcript.ts";
 import { buildAuditPrompt } from "../host/audit.ts";
 import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
 import type { Task } from "../host/tasks.ts";
+import { personWordLine } from "../host/person-word.ts";
 
 const inbound = (from: string, text: string, priority = false) => ({
   id: "m-test", fromId: `id-${from}`,
@@ -415,6 +416,28 @@ test("what the host wrote is never drawn as the person speaking, whatever the re
   assert.deepEqual(display.map(entry => [entry.kind, (entry as { provenance?: string }).provenance]), [
     ["trigger", "host"], ["trigger", "host"], ["trigger", "host"], ["trigger", "host"], ["trigger", "host"], ["text", undefined],
   ]);
+});
+
+// INV-2379: Chris answered Ada on a card and his words were nowhere in the conversation: they reached Ada in the host's
+// voice, a notice the thread does not draw. They are his, shown where Ada heard them, quoting the work they answer.
+test("what a person said on a card is their message where the agent heard it, quoting the work, and the reply is theirs", () => {
+  const at = "2026-11-29T10:00:00.000Z", answer = { what: "answered" as const, title: "q", by: "web", at };
+  const line = personWordLine({ id: "t1", title: "你可以创建agent吗" }, { ...answer, text: "模板在 templates/ops.md\n建两个" });
+  const back = personWordLine({ id: "t2", title: "Export" }, { ...answer, what: "returned", text: "DST is wrong" });
+  const wake = `[agent] Notices from the host, not from a person.\n\nsystem: [from the host, not from a person] ${line.split("\n").join("\n> ")}\nsystem: ${back.split("\n").join("\n> ")}`;
+  const display = toDisplayEntries([
+    { role: "user", text: wake, at },
+    { role: "assistant", text: "收到，我按模板建。", at },
+    { role: "user", fromPerson: true, text: line, at },
+  ], []);
+  assert.deepEqual(display.map(entry => [entry.kind, (entry as { role?: string }).role, (entry as { text?: string }).text, (entry as { answers?: unknown }).answers, entry.background]), [
+    ["text", "user", "模板在 templates/ops.md\n建两个", { task: "t1", title: "你可以创建agent吗", what: "answered" }, undefined],
+    ["text", "user", "DST is wrong", { task: "t2", title: "Export", what: "returned" }, undefined],
+    ["text", "assistant", "收到，我按模板建。", undefined, undefined],
+    ["text", "user", line, undefined, undefined],
+  ], "each answer in its words, the agent's reply to them in the request, and the same words typed by a person left as typed");
+  const unsaid = personWordLine({ id: "t3", title: "Export" }, { ...answer, what: "returned" });
+  assert.equal(toDisplayEntries([{ role: "user", host: true, text: unsaid, at }], [])[0]!.kind, "trigger", "sent back without a word: nothing of theirs to show");
 });
 
 test("a ShowUI call replays as the card's messages; a refused one carries the error so the page draws nothing (docs/79)", () => {

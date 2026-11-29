@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: user-work
-     updated: 2026-11-20
+     updated: 2026-11-29
 -->
 # 99. A person's work: requests, work, and what happens inside it
 
@@ -227,21 +227,30 @@ then. It grants nothing: what the policy gate holds is asked for by the gate, on
 and no table of standing approvals is touched.
 
 **A person's word is written on the work it answers, and the agent hears it**
-(`src/host/person-word.ts`). A press, a reply typed while the card is on show (the box says
-"replying to: …", and one press detaches it), and a result sent back are each one write to the
-task. The host delivers it to the assignee in the conversation the work belongs to and starts
-its turn: the word of a person on waiting work, a reason for sending a result back included, is
-never left on the board for the agent to find. An acceptance, a drop, and what the host ends on
-its own start nothing.
+(`src/host/person-word.ts`). A press on the card, a reply written after pressing *Reply* on it,
+and a result sent back are each one write to the task. The host delivers it to the assignee in
+the conversation the work belongs to, under the work it answers, and starts its turn: the word
+of a person on waiting work, a reason for sending a result back included, is never left on the
+board for the agent to find (INV-2378). An acceptance, a drop, and what the host ends on its own
+start nothing.
 
-**What waits is one entry; what was settled is one line.** Everything an agent waits on the
-person for in a conversation — results, requests, a consent it holds — is one entry that stays
-above the conversation while the conversation scrolls under it: one card on show, "2 of 4", and
-the way to the next. It is redrawn in place as the work moves. Once answered, a card is one line
-among what was said — what was decided, by whom, when — read from the task's history wherever
-the answer was given, and the work's panel behind it holds everything the card said. Work the
-host ended with nobody's word has its line too. The line is about the newest wait: an agent that
-asks again has a card again. The inbox across agents stays the second way in.
+**The box below is the conversation** (INV-2379). What is typed there is the person's message,
+a bubble in the thread, whatever card is on show: a card is answered on the card, as a quoted
+reply is in any chat product. *Reply* marks the box "replying to: …" for one message; × or Esc
+leaves it. A request the person did not answer keeps waiting while they say something else; the
+agent settles it, or asks again. (A question an agent asked with `AskUser` is different and
+unchanged: the person who was asked speaking again in that conversation settles it,
+`question-expiry.ts`.)
+
+**What waits is one entry; what was said on it is the person's message.** Everything an agent
+waits on the person for in a conversation — results, requests, a consent it holds — is one entry
+that stays above the conversation while the conversation scrolls under it: one card on show,
+"2 of 4", and the way to the next. It is redrawn in place as the work moves. Once answered, what
+the person wrote is their bubble in the thread at the time they wrote it, quoting the work it
+answers (read from the record where the agent heard it, `transcript.ts`); a decision with no
+words — confirmed, dropped, or ended by the host with nobody's word — is one line there. The
+work's panel holds everything the card said, and its badge says the agent's move once answered.
+The inbox across agents stays the second way in.
 
 The card carries what was handed over — the files by name, the conclusion of a check of the
 result — and a picture, a recording or a text opens where the card stands. When the work is

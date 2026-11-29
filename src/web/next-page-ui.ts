@@ -268,6 +268,8 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .chip-file { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } button.chip-file[aria-expanded="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .receipt { align-self: flex-start; max-width: 100%; display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--soft); text-align: left; }
 .receipt .mark { color: var(--ok); flex: none; } .receipt .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .receipt .why { flex: none; font-size: 12px; }
+.receipt .what-said { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.msg-me .quote { display: block; margin: 0 0 4px; padding: 0 0 0 8px; border: 0; border-left: 2px solid currentColor; background: none; color: inherit; opacity: .75; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .reply-to { max-width: 780px; margin: 0 auto 6px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .reply-to span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .reply-to button { flex: none; width: 20px; height: 20px; border-radius: 6px; color: var(--muted); }
 .panel .report { margin-bottom: 12px; }

@@ -68,12 +68,40 @@ function settlement(task: Pick<Task, "history" | "assigneeId" | "title">, isAgen
   return undefined;
 }
 
+/** How the member is told a person's words on its work: the line before them and the line after, as personWordLine writes them. */
+const SAID_AROUND = {
+  answered: [", which waits on them:\n", "\nCarry on from their answer. "],
+  returned: [" and sent it back to you, saying:\n", "\nIt is yours again: do what they say and deliver it again. "],
+} as const;
+
 /** What the member is told, in the host's voice: which work, what the person decided, and their words as they wrote them. */
 export function personWordLine(task: Pick<Task, "id" | "title">, receipt: Receipt): string {
   const work = `${task.id} "${task.title}"`, read = `(Tasks read ${task.id})`;
-  if (receipt.what !== "returned") return `[The person answered on ${work}, which waits on them:\n${receipt.text ?? ""}\nCarry on from their answer. ${read}]`;
+  if (receipt.what !== "returned") return `[The person answered on ${work}${SAID_AROUND.answered[0]}${receipt.text ?? ""}${SAID_AROUND.answered[1]}${read}]`;
   if (receipt.text === undefined) return `[The person looked at ${work} and sent it back to you without saying why. Ask them what to change if the result does not tell you. ${read}]`;
-  return `[The person looked at ${work} and sent it back to you, saying:\n${receipt.text}\nIt is yours again: do what they say and deliver it again. ${read}]`;
+  return `[The person looked at ${work}${SAID_AROUND.returned[0]}${receipt.text}${SAID_AROUND.returned[1]}${read}]`;
+}
+
+/** A person's words on a piece of work, read back out of what the member was told (personWordLine). */
+export interface PersonWordSaid { what: "answered" | "returned"; task: string; title: string; text: string }
+
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const SAID_PATTERN = new RegExp(([["answered", "\\[The person answered on "], ["returned", "\\[The person looked at "]] as const)
+  .map(([what, lead]) => `${lead}(?<${what}Task>\\S+) "(?<${what}Title>[^\\n]*)"${literal(SAID_AROUND[what][0])}(?<${what}Text>[\\s\\S]*?)${literal(SAID_AROUND[what][1])}\\(Tasks read \\k<${what}Task>\\)\\]`)
+  .join("|"), "g");
+
+/**
+ * The person's words a host notice carried to the member, in order (INV-2379). The words were said to the agent through
+ * a card, not typed in the conversation, and the conversation is where a person looks for what they said: the transcript
+ * shows them as theirs, where they were heard. A notice batched with others quotes each line after the first with "> ".
+ */
+export function personWordsIn(text: string): PersonWordSaid[] {
+  const plain = text.replace(/^> ?/gm, ""), found: PersonWordSaid[] = [];
+  for (const match of plain.matchAll(SAID_PATTERN)) {
+    const groups = match.groups ?? {}, what = groups.answeredTask !== undefined ? "answered" : "returned";
+    found.push({ what, task: groups[`${what}Task`]!, title: groups[`${what}Title`]!, text: groups[`${what}Text`]!.trim() });
+  }
+  return found;
 }
 
 /**

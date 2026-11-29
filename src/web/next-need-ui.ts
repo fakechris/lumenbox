@@ -25,8 +25,8 @@ import { ASK_SENTENCES, askProse } from "../host/person-ask.ts";
 
 export const NEXT_NEED_JS = `
 var ASK_ORDER = ${JSON.stringify(ASK_SENTENCES)};
-/** refusing: the request being refused, while a reason may be typed; previews: files opened on a card; page and detached: next-dock-ui.ts. */
-var need = { refusing: "", previews: {}, page: {}, detached: "" };
+/** refusing: the request being refused, while a reason may be typed; previews: files opened on a card; page and replying: next-dock-ui.ts. */
+var need = { refusing: "", previews: {}, page: {}, replying: "" };
 ${askProse.toString()}
 
 /** Whether the person put this work off: nothing asks about it again until then. */
@@ -149,14 +149,14 @@ function needInto(box, row, listed) {
   else if (ask) askBrief(box, ask);
   else box.appendChild(last.note ? rich(last.note, "report") : el("div", "why", t("ui.wr.reason.needs")));
   if (!listed) embedInto(box, row); // the panel lists what was handed over under its own heading
-  needActs(box, row);
+  needActs(box, row, !listed); // Reply is the card's in the conversation, where the box it fills is
 }
 
 /**
  * The buttons that answer what is asked, and the line under them saying what each leads to. The card, the work's panel
  * and the inbox row all draw them from here (INV-2189), so a decision looks and works the same wherever it is met.
  */
-function needActs(box, row) {
+function needActs(box, row, reply) {
   var family = nextNeedOf(row), last = (row.history || [])[(row.history || []).length - 1] || {}, name = agentName(row.assigneeId), acts = el("div", "acts");
   var options = last.options || [];
   if (need.refusing === row.id) {
@@ -188,6 +188,12 @@ function needActs(box, row) {
       pick.addEventListener("click", function () { sayNeed(row, option).catch(failed); });
       acts.appendChild(pick);
     });
+  }
+  if (reply) {
+    // Answered in words: Reply marks the box below as an answer to this card, as a quoted reply does in any chat (INV-2379).
+    var answer = el("button", "act", t("ui.next.need.reply"));
+    answer.addEventListener("click", function () { replyOn(row); });
+    acts.appendChild(answer);
   }
   acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); refreshSoon(); }));
   box.appendChild(acts);

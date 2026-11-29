@@ -5375,23 +5375,27 @@ test("a result sent back with a reason wakes the member, which reads the reason 
 // INV-2378: Chris asked Ada for something; the request was admitted as work, Ada parked it on him with a request of its
 // own, and he answered on the card. The answer was written on the task and delivered without the work it answers, so
 // the bus held it behind that waiting work for good: no turn, the card "answered", the task still blocked, Ada silent.
-test("an answer written on a request the member parked on the person starts the member's turn on that request", async () => {
+test("an answer written on a request the member parked on the person starts the member's turn on that request, and so does anything else they say", async () => {
   const tasks = new TaskStore(null), read: string[] = [];
   const ask = "需要你：把你做好的那个 template 的内容贴给我\n为什么是你：模板在你那里。";
   const replies = [
     { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: ask } },
     { say: "能建，但我看不到你的模板：贴给我。" },
+    // Something else said in the conversation while the request waits (INV-2379): an ordinary message, answered as one.
+    { say: "不能直接读你本机的文件。" },
     // Woken by the answer alone.
     { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "拿到模板，开始建。" } },
     { say: "收到，我按模板建。" },
   ];
-  let calls = 0, before = 0, admitted: string | undefined;
+  let calls = 0, before = 0, between = 0, admitted: string | undefined, waiting = "";
   const result = await runEpisode({
     team: [{ name: "Ada" }], says: [], tasks,
     script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
     drive: async ({ say, bus }) => {
       await say("你可以创建agent吗，我已经做好 template了");
       before = calls; admitted = tasks.get("t1")?.workRoot?.state.id;
+      await say("你能够访问我们 local的文件吗");
+      between = calls; waiting = tasks.get("t1")!.status;
       // What a reply typed under the card posts: a note on the work it answers, nothing said in the conversation.
       tasks.update("t1", { note: "模板在 templates/ops.md，建两个。" }, "web");
       await bus.idle();
@@ -5400,8 +5404,10 @@ test("an answer written on a request the member parked on the person starts the 
   try {
     assert.ok(admitted !== undefined, "the request was admitted as work, which is what held the answer");
     assert.equal(before, 2, "parked on the person, and the turn ended");
-    assert.equal(calls - before, 2, "the answer started a turn: it used to start none");
-    assert.match(read[2]!, /The person answered on t1 .*templates\/ops\.md/s, "and the answer is what the member reads");
+    assert.equal(between - before, 1, "what the person says meanwhile is not held behind the waiting request");
+    assert.equal(waiting, "blocked", "and it does not settle the request: that is the member's to do");
+    assert.equal(calls - between, 2, "the answer started a turn: it used to start none");
+    assert.match(read[3]!, /The person answered on t1 .*templates\/ops\.md/s, "and the answer is what the member reads");
     assert.notEqual(tasks.get("t1")!.status, "blocked", "so the request no longer waits on the person");
   } finally { result.cleanup(); }
 });

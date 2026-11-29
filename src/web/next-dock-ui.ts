@@ -8,9 +8,10 @@
  * in place as the work moves; nothing is appended for a change. The inbox across agents is still there,
  * and is still the second way in.
  *
- * A reply typed while a card is shown is a reply to that card: the box says "replying to: …", and what
- * is sent is written on that work (person-word.ts), not dropped into the conversation for the agent to
- * guess what it is about. One press detaches it.
+ * The box below is the conversation, always: what is typed there is the person's message, a bubble in the
+ * thread (INV-2379). A card is answered on the card — its buttons, or Reply, which marks the box "replying
+ * to: …" until it is sent, × or Esc — as a quoted reply is in any chat product. What is sent that way is
+ * written on that work (person-word.ts), and shown in the thread as the person's words quoting the work.
  *
  * Once answered, a card is one line where it was answered — what was decided, by whom, when — and the
  * work's panel behind it holds everything the card said. Work the host ended with nobody's word has
@@ -48,7 +49,7 @@ function needDock(agent) {
   if (total > 1) {
     // How many wait, and the way to the next said as a button: two small arrows were missed, and what they hid was too.
     var pager = el("div", "pager"), back = el("button", "act", "‹"), on = el("button", "act", t("ui.next.need.next", { n: (shown.at + 1) % total + 1, m: total }) + " ›");
-    var turn = function (by) { need.page[agent.id] = shown.entries[(shown.at + by + total) % total].id; need.detached = ""; render(); };
+    var turn = function (by) { need.page[agent.id] = shown.entries[(shown.at + by + total) % total].id; need.replying = ""; render(); };
     back.setAttribute("aria-label", t("ui.next.need.previous"));
     back.addEventListener("click", function () { turn(-1); }); on.addEventListener("click", function () { turn(1); });
     pager.appendChild(el("span", "", t("ui.next.need.page", { n: shown.at + 1, m: total })));
@@ -82,15 +83,35 @@ function receiptWho(receipt) {
   return MSG["ui.next.receipt.door." + door] ? t("ui.next.receipt.door." + door) : t("ui.next.receipt.door.other");
 }
 
-/** A settled card: one line saying what was decided, by whom and when. Pressed, it opens the work with everything the card said. */
+/** Whether a settled card carries the person's own words: an answer or a reason for sending it back. */
+function receiptSaid(receipt) { return !!receipt.text && (receipt.what === "answered" || receipt.what === "returned"); }
+
+/**
+ * A settled card: one line saying what was decided, by whom and when. Pressed, it opens the work with everything the card said.
+ * Where the person wrote something, the line is their words (INV-2379): it used to lead with the question, on one line cut to
+ * the width, so what was answered was all a person could read of the answer.
+ */
 function receiptLine(row) {
-  var receipt = row.receipt, line = el("button", "receipt");
+  var receipt = row.receipt, line = el("button", "receipt"), said = receiptSaid(receipt);
   line.dataset.receipt = row.id;
   line.appendChild(el("span", "mark", receipt.what === "returned" || receipt.what === "dropped" ? "↩" : "✓"));
-  line.appendChild(el("span", "what", t("ui.next.receipt." + receipt.what, { title: receipt.title }) + (receipt.text ? t("ui.next.receipt.said", { text: clip(receipt.text, 160) }) : "")));
+  line.appendChild(el("span", said ? "what-said" : "what", said ? t("ui.next.receipt." + receipt.what + "Said", { text: clip(receipt.text, 300) }) : t("ui.next.receipt." + receipt.what, { title: receipt.title })));
   line.appendChild(el("span", "why", receiptWho(receipt) + " · " + agoText(receipt.at)));
   line.addEventListener("click", function () { openPanel(row.id); });
   return line;
+}
+
+/** The person's words on a card as the message they are, quoting the work they answer: until the record holds them (INV-2379). */
+function receiptBubble(row) {
+  var node = bubble({ kind: "text", role: "user", text: row.receipt.text, answers: { task: row.id, title: row.title, what: row.receipt.what } }, true);
+  node.dataset.receipt = row.id;
+  return node;
+}
+
+/** Whether the conversation's record already shows these words of the person's on that work. */
+function receiptHeard(row) {
+  var said = String(row.receipt.text || "").replace(/…$/, "");
+  return chat.entries.some(function (entry) { return entry.answers && entry.answers.task === row.id && String(entry.text).indexOf(said) === 0; });
 }
 
 /**
@@ -101,19 +122,29 @@ function receiptsAmong() {
   var left = next.rows.filter(function (row) {
     return row.receipt && row.assigneeId === chat.agentId && (row.conversation || "main") === chat.conversation && Date.now() - Date.parse(row.receipt.at) < RECEIPT_KEEP;
   }).sort(function (a, b) { return String(a.receipt.at).localeCompare(String(b.receipt.at)); });
+  // What the person wrote is shown as theirs: from the record once the agent has heard it, as a bubble until then.
+  left = left.filter(function (row) { return !(receiptSaid(row.receipt) && receiptHeard(row)); });
+  var draw = function (row) { return receiptSaid(row.receipt) ? receiptBubble(row) : receiptLine(row); };
   return {
-    before: function (entry) { var out = []; while (left.length && entry.at && left[0].receipt.at <= entry.at) out.push(receiptLine(left.shift())); return out; },
-    rest: function () { return left.splice(0).map(receiptLine); },
+    before: function (entry) { var out = []; while (left.length && entry.at && left[0].receipt.at <= entry.at) out.push(draw(left.shift())); return out; },
+    rest: function () { return left.splice(0).map(draw); },
   };
 }
 
-/** The work a typed reply is about: the card on show, unless the person detached this reply from it. */
+/** The work a typed reply is about: only the card the person pressed Reply on, while it is on show. Otherwise the box is the conversation. */
 function replyTarget() {
   var agent = next.agents[chat.agentId];
-  if (next.view !== "chat" || !agent || chat.find) return null;
+  if (next.view !== "chat" || !agent || chat.find || !need.replying) return null;
   var row = dockShown(agent).entry && dockShown(agent).entry.row;
-  return row && need.detached !== row.id ? row : null;
+  return row && need.replying === row.id ? row : null;
 }
+
+/** Reply, pressed on a card: the box below answers that card until it is sent, × or Esc. */
+function replyOn(row) {
+  need.replying = row.id; if (row.assigneeId) need.page[row.assigneeId] = row.id;
+  render(); $("composer-text").focus();
+}
+function stopReplying() { if (!need.replying) return false; need.replying = ""; renderReplyTo(); return true; }
 
 /** Above the box you type in: what the reply will be attached to, and the way to send an ordinary message instead. */
 function renderReplyTo() {
@@ -123,7 +154,7 @@ function renderReplyTo() {
   if (!row) return;
   var off = el("button", "", "×");
   off.setAttribute("aria-label", t("ui.next.need.detach")); off.title = t("ui.next.need.detach");
-  off.addEventListener("click", function () { need.detached = row.id; renderReplyTo(); $("composer-text").focus(); });
+  off.addEventListener("click", function () { stopReplying(); $("composer-text").focus(); });
   line.appendChild(el("span", "", t("ui.next.need.replyTo", { title: row.ask ? row.ask.title : row.title })));
   line.appendChild(off);
 }
