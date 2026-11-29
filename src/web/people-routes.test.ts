@@ -259,20 +259,31 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     const twice = await post("/api/principals", { principals: withPhone.map(person => person.id === ada.id ? { ...person, identities: [...person.identities, " web:cleo-phone"] } : person) });
     assert.deepEqual([twice.status, ((await twice.json()) as { code: string }).code], [409, "principals-identity-twice"]);
     assert.equal(lines().length, linesBefore, "a refused save writes nothing");
+    // The line cannot be written (a member filled the disk): taking Cleo's access away still works, giving her more does not
+    // (docs/111 §7, INV-2337). What took effect waits in memory and the People pane says so until it is written.
     rmSync(ledger); mkdirSync(ledger); // appending to a directory fails, as a full or read-only disk does
     const cleoRow = () => new Principals().byId(cleoId)!;
     const refusedAct = async (path: string, body: unknown) => {
       const reply = await post(path, body);
       assert.deepEqual([reply.status, ((await reply.json()) as { code: string }).code], [503, "admin-ledger-failed"], path);
     };
-    await refusedAct("/api/principals", { principals: new Principals().list().map(person => person.id === cleoId ? { ...person, role: "admin" } : person) });
+    const roleSet = (role: string) => ({ principals: new Principals().list().map(person => person.id === cleoId ? { ...person, role } : person) });
+    await refusedAct("/api/principals", roleSet("admin"));
     assert.equal(cleoRow().role, "driver", "not promoted");
-    await refusedAct("/api/principals/logout", { principalId: cleoId });
-    await refusedAct("/api/principals/revoke-sign-in", { principalId: cleoId, identity: "web:cleo-phone" });
-    await refusedAct("/api/principals/remove", { principalId: cleoId });
-    assert.equal((await fetch(`${BASE}/api/me`, { headers: { cookie: cleoCookie } })).status, 200, "still signed in, still on the roster");
-    assert.equal(cleoRow().identities.length, 2, "the phone's sign-in is still hers");
-    rmSync(ledger, { recursive: true });
+    assert.equal((await post("/api/principals", roleSet("viewer"))).status, 200, "a lower role is taken away");
+    assert.equal(cleoRow().role, "viewer");
+    assert.equal((await post("/api/principals/revoke-sign-in", { principalId: cleoId, identity: "web:cleo-phone" })).status, 200);
+    assert.equal((await post("/api/principals/logout", { principalId: cleoId })).status, 200);
+    assert.equal((await fetch(`${BASE}/api/me`, { headers: { cookie: cleoCookie } })).status, 401, "signed out everywhere");
+    assert.equal((await post("/api/principals/remove", { principalId: cleoId })).status, 200);
+    assert.equal(new Principals().byId(cleoId), undefined, "and removed");
+    const notice = async () => ((await (await fetch(`${BASE}/api/people`, { headers: ui })).json()) as { ledger: { failing?: { reason: string }; pending: number } }).ledger;
+    assert.deepEqual([(await notice()).failing?.reason, (await notice()).pending], ["other", 4], "the page: why, and four lines waiting");
+    rmSync(ledger, { recursive: true }); // the disk has room again
+    assert.deepEqual(await notice(), { pending: 0, lost: 0 }, "every waiting line is written and the notice is gone");
+    const late = lines().filter(line => line.person === cleoId && line.recordedLate !== undefined).map(line => line.act);
+    assert.deepEqual(late, ["people.role", "people.sign-in-revoke", "people.sign-out", "people.remove"], "in order, each with when it happened and when it was written");
+    assert.ok(lines().filter(line => line.recordedLate !== undefined).every(line => String(line.at) <= line.recordedLate!), "written after it happened");
     // An invite's record is tokens.jsonl's: when that cannot be written, no code is made.
     const tokens = join(home, "tokens.jsonl"), invitesBefore = (await people()).invites.length;
     rmSync(tokens, { force: true }); mkdirSync(tokens);

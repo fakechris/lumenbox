@@ -72,8 +72,9 @@ test("every Admin route writes its act first, and is refused with nothing change
   const promptKey = ((await (await fetch(`${base}/api/prompt-parts`, { headers: operator })).json()) as { parts: { key: string }[] }).parts[0]!.key;
 
   // Files the server writes on its own while a request is in flight (the client API's change feed, logs): not an act's effect.
-  const background = (rel: string) => rel === "administration.jsonl" || rel === "tokens.jsonl" || /changes\.jsonl|\.log$|activity/.test(rel);
-  const cases: { route: string; body: unknown; act: string; headers?: Record<string, string> }[] = [
+  const background = (rel: string) => rel === "administration.jsonl" || rel === "tokens.jsonl" || /\.unwritten$|changes\.jsonl|\.log$|activity/.test(rel);
+  // A revoking act (admin-ledger.ts `revokes`) takes effect with its line unwritten, and the line follows when it can (INV-2337).
+  const cases: { route: string; body: unknown; act: string; headers?: Record<string, string>; revoking?: true }[] = [
     { route: "/api/channels/records", body: { id: "door1", type: "feishu", appId: "cli_admin_acts", appSecret: CHANNEL_SECRET }, act: "channel.save" },
     { route: "/api/channels/public-url", body: { publicUrl: "https://elsewhere.example" }, act: "channel.public-url" },
     { route: "/api/connectors/connect", body: { provider: "github", clientId: "id", clientSecret: CHANNEL_SECRET, grant: agent }, act: "connector.connect" },
@@ -108,12 +109,24 @@ test("every Admin route writes its act first, and is refused with nothing change
     { route: "/api/installation/merge", body: { decline: true, digest: "d-none" }, act: "installation.merge-declined" },
     { route: "/api/boxes/attach", body: { name: "lab", baseUrl: "http://127.0.0.1:9/", token: "attached-box-token-0123" }, act: "box.attach" },
     { route: "/api/boxes/update", body: { name: "spare", members: "everyone" }, act: "box.update" },
-    { route: "/api/boxes/revoke", body: { box: "spare" }, act: "box.revoke" },
+    { route: "/api/boxes/revoke", body: { box: "spare" }, act: "box.revoke", revoking: true },
     { route: "/api/boxes/detach", body: { name: "spare" }, act: "box.detach" },
     { route: "/api/channels/records/remove", body: { id: "door1" }, act: "channel.remove" },
   ];
-  for (const { route, body, act, headers } of cases) {
+  const notice = async () => ((await (await fetch(`${base}/api/people`, { headers: operator })).json()) as { ledger: { failing?: unknown; pending: number } }).ledger;
+  for (const { route, body, act, headers, revoking } of cases) {
     rmSync(ledger, { force: true }); mkdirSync(ledger); // appending to a directory fails, as a full or read-only disk does
+    if (revoking) {
+      const taken = await post(route, body, headers);
+      assert.equal(taken.status, 200, `${route} takes access away though its line cannot be written yet: ${JSON.stringify(taken.body)}`);
+      assert.equal((await notice()).pending, 1, "and the People pane says one line waits");
+      rmSync(ledger, { recursive: true });
+      assert.deepEqual(await notice(), { pending: 0, lost: 0 }, "written once it can be; the notice is gone");
+      const line = lines().find(entry => entry.act === act);
+      assert.ok(line?.recordedLate !== undefined && String(line.at) <= line.recordedLate, `${route}: written late, with when it happened`);
+      writeFileSync(join(home, `${act}.line`), JSON.stringify(line));
+      continue;
+    }
     const before = snapshot(home, background);
     const refused = await post(route, body, headers);
     assert.deepEqual([refused.status, refused.body.code], [503, "admin-ledger-failed"], `${route} is refused when its line cannot be written`);
@@ -132,8 +145,13 @@ test("every Admin route writes its act first, and is refused with nothing change
   assert.match(written, /"subject":"ANTHROPIC_API_KEY|"subject":"provider, ANTHROPIC_API_KEY/, "a key by its variable's name");
   assert.match(written, /"subject":"PAYROLL","after":/, "a secret by its name and who may use it");
 
-  // A credential's mint: with tokens.jsonl unwritable nothing is made, and every mint route says so.
+  // A credential's mint: with tokens.jsonl unwritable nothing is made, and every mint route says so. A revocation is made.
+  const held = (await post("/api/mcp/tokens", { label: "old laptop" }, ana)).body as { token: string; createdAt: string };
+  const side = () => fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${held.token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  assert.equal((await side()).status, 200);
   rmSync(tokens, { force: true }); mkdirSync(tokens);
+  assert.equal((await post("/api/mcp/tokens/revoke", { createdAt: held.createdAt }, ana)).status, 200, "a token is revoked though its line waits");
+  assert.equal((await side()).status, 401, "and stops working at once");
   const before = snapshot(home, background);
   for (const [route, body, headers] of [
     ["/api/mcp/tokens", { label: "IDE" }, ana],
@@ -147,6 +165,8 @@ test("every Admin route writes its act first, and is refused with nothing change
   }
   assert.deepEqual(snapshot(home, background), before, "no token, device, code or node was made");
   rmSync(tokens, { recursive: true });
+  assert.equal((await notice()).pending, 0, "the revocation's line is written once the file takes writes");
+  assert.match(readFileSync(tokens, "utf8"), /"event":"revoked","kind":"side-door".*"recordedLate"/);
   assert.equal((await post("/api/mcp/tokens", { label: "IDE" }, ana)).status, 200, "and once it can be written, one is");
   assert.match(readFileSync(tokens, "utf8"), /"event":"minted","kind":"side-door"/);
 });

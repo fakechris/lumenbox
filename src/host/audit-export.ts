@@ -74,6 +74,30 @@ export interface ExportManifest {
    * carries nothing, so the check runs and its result travels with the files.
    */
   evidence?: { verified: number; mismatched: number; failures: string[] };
+  /**
+   * Where an audit file could not be written for a while (admin-ledger.ts `AuditLedger`, INV-2337): from the first act
+   * whose line waited to when the last of them was written (`late`), or lines a restart lost (`lost`, `to` is when that
+   * was found). A reader knows the lines in such a window were written after the fact, or are missing.
+   */
+  gaps?: { file: string; from: string; to: string; late: number; lost: number }[];
+}
+
+/** The windows in which an audit file's lines were written late or lost, read off the lines themselves. */
+export function ledgerGaps(file: string, lines: readonly string[]): { file: string; from: string; to: string; late: number; lost: number }[] {
+  const gaps: { file: string; from: string; to: string; late: number; lost: number }[] = [];
+  for (const line of lines) {
+    let record: Record<string, unknown>;
+    try { record = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (record.act === "ledger.lost" && typeof record.at === "string") {
+      gaps.push({ file, from: typeof record.since === "string" ? record.since : record.at, to: record.at, late: 0, lost: Number(record.count) || 0 });
+      continue;
+    }
+    if (typeof record.recordedLate !== "string" || typeof record.at !== "string") continue;
+    const last = gaps.at(-1);
+    if (last !== undefined && last.lost === 0 && record.at <= last.to) { last.late += 1; if (record.recordedLate > last.to) last.to = record.recordedLate; }
+    else gaps.push({ file, from: record.at, to: record.recordedLate, late: 1, lost: 0 });
+  }
+  return gaps;
 }
 
 function readLines(path: string): string[] {
@@ -369,6 +393,9 @@ export function exportAudit(options: ExportOptions): ExportManifest {
   // reported rather than thrown: an operator asking for an audit needs the export *and* the
   // bad news, not an error instead of both.
   const evidence = verifyKept(options.home);
+  // The windows an audit file owed lines in, kept when they touch the export's.
+  const gaps = [ADMINISTRATION_LEDGER, "tokens.jsonl"].flatMap(file => ledgerGaps(file, readLines(join(options.home, file))))
+    .filter(gap => Date.parse(gap.to) >= from && Date.parse(gap.from) <= to);
 
   const manifest: ExportManifest = {
     format: "agentbox-audit-export/1",
@@ -391,6 +418,7 @@ export function exportAudit(options: ExportOptions): ExportManifest {
           },
         }
       : {}),
+    ...(gaps.length > 0 ? { gaps } : {}),
   };
   writeFileSync(join(options.out, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   return manifest;
@@ -429,6 +457,7 @@ export function describeExport(manifest: ExportManifest, out: string): string[] 
         : `  evidence: ${manifest.evidence.mismatched} of ${manifest.evidence.verified + manifest.evidence.mismatched} file(s) DO NOT match their digest: ${manifest.evidence.failures.join(", ")}`
     );
   }
+  for (const gap of manifest.gaps ?? []) lines.push(`  ${gap.file}: ${gap.lost > 0 ? `${gap.lost} line(s) lost` : `${gap.late} line(s) written late`}, ${gap.from} .. ${gap.to}`);
   lines.push(`  redacted: ${manifest.redactions.exact} held value(s), ${manifest.redactions.pattern} credential-shaped string(s)`);
   if (manifest.undated > 0) lines.push(`  ${manifest.undated} line(s) had no readable time and were left out`);
   return lines;
