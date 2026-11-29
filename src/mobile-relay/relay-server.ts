@@ -1,5 +1,5 @@
 /**
- * Stateless zero-knowledge WebSocket relay server (docs/109 §3.2, INV-2216).
+ * Stateless zero-knowledge WebSocket relay server (docs/110 §3.2, INV-2216).
  *
  * The relay stores no database, user keys, or transcripts. It pairs one Mac host per `routeId`
  * with any number of multiplexed phone sessions, validates X25519 public-key canonical encoding

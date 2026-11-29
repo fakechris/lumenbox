@@ -120,7 +120,7 @@ not in it fails the build.
 export.
 
 **Retention.** Records are append-only and kept; three are compacted with archives the export
-reads (`policy`, `turns`, `ingress`), `usage` keeps 48 hours plus 5,000 lines, `network-events`
+reads (`policy`, `turns`, `ingress`), `usage` keeps, past 20,000 lines, the last 5,000 or 48 hours, whichever holds more, `network-events`
 keeps one rotated generation. An organisation's retention period is not configurable today.
 
 ### 3.1 The organisation's audit package

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: organisation-onboarding
-     updated: 2026-11-28
+     updated: 2026-11-29
 -->
 # Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share
 
@@ -34,7 +34,7 @@ all sign in to their own accounts, the default is 1.
 | | Step | What happens |
 |---|---|---|
 | o | The first Admin | The server makes a one-use code in a file on the server (24 hours). The operator opens `/bootstrap`, enters it, and signs in through the door: they are the first Admin. The door's app credentials come from the server's environment (the manifest's Secret), so nothing has to be set in a page before anybody can sign in. When that Secret is empty and the level is local, `/bootstrap` asks for one missing decision at a time — unlock, callback address, vendor, that vendor's two credentials — then shows a review, and only confirming that review leads to the one-use code and the sign-in. A decision already in the environment is skipped. Off local the page still only names the variables; it does not ask for the operator credential. The Admin is a member like any other: step a applies to them. |
-| a | An Admin activates a person | Four things, at once: **(1)** they are on the roster, at the role chosen, holding the door identity the directory gives; **(2)** their personal box is created, if their quota allows one; **(3)** their agent is created in it; **(4)** they are told — the bot writes to them in the door's chat that their assistant is ready, with the address to open. Only an Admin activates; one person, or everybody a department lists at that moment (docs/107's rule, kept). |
+| a | An Admin activates a person | Four things, from one act (the box is queued, a few starting at a time, and the agent and the message follow once it has started: §3): **(1)** they are on the roster, at the role chosen, holding the door identity the directory gives; **(2)** their personal box is created, if their quota allows one; **(3)** their agent is created in it; **(4)** they are told — the bot writes to them in the door's chat that their assistant is ready, with the address to open. Only an Admin activates; one person, or everybody a department lists at that moment (docs/107's rule, kept). |
 | b | The member opens the app or the page | They enter the organisation's address, sign in through the door, and land in the conversation with their own agent. A box still starting shows its progress. The first time, the agent offers the set-up their work needs (§5). Somebody not activated sees "your request is with the Admins" and is on the Admins' list. |
 | c | The member's first direct message to the bot | It reaches **their own agent**, with no `@`. A member with quota 0 reaches the shared box's default agent. Somebody the directory lists who is not activated is told their request is with the Admins — the same request, the same list as scanning. Somebody the directory does not list is refused politely. A viewer is told they can watch and not instruct. |
 | d | A message in a group | Unchanged for now, and not relied on. When it is built: the bot answers only when addressed, the asker's own agent answers, and the answer says whose assistant it is. |
@@ -53,8 +53,10 @@ can vouch for — a sign-in or a chat event from that account. Nobody else can p
 - **The person.** A roster person with the identity `<door>:<subject>` from the directory
   snapshot, the chosen role, and the record of who activated them, when, and from which department.
 - **The box.** Created through the member's own creation path, within quota, as soon as the
-  person exists. An installation setting chooses "at activation" (the default) or "at first use",
-  for an organisation that will not hold a pod for people who never come.
+  person exists. An installation setting (`personalBoxAt`) chooses "at activation" or "at first use",
+  for an organisation that will not hold a pod for people who never come; unset, it is "at
+  activation" where the boxes are a cluster's and none where they would be this machine's Docker
+  (`personalBoxAt()` in `src/host/auto-personal-box.ts`).
 - **Many at once.** A department activation makes the people immediately and queues the boxes: a
   few start at a time, the page shows how many are ready, waiting and failed with the platform's
   reason, and the press says what it will ask of the cluster (people × the box's memory) before
