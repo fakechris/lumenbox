@@ -174,7 +174,7 @@ export function fromDirectory(dir: string): { template: BotTemplate } | { proble
 
   // Assemble the BotTemplate as a v1 JSON object, then validate it through parseTemplate
   const memory: TemplateMemory[] = (manifest.memory ?? [])
-    .filter((m): m is { kind: string; text: string } => typeof m.text === "string" && m.text.trim() !== "")
+    .filter((m): m is { kind: string; text: string; at?: string } => typeof m.text === "string" && m.text.trim() !== "")
     .map(m => ({
       kind: m.kind === "pitfall" ? "pitfall" as const : "fact" as const,
       text: m.text.trim(),
