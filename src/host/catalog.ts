@@ -488,26 +488,15 @@ export function intersectTools(
   return wanted.filter(name => held.includes(name));
 }
 
-/** A team template with a member that is a whole template: it carries routines, so a person adds it from the page. */
-function madeOnThePage(crew: CatalogCrew): boolean {
-  return crew.members.some(member => expertNamed(member) === undefined);
-}
-
 /** Compact menu for the CreateAgent tool description. */
 export function catalogMenu(): string {
   const experts = CATALOG_EXPERTS.map(
     entry => `${entry.slug} (${entry.title}: ${entry.summary})`
   ).join(" ");
-  const line = (entry: CatalogCrew) => `${entry.slug} (${entry.name}: ${entry.summary})`;
-  const crews = CATALOG_CREWS.filter(entry => !madeOnThePage(entry)).map(line).join(" ");
-  const onPage = CATALOG_CREWS.filter(madeOnThePage).map(line).join(" ");
+  const crews = CATALOG_CREWS.map(entry => `${entry.slug} (${entry.name}: ${entry.summary})`).join(" ");
   return (
     `Built-in catalog — pass from as the slug after the user agrees. Experts: ${experts}. ` +
-    `Crews (several agents): ${crews}. Prefer a catalog row over inventing a similar persona.` +
-    // These carry routines and connectors, which CreateAgent does not install: the person adds them.
-    (onPage === ""
-      ? ""
-      : ` Team templates the person adds themselves (the plus, then "From a template"): ${onPage}. When the work is one of these, ` +
-        "recommend it by name and say where to press; do not pass it as from, and do not invent a similar team.")
+    // A crew whose members carry routines installs them too: they arrive paused, for a person to turn on.
+    `Crews (several agents; any routines arrive paused): ${crews}. Prefer a catalog row over inventing a similar persona or team.`
   );
 }
