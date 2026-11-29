@@ -1,4 +1,0 @@
-section: Conversations
-inv: INV-2384
-
-When an agent needs words from you ("Please tell me: which name?", "paste the template here"), its card now says *Reply below* instead of offering *I've done it*, and your next message in that conversation is the answer. It stays your own message, read by the agent once, and it also settles the request: the card becomes the line "Answered: …" under your message and it leaves "needs you". If several such requests wait, typing answers the newest; *Reply below* on another one answers that one. A request to do something, an approval and a result to accept are still answered only by their buttons, and somebody else in the sandbox speaking settles nothing put to you. In Feishu, DingTalk and Telegram a reply still reaches the agent as before, but does not settle the request by itself yet.
