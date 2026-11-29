@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
+import { handsBack, inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
 
 test("the inference table: tidy → L1, analyse → L2, either one that asks for a file is the work (L4), ordinary → L4, verified → L5, outward words cap at L4, no changing tool caps at L2", () => {
   const rows: [Parameters<typeof inferLevel>[0], number, RegExp][] = [
@@ -80,4 +80,17 @@ test("a level parses from a number or an L-prefixed string, and nothing else", (
   assert.equal(parseLevel(0), undefined);
   assert.equal(parseLevel("six"), undefined);
   assert.equal(parseLevel(undefined), undefined);
+});
+
+test("handing the result back is not what a level refuses: the board, the task this turn serves, a card; everything else still is", () => {
+  assert.equal(handsBack("ShowUI", { surface: "plan" }, "t1"), true);
+  assert.equal(handsBack("Tell", { text: "half way" }, "t1"), true);
+  assert.equal(handsBack("Tasks", { action: "read", id: "t9" }, "t1"), true);
+  assert.equal(handsBack("Tasks", { action: "list" }, undefined), true);
+  for (const action of ["update", "submit", "request_check", "handoff"]) assert.equal(handsBack("Tasks", { action, id: "t1" }, "t1"), true, action);
+  // Another task, a new task, taking or accepting one: work on the board, not handing this one in.
+  assert.equal(handsBack("Tasks", { action: "update", id: "t2" }, "t1"), false);
+  assert.equal(handsBack("Tasks", { action: "submit", id: "t1" }, undefined), false);
+  for (const action of ["create", "take", "accept"]) assert.equal(handsBack("Tasks", { action, id: "t1" }, "t1"), false, action);
+  for (const tool of ["bash", "write_file", "edit_file", "SendToAgent", "browser_open"]) assert.equal(handsBack(tool, { id: "t1" }, "t1"), false, tool);
 });
