@@ -453,6 +453,49 @@ test("a sent message shows until the record holds it, by id, only in its own con
   assert.deepEqual(plain(context.sent.map(row => [row.agentId, row.conversation, row.messageId, row.text])), [["ada", "main", id, "我设置了新的模型，测试一下"]], "accepted, then held until the record has it");
 });
 
+// INV-2386: a message sent while the agent was busy looked exactly like one it had read, so people sent it again.
+test("a message the agent has not taken in says so until the queue lets it go, each one, and never while the agent is idle", () => {
+  const withSent = pageFunction("withSent", { Object }) as (entries: unknown[], sent: unknown[], agentId: string, conversation: string, busy?: boolean) => { entries: Array<Record<string, unknown>>; sent: Array<Record<string, unknown>> };
+  const older = [{ kind: "text", role: "assistant", text: "Working on it." }];
+  const sent = [{ agentId: "ada", conversation: "main", messageId: "m1", text: "also check June", at: "2026-11-30T09:00:00Z" }];
+  // The server's queue holds it: the record's entry is drawn, and the page's own copy is not drawn a second time.
+  const queued = withSent(older.concat([{ kind: "text", role: "user", text: "also check June", causedBy: ["m1"], unread: true } as never]), sent, "ada", "main", true);
+  assert.deepEqual(queued.entries.map(entry => [entry.text, entry.unread ?? entry.sending]), [["Working on it.", undefined], ["also check June", true]], "shown once, as not read yet");
+  assert.equal(queued.sent[0]!.queued, true, "and remembered as queued");
+  // Taken in: out of the queue; drawn plainly until the turn writes it, then from the record.
+  const taken = withSent(older, queued.sent, "ada", "main", true);
+  assert.deepEqual(taken.entries.slice(1).map(entry => [entry.sending, entry.unread, entry.lost]), [[true, undefined, undefined]], "a turn is running: it is being read");
+  assert.equal(withSent(older.concat([{ kind: "text", role: "user", text: "also check June", causedBy: ["m1"] } as never]), taken.sent, "ada", "main", false).entries.length, 2, "in the record: an ordinary message");
+  assert.equal(withSent(older, queued.sent, "ada", "main", false).entries[1]!.lost, true, "out of the queue with no turn and no record: the bus let it go, and that is said");
+
+  type Node = { cls: string; text: string; kids: Node[] };
+  const el = (_tag: string, cls = "", text = ""): Node => {
+    const node = { cls, text, kids: [] as Node[], set textContent(value: string) { node.text = value; }, querySelectorAll: () => [], appendChild: (kid: Node) => { node.kids.push(kid); } };
+    return node;
+  };
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const bubble = pageFunction("bubble", { el, t, markdown: null }) as (entry: unknown, bare?: boolean) => Node;
+  const drawn = (unread: unknown[], running: boolean) => {
+    const thread = el("div", "thread");
+    (pageFunction("unreadBubbles", { chat: { unread }, t, el, bubble: (entry: unknown) => bubble(entry, true) }) as (thread: unknown, agent: unknown) => void)(thread, { name: "Ada", running });
+    return thread.kids.map(node => [node.cls, node.kids.at(-1)?.text]);
+  };
+  const two = [{ kind: "text", role: "user", text: "a", unread: true }, { kind: "text", role: "user", text: "b", unread: true }];
+  assert.deepEqual(drawn(two, true), [["msg-me unread", "ui.next.chat.notReadYetBusy(Ada)"], ["msg-me unread", "ui.next.chat.notReadYetBusy(Ada)"]], "quieter, and each one says so");
+  assert.deepEqual(drawn(two.slice(0, 1), false), [["msg-me unread", "ui.next.chat.notReadYet"]], "held with no turn running: not read yet, without promising a step");
+  assert.deepEqual(drawn([], false), [], "an idle agent took it before the page asked: nothing to mark");
+
+  const f = chatComposerTest(), say = vm.runInContext("chatEvent", f.context) as (event: unknown) => void;
+  f.context.render = () => {};
+  say({ type: "steered", agentId: "ada", conversation: "main", messageIds: ["m1"] });
+  assert.deepEqual(f.loaded, ["ada"], "taken into the running turn: read again, live");
+  say({ type: "turn_started", agentId: "ada", conversation: "main" });
+  assert.deepEqual(f.loaded, ["ada"], "a turn opening with nothing marked reads nothing more");
+  (f.chat as unknown as { unread: unknown[] }).unread = two;
+  say({ type: "turn_started", agentId: "ada", conversation: "main" });
+  assert.deepEqual(f.loaded, ["ada", "ada"], "a turn opening on what was marked clears it");
+});
+
 // INV-2369: Ada's row said one unread and her conversation had nothing new. A read was a look only on a fresh read
 // while on screen; clicking the already-loaded conversation and the window coming back sent nothing.
 test("a look clears the count: a fresh read on screen, a click on the loaded conversation, the window coming back — never while hidden", async () => {

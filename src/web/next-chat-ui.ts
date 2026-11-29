@@ -8,7 +8,8 @@
  */
 export const NEXT_CHAT_JS = `
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
-  topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "" };
+  topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
+  unread: [] }; // what the server's queue says the agent has not read yet (INV-2386)
 var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
@@ -84,7 +85,7 @@ function renderSide() {
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; }
+  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; }
   chat.agentId = agentId;
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
@@ -135,7 +136,7 @@ function messageTools(entry) {
 
 function bubble(entry, bare) {
   if (entry.aside) return el("div", "aside", entry.text);
-  var node = el("div", entry.role === "user" ? "msg-me" : "msg");
+  var node = el("div", entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg");
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
   if (entry.role === "user") node.textContent = entry.text;
   else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
@@ -158,7 +159,17 @@ function bubble(entry, bare) {
     node.appendChild(card);
   });
   if (!bare) node.appendChild(messageTools(entry));
+  if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   return node;
+}
+
+/** What the person sent that the agent has not taken in yet (INV-2386): at the end, just above what it is doing now, quieter, and saying so. */
+function unreadBubbles(thread, agent) {
+  chat.unread.forEach(function (entry) {
+    var said = bubble(entry);
+    said.appendChild(el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet")));
+    thread.appendChild(said);
+  });
 }
 function fold(summary, lines) {
   var box = el("details", "fold"), list = el("ul");
@@ -326,12 +337,13 @@ function renderThread(view) {
     var own = ownTurn();
     if (own) (chat.live.kept || []).forEach(function (text) { thread.appendChild(bubble({ role: "assistant", text: text }, true)); });
     if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
+    unreadBubbles(thread, agent);
     var bar = el("div", "livebar"), stop = el("button", "act", t("ui.next.chat.stop"));
     bar.appendChild(el("span", "dot"));
     bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: agent ? agent.name : "" }) : t("ui.next.chat.busyElsewhere", { name: agent ? agent.name : "" })));
     stop.addEventListener("click", function () { postJson("/api/stop", { agent: chat.agentId }).catch(failed); });
     bar.appendChild(stop); thread.appendChild(bar);
-  }
+  } else unreadBubbles(thread, agent);
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
   if (focusTopic(view)) return;
@@ -393,12 +405,14 @@ function chatVisible() {
  * ("busy with other work") and the person's own words were gone until it ended. Each message is kept by its id until
  * an entry it caused is in the record, and shown after what the record holds of the same agent and conversation.
  */
-function withSent(entries, sent, agentId, conversation) {
-  var recorded = {};
-  entries.forEach(function (entry) { (entry.causedBy || []).forEach(function (id) { recorded[id] = true; }); });
-  var left = sent.filter(function (row) { return !recorded[row.messageId]; });
-  var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation; });
-  return { entries: entries.concat(here.map(function (row) { return { kind: "text", role: "user", text: row.text, at: row.at, sending: true }; })), sent: left };
+function withSent(entries, sent, agentId, conversation, busy) {
+  var recorded = {}, unread = {};
+  entries.forEach(function (entry) { (entry.causedBy || []).forEach(function (id) { (entry.unread ? unread : recorded)[id] = true; }); });
+  // Not read yet is the queue's to say (INV-2386): such a message is drawn from the server's entry, and remembered as queued.
+  var left = sent.filter(function (row) { return !recorded[row.messageId]; }).map(function (row) { return unread[row.messageId] ? Object.assign({}, row, { queued: true }) : row; });
+  var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation && !unread[row.messageId]; });
+  // Queued once, now neither queued nor in the record, and no turn running that could be writing it: the bus let it go.
+  return { entries: entries.concat(here.map(function (row) { return Object.assign({ kind: "text", role: "user", text: row.text, at: row.at, sending: true }, row.queued && !busy ? { lost: true } : {}); })), sent: left };
 }
 
 /** Holds a sent message until the record has it: from this page's own send, or from the queue's "prompt" event for any of the person's pages. */
@@ -417,11 +431,12 @@ function loadThread() {
   var id = chat.agentId, request = ++chat.request;
   if (!id) return;
   chat.loading = id;
-  getJson("/api/transcript?sent=1&requests=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
+  getJson("/api/transcript?sent=1&requests=1&unread=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
     if (chat.agentId !== id || request !== chat.request) return; // a newer read is on its way
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: "" } : null; }
-    var merged = withSent(entries, chat.sent, id, chat.conversation); chat.sent = merged.sent; // INV-2367
-    chat.entries = merged.entries; chat.loadedFor = id; chat.loading = "";
+    var merged = withSent(entries, chat.sent, id, chat.conversation, next.agents[id] && next.agents[id].running); chat.sent = merged.sent; // INV-2367
+    chat.entries = merged.entries.filter(function (entry) { return !entry.unread; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread; });
+    chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
@@ -516,7 +531,8 @@ function chatEvent(event) {
   if (!event || event.agentId !== chat.agentId || next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text); // from another page of the person's too
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
-  if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); }
+  if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
+  else if (event.type === "steered") loadThread(); // taken into the running turn: read now, and in the record (INV-2386)
   else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text += event.delta; render(); }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.
   else if (event.type === "interim" && typeof event.text === "string" && ownTurn()) {

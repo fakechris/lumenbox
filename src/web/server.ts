@@ -200,8 +200,8 @@ import { ownerOf } from "../host/follow-up.ts";
 import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
-import { withSent } from "./sent-in-thread.ts";
-import { asRequests, spanOf } from "./request-thread.ts";
+import { threadRead } from "./thread-read.ts";
+import { notReadYet } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
   CATALOG_CONNECTORS,
@@ -418,7 +418,7 @@ import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
-import { DISPLAY_TAIL, latestForDisplay, toDisplayEntries } from "./transcript.ts";
+import { toDisplayEntries } from "./transcript.ts";
 import { isReactionEmoji, readReactions, setReaction } from "./reactions.ts";
 import { editDiffOf } from "./line-diff.ts";
 
@@ -3147,6 +3147,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
       drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, answered: (draft, how) => broadcast({ type: "approval_settled", id: draft.approvalId, agentId: draft.agentId, how }) } },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.policy.stop(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
+      unread: (id, conversation) => notReadYet(orchestrator.bus.snapshot().queued, id, conversation).map(row => row.messageId), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
     deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)), pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
@@ -5899,7 +5900,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // Mapped for reading, not replayed raw: the stored form is written for the
           // model, and the roster is what lets a wake prompt be split back into the
           // messages that caused it.
-          const shown = displayOf(id, conversation), span = /^(\d+)-(\d+)$/.exec(url.searchParams.get("span") ?? ""), asked = url.searchParams.get("requests") === "1" ? asRequests(shown) : shown, drawn = url.searchParams.get("sent") === "1" ? withSent(asked, sentLedger.in(conversation)) : asked; send(res, 200, span ? spanOf(shown, Number(span[1]), Number(span[2])) : url.searchParams.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(url.searchParams.get("tail")) || DISPLAY_TAIL, 1), 5000))); // the newest part only, unless asked (INV-1624); what the chat was sent beside it, when asked (INV-1841)
+          send(res, 200, threadRead(url.searchParams, displayOf(id, conversation), () => sentLedger.in(conversation), () => notReadYet(orchestrator.bus.snapshot().queued, id, conversation))); // thread-read.ts
           return;
         }
 

@@ -258,6 +258,14 @@ words — confirmed, dropped, or ended by the host with nobody's word — is one
 work's panel holds everything the card said, and its badge says the agent's move once answered.
 The inbox across agents stays the second way in.
 
+**What the agent has not read yet says so** (INV-2386). A message the person sends while the
+agent cannot take it — a turn running, a pause, a hold — is their bubble at once, quieter, with
+"not read yet" under it, until a turn takes it: as steering at a round boundary, or by opening the
+next turn. The bus's queue is the one record of it (`agents/not-read-yet.ts`), so a reload shows
+the same, and `/api/v1` lists the ids as `Conversation.unreadSentIds`. An idle agent takes a
+message before the request that sent it is answered, so it is never marked; one the queue let go
+unread is said not to have reached the agent.
+
 The card carries what was handed over — the files by name, the conclusion of a check of the
 result — and a picture, a recording or a text opens where the card stands. When the work is
 blocked the chat is sent the request as the line that announces it; when it is delivered, under

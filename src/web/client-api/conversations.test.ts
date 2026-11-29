@@ -239,6 +239,9 @@ test("the live stream says a message was taken, and ends when the device does; w
   // The record of what was sent says which device sent it; the board and the transcript keep the person.
   const record = readFileSync(join(box.home, "messages.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.id === sent.messageId);
   assert.deepEqual([record?.channel, record?.identity, record?.channelMessageId, record?.via], ["client-api", "dee", "stream-0001", `device:${tokens.deviceId}`]);
+  // The agent is paused, so the message waits in its queue: the conversation says it has not been read (INV-2386).
+  const listed = await box.read<{ items: { id: string; unreadSentIds?: string[] }[] }>("listConversations", { token: tokens.accessToken });
+  assert.deepEqual(listed.items.find(item => item.id === main)?.unreadSentIds, [sent.messageId], "not read yet, by the id the message will be answered under");
 
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const changes = await box.read<{ items: { type: string; id: string }[] }>("getChanges", { token: dee, query: "?since=0" });
