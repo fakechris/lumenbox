@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_MCP_TOOLS } from "./scopes.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { directoryShelfTemplates } from "./template-directory.ts";
 
 /** On disk next to this module: hub skills and expert personas. */
 export function catalogDataDir(): string {
@@ -40,7 +41,9 @@ export interface ShelfTemplate {
 export function shelfTemplates(): ShelfTemplate[] {
   const dir = join(catalogDataDir(), "templates");
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
+
+  // v1: single JSON files
+  const jsonTemplates = readdirSync(dir)
     .filter(name => name.endsWith(".lumenbox-template.json"))
     .sort()
     .flatMap(name => {
@@ -72,6 +75,13 @@ export function shelfTemplates(): ShelfTemplate[] {
         return [];
       }
     });
+
+  // v2: directory-based templates (a directory with template.json inside)
+  const dirTemplates: ShelfTemplate[] = directoryShelfTemplates(dir);
+
+  // Merge, dedup by slug (JSON wins if both exist), sort by slug
+  const seen = new Set(jsonTemplates.map(t => t.slug));
+  return [...jsonTemplates, ...dirTemplates.filter(t => !seen.has(t.slug))].sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
 /** A shelf template's line in the reader's language: English when the file carries no Chinese (INV-1702). */
