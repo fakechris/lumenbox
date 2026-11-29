@@ -1,28 +1,115 @@
 /**
- * Settings → Audit (INV-2314, docs/111 §5): an Admin's pane. Today it exports the whole organisation's audit for a
- * window as one package (audit-export-routes.ts); the time-ordered view of the acts in it is INV-2315's.
+ * Settings → Audit (INV-2314, INV-2315, docs/111 §5): an Admin's pane, inside Settings and never on the first screen.
  *
- * The export is two steps the page takes in one press: ask for it (the server writes `audit.export` first and
- * answers a link that works once, for five minutes) and follow the link, which the browser saves as it arrives.
+ * The timeline: one time-ordered list of the audit acts across the ledgers (`GET /api/audit`), newest first, a page at
+ * a time, filtered by person (as the one who acted, the one it was done to, or whose sandbox it was), sandbox, kind
+ * of act and the days of the window. Each line says who did what to whom, when and from where. It reads; there is
+ * nothing on it that hides or edits a line.
+ *
+ * The export takes the same window: two steps the page takes in one press — ask for it (the server writes
+ * `audit.export` first and answers a link that works once, for five minutes) and follow the link, which the browser
+ * saves as it arrives. The package holds everything in the window, not only what the filters show.
  */
 export const NEXT_SET_AUDIT_JS = `
 var auditExport = { busy: false, error: "" };
+var auditView = { person: "", box: "", kind: "", from: "", to: "", rows: null, next: "", kinds: [], people: [], boxes: [], loading: false, error: "" };
 
 function auditDay(offset) { var at = new Date(Date.now() + offset * 86400000); return at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); }
 
-function auditDateField(words, value) {
+/** The window as instants: the two days, whole, in the person's own time zone. */
+function auditWindow(fromDay, toDay) { return { from: new Date(fromDay + "T00:00:00"), to: new Date(toDay + "T23:59:59.999") }; }
+
+function auditDateField(words, value, onChange) {
   var label = el("label", "", words), input = el("input");
   input.type = "date"; input.value = value; input.max = auditDay(0);
+  if (onChange) input.addEventListener("change", function () { onChange(input.value); });
   label.appendChild(input);
   return { label: label, input: input };
 }
 
-/** Asks for the package and saves it: the window is the two days, whole, in the person's own time zone. */
+function auditSelect(words, value, choices, onChange) {
+  var label = el("label", "", words), select = el("select");
+  [{ id: "", name: t("ui.next.audit.any") }].concat(choices).forEach(function (choice) {
+    var option = el("option", "", choice.name); option.value = choice.id; option.selected = choice.id === value; select.appendChild(option);
+  });
+  select.addEventListener("change", function () { onChange(select.value); });
+  label.appendChild(select);
+  return label;
+}
+
+/** Reads a page of the timeline for the filters; \`more\` adds the next page under what is shown. */
+function loadAudit(more) {
+  if (!auditView.from) { auditView.from = auditDay(-30); auditView.to = auditDay(0); }
+  var span = auditWindow(auditView.from, auditView.to), query = new URLSearchParams({ from: span.from.toISOString(), to: span.to.toISOString() });
+  ["person", "box", "kind"].forEach(function (key) { if (auditView[key]) query.set(key, auditView[key]); });
+  if (more && auditView.next) query.set("before", auditView.next);
+  auditView.loading = true;
+  getJson("/api/audit?" + query.toString()).then(function (got) {
+    auditView.rows = (more ? auditView.rows || [] : []).concat(got.rows || []); auditView.next = got.next || "";
+    auditView.kinds = got.kinds || []; auditView.people = got.people || []; auditView.boxes = got.boxes || []; auditView.error = "";
+  }, function (error) { auditView.rows = auditView.rows || []; auditView.error = error.message || String(error); })
+    .then(function () { auditView.loading = false; if (next.view === "settings") render(); });
+}
+
+function auditFilter(key, value) { auditView[key] = value; auditView.next = ""; loadAudit(false); }
+
+/** Whether \`t\` found words: a key it does not know comes back as itself. */
+function auditKnown(words) { return words.indexOf("ui.next.audit") !== 0; }
+/** An area's name, or the area as written. */
+function auditAreaWords(area) { var words = t("ui.next.audit.area." + area); return auditKnown(words) ? words : area; }
+/** What an act is called: its own words, else its area's, else the act as written. */
+function auditActWords(act) {
+  var own = t("ui.next.audit.act." + act), area = t("ui.next.audit.area." + act.split(".")[0]);
+  return auditKnown(own) ? own : auditKnown(area) ? area + " (" + act + ")" : act;
+}
+
+/** One line: who · did what · to whom (before → after), a word more; under it when, where and which ledger. */
+function auditRowLine(row) {
+  var item = el("div", "row"), body = el("span", "body"), who = row.byName || row.by || t("ui.next.audit.nobody");
+  // The person it was done to, unless that is who did it (a sign-in, a desktop one opened oneself).
+  var whom = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName].filter(Boolean).join(" · ");
+  var more = [row.note, row.seconds !== undefined ? t("ui.next.audit.seconds", { n: row.seconds }) : "", row.input === true ? t("ui.next.audit.input") : row.input === false ? t("ui.next.audit.noInput") : "",
+    row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""].filter(Boolean).join(", ");
+  var said = who + " · " + auditActWords(row.act) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
+  body.appendChild(el("div", "title", said));
+  body.appendChild(el("div", "why", [new Date(row.at).toLocaleString(), row.address, row.door, row.ownerName ? t("ui.next.audit.sandboxOf", { name: row.ownerName }) : "", row.ledger].filter(Boolean).join(" · ")));
+  item.appendChild(body);
+  return item;
+}
+
+function auditTimelineBlock() {
+  if (auditView.rows === null && !auditView.loading) loadAudit(false);
+  var box = el("section", "setting"), fields = el("div", "fields"), list = el("div", "list");
+  box.appendChild(el("h2", "group", t("ui.next.audit.timeline.title")));
+  box.appendChild(el("p", "guidance", t("ui.next.audit.timeline.why")));
+  fields.appendChild(auditSelect(t("ui.next.audit.person"), auditView.person, auditView.people, function (value) { auditFilter("person", value); }));
+  fields.appendChild(auditSelect(t("ui.next.audit.sandbox"), auditView.box, auditView.boxes, function (value) { auditFilter("box", value); }));
+  fields.appendChild(auditSelect(t("ui.next.audit.kind"), auditView.kind, auditView.kinds.map(function (kind) {
+    return { id: kind, name: auditAreaWords(kind) };
+  }), function (value) { auditFilter("kind", value); }));
+  fields.appendChild(auditDateField(t("ui.next.audit.export.from"), auditView.from || auditDay(-30), function (value) { auditFilter("from", value); }).label);
+  fields.appendChild(auditDateField(t("ui.next.audit.export.to"), auditView.to || auditDay(0), function (value) { auditFilter("to", value); }).label);
+  box.appendChild(fields);
+  if (auditView.error) box.appendChild(el("p", "needbox", auditView.error));
+  if (auditView.rows === null) { box.appendChild(el("p", "empty", t("ui.next.auto.reading"))); return box; }
+  if (!auditView.rows.length) box.appendChild(el("p", "empty", t("ui.next.audit.none")));
+  auditView.rows.forEach(function (row) { list.appendChild(auditRowLine(row)); });
+  box.appendChild(list);
+  if (auditView.next) {
+    var more = el("button", "act", t("ui.next.audit.more"));
+    more.disabled = auditView.loading;
+    more.addEventListener("click", function () { loadAudit(true); });
+    box.appendChild(more);
+  }
+  return box;
+}
+
+/** Asks for the package and saves it. */
 function exportAudit(fromDay, toDay) {
-  var from = new Date(fromDay + "T00:00:00"), to = new Date(toDay + "T23:59:59.999");
-  if (isNaN(from.getTime()) || isNaN(to.getTime()) || from > to) { auditExport.error = t("ui.next.audit.export.badRange"); render(); return; }
+  var span = auditWindow(fromDay, toDay);
+  if (isNaN(span.from.getTime()) || isNaN(span.to.getTime()) || span.from > span.to) { auditExport.error = t("ui.next.audit.export.badRange"); render(); return; }
   auditExport.busy = true; auditExport.error = ""; render();
-  postJson("/api/audit/export", { from: from.toISOString(), to: to.toISOString() }).then(function (got) {
+  postJson("/api/audit/export", { from: span.from.toISOString(), to: span.to.toISOString() }).then(function (got) {
     var link = el("a");
     link.href = got.url; link.download = ""; link.style.display = "none";
     document.body.appendChild(link); link.click(); link.remove();
@@ -30,21 +117,21 @@ function exportAudit(fromDay, toDay) {
   }, function (error) { auditExport.error = error.message || String(error); }).then(function () { auditExport.busy = false; if (next.view === "settings") render(); });
 }
 
+/** The export of the window the timeline shows. */
 function auditExportBlock() {
-  var box = el("section", "setting"), fields = el("div", "fields"), go = el("button", "act-primary", t(auditExport.busy ? "ui.next.audit.export.working" : "ui.next.audit.export.go"));
-  var from = auditDateField(t("ui.next.audit.export.from"), auditDay(-30)), to = auditDateField(t("ui.next.audit.export.to"), auditDay(0));
+  var box = el("section", "setting"), go = el("button", "act-primary", t(auditExport.busy ? "ui.next.audit.export.working" : "ui.next.audit.export.window"));
+  var from = auditView.from || auditDay(-30), to = auditView.to || auditDay(0);
   box.appendChild(el("h2", "group", t("ui.next.audit.export.title")));
   box.appendChild(el("p", "", t("ui.next.audit.export.why")));
-  fields.appendChild(from.label); fields.appendChild(to.label);
-  box.appendChild(fields);
+  box.appendChild(el("p", "guidance", t("ui.next.audit.export.whole", { from: from, to: to })));
   box.appendChild(el("p", "guidance", t("ui.next.audit.export.recorded")));
   box.appendChild(el("p", "guidance", t("ui.next.audit.export.verify")));
   go.disabled = auditExport.busy;
-  go.addEventListener("click", function () { exportAudit(from.input.value, to.input.value); });
+  go.addEventListener("click", function () { exportAudit(from, to); });
   box.appendChild(go);
   if (auditExport.error) box.appendChild(el("p", "needbox", auditExport.error));
   return box;
 }
 
-function renderAuditPane(view) { view.appendChild(auditExportBlock()); }
+function renderAuditPane(view) { view.appendChild(auditTimelineBlock()); view.appendChild(auditExportBlock()); }
 `;

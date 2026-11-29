@@ -98,16 +98,16 @@ wait; the audit export's manifest lists the windows written late or lost (`gaps`
 
 | Ledger | Holds | In the export | Shown to an Admin |
 |---|---|---|---|
-| `sign-ins.jsonl` | Sign-ins that worked and that failed or were limited, with address and peer | Yes | **No** |
-| `desktop-sessions.jsonl` | Who watched or drove which desktop, how long, whether input was sent | Yes | **No** |
-| `administration.jsonl` | Every Admin act of §2.1 that has no ledger of its own, written before it takes effect: who, at which role, what, to whom or what, when, from which address and door (`src/host/admin-ledger.ts`) | Yes: a box's acts with that box, the rest with every box | **No** |
-| `tokens.jsonl` | Credentials minted, revoked, rotated: side-door and client tokens, devices and pairing codes, invites, connection codes, box tokens, webhook secrets, node credentials | Yes | **No** |
-| `activations.jsonl` | Activations, requests, enrolment, boxes asked for, leaving, held syncs | Yes | **No** (the route exists) |
-| `org-skills.jsonl` | Publish, update, withdraw, require, an Admin's decision on a member's offer (members' consent is `org-skill-setup.jsonl`) | Yes (not the members' offers) | **No** (the route exists) |
+| `sign-ins.jsonl` | Sign-ins that worked and that failed or were limited, with address and peer | Yes | Settings → Audit |
+| `desktop-sessions.jsonl` | Who watched or drove which desktop, how long, whether input was sent | Yes | Settings → Audit |
+| `administration.jsonl` | Every Admin act of §2.1 that has no ledger of its own, written before it takes effect: who, at which role, what, to whom or what, when, from which address and door (`src/host/admin-ledger.ts`) | Yes: a box's acts with that box, the rest with every box | Settings → Audit |
+| `tokens.jsonl` | Credentials minted, revoked, rotated: side-door and client tokens, devices and pairing codes, invites, connection codes, box tokens, webhook secrets, node credentials | Yes | Settings → Audit |
+| `activations.jsonl` | Activations, requests, enrolment, boxes asked for, leaving, held syncs | Yes | Settings → Audit |
+| `org-skills.jsonl` | Publish, update, withdraw, require, an Admin's decision on a member's offer (members' consent is `org-skill-setup.jsonl`) | Yes (not the members' offers) | Settings → Audit |
 | `org-knowledge.jsonl`, `receipts.jsonl` | Promotions, decisions, corrections | No | Memory review |
-| `policy.jsonl` | Approvals asked, granted, revoked, used; stops; rule loads | Yes | Partly |
-| `vault-audit.jsonl` | Each read of a secret by an agent | Yes | **No** |
-| `memory-audit.jsonl` | Edits and withdrawals of memory, by whom | Yes, with the agent's box | **No** |
+| `policy.jsonl` | Approvals asked, granted, revoked, used; stops; rule loads | Yes | Settings → Audit (approvals: asked, decided, used — not what they were about) |
+| `vault-audit.jsonl` | Each read of a secret by an agent | Yes | Settings → Audit (the secret's name) |
+| `memory-audit.jsonl` | Edits and withdrawals of memory, by whom | Yes, with the agent's box | Settings → Audit (who and whose agent, not the text) |
 | `network-events.jsonl` | Egress decisions | Yes, the rotated generation (`.1`) and the live file | Yes |
 | `usage.jsonl` | Tokens and cost per agent, box, person | Yes | Spend |
 | Control plane `audit` table | Every act on the control plane's admin surface | Its own route | Its own page |
@@ -116,8 +116,27 @@ Which ledger each Admin route writes, or why it writes none, is a table the buil
 (`ADMIN_ROUTES` in `src/host/architecture-guard.test.ts`): an Admin route that changes state and is
 not in it fails the build.
 
-**Gaps** (§8): five ledgers are shown nowhere; `org-knowledge` and `receipts` are not in the
-export.
+**Gaps** (§8): `org-knowledge` and `receipts` are not in the export.
+
+### 3.2 The audit timeline
+
+Settings → Audit shows the ledgers above that say who did what — `administration`, `sign-ins`,
+`desktop-sessions`, `activations`, `org-skills`, `vault-audit`, `policy` (approvals only),
+`memory-audit`, `tokens` — as one list, newest first, fifty lines a page (`GET /api/audit`, Admin
+only; `src/host/audit-timeline.ts`). Each line is put the same way: who (a person, `operator`, or an
+agent), what (`<area>.<verb>`, in words), to whom or what (a person, a sandbox, a secret, a door, a
+skill, an agent — by name), before and after where that is a role or a setting, when, and from
+where (address and door), with the ledger it came from. Filters: a person — who acted, who it was
+done to, or whose personal sandbox it was, so "what happened around Ann" includes her agent's
+reads of a secret — a sandbox, a kind of act (an area or one act) and the days of the window.
+"Export this window" exports the whole window (§3.1), not only the filtered lines.
+
+It follows §5's two rules. A line shows nothing its reader could not see otherwise: a secret by
+name, a sandbox by name, an approval as asked, decided or used but never the command it was about,
+a memory edit as made but never its text; every value the config and the vault hold is redacted
+from the reply as well. And it only reads: no route hides, edits or deletes a line. It reads every
+ledger on each request and keeps only the filtered rows, so a narrow window is cheap and an
+unfiltered year of a large organisation is not.
 
 **Retention.** Records are append-only and kept; three are compacted with archives the export
 reads (`policy`, `turns`, `ingress`), `usage` keeps, past 20,000 lines, the last 5,000 or 48 hours, whichever holds more, `network-events`
@@ -199,7 +218,7 @@ ledgers:
 | **Boxes** | Every box: owner, state, image, quota, sync of organisation skills; stop, keep, delete, hand over | Built; hand-over to be made safe (INV-2298) |
 | **Organisation** | Channels, model and keys, quotas, spend limits | Built across Model, Channels and Team |
 | **What everyone has** | Organisation skills (with consent status) and organisation knowledge | Built in Team and Memory |
-| **Audit** | One time-ordered view of audit acts across ledgers: filter by person (as actor or subject), box, kind of act and time; each line says who, what, to whom, when, from where; export the filtered window | The export is built (§3.1, INV-2314); the view is not (INV-2315) |
+| **Audit** | One time-ordered view of audit acts across ledgers: filter by person (as actor or subject), box, kind of act and time; each line says who, what, to whom, when, from where; export the filtered window | Built: the timeline (§3.2, INV-2315) and the export (§3.1, INV-2314) |
 | **Security** (new) | Sign-ins failed and limited, sessions per person with "sign out", side-door tokens with "revoke", box tokens with "rotate", the exposure level and what it requires | Partly built in pieces |
 
 Two design rules: an audit line never shows a value a reader could not see otherwise (a secret's
@@ -238,7 +257,7 @@ machine — the export is the way out.
 | 3 | ~~Admin acts other than activations and organisation skills were log only~~ | Closed by INV-2313: every Admin route that changes state is in `ADMIN_ROUTES` |
 | 4 | ~~`activations`, `org-skills`, `memory-audit` and the administration ledger not in the export; `network-events.1` not read~~ | Closed by INV-2313 |
 | 5 | ~~The export is per box, CLI only, with no role~~ | Closed by INV-2314: the organisation's package, Admin-only, from Settings → Audit and `audit export --all` (§3.1) |
-| 6 | No audit view; five ledgers shown nowhere | To propose: the Audit pane (§5) |
+| 6 | ~~No audit view; five ledgers shown nowhere~~ | Closed by INV-2315: Settings → Audit's timeline (§3.2) |
 | 7 | Retention not configurable; no off-machine shipping | Later |
 | 8 | The rest of R8 (tokens minted and revoked, API decisions) and box token rotation | INV-2204 part 4, in progress |
 

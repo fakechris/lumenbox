@@ -1,5 +1,9 @@
 /**
- * Settings → Audit's export (INV-2314, docs/111 §5, §8 gap 5): an Admin asks for the organisation's audit for a
+ * Settings → Audit's routes, all Admin only. `GET /api/audit` is the timeline (INV-2315, host/audit-timeline.ts): one
+ * page of the audit acts across the ledgers, newest first, filtered by `person`, `box`, `kind`, `from`, `to`, paged
+ * by `before`. It only reads: no route here hides or edits a line.
+ *
+ * The export (INV-2314, docs/111 §5, §8 gap 5): an Admin asks for the organisation's audit for a
  * window and downloads it as one `.tar.gz` (host/org-audit-export.ts).
  *
  * Two steps, because the export is itself an audit act: `POST /api/audit/export` writes `audit.export` to the
@@ -14,6 +18,9 @@ import type { ServerResponse } from "node:http";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { heldValues } from "../host/audit-export.ts";
 import { exportOrganisation, exportWindow, type OrganisationExportOptions } from "../host/org-audit-export.ts";
+import type { AgentRegistry } from "../agents/registry.ts";
+import { type AuditPage, type AuditQuery, auditTimeline, type TimelineNames } from "../host/audit-timeline.ts";
+import type { Principals } from "../host/principals.ts";
 import { unrecorded } from "./admin-act.ts";
 import { apiError } from "./api-error.ts";
 
@@ -33,12 +40,23 @@ export interface AuditExportDeps {
   stream(window: { from: string; to: string }, sink: ServerResponse): Promise<unknown>;
   log?(line: string): void;
   now?(): number;
+  /** One page of the timeline (`auditTimeline`), with who and which sandboxes the filters can choose, by name. */
+  timeline?(query: AuditQuery): Promise<AuditPage & { people: { id: string; name: string }[]; boxes: { id: string; name: string }[] }>;
 }
 
-/** The two routes; false for any other. */
+/** Settings → Audit's three routes; false for any other. */
 export async function auditExportRoute(route: string, url: URL, res: ServerResponse, deps: AuditExportDeps): Promise<boolean> {
-  if (route !== "POST /api/audit/export" && route !== "GET /api/audit/export/file") return false;
+  if (route !== "GET /api/audit" && route !== "POST /api/audit/export" && route !== "GET /api/audit/export/file") return false;
   if (deps.refusedAdmin()) return true;
+  if (route === "GET /api/audit") {
+    const query: AuditQuery = {};
+    for (const key of ["person", "box", "kind", "from", "to", "before"] as const) { const value = url.searchParams.get(key); if (value) query[key] = value; }
+    if ((query.from !== undefined && Number.isNaN(Date.parse(query.from))) || (query.to !== undefined && Number.isNaN(Date.parse(query.to)))) { deps.send(400, apiError("audit-window")); return true; }
+    const limit = Number(url.searchParams.get("limit"));
+    if (limit > 0) query.limit = limit;
+    deps.send(200, await deps.timeline!(query));
+    return true;
+  }
   const now = deps.now?.() ?? Date.now();
   for (const [ticket, held] of tickets) if (held.until <= now) tickets.delete(ticket);
   if (route === "POST /api/audit/export") {
@@ -68,7 +86,29 @@ export async function auditExportRoute(route: string, url: URL, res: ServerRespo
   return true;
 }
 
+/** Every value the config and the vault hold, by name: what neither the package nor the timeline may carry. */
+const heldOf = (home: string, vaultHeld: () => ReadonlyMap<string, string>) => new Map([...heldValues(home), ...[...vaultHeld()].map(([id, value]) => [`vault:${id}`, value] as const)]);
+
 /** The package for a window, from this installation's ledgers, with every value the config and the vault hold redacted. */
 export function organisationAuditStream(home: string, registry: OrganisationExportOptions["registry"], vaultHeld: () => ReadonlyMap<string, string>): AuditExportDeps["stream"] {
-  return (window, sink) => exportOrganisation({ home, registry, ...window, held: new Map([...heldValues(home), ...[...vaultHeld()].map(([id, value]) => [`vault:${id}`, value] as const)]) }, sink);
+  return (window, sink) => exportOrganisation({ home, registry, ...window, held: heldOf(home, vaultHeld) }, sink);
+}
+
+/** The timeline over this installation's ledgers, with people, agents and sandboxes by name. */
+export function organisationAuditTimeline(home: string, registry: Pick<AgentRegistry, "has" | "get" | "boxById" | "listBoxes">, people: Pick<Principals, "byId" | "list">,
+  vaultHeld: () => ReadonlyMap<string, string>): NonNullable<AuditExportDeps["timeline"]> {
+  const names: TimelineNames = {
+    person: id => people.byId(id)?.name,
+    agent: id => (registry.has(id) ? { name: registry.get(id).profile.name, ...(registry.get(id).profile.boxId !== undefined ? { box: registry.get(id).profile.boxId! } : {}) } : undefined),
+    box: id => {
+      const box = registry.boxById(id);
+      return box === undefined ? undefined : { name: box.name, ...(Array.isArray(box.members) && box.members.length === 1 ? { owner: box.members[0]! } : {}) };
+    },
+  };
+  // Every sandbox and person by name, as the filters offer them: that a sandbox exists and whose it is is administration (docs/111 §1).
+  return async query => ({
+    ...(await auditTimeline(home, query, names, heldOf(home, vaultHeld))),
+    people: people.list().map(person => ({ id: person.id, name: person.name })),
+    boxes: registry.listBoxes().map(box => ({ id: box.id, name: box.name })),
+  });
 }

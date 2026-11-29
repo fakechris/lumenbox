@@ -71,10 +71,10 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     key: "audit",
     title: "Audit",
     titleZh: "审计",
-    about: "For an Admin: export every audit ledger of the whole installation, every sandbox and the installation's own, for a time window, as one package a computer with LumenBox checks offline.",
-    aboutZh: "给管理员：把整个安装（每个沙盒和安装本身）在一段时间内的审计账本导出成一个包，可在装有 LumenBox 的机器上离线校验。",
+    about: "For an Admin: who did what to whom, when and from where, across the audit ledgers, by person, sandbox, kind and time; and a window's whole audit exported as one package checked offline.",
+    aboutZh: "给管理员：一条跨审计账本的时间线——谁在何时、从哪里对谁做了什么，可按人、沙盒、操作类型和时间筛选；以及把整个安装在一段时间内的审计记录导出成一个可离线校验的包。",
     config: [],
-    apis: ["/api/audit/export"],
+    apis: ["/api/audit", "/api/audit/export"],
     mounted: "rebuilt",
   },
   {
