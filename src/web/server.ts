@@ -1110,7 +1110,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   let chatDesk: ReturnType<typeof admission> | undefined; // set once the admission below exists; until then a stranger knocks as before
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), broadcast, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
-  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, personOf: identity => (principals.isKnown(identity) ? principals.resolve(identity) : undefined),
+  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => (principals.isKnown(identity) ? principals.resolve(identity) : undefined),
     mayAnswer: (agentId, personId) => roleAtLeast(principals.byId(personId)?.role ?? "viewer", "driver") && (principals.byId(personId)?.role === "admin" || mayEnterBox(registry.boxOf(agentId), personId)) };
   const channels = new ChannelManager({
     personFor: agentId => reach.addressFor(agentId),

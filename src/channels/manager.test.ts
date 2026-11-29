@@ -577,7 +577,9 @@ test("an approval notice reaches whoever last drove the agent from a channel, an
 
 /**
  * The chat's answer on the real path (approval-answer.ts `answerFromChat` over a real gate, INV-2342): `decided()` is
- * who `policy.jsonl` says answered, `told` what the agent heard. On the roster: `telegram:7` and `feishu:driver`.
+ * who `policy.jsonl` says answered, `told` what the agent heard. On the roster: `telegram:7`, `feishu:driver`, and
+ * `telegram:joined` as an invite admits a person (id = identity). `telegram:owner` may drive with no roster person
+ * (an installation whose roster is empty); `telegram:stranger` may not drive.
  */
 function chatApprovals() {
   const dir = mkdtempSync(join(tmpdir(), "agentbox-chat-approval-"));
@@ -585,10 +587,11 @@ function chatApprovals() {
   const limits = { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["bash"], approvalRequiredCommands: [] };
   const gate = new PolicyGate({ path, limits, spentSince: () => 0 });
   const told: { agentId: string; text: string }[] = [];
-  const roster = new Map([["telegram:7", "p-ada"], ["feishu:driver", "p-driver"]]);
+  const roster = new Map([["telegram:7", "p-ada"], ["feishu:driver", "p-driver"], ["telegram:joined", "telegram:joined"]]);
+  const drives = new Set([...roster.keys(), "telegram:owner"]);
   const deps = {
     policy: gate, parked: () => false, broadcast: () => {}, deliverSystem: (agentId: string, text: string) => { told.push({ agentId, text }); },
-    personOf: (identity: string) => (roster.has(identity) ? { id: roster.get(identity)! } : undefined), mayAnswer: () => true,
+    personOf: (identity: string) => (roster.has(identity) ? { id: roster.get(identity)! } : undefined), mayAnswer: () => true, mayDrive: (identity: string) => drives.has(identity),
   };
   return {
     told,
@@ -637,12 +640,25 @@ test("a one-word reply answers the approval that was pushed to that chat, as the
     await manager.idle();
     assert.equal(approvals.decided().length, 1, "a stray word later approves nothing");
 
-    // Somebody nobody on the roster holds answers nothing, and is told why.
-    manager.remember("agent-1", "telegram", "telegram:stranger");
-    const theirs = approvals.ask("a third download");
-    manager.notifyApproval("agent-1", theirs, "Ada", "a third download");
-    assert.match((await adapter.inject({ identity: "telegram:stranger", senderLabel: "s", text: "allow" })) ?? "", /关联|linked/);
-    assert.equal(approvals.decided().length, 1, "an answer nobody can be named for is not taken");
+    // Somebody who could not drive here answers nothing, and is told why.
+    const reply2 = async (identity: string, text: string, what: string) => {
+      manager.remember("agent-1", "telegram", identity);
+      const asked = approvals.ask(what);
+      manager.notifyApproval("agent-1", asked, "Ada", what);
+      return (await adapter.inject({ identity, senderLabel: "s", text })) ?? "";
+    };
+    assert.match(await reply2("telegram:stranger", "allow", "a third download"), /关联|linked/);
+    assert.equal(approvals.decided().length, 1, "an answer from somebody who may not drive is not taken");
+
+    // Allowed to drive with no roster person (an empty roster): once or session, recorded as the account; never always (Chris, 2026-11-29).
+    assert.match(await reply2("telegram:owner", "always", "a fourth download"), /已关联的成员|linked member/);
+    assert.equal(approvals.decided().length, 1, "a standing grant from nobody the record can name decides nothing");
+    await reply2("telegram:owner", "allow", "a fifth download");
+    assert.deepEqual(approvals.decided().slice(1), ["approval-granted channel:telegram:owner"], "once is taken, and names the account");
+
+    // An invite admits a roster person, whose always stands.
+    await reply2("telegram:joined", "always", "a sixth download");
+    assert.deepEqual(approvals.decided().slice(2), ["approval-granted-always user:telegram:joined channel:telegram"]);
   } finally {
     approvals.cleanup();
   }

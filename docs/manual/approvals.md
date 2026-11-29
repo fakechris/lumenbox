@@ -51,11 +51,14 @@ rule ([Rules reference](reference-rules.md)).
   `拒绝` (refuse). English works too: `allow`, `always`, `session`, `deny`.
 - In Feishu the card has three buttons: 允许这一次, 一直允许, 拒绝.
 - Your answer counts as yours, the same as a click in the app: the agent is told and carries
-  on by itself, and the record names you and the chat you answered from. You answer only as a
-  member here: the chat account must be linked to you, and you must be able to answer in the
-  app (a member of the agent's sandbox who may direct agents, or an Admin). Otherwise the reply
-  says why and nothing is decided.
-- 一直允许 works in a chat as it does in the app. The phone app cannot grant it.
+  on by itself. If your chat account is linked to you as a member here, the record names you
+  and the chat you answered from, and you answer as you could in the app (a member of the
+  agent's sandbox who may direct agents, or an Admin).
+- 一直允许 needs a linked member. A chat account that may direct agents but is not linked to a
+  member can answer once or for this session, and the record names the account; if it sends
+  一直允许, nothing is decided and the reply says to answer once or this session, or to grant it
+  in the app. The phone app cannot grant 一直允许 at all.
+- An account that may not direct agents here answers nothing, and the reply says why.
 - When something is missing before work can start, the agent replies "<agent> 开始前需要：" and
   one line per item. Once they are set, the task starts by itself; you do not send it again.
 

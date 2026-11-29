@@ -54,23 +54,28 @@ export interface ChatAnswerDeps extends ApprovalAnswerDeps {
   personOf(identity: string): { id: string } | undefined;
   /** Whether that person may answer this agent's approvals: the page's rule (a driver who may see the agent, INV-2083). */
   mayAnswer(agentId: string, personId: string): boolean;
+  /** Whether a chat identity may drive at all: the door's own check (the channel manager's `mayDrive`). */
+  mayDrive(identity: string): boolean;
 }
 
 /**
- * An answer from a chat, on the page's path. The decider is the person, and the door they answered
- * through: `user:<person> channel:<type>`, as a device is `user:<person> device:<id>`. An identity
- * nobody on the roster holds answers nothing — it is told why — because a decision nobody can be
- * named for is the gap this closes. `always` stands, as the card offers it (docs/manual/approvals.md).
- * Undefined when the approval is not waiting.
+ * An answer from a chat, on the page's path (docs/manual/approvals.md, "In a chat").
+ *
+ * A sender who is a roster person answers as that person, through the door: `user:<person> channel:<type>`,
+ * as a device is `user:<person> device:<id>`, under the page's rule. A sender nobody on the roster holds but
+ * whom the door lets drive answers as the account, `channel:<identity>`, and `once` or `session` only: a
+ * standing grant needs somebody the record can name (Chris, 2026-11-29; docs/106 §5). A sender who could not
+ * drive answers nothing. Each refusal says why. Undefined when the approval is not waiting.
  */
 export function answerFromChat(deps: ChatAnswerDeps, input: { approvalId: string; reply: ApprovalReply; identity: string }): string | undefined {
   const waiting = deps.policy.pending().find(item => item.id === input.approvalId);
   if (waiting === undefined) return undefined;
   const person = deps.personOf(input.identity);
-  if (person === undefined) return consentRefusedTo("unlinked", waiting.agentName);
-  if (!deps.mayAnswer(waiting.agentId, person.id)) return consentRefusedTo("not-yours", waiting.agentName);
+  if (person === undefined && !deps.mayDrive(input.identity)) return consentRefusedTo("unlinked", waiting.agentName);
+  if (person === undefined && input.reply === "always") return consentRefusedTo("always-needs-member", waiting.agentName);
+  if (person !== undefined && !deps.mayAnswer(waiting.agentId, person.id)) return consentRefusedTo("not-yours", waiting.agentName);
   const allow = input.reply !== "deny";
-  const decider = `user:${person.id} channel:${input.identity.split(":")[0] ?? "chat"}`;
+  const decider = person === undefined ? `channel:${input.identity}` : `user:${person.id} channel:${input.identity.split(":")[0] ?? "chat"}`;
   if (!answerApproval(deps, { id: input.approvalId, allow, scope: input.reply === "deny" ? "once" : input.reply, decider })) return undefined;
   return consentAnswered(input.reply, waiting.agentName);
 }
