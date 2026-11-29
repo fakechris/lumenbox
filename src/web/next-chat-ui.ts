@@ -92,6 +92,7 @@ function openChat(agentId) {
   if (agentId) firstScreenSee("opened"); // getting started's "Your agent" is done (first-screen-ui.ts)
   if (next.agents[agentId] && next.agents[agentId].boxId) chat.box = next.agents[agentId].boxId; // an agent on another computer brings its computer with it
   render();
+  seeChat(false); // the conversation was already loaded: a click on it is a look too (INV-2369)
 }
 
 /**
@@ -340,6 +341,32 @@ function renderChat(view) {
   renderModelNotice();
 }
 
+/** Whether the roster says this agent's conversation holds something the person has not seen. */
+function chatUnread(agent, conversation) {
+  var facts = agent && agent.facts;
+  if (!facts) return false;
+  if (facts.unreadIn) return facts.unreadIn.some(function (row) { return row.conversation === conversation && row.count > 0; });
+  return facts.unreadCount > 0;
+}
+
+/**
+ * Looking clears the count (INV-2369). A read is a look only while the conversation is on screen, and a look happened
+ * at two more moments that sent nothing: a click on the agent whose conversation was already loaded, which redraws and
+ * does not read, and the window coming back after a read made while it was hidden. Ada's badge stayed at one with
+ * nothing new in her conversation. "force" is a fresh read; otherwise only an unread conversation is reported seen.
+ * The row is redrawn at once where there was a count, so the badge does not outlive the look.
+ */
+function seeChat(force) {
+  var id = chat.agentId, agent = next.agents[id];
+  if (!id || chat.loadedFor !== id || !chatVisible() || (!force && !chatUnread(agent, chat.conversation))) return;
+  var counted = agent && agent.facts && agent.facts.unreadCount;
+  postJson("/api/agents/viewed", { id: id, conversation: chat.conversation }).then(function () { if (counted) refreshSoon(); }, function () {});
+}
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") seeChat(false); });
+  window.addEventListener("focus", function () { seeChat(false); });
+}
+
 /** The conversation is on screen: this agent's, in a visible tab, not behind the agent list on a narrow screen. */
 function chatVisible() {
   var narrow = window.matchMedia("(max-width: 720px)").matches;
@@ -382,9 +409,7 @@ function loadThread() {
     var merged = withSent(entries, chat.sent, id, chat.conversation); chat.sent = merged.sent; // INV-2367
     chat.entries = merged.entries; chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
-    // Looking clears the count; the row is redrawn at once where there was one, so the badge does not outlive the look.
-    var counted = next.agents[id] && next.agents[id].facts && next.agents[id].facts.unreadCount;
-    if (chatVisible()) postJson("/api/agents/viewed", { id: id, conversation: chat.conversation }).then(function () { if (counted) refreshSoon(); }, function () {});
+    seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
     loadConversations(id, 0);
