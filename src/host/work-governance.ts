@@ -114,6 +114,10 @@ export class GovernanceLedger {
     const row = this.operations.get(id);
     return row && structuredClone(row);
   }
+  /** Every operation, newest first, as held in memory since the ledger was replayed; a reader clones only what it sends. */
+  newestFirst(): readonly Operation[] {
+    return [...this.operations.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+  }
   revoked(key: string) {
     return this.barriers.get(key);
   }
@@ -140,10 +144,29 @@ export class WorkGovernance {
   private readonly inFlight = new Map<string, Promise<Operation>>();
   private readonly previews = new Map<string, { selections: Operation["selections"]; at: number }>();
   constructor(readonly ledger: GovernanceLedger) {}
+  /** Who may read a past operation: the person who made it, while every item in it is still theirs to see. */
+  private readable(adapter: GovernanceAdapter, row: Operation, by: string) {
+    return row.by === by && row.selections.every(selection => adapter.mayRead(selection.row));
+  }
   operation(adapter: GovernanceAdapter, id: string, by: string) {
     const row = this.ledger.operation(id);
-    if (!row || row.by !== by || row.selections.some(selection => !adapter.mayRead(selection.row))) throw Error("Operation unavailable.");
+    if (!row || !this.readable(adapter, row, by)) throw Error("Operation unavailable.");
     return row;
+  }
+  /** The caller's past operations, confirmed ones included, newest first, 50 to a page; the detail is operation()'s. */
+  operations(adapter: GovernanceAdapter, by: string, input: { offset?: number }) {
+    const mine = this.ledger.newestFirst().filter(row => this.readable(adapter, row, by)),
+      offset = Number.isFinite(input.offset) ? Math.max(0, Math.floor(input.offset!)) : 0,
+      limit = 50;
+    const operations = mine.slice(offset, offset + limit).map(row => ({
+      id: row.id,
+      by: row.by,
+      at: row.at,
+      titles: row.selections.slice(0, 2).map(selection => selection.row.title),
+      items: row.selections.length,
+      unconfirmed: row.results.filter(result => result.state !== "confirmed").length,
+    }));
+    return { operations, total: mine.length, offset, limit };
   }
   async list(
     adapter: GovernanceAdapter,
