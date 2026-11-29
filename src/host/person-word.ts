@@ -110,11 +110,15 @@ export function personWordsIn(text: string): PersonWordSaid[] {
  * Two words are delivered: a result sent back (with or without a reason), and something written on
  * work that still waits — an answer to a request, a remark on a result. An acceptance, a drop and the
  * host's own endings need no turn. Unassigned work and a proposal have nobody to tell.
+ *
+ * `by` is who spoke, when they wrote something (INV-2387): their words are them speaking in the work's
+ * conversation, as if typed there, so a question the member asked beside the card is answered by them.
+ * A send-back with no reason is a press, not speech, and names nobody.
  */
 export function watchPersonWord(
   store: { onChange(listener: (task: Task) => void): unknown },
   isAgent: (id: string) => boolean,
-  deliver: (task: Task, text: string) => void
+  deliver: (task: Task, text: string, by: string | undefined) => void
 ): void {
   const told = new Set<string>();
   store.onChange(task => {
@@ -125,6 +129,6 @@ export function watchPersonWord(
     const key = `${task.id}#${found.index}`;
     if (told.has(key)) return;
     told.add(key);
-    deliver(task, personWordLine(task, found.receipt));
+    deliver(task, personWordLine(task, found.receipt), found.receipt.text !== undefined ? found.receipt.by : undefined);
   });
 }

@@ -238,9 +238,10 @@ start nothing.
 a bubble in the thread, whatever card is on show: a card is answered on the card, as a quoted
 reply is in any chat product. *Reply* marks the box "replying to: …" for one message; × or Esc
 leaves it. A request the person did not answer keeps waiting while they say something else; the
-agent settles it, or asks again. (A question an agent asked with `AskUser` is different and
-unchanged: the person who was asked speaking again in that conversation settles it,
-`question-expiry.ts`.)
+agent settles it, or asks again. A question an agent asked with `AskUser` is settled by the
+person who was asked speaking again in that conversation, typed or written on a card of the work
+it belongs to — a reply, a reason for sending back — but not by a wordless press or by somebody
+else's words (`question-expiry.ts`, INV-2387).
 
 **What waits is one entry; what was said on it is the person's message.** Everything an agent
 waits on the person for in a conversation — results, requests, a consent it holds — is one entry
