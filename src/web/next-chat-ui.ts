@@ -7,7 +7,7 @@
  * between agents are one folded line each, opened on demand; the host's own notes are not shown.
  */
 export const NEXT_CHAT_JS = `
-var chat = { agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
+var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "" };
 var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
@@ -346,6 +346,32 @@ function chatVisible() {
   return next.view === "chat" && document.visibilityState === "visible" && (!narrow || document.body.dataset.open === "1");
 }
 
+/**
+ * What a person sent that the record does not hold yet (INV-2367). /api/prompt answers once the message is queued, and
+ * the turn writes it only after it has started, so a read in between misses it; the turn then looked like other work
+ * ("busy with other work") and the person's own words were gone until it ended. Each message is kept by its id until
+ * an entry it caused is in the record, and shown after what the record holds of the same agent and conversation.
+ */
+function withSent(entries, sent, agentId, conversation) {
+  var recorded = {};
+  entries.forEach(function (entry) { (entry.causedBy || []).forEach(function (id) { recorded[id] = true; }); });
+  var left = sent.filter(function (row) { return !recorded[row.messageId]; });
+  var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation; });
+  return { entries: entries.concat(here.map(function (row) { return { kind: "text", role: "user", text: row.text, at: row.at, sending: true }; })), sent: left };
+}
+
+/** Holds a sent message until the record has it: from this page's own send, or from the queue's "prompt" event for any of the person's pages. */
+function noteSent(agentId, conversation, messageId, text) {
+  if (!agentId || !messageId || !text || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
+  chat.sent = chat.sent.concat([{ agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text, at: new Date().toISOString() }]);
+}
+
+/** An id for a message this page sends, so the record's copy of it can be recognised (INV-2367). */
+function newMessageId() {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
+  return "m-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+
 function loadThread() {
   var id = chat.agentId, request = ++chat.request;
   if (!id) return;
@@ -353,7 +379,8 @@ function loadThread() {
   getJson("/api/transcript?sent=1&requests=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
     if (chat.agentId !== id || request !== chat.request) return; // a newer read is on its way
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: "" } : null; }
-    chat.entries = entries; chat.loadedFor = id; chat.loading = "";
+    var merged = withSent(entries, chat.sent, id, chat.conversation); chat.sent = merged.sent; // INV-2367
+    chat.entries = merged.entries; chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
     // Looking clears the count; the row is redrawn at once where there was one, so the badge does not outlive the look.
     var counted = next.agents[id] && next.agents[id].facts && next.agents[id].facts.unreadCount;
@@ -424,8 +451,9 @@ async function sendMessage() {
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var detached = need.detached;
     try {
-      var reply = !to && sendReply(text);
-      await (reply || postJson("/api/prompt", { agent: agent, conversation: conversation, text: to ? to.text : text }));
+      var reply = !to && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
+      await (reply || postJson("/api/prompt", { agent: agent, conversation: conversation, text: said, messageId: messageId }));
+      if (!reply) noteSent(agent, conversation, messageId, said); // shown at once, not when the turn gets round to writing it (INV-2367)
     } catch (error) {
       // A lost response is not proof that the server never got the message.
       var refused = error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -447,6 +475,7 @@ async function sendMessage() {
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function chatEvent(event) {
   if (!event || event.agentId !== chat.agentId || next.view !== "chat") return;
+  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text); // from another page of the person's too
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); }
   else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text += event.delta; render(); }
