@@ -4,7 +4,7 @@
  * one is made. Opened from the agent's name; never part of the default surface.
  */
 export const NEXT_MEMBER_JS = `
-var member = { id: "", creating: false, boxId: "", paused: {}, allTools: [], open: "" };
+var member = { id: "", creating: false, way: "", boxId: "", paused: {}, allTools: [], open: "" };
 
 function field(labelText, value, multiline) {
   var label = el("label", "", labelText), input = el(multiline ? "textarea" : "input");
@@ -41,6 +41,10 @@ function renderMember() {
   inner.replaceChildren();
   if (!agent) { closeMember(); return; }
   $("member-title").textContent = member.creating ? t("ui.next.member.new") : agent.name;
+  // A new agent starts with how it is made (INV-2370): blank, from a template, or a template file. Each way is its own page.
+  if (member.creating && member.way === "") { inner.appendChild(newAgentChoices()); return; }
+  if (member.creating) inner.appendChild(newAgentBack());
+  if (member.creating && member.way !== "blank") { inner.appendChild(member.way === "import" ? importBlock() : templateList()); return; }
   var form = el("div", "setting"), name = field(t("ui.next.member.name"), agent.name), title = field(t("ui.next.member.role"), agent.title), persona = field(t("ui.next.member.persona"), agent.description, true);
   var tools = toolChoices(agent, member.creating), save = el("button", "act-primary", t(member.creating ? "ui.next.member.create" : "ui.next.settings.save"));
   agentConfigFor(member.creating ? "" : member.id);
@@ -67,7 +71,7 @@ function renderMember() {
   });
   form.appendChild(save);
   inner.appendChild(form);
-  if (member.creating) { if (shelf.shared) inner.appendChild(sharedBlock()); inner.appendChild(shelfBlock()); return; }
+  if (member.creating) return;
   var kept = el("div", "setting");
   kept.appendChild(standingFold(agent)); kept.appendChild(historyFold(agent)); kept.appendChild(templateFold(agent));
   inner.appendChild(kept);
@@ -107,6 +111,7 @@ function loadPauses() {
 function openMember(agentId) {
   if (!canDriveAgents()) return;
   member.id = agentId || ""; member.creating = !agentId; member.open = "";
+  member.way = shelf.shared ? "import" : ""; // a shared link arrives at Import, already read
   member.boxId = chat.box;
   $("member").hidden = false; $("scrim").hidden = false;
   renderMember();
