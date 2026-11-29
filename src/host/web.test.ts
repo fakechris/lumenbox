@@ -49,6 +49,52 @@ test("addresses that mean 'somewhere inside' are named as such, in both families
   }
 });
 
+test("every way a URL can spell an inside address is refused as that address (INV-2363)", async () => {
+  // Through the URL parser, which rewrites most of these before any check sees them:
+  // [::ffff:127.0.0.1] arrives as [::ffff:7f00:1], 2130706433 and 0x7f.0.0.1 as 127.0.0.1.
+  const reasons: [string, RegExp][] = [
+    ["127.0.0.1", /this machine/],
+    ["10.0.0.1", /private network/],
+    ["192.168.1.1", /private network/],
+    ["172.16.0.1", /private network/],
+    ["169.254.169.254", /credentials/],
+    ["100.64.0.1", /carrier-internal/],
+    ["0.0.0.0", /unspecified/],
+  ];
+  for (const [v4, reason] of reasons) {
+    const bytes = v4.split(".").map(Number) as [number, number, number, number];
+    const whole = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+    const hex = `${((bytes[0] << 8) | bytes[1]).toString(16)}:${((bytes[2] << 8) | bytes[3]).toString(16)}`;
+    const urls = [
+      `http://${v4}/`,
+      `http://${v4}./`, // trailing dot
+      `http://x@${v4}/`, // userinfo
+      `http://${whole}/`, // one decimal number
+      `http://${bytes.map(byte => `0${byte.toString(8)}`).join(".")}/`, // octal
+      `http://${bytes.map(byte => `0x${byte.toString(16)}`).join(".")}/`, // hex
+      `http://${bytes[0]}.${(bytes[1] << 16) | (bytes[2] << 8) | bytes[3]}/`, // short: 127.1
+      `http://[::ffff:${v4}]/`,
+      `http://[::ffff:${hex}]:7777/`,
+      `http://[::FFFF:${hex.toUpperCase()}]/`,
+      `HTTP://[0:0:0:0:0:ffff:${hex}]/`,
+      `http://[::ffff:0:${hex}]/`, // IPv4-translated
+      `http://[::${v4}]/`, // IPv4-compatible, deprecated
+      `http://[64:ff9b::${v4}]/`, // NAT64
+      `http://[2002:${hex}::1]/`, // 6to4
+    ];
+    for (const url of urls) {
+      await assert.rejects(guardUrl(url), reason, `${url} (${new URL(url).hostname})`);
+      await assert.rejects(guardUrl(url, true), reason, `${url} from the box's browser`);
+    }
+  }
+  for (const url of ["http://[::]/", "http://0/"]) await assert.rejects(guardUrl(url), /unspecified/, url);
+  await assert.rejects(fetchPage("http://[::ffff:7f00:1]:9/secrets"), /this machine/);
+  // A literal is judged without a lookup, so these stay hermetic: public in any spelling is let through.
+  for (const url of ["http://93.184.216.34/", "http://[::ffff:5db8:d822]/", "http://[2606:4700::1111]/", "http://198.18.0.1/"]) {
+    assert.equal((await guardUrl(url)).toString(), new URL(url).toString(), url);
+  }
+});
+
 test("loopback and non-web schemes are refused before a socket is opened", async () => {
   // Port 9 is discard; nothing should listen, and nothing should try — the refusal has
   // to come from the address, not from a failed connection.
