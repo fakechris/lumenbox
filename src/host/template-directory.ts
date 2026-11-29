@@ -407,7 +407,8 @@ function zipDirectory(dir: string, prefix: string): Buffer {
 export function fromZip(buffer: Buffer): { template: BotTemplate } | { problem: string } {
   const tmp = mkdtempSync(join(tmpdir(), "lmbox-tpl-"));
   try {
-    unzipToDirectory(buffer, tmp);
+    try { unzipToDirectory(buffer, tmp); }
+    catch (error) { return { problem: `Not a template archive: ${error instanceof Error ? error.message : String(error)}` }; }
     // Find the template root: either tmp itself has template.json, or a single
     // subdirectory does (common when zipping a folder)
     if (existsSync(join(tmp, DIR_MANIFEST))) {
@@ -423,9 +424,17 @@ export function fromZip(buffer: Buffer): { template: BotTemplate } | { problem: 
   }
 }
 
+/**
+ * What an unpacked template may come to. A template is text: personas, SKILL.md files, a few
+ * scripts. The archive may come from anybody (the page takes one a person was sent), and a few
+ * kilobytes of zip can claim to inflate to gigabytes, so each file and the whole are capped and
+ * the inflate stops at the cap instead of filling memory first.
+ */
+const UNZIP_FILE_MAX = 4 * 1024 * 1024, UNZIP_TOTAL_MAX = 16 * 1024 * 1024, UNZIP_FILES_MAX = 2_000;
+
 /** Extract a zip buffer to a directory. Minimal parser — handles deflate and store. */
 function unzipToDirectory(buffer: Buffer, dir: string): void {
-  let pos = 0;
+  let pos = 0, files = 0, total = 0;
   while (pos + 4 <= buffer.length) {
     const sig = buffer.readUInt32LE(pos);
     if (sig !== 0x04034b50) break; // not a local file header
@@ -443,10 +452,14 @@ function unzipToDirectory(buffer: Buffer, dir: string): void {
     if (name.endsWith("/") || name.includes("..") || name.startsWith("/")) continue;
 
     let content: Buffer;
+    if (uncompressedSize > UNZIP_FILE_MAX) throw new Error(`${name}: ${uncompressedSize} bytes is more than a template file may be (${UNZIP_FILE_MAX})`);
+    if (++files > UNZIP_FILES_MAX) throw new Error(`more than ${UNZIP_FILES_MAX} files: not a template`);
     if (method === 0) {
       content = rawData;
     } else if (method === 8) {
-      content = inflateRawSync(rawData);
+      // The size in the header is the archive's own claim; the cap on the inflate is what holds.
+      try { content = inflateRawSync(rawData, { maxOutputLength: UNZIP_FILE_MAX }); }
+      catch (error) { throw new Error(`${name}: could not be unpacked within ${UNZIP_FILE_MAX} bytes (${error instanceof Error ? error.message : String(error)})`); }
       if (content.length !== uncompressedSize) {
         throw new Error(`${name}: inflated ${content.length} bytes, expected ${uncompressedSize}`);
       }
@@ -454,8 +467,47 @@ function unzipToDirectory(buffer: Buffer, dir: string): void {
       continue; // unsupported compression
     }
 
+    total += content.length;
+    if (total > UNZIP_TOTAL_MAX) throw new Error(`the archive unpacks to more than ${UNZIP_TOTAL_MAX} bytes: not a template`);
     const target = join(dir, name);
     mkdirSync(target.substring(0, target.lastIndexOf("/")), { recursive: true });
     writeFileSync(target, content);
   }
+}
+
+// ── a template as a person holds it: for the command line ──────────────────────────────
+
+/** The template at a path, as its JSON text: a `.lumenbox-template.json` file, a directory with `template.json`, or a zip of one. */
+export function readTemplatePath(path: string): { text: string } | { problem: string } {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return { problem: `${path}: no such file or directory.` };
+  if (!stat.isDirectory() && !path.endsWith(".zip")) return { text: readFileSync(path, "utf8") };
+  const read = stat.isDirectory() ? fromDirectory(path) : fromZip(readFileSync(path));
+  return "problem" in read ? { problem: `${stat.isDirectory() ? "Directory" : "Zip"} template: ${read.problem}` } : { text: JSON.stringify(read.template) };
+}
+
+/**
+ * Saves a template's JSON text where the flags say: one file (the default), a directory tree
+ * or a zip, at `-o <path>` or under the agent's name. `said` is the line to print. The two
+ * format flags are named by the command that takes them, so they are written where the
+ * command's other flags are (the stable-surface check reads a command's flags from its code).
+ */
+export function saveTemplate(text: string, agent: string, flags: readonly string[], [directory, zipped]: readonly [string, string]): { said: string } | { problem: string } {
+  const at = flags.indexOf("-o"), named = at >= 0 ? flags[at + 1] : undefined;
+  const asDirectory = flags.includes(directory), asZip = flags.includes(zipped);
+  if (!asDirectory && !asZip) {
+    const target = named ?? `${agent}.lumenbox-template.json`;
+    writeFileSync(target, text);
+    return { said: `Saved ${target} (${text.length} bytes). Hand it to someone; they import it the same way.` };
+  }
+  const parsed = parseTemplate(text);
+  if ("problem" in parsed) return { problem: `Template parse error: ${parsed.problem}` };
+  if (asZip) {
+    const target = named ?? `${agent}.lumenbox-template.zip`, zip = toZip(parsed.template);
+    writeFileSync(target, zip);
+    return { said: `Saved ${target} (${zip.length} bytes). Hand it to someone; they can import the zip directly.` };
+  }
+  const target = named ?? agent;
+  toDirectory(parsed.template, target);
+  return { said: `Saved directory template to ${target}/. Hand it to someone; they can import the directory.` };
 }

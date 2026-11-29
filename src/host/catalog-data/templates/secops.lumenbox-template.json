@@ -4,7 +4,7 @@
   "name": "SecOps",
   "title": "SecOps",
   "description": "Enterprise security operations analyst powered by AIMDR. Covers alert triage, threat hunting, incident response, log analysis, IOC extraction, ATT&CK mapping, and security posture assessment. Core tool: aimdr CLI for MDR intelligence queries.",
-  "descriptionZh": "企业安全运营分析 Agent，通过 AIMDR 驱动。涵盖告警研判、威胁狩猎、事件响应、日志分析、IOC 提取、ATT&CK 映射和安全态势评估。核心工具：aimdr CLI。"
+  "descriptionZh": "企业安全运营分析智能体，通过 AIMDR 驱动。涵盖告警研判、威胁狩猎、事件响应、日志分析、IOC 提取、ATT&CK 映射和安全态势评估。核心工具：aimdr CLI。"
  },
  "memory": [
   {

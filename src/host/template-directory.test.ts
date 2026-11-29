@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
+import { deflateRawSync } from "node:zlib";
 import {
   type BotTemplate,
   TEMPLATE_FORMAT,
@@ -18,6 +19,8 @@ import {
   toDirectory,
   isTemplateDirectory,
   fromZip,
+  readTemplatePath,
+  saveTemplate,
   toZip,
   directoryShelfTemplates,
 } from "./template-directory.ts";
@@ -203,4 +206,42 @@ test("directoryShelfTemplates ignores directories without template.json", () => 
   const templates = directoryShelfTemplates(tmp);
   assert.strictEqual(templates.length, 0);
   rmSync(tmp, { recursive: true });
+});
+
+// The page takes an archive a person was sent, so an archive is not ours to trust: one that claims,
+// or turns out, to unpack to more than a template may hold is refused as a problem and not thrown.
+test("an archive that unpacks to more than a template may hold is refused: by what it claims, and by what it turns out to be", () => {
+  const entry = (name: string, raw: Buffer, claimed: number) => {
+    const data = deflateRawSync(raw), header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(8, 8);
+    header.writeUInt32LE(data.length, 18); header.writeUInt32LE(claimed, 22); header.writeUInt16LE(Buffer.byteLength(name), 26);
+    return Buffer.concat([header, Buffer.from(name), data]);
+  };
+  const big = Buffer.alloc(5 * 1024 * 1024, 0x61); // 5 MB of one letter: a few kilobytes deflated
+  const honest = fromZip(entry("t/template.json", big, big.length));
+  assert.ok("problem" in honest && /more than a template file may be/.test(honest.problem), JSON.stringify(honest));
+  const lying = fromZip(entry("t/template.json", big, 10)); // the header says ten bytes
+  assert.ok("problem" in lying && /could not be unpacked within/.test(lying.problem), JSON.stringify(lying));
+  assert.ok(entry("t/template.json", big, 10).length < 64 * 1024, "the refused archive is itself small: the cap is on what comes out");
+});
+
+test("a template is read from wherever a person has it and saved the way the flags say: one file, a directory, a zip", () => {
+  const dir = tmpDir(), text = JSON.stringify(MINIMAL_TEMPLATE);
+  try {
+    const file = join(dir, "bot.lumenbox-template.json");
+    assert.deepEqual(saveTemplate(text, "bot", ["-o", file], ["--dir", "--zip"]), { said: `Saved ${file} (${text.length} bytes). Hand it to someone; they import it the same way.` });
+    const tree = join(dir, "tree"), zip = join(dir, "bot.zip");
+    assert.match((saveTemplate(text, "bot", ["-o", tree, "--dir"], ["--dir", "--zip"]) as { said: string }).said, /Saved directory template to .*tree\//);
+    assert.match((saveTemplate(text, "bot", ["--zip", "-o", zip], ["--dir", "--zip"]) as { said: string }).said, /bot\.zip \(\d+ bytes\)/);
+    for (const path of [file, tree, zip]) {
+      const read = readTemplatePath(path);
+      assert.ok("text" in read, JSON.stringify(read));
+      assert.equal((JSON.parse(read.text) as { profile: { name: string } }).profile.name, "Test Bot", path);
+    }
+    assert.deepEqual(readTemplatePath(join(dir, "missing.json")), { problem: `${join(dir, "missing.json")}: no such file or directory.` });
+    assert.match((readTemplatePath(dir) as { problem: string }).problem, /^Directory template: /, "a directory with no template.json says so");
+    assert.match((saveTemplate("{not a template", "bot", ["--zip"], ["--dir", "--zip"]) as { problem: string }).problem, /^Template parse error: /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

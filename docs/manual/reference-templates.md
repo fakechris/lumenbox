@@ -13,7 +13,7 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 
 ## Templates
 
-55 ready-made templates (`lumenbox-template/1`, src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors.
+56 ready-made templates (`lumenbox-template/1`, src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors.
 
 | slug | name | title | skills | routines | connectors | memories |
 |---|---|---|---|---|---|---|
@@ -59,6 +59,7 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 | `recruiting-coordinator` | Recruiting Coordinator | Recruiting Coordinator | 15 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 10 |
 | `researchy` | Researchy | Researchy | 1 | 0 | — | 5 |
 | `sales-call-coach` | Sales Call Coach | Sales Call Coach | 10 | 0 | mcp:notion, mcp:slack, mcp:linear, mcp:google-calendar | 8 |
+| `secops` | SecOps | SecOps | 6 | 2 | — | 10 |
 | `seo-aeo-desk` | SEO & AEO Desk | SEO & AEO Desk | 10 | 0 | mcp:notion, mcp:slack, mcp:linear, mcp:google-sheets | 8 |
 | `site-audit` | Site Audit | Site Audit | 0 | 2 | — | 1 |
 | `stills-clips-desk` | Stills & Clips Desk | Stills & Clips Desk | 7 | 0 | mcp:slack, mcp:notion, mcp:figma, mcp:linear | 6 |
