@@ -100,6 +100,8 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
 | **configuration version** / 配置版本 | ConfigVersion (agents/config-versions.ts, INV-1669) | `vN` per agent, numbered from 1 | in effect · saved, applies from the next turn | Configure → History, the `config vN` chip beside Configure, task detail → Configuration · — · agent `config-versions.jsonl` |
 | **connector** / 连接器 | connector, OAuth credential, MCP server (docs/53) | provider id, e.g. `notion` | connected · not connected | Settings → Channels → Connectors · — · config `mcpServers` |
 | **MCP endpoint** / MCP 入口 | MCP face, side door (docs/33) | the endpoint `/mcp` and its token | token valid · revoked | — · — · `agentbox mcp` |
+| **personal token** / 个人令牌 | client token, kind `personal` (docs/106 §4.3, client-token-routes.ts) | token id; the value starts `lbxp_` and is shown once | valid · expired · revoked | Settings → Mine → Personal tokens for your scripts · — · — |
+| **service token** / 服务令牌 | client token, kind `service`, with a view (docs/106 §4.3) | token id; the value starts `lbxs_` and is shown once | valid · expired · revoked | Settings → Team → Service tokens (Admin) · — · — |
 | **watchdog** / 看门狗 | watchdog (docs/91) | — (one per installation) | on · off | Settings → Supervision · alerts in a chat · `agentbox watchdog` |
 | **supervisor** / 监督者 | outside supervisor (docs/90) | the goal it watches | idle · watching · stopped | Settings → Supervision · — · `agentbox supervise`, `agentbox supervision` |
 | **deliverable** / 交付物 | `DeliverFile`, task deliverables (INV-1663) | file digest on the task | delivered · refused (broken file) | task detail → Deliverables · the file in the chat · `DeliverFile` tool, MCP `fetch_deliverable` |

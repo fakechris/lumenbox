@@ -41,6 +41,7 @@ import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts"; import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts"; import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
 import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
+import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
@@ -381,7 +382,7 @@ export const NEXT_HTML = `<!doctype html>
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
-<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}</style>
+<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}</style>
 </head>
 <body>
 <script>
@@ -523,6 +524,7 @@ ${NEXT_MANAGE_JS}
 ${NEXT_TEACH_JS}
 ${NEXT_SET_MINE_JS}
 ${NEXT_SET_PHONES_JS}
+${NEXT_SET_CLIENT_TOKENS_JS}
 ${NEXT_SET_MODEL_JS}
 ${NEXT_SET_DOORS_JS}
 ${NEXT_SET_TEAM_JS}
