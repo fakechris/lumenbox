@@ -245,7 +245,7 @@ import { MemoryAdmin } from "../host/memory-admin.ts";
 import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
 import { FollowUpBudget, type FollowUpItem } from "../host/follow-up-budget.ts"; import { quietWiring } from "./quiet-wiring.ts"; import { explainIdlePause } from "../host/routine-idle.ts";
 import { SessionEpochs } from "./session-epochs.ts";
-import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionsFor, viewerOf } from "./decisions.ts";
+import { OpenDesktops } from "./open-desktops.ts"; import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFromChat, expireApproval } from "./approval-answer.ts";
 import { type SecretAnswerDeps, type SecretRequest, answerSecret, dismissSecret } from "./secret-requests.ts"; import { personActions } from "./person-actions.ts"; import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts"; import { appRedirects, mobileRelayAddress, pushGatewayUrl } from "../config.ts"; // a personal installation's phones (INV-2327)
@@ -1110,7 +1110,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   let chatDesk: ReturnType<typeof admission> | undefined; // set once the admission below exists; until then a stranger knocks as before
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), broadcast, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
-  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => (principals.isKnown(identity) ? principals.resolve(identity) : undefined),
+  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.personOf(identity),
     mayAnswer: (agentId, personId) => roleAtLeast(principals.byId(personId)?.role ?? "viewer", "driver") && (principals.byId(personId)?.role === "admin" || mayEnterBox(registry.boxOf(agentId), personId)) };
   const channels = new ChannelManager({
     personFor: agentId => reach.addressFor(agentId),
@@ -2991,7 +2991,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.waiting(),
     paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: () => outbox.problems(), unanswered: () => involuteUnanswered,
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
-    nameOf: id => registry.tryGet(id)?.profile.name ?? principals.list().find(person => person.id === id)?.name ?? id, personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
+    nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
     workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id,
   };

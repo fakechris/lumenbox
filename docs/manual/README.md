@@ -4,7 +4,7 @@
      status: current
      covers: manual
      audience: user
-     updated: 2026-11-24
+     updated: 2026-11-29
 -->
 # The LumenBox manual
 
@@ -67,6 +67,8 @@ chat. A dash means there is no entry there yet.
 | watchdog | Settings → Supervision → Watchdog | a notice in the task's chat | `agentbox watchdog` | on · off | [supervision](supervision.md) |
 | supervisor | Settings → Supervision → Start a supervised goal | — | `agentbox supervise` | queued · running | [supervision](supervision.md) |
 | MCP endpoint | Settings → Mine → Your MCP tokens | — | `agentbox mcp` | token valid · revoked | [skills](skills.md) |
+| personal token (`/api/v1`) | Settings → Mine → Personal tokens for your scripts; shown once when issued | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
+| service token (`/api/v1`) | Settings → Team → Service tokens (Admin): read scopes and a view of which agents and work | — | — | valid · expired · revoked | [Settings reference](reference-settings.md) |
 | Owner (机主) | Settings → Team → People: Owner · 机主 | — | — | Owner, the only person | [channels](channels.md) |
 | Admin (管理员) | Settings → Team → People: role admin | `bind <code>` | — | viewer · driver · admin | [channels](channels.md) |
 

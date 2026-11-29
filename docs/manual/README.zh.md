@@ -4,8 +4,8 @@
      status: current
      covers: manual
      audience: user
-     source-updated: 2026-11-24
-     updated: 2026-11-24
+     source-updated: 2026-11-29
+     updated: 2026-11-29
 -->
 # LumenBox 使用手册
 
@@ -59,6 +59,8 @@
 | 看门狗 | 设置 → 监督 → 看门狗 | 任务聊天里的一条提醒 | `agentbox watchdog` | 开 · 关 | [监督](supervision.zh.md) |
 | 监督者 | 设置 → 监督 → 开始受监督的目标 | — | `agentbox supervise` | 排队中 · 运行中 | [监督](supervision.zh.md) |
 | MCP 端点 | 设置 → 我的 → 你的 MCP token | — | `agentbox mcp` | token 有效 · 已吊销 | [skill](skills.zh.md) |
+| 个人令牌（`/api/v1`） | 设置 → 我的 → 脚本用的个人令牌；签发时只显示一次 | — | — | 有效 · 已过期 · 已吊销 | [设置参考](reference-settings.zh.md) |
+| 服务令牌（`/api/v1`） | 设置 → 团队 → 服务令牌（管理员）：只读范围，以及能读哪些智能体和工作 | — | — | 有效 · 已过期 · 已吊销 | [设置参考](reference-settings.zh.md) |
 | 机主（Owner） | 设置 → 团队 → 人员：Owner · 机主 | — | — | 机主，唯一的人 | [渠道](channels.zh.md) |
 | 管理员（Admin） | 设置 → 团队 → 人员：角色 admin | `bind <code>` | — | 观察者 · 操作者 · 管理员 | [渠道](channels.zh.md) |
 

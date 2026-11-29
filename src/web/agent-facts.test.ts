@@ -9,7 +9,11 @@ import type { Draft } from "../host/outbox-drafts.ts";
 import type { PendingApproval } from "../host/policy.ts";
 import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
-import { type DecisionWorld, decisionsFor, type Viewer } from "./decisions.ts";
+import { type DecisionWorld, decisionNames, decisionsFor, type Viewer } from "./decisions.ts";
+import { Principals } from "../host/principals.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 function harness() {
   const working = new Set<string>();
@@ -45,8 +49,11 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   const { facts, state } = harness();
   const drafts: Draft[] = [], tasks: Task[] = [], held: { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[] = [];
   const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-agent-facts-"));
+  const roster = new Principals(join(dir, "principals.json"));
+  roster.save([{ id: "ann", name: "Ann", role: "driver", identities: ["feishu:ou_ann"] }, { id: "bea", name: "Bea", role: "driver", identities: [] }]);
   const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => [], routinesHeld: async () => held,
-    undeliverable: () => [], unanswered: () => [], nameOf: (id: string) => ({ ann: "Ann", bea: "Bea" })[id] ?? id, personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
+    undeliverable: () => [], unanswered: () => [], nameOf: decisionNames(() => undefined, roster), personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
     chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as unknown as DecisionWorld;
   const sees = { agent: () => true, box: () => true, task: () => true };
   const ann: Viewer = { principalId: "ann", identities: ["feishu:ou_ann"], all: false, sees }, bea: Viewer = { principalId: "bea", identities: [], all: false, sees };
@@ -84,9 +91,14 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   questions.push({ id: "q1", agentId: "ada", agentName: "Ada", conversation: "feishu-1", question: "Which account?", askedAt: 0, expiresAt: Date.now() + 60_000, forPerson: "ann" } as WatchedQuestion);
   assert.equal(facts.forAgent("ada", await agree(ann)).awaiting?.reason, "Which account?");
   assert.deepEqual(facts.forAgent("ada", await agree(bea)).waitingOn, { kind: "question", name: "Ann" });
+  // Asked in a chat by Ann's own linked account: the record holds the chat identity, and Bea still reads Ann's name (INV-2360).
+  questions[0] = { ...questions[0]!, forPerson: undefined, asker: "feishu:ou_ann" } as WatchedQuestion;
+  assert.deepEqual(facts.forAgent("ada", await agree(bea)).waitingOn, { kind: "question", name: "Ann" });
   // Asked in a chat by an account nobody on the roster answers to: Bea is told it waits on somebody else, never the account id.
   questions[0] = { ...questions[0]!, forPerson: undefined, asker: "feishu:ou_stranger" } as WatchedQuestion;
-  assert.deepEqual(facts.forAgent("ada", await agree(bea)).waitingOn, { kind: "question" });
+  waits = await agree(bea);
+  assert.deepEqual(facts.forAgent("ada", waits).waitingOn, { kind: "question" });
+  assert.ok(!JSON.stringify(facts.forAgent("ada", waits)).includes("ou_stranger"), "the account id appears nowhere on the row");
   questions.length = 0;
 
   // Nobody signed in, the desktop on its own: the operator is waited on for everything, as before, and for an agent at its spend line.
@@ -101,6 +113,7 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   waits = await agree(operator);
   assert.equal(facts.forAgent("ada", waits).awaiting, undefined, "answered, it clears: nothing else records it");
   assert.equal(facts.forAgent("ada").awaiting, undefined, "and a row read with no person's list waits on nobody");
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("the page's writes: viewed clears, unread restores, a stranger is refused, an unknown agent is 404", async () => {
