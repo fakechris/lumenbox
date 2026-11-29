@@ -43,7 +43,7 @@ import { PendingWork, isForkChild, pendingWorkPath } from "./pending-work.ts";
 import { ForkEvents, forkEventsPath } from "./fork-events.ts";
 import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
-import { DelegateSessions } from "./delegate-sessions.ts";
+import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesCarried } from "./presets.ts";
 import { EXTENSIONS_SERVER, Extensions, extensionsDir } from "./extensions.ts";
 import { Effects } from "./effects.ts"; import { reminderPrompt } from "./reminders.ts";
 import { Orchestrations } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
@@ -288,7 +288,7 @@ export class Orchestrator {
    */
   private readonly boxClients = new Map<string, BoxClient>(); private readonly boxConnectionErrors = new Map<string, string>();
   private readonly desktopResources = new Map<string, DesktopResources>();
-  private readonly resolutions = new Map<string, ResolutionConfig | undefined>();
+  private readonly resolutions = new Map<string, ResolutionConfig | undefined>(); private readonly boxEngines = new Map<string, readonly string[] | undefined>(); // what each image carries (INV-2359)
   private readonly boxAccesses = new Map<string, BoxClass>();
   /** One skills directory per box; the prompt shows an agent its own box's. */
   private readonly skillCaches = new Map<string, SkillCache>();
@@ -1178,7 +1178,7 @@ export class Orchestrator {
         this.box = client;
         this.boxClients.set(own, client);
         this.resolution = health.resolution;
-        this.resolutions.set(own, health.resolution);
+        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesCarried(health.contract));
         this.boxAccess = classifyBox(provisioner.boxName, loadConfig(), this.registry.box.name);
         this.boxAccesses.set(own, this.boxAccess);
         // Connecting again may be a different box — updated, recreated, restarted; nothing it had is guaranteed, and a remembered desktop is the one that never appears.
@@ -1229,7 +1229,7 @@ export class Orchestrator {
       const health = await client.health();
       this.boxClients.set(entry.id, client); this.boxConnected(entry.id);
       this.attachedHealthy.add(entry.id);
-      this.resolutions.set(entry.id, health.resolution);
+      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesCarried(health.contract));
       this.boxAccesses.set(entry.id, classifyBox(provisioner.boxName, loadConfig(), entry.name));
       this.forgetDesktopsOf(entry.id);
       const size = health.resolution ? `${health.resolution.display.width}x${health.resolution.display.height}` : "no display";
@@ -1944,7 +1944,7 @@ export class Orchestrator {
         // never a gate on it, and it logs its own failure.
         void this.rememberer.flush(agentId, conversationId, entries as HistoryEntry[]).catch(() => {});
       },
-      boxKind: this.boxEntryOf(agent.id).kind, boxWorkDir: this.boxEntryOf(agent.id).workDir,
+      boxKind: this.boxEntryOf(agent.id).kind, boxWorkDir: this.boxEntryOf(agent.id).workDir, boxEngines: this.boxEngines.get(this.boxEntryOf(agent.id).id),
       // The same cheap profile the summariser and the note-taker use: choosing memories is the least interesting work here.
       selectMemory: prompt => this.askCheaply(agent, prompt),
       resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
