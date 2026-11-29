@@ -347,8 +347,8 @@ function parseVncPath(
   path: string
 ): { index: number; upstream: string; viewOnly: boolean } | undefined {
   // Two prefixes for the same desktop. `/vnc-ro/` reaches the view-only x11vnc, and which one a
-  // person gets is decided upstream by their role — boxd does not authenticate this path at all, so
-  // it must not be the thing making that decision.
+  // person gets is decided upstream by their role — boxd checks only the server's box token here, not
+  // who the person is, so it must not be the thing making that decision.
   const match = /^\/(vnc|vnc-ro)\/(\d+)(\/.*)?$/.exec(path);
   if (!match) return undefined;
   const index = Number(match[2]);

@@ -1,6 +1,6 @@
 /**
  * Opaque ~131-bit `LumenPushToken[…]` capability tokens and ES256 (APNs) / RS256 (FCM) provider
- * JWT signing over Node's built-in `node:crypto` (docs/109 §5, INV-2215).
+ * JWT signing over Node's built-in `node:crypto` (docs/110 §5, INV-2215).
  */
 
 import { createPrivateKey, createSign, randomBytes } from "node:crypto";

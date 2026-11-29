@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: compatibility
-     updated: 2026-11-28
+     updated: 2026-11-29
 -->
 # What stays stable: release lines, the stable list, remote access, and the client API
 
@@ -110,7 +110,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |
-| Desktop | `POST /desktops/{agentId}/tickets` → a link valid for one use within 60 s, `view` or `control` | `desktop:view`, `desktop:control` |
+| Desktop | `POST /desktops/{agentId}/tickets` → a link valid for one use within 60 s, `view` (`control` is refused in v1: §8.1, `src/web/client-api/desktops.ts`) | `desktop:view` |
 
 Not in v1, on purpose: administration (people, quotas, settings, provider keys), skills and
 routines authoring, anything about the box itself, and standing (`"always"`) approval grants from a
@@ -159,7 +159,7 @@ one that refuses and says why is the product.
 | R9 | Security backlog items S-2, S-3, S-4 (docs/10) closed | – | S-2 | all three |
 | R10 | An outside security review of the remote surface, a published contact for reports, a list of third-party components per release | – | – | required before the first public deployment is sold |
 
-Today (0.4.9): the desktop stream is reachable only through the box daemon behind the box token,
+As it stood at 0.4.9, before the parts below were built: the desktop stream is reachable only through the box daemon behind the box token,
 the daemon is published on loopback, and the web server picks the driving or the view-only stream
 from the person's role. That is sound for **local**. For **private** and **public**, R1–R4 and
 R6–R7 are not met: the server speaks plain HTTP, the cookie is not `Secure`, one shared token
@@ -287,11 +287,11 @@ first delivery; the client API is needed only when they show the board on a scre
 | Step | Contents | State |
 |---|---|---|
 | 1. Stable line | §2 branch and release process; §6 home format, migrations, upgrade fixture; §7 snapshot and deprecation list; single-engine image gate | Not built. `BOXD_PROTOCOL`, the template format check and the update/rollback path exist |
-| 2. Organisation onboarding | docs/109: DingTalk sign-in, activation that makes the person, their box and their agent, the first chat, organisation skills | Not built. Feishu sign-in, the directory sync, roles, quotas and personal boxes on Kubernetes exist |
+| 2. Organisation onboarding | docs/109: DingTalk sign-in, activation that makes the person, their box and their agent, the first chat, organisation skills | Built; docs/109 §9 says step by step what stands |
 | 3. Remote access, private level | §5 R1–R8 at **private**, and R9's part for that level (S-2 of docs/10 closed); a cluster rerun of what 0.4.8 fixed (sessions across a restart, Admins managing every member's box) | Part built (INV-2204 parts 1–3): the declared level and its start-up check, R1, R2, R4, R5 (except a strict `script-src`), R6, R7, R8, and S-2 closed for private. Not done: the kind pass through a TLS Ingress. Role-chosen view-only stream, per-person hashed MCP tokens and the audit export exist |
 | 4. Client API, read slice | `/meta`, `/me`, `/agents`, `/work`, `/board`, `/events`, `/changes`; pure default-deny route table; service and personal tokens with scopes and views; OpenAPI + contract tests | Built (INV-2213, three parts): `/meta`, `/me`, `/agents`, `/work` (with history), `/board`, `/changes`, `/events`, the route table, personal and service tokens, the OpenAPI document on the surface ratchet, the contract tests and the Swift and Kotlin generation check — §8.1. The page has no form for the tokens yet (INV-2316); minting asks for a sign-in in the last ten minutes (INV-2318, §8.1) |
 | 5. Client API, the rest; remote access, public level | Auth & device credentials, polymorphic decisions, conversations & uploads, deliverables, desktop tickets; R9–R10 | Built (INV-2214 parts 1–4): auth and device credentials; decisions, the inbox and step-up; conversations, uploads and the live stream; deliverables and desktop view tickets, §8.1. R9–R10 (INV-2217, §5 part 5): built, except the outside review R10 asks of a person |
-| 6. Shared storage for an organisation; mobile apps | Shared storage: a design of its own. Native iOS and Android clients, encrypted relay and wake-only push: docs/110 | Decided in docs/110; not built |
+| 6. Shared storage for an organisation; mobile apps | Shared storage: a design of its own. Native iOS and Android clients, encrypted relay and wake-only push: docs/110 | Decided in docs/110. Shared storage not built; the server's halves of the phone relay and push are built (`src/web/phone-relay.ts`, `src/web/client-api/push.ts`, docs/110 §3.2.1, §5.1); the apps are in their own repositories |
 
 ### 8.1 The client API as built (INV-2213)
 

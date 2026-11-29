@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: identity-and-authority
-     updated: 2026-11-27
+     updated: 2026-11-29
 -->
 # The domain model: people, doors, workers, rooms
 
@@ -495,7 +495,7 @@ that per-agent and per-chat scopes are retired.
 | --- | --- | --- | --- |
 | **Installation** | one host process, one Principal roster, one config | the default **Bundle**, the org-level instructions, the doors, the boxes | Organization |
 | **Box** | a room and a machine: the inner gate and the runtime in one | `members`, its **Bundles**, box-level instructions, its shared-memory shard, its desktops, its logins, its egress list | Workspace + Environment |
-| **Door** | a channel record: an entrance into one box | `boxId`, `defaultAgent`, incarnation, name rules, guest toggle. **No authority.** | Channel |
+| **Door** | a channel record: a way in; who a message reaches is decided from who wrote it (§2 Routing), and `boxId` names the box of its `defaultAgent` | `boxId`, `defaultAgent`, incarnation, name rules, guest toggle. **No authority.** | Channel |
 | **Agent** | a worker in one box | persona, model, `tools` (labour shaping only, §0), its own memory | — |
 | **Session** | one person-opened turn on an agent's conversation | the turn ledger, the transcript entries | Session |
 | **Routine** | a time- or event-triggered turn, a file in the box with provenance | schedule, trigger, deliver-to | Routine |
