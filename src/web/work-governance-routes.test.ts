@@ -98,7 +98,8 @@ test("a bulk disposal is on the administration ledger before it bars anything, a
     // The ledger cannot be written: nothing is barred or acted on, and the answer says why.
     mkdirSync(ledger);
     const refused = await apply("op-unwritten-1");
-    assert.deepEqual([refused?.status, (refused?.body as { code?: string }).code], [503, "admin-ledger-failed"]);
+    assert.ok(refused);
+    assert.deepEqual([refused.status, (refused.body as { code?: string }).code], [503, "admin-ledger-failed"]);
     assert.deepEqual(applied, []);
     assert.equal(service.ledger.operation("op-unwritten-1"), undefined, "no operation, so no item is barred");
     rmSync(ledger, { recursive: true });
