@@ -2,8 +2,11 @@
  * What the agents remember, on the rebuilt page (INV-1825): each agent's own memory and what it
  * shares with its team, line by line, with a way to correct or withdraw a line; what waits to become
  * the organisation's knowledge; and what the organisation already holds, which can be marked
- * unverified, withdrawn or replaced. Nothing here is deleted without a second press.
+ * unverified, withdrawn or replaced. Nothing here is deleted without a second press. Where a line was learned, and
+ * withdrawing that place with everything learned from it, is next-set-memory-source-ui.ts's (INV-2352).
  */
+import { NEXT_SET_MEMORY_SOURCE_JS } from "./next-set-memory-source-ui.ts";
+
 export const NEXT_SET_MEMORY_JS = `
 var memory = { agents: null, boxes: {}, error: "", open: "", lines: null, review: null, items: null, editing: "" };
 
@@ -27,7 +30,8 @@ function loadMemoryOf(agentId) {
 /** One remembered line with what can be done to it. A line that was withdrawn or is held is shown as that, and left alone. */
 function memoryLine(agentId, scope, line) {
   var item = el("div", "fact"), text = el("span", ""), acts = el("span", "acts"), id = scope + ":" + line.key + ":" + line.version;
-  var note = [line.kind, new Date(line.at).toLocaleDateString(), line.source || "", line.status !== "live" ? t("ui.next.memory.status." + line.status) : ""].filter(Boolean).join(" · ");
+  var state = line.status !== "live" ? t("ui.next.memory.status." + line.status) + (line.retractedBy ? " (" + line.retractedBy + ")" : "") : "";
+  var note = [line.kind, new Date(line.at).toLocaleDateString(), line.source || "", state].filter(Boolean).join(" · ");
   var change = function (body, done) {
     postJson("/api/memory/change", Object.assign({ agent: agentId, scope: scope, key: line.key, version: line.version }, body)).then(function (got) {
       memory.lines = { own: got.own || [], shared: got.shared || [] }; memory.editing = ""; toast(done); render();
@@ -59,6 +63,7 @@ function memoryLine(agentId, scope, line) {
     }
   }
   item.appendChild(text); item.appendChild(acts);
+  if (memory.editing !== id) memorySourceInto(agentId, scope, line, text, item);
   return item;
 }
 
@@ -151,4 +156,4 @@ function renderMemoryPane(view) {
   if (memory.agents === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadMemory(); return; }
   [orgReviewBlock(), agentMemoryBlock(), orgItemsBlock()].forEach(function (block) { if (block) view.appendChild(block); });
 }
-`;
+${NEXT_SET_MEMORY_SOURCE_JS}`;

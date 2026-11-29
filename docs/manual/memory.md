@@ -4,7 +4,7 @@
      status: current
      covers: memory
      audience: user
-     updated: 2026-11-06
+     updated: 2026-11-29
 -->
 # Memory
 
@@ -26,10 +26,17 @@ under Team memory.
 
 ### In the app
 
-- **Read it:** Settings → Memory lists the agents by sandbox, with how many lines each keeps. Open
-  an agent to read its lines; team lines are marked `· team`.
-- **Correct a line:** press *Edit* on the line. **Remove one:** press *Withdraw*. To remove
-  everything learned from one source, press *Withdraw <source>*.
+- **Read it:** Settings → Memory lists the agents with their sandbox and how many lines each
+  keeps, withdraws and holds for review. Press an agent to read its lines, under *Its own* and
+  *Shared with its team*. A line learned from a conversation says *Learned from:* and where.
+- **Correct a line:** press *Correct* on the line. **Remove one:** press *Withdraw*, then
+  *Confirm: withdraw this line*.
+- **Remove everything learned from one source:** on a line, press *Withdraw source <source>*. The
+  page first says how many lines of its own memory and of what it shares with its team were
+  learned there, and lists them; press *Withdraw N line(s)* to do it, or *Cancel*. They stop being
+  used, and nothing is learned from that source again. The conversation itself is not deleted, and
+  the lines stay in the list marked withdrawn. It cannot be undone. Anyone who may drive the agent
+  and is in its sandbox may do it; a viewer may not.
 - **Review team writes:** Settings → Team → Team memory. Tick *Review first*, then *Approve* or
   *Reject* each write that waits.
 - **What agents know about you:** Settings → Mine → About me. Your own lines outrank what agents
