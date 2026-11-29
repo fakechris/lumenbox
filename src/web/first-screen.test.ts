@@ -189,6 +189,7 @@ test("INV-2311: state words are four, a failed sandbox always has its reason and
   assert.deepEqual([of({ connected: true }).state, of({}, { starting: true }).state, of({}).state, of({}, { failed: "exit 1" }).state], ["ready", "preparing", "stopped", "failed"]);
   const theirs = firstScreen.sandboxesOf([{ id: "p1", name: "Alice's", personal: true }, { id: "vm", name: "Grok Bot" }], { ...facts, edition: "organisation", admin: false });
   assert.deepEqual(theirs.map(box => [box.name, box.state, box.reason, box.act]), [["Alice's", "failed", "noAnswer", undefined], ["Grok Bot", "stopped", undefined, undefined]]);
+  assert.deepEqual(firstScreen.sandboxesOf([{ id: "default", name: "Default", connected: true }, { id: "tc", name: "this-computer", kind: "host", connected: true, members: [] }], facts).map(box => box.name), ["Default"], "a box nobody may use — this computer's native environment — has no heading");
   for (const raw of ["ImagePullBackOff", "0/3 nodes: Insufficient memory", "connect ECONNREFUSED", "exit 137"]) assert.ok(tr(`ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, "en") !== `ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, raw);
   const member = { admin: false, key: true, door: false, quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false };
   const model = (admin: boolean) => firstScreen.gettingStartedOf({ ...member, admin, key: false, yours: undefined, door: true }).map(step => [step.words, step.act?.to]);

@@ -16,7 +16,7 @@
  */
 
 /** A sandbox as `/api/boxes` lists it. */
-interface SandboxRow { id: string; name: string; kind?: string; connected?: boolean; personal?: boolean; yours?: boolean }
+interface SandboxRow { id: string; name: string; kind?: string; connected?: boolean; personal?: boolean; yours?: boolean; members?: string | readonly string[] }
 
 /** What the page knows besides the list: whose installation, whose box is starting, why it did not. */
 interface SandboxFacts {
@@ -49,7 +49,8 @@ function sandboxReasonOf(raw: string | undefined): string {
 
 /** The sandboxes the person has a heading for, theirs first, each with its state. */
 function sandboxesOf(list: readonly SandboxRow[], facts: SandboxFacts): Sandbox[] {
-  const shown = list.map(box => {
+  // A box nobody may use has no heading: this computer's native environment, which the app runs and no agent lives in (INV-2393).
+  const shown = list.filter(box => !(Array.isArray(box.members) && box.members.length === 0)).map(box => {
     const yours = !!box.yours || (facts.edition === "personal" && box.id === facts.own);
     const one: Sandbox = { id: box.id, name: box.name, yours, state: "ready" };
     if (box.connected) return one;
