@@ -5387,7 +5387,8 @@ test("an answer written on a request the member parked on the person starts the 
     { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "拿到模板，开始建。" } },
     { say: "收到，我按模板建。" },
   ];
-  let calls = 0, before = 0, between = 0, admitted: string | undefined, waiting = "";
+  const { receiptOf } = await import("./person-word.ts");
+  let calls = 0, before = 0, between = 0, admitted: string | undefined, waiting = "", asked: ReturnType<typeof receiptOf>;
   const result = await runEpisode({
     team: [{ name: "Ada" }], says: [], tasks,
     script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
@@ -5395,7 +5396,7 @@ test("an answer written on a request the member parked on the person starts the 
       await say("你可以创建agent吗，我已经做好 template了");
       before = calls; admitted = tasks.get("t1")?.workRoot?.state.id;
       await say("你能够访问我们 local的文件吗");
-      between = calls; waiting = tasks.get("t1")!.status;
+      between = calls; waiting = tasks.get("t1")!.status; asked = receiptOf(tasks.get("t1")!);
       // What a reply typed under the card posts: a note on the work it answers, nothing said in the conversation.
       tasks.update("t1", { note: "模板在 templates/ops.md，建两个。" }, "web");
       await bus.idle();
@@ -5406,9 +5407,49 @@ test("an answer written on a request the member parked on the person starts the 
     assert.equal(before, 2, "parked on the person, and the turn ended");
     assert.equal(between - before, 1, "what the person says meanwhile is not held behind the waiting request");
     assert.equal(waiting, "blocked", "and it does not settle the request: that is the member's to do");
+    assert.equal(asked, undefined, "a request to do something is answered on its card, never by typing (INV-2384)");
     assert.equal(calls - between, 2, "the answer started a turn: it used to start none");
     assert.match(read[3]!, /The person answered on t1 .*templates\/ops\.md/s, "and the answer is what the member reads");
     assert.notEqual(tasks.get("t1")!.status, "blocked", "so the request no longer waits on the person");
+  } finally { result.cleanup(); }
+});
+
+// INV-2384: Ada needed words from Chris ("paste the template here") and the card offered "I've done it / Skip for now":
+// nowhere to put them. Asked something in a chat, you reply. So a request for words says "reply below", and his next
+// message in the conversation is the answer: his own bubble, read by Ada once, as his message, under the work it answers;
+// the request settles on his words and stops waiting on him.
+test("a request for words is answered by the person's next message in the conversation: one bubble, one turn, read once, and the request settled with their words", async () => {
+  const { receiptOf, personWordsIn } = await import("./person-word.ts");
+  const tasks = new TaskStore(null), read: string[] = [];
+  const replies = [
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。" } },
+    { say: "名字由你定：在下面回复我就行。" },
+    { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "名字定为 Lumen，开始建。" } },
+    { say: "好，建 Lumen。" },
+  ];
+  let calls = 0, before = 0, work: string | undefined, registry!: AgentRegistry, front = "";
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, principalId: "chris",
+    script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
+    drive: async ({ say, registry: agents, frontId }) => {
+      registry = agents; front = frontId;
+      await say("帮我按模板建一个 agent");
+      before = calls; work = tasks.get("t1")?.workRoot?.state.id;
+      await say("叫它 Lumen");
+    },
+  });
+  try {
+    assert.equal(before, 2, "parked on Chris with a request for words, and the turn ended");
+    assert.equal(calls - before, 2, "his message started one turn");
+    assert.match(read[2]!, /叫它 Lumen/, "Ada reads his words");
+    assert.doesNotMatch(read.join("\n"), /The person answered on/, "once, as his message: not again as an answer on the card");
+    const said = registry.readTranscript(front) as { role?: string; kind?: string; text?: unknown; work?: { id?: string } }[];
+    assert.equal(said.filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes("叫它 Lumen")).length, 1, "one bubble");
+    assert.deepEqual(said.flatMap(entry => (typeof entry.text === "string" ? personWordsIn(entry.text) : [])), [], "and no host notice carrying it a second time");
+    const receipt = receiptOf(tasks.get("t1")!);
+    assert.deepEqual([receipt?.what, receipt?.text, receipt?.by, receipt?.heard], ["answered", "叫它 Lumen", "chris", true], "the request is settled with his words, said in the conversation");
+    assert.equal(tasks.get("t1")!.workRoot?.state.id, work, "under the work it answers");
+    assert.notEqual(tasks.get("t1")!.status, "blocked", "and Ada carried on from it");
   } finally { result.cleanup(); }
 });
 

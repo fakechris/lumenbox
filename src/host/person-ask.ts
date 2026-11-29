@@ -17,15 +17,16 @@
  * under the fixed sentences that were there before.
  *
  * The title's name says what is in the way, and the buttons follow it: something the person does
- * elsewhere, a go-ahead, or a result to look at. It grants nothing: a go-ahead given on this card is
+ * elsewhere, words only they can give (INV-2384: answered by replying in the conversation), a go-ahead,
+ * or a result to look at. It grants nothing: a go-ahead given on this card is
  * the person's word to the member, as a typed reply is. What the policy gate holds is asked for by
  * the gate, on its own card.
  */
 import { isFence, opener, type NoteNames } from "./labelled-note.ts";
 import type { Task } from "./tasks.ts";
 
-/** What is in the way: the person does something elsewhere, gives a go-ahead, or looks at a result. */
-export const ASK_KINDS = ["act", "approve", "check"] as const;
+/** What is in the way: the person does something elsewhere, tells the member something, gives a go-ahead, or looks at a result. */
+export const ASK_KINDS = ["act", "tell", "approve", "check"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
 
 /** The sentences under the title, in the order they are shown. */
@@ -39,6 +40,7 @@ export interface PersonAsk { kind: AskKind; title: string; said: AskSaid[]; lang
 
 const NAMES: NoteNames<AskKind | AskSentence> = {
   act: { en: ["Please do", "Your move", "Needs you"], zh: ["请你做", "需要你做", "需要你"] },
+  tell: { en: ["Please tell me", "Tell me", "Please send me"], zh: ["请告诉我", "告诉我", "请发给我"] },
   approve: { en: ["Please approve", "Please allow"], zh: ["请你批准", "请批准", "请你放行"] },
   check: { en: ["Please check", "Please confirm", "Please review"], zh: ["请你确认", "请你过目", "请你检查"] },
   happened: { en: ["What happened", "Happened"], zh: ["发生了什么", "发生了"] },
@@ -59,7 +61,7 @@ const both = (key: AskKind | AskSentence): string => `${askLabel(key, "en")} (${
  */
 export const PERSON_ASK_RULE =
   "When work waits on the person, say so on its task — Tasks update to blocked, or submit — in a note that opens with the action, labelled in their language: " +
-  `${both("act")}, ${both("approve")} or ${both("check")} — an imperative with its object. Then one line each: ` +
+  `${both("act")}, ${both("approve")} or ${both("check")} — an imperative with its object; ${both("tell")} when you need their words. Then one line each: ` +
   `${both("happened")}; ${both("why")}; ${both("how")} — the exact step, with link or location; ${both("meanwhile")} — what you keep doing; ${both("unverified")}. ` +
   "For a go-ahead, `options` name its two buttons by what happens (\"Send it\", \"Don't send\"). While you wait, keep doing whatever else does not need them.";
 

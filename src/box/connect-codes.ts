@@ -66,6 +66,16 @@ export interface NodeRecord {
   lastSeenAt?: string;
   version?: string;
   revoked?: { at: string; by: string };
+  /** Boxes the node said did not start, and why (INV-2390); a box leaves the list when it registers. */
+  failedBoxes?: NodeBoxFailure[];
+}
+
+/** One box a node could not start: its name, its kind as the node sent it, the node's reason, when it said so. */
+export interface NodeBoxFailure {
+  name: string;
+  kind: "docker" | "host";
+  reason: string;
+  at: string;
 }
 
 /** A node as a list shows it: never the credential's hash. */
@@ -211,6 +221,18 @@ export class ConnectCodeStore {
     if (node === undefined) return;
     node.lastSeenAt = this.now().toISOString();
     if (version !== undefined) node.version = version;
+    this.persist();
+  }
+
+  /** A box of the node did not start (`reason`), or did (undefined): what the organisation's Boxes list says of it. */
+  nodeBoxFailed(nodeId: string, name: string, failure: { kind: "docker" | "host"; reason: string } | undefined): void {
+    const node = this.nodes.find(entry => entry.id === nodeId);
+    if (node === undefined) return;
+    const others = (node.failedBoxes ?? []).filter(entry => entry.name !== name);
+    if (failure === undefined && others.length === (node.failedBoxes ?? []).length) return;
+    const next = failure === undefined ? others : [...others, { name, kind: failure.kind, reason: failure.reason.slice(0, 500), at: this.now().toISOString() }];
+    if (next.length > 0) node.failedBoxes = next;
+    else delete node.failedBoxes;
     this.persist();
   }
 

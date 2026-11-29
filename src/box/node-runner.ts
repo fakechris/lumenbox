@@ -9,6 +9,10 @@
  * stopped and the runner ends with `revoked`, so a machine that was cut off is not left serving a
  * daemon to anybody. An organisation that cannot be reached is not a revocation: the runner keeps
  * its boxes up and tries again on the next beat.
+ *
+ * A box that does not start is not only a line in this machine's log, which nobody at the
+ * organisation reads (INV-2390): every beat tells the organisation it failed and why, and its Boxes
+ * list shows it so until the box registers.
  */
 
 import type { Repository } from "../host/bundles.ts";
@@ -42,6 +46,7 @@ type Answer = { ok: true; state?: string } | { ok: false; status: number; code?:
 export class NodeRunner {
   private timer: ReturnType<typeof setInterval> | undefined;
   private started: { box: NodeBox; endpoint: Awaited<ReturnType<NodeBox["start"]>> }[] = [];
+  private failed: { box: NodeBox; reason: string }[] = [];
   private ending: ((end: NodeEnd) => void) | undefined;
   /** Set by stop(): a box that finishes starting afterwards is stopped at once, and no beat registers anything. */
   private stopping = false;
@@ -51,13 +56,15 @@ export class NodeRunner {
     this.done = new Promise(resolve => { this.ending = resolve; });
   }
 
-  private async register(box: NodeBox, endpoint: Awaited<ReturnType<NodeBox["start"]>>): Promise<Answer> {
+  /** Registers a box that is up, or (`failed`, the reason) says that it did not start. */
+  private async register(box: NodeBox, about: Awaited<ReturnType<NodeBox["start"]>> | { failed: string }): Promise<Answer> {
     const fetchImpl = this.options.fetchImpl ?? fetch;
+    const endpoint = "failed" in about ? { failed: about.failed } : { baseUrl: about.baseUrl, token: about.token, ...(about.workDir !== undefined ? { workDir: about.workDir } : {}), ...(about.repositories !== undefined ? { repositories: about.repositories } : {}), ...(about.screen === true ? { screen: true } : {}) };
     try {
       const response = await fetchImpl(`${this.options.control.replace(/\/+$/, "")}/api/boxes/register`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ node: this.options.credential, name: box.name, kind: box.kind, baseUrl: endpoint.baseUrl, token: endpoint.token, version: this.options.version, ...(endpoint.workDir !== undefined ? { workDir: endpoint.workDir } : {}), ...(endpoint.repositories !== undefined ? { repositories: endpoint.repositories } : {}), ...(endpoint.screen === true ? { screen: true } : {}) }),
+        body: JSON.stringify({ node: this.options.credential, name: box.name, kind: box.kind, version: this.options.version, ...endpoint }),
         signal: AbortSignal.timeout(20_000),
       });
       const reply = (await response.json().catch(() => ({}))) as { code?: string; state?: string };
@@ -67,11 +74,11 @@ export class NodeRunner {
     }
   }
 
-  /** One pass: every box registered (or re-registered); a revocation ends the node. */
+  /** One pass: every box registered (or re-registered), every box that did not start reported; a revocation ends the node. */
   async beat(): Promise<void> {
-    for (const { box, endpoint } of [...this.started]) {
+    for (const { box, about } of [...this.started.map(({ box, endpoint }) => ({ box, about: endpoint })), ...this.failed.map(({ box, reason }) => ({ box, about: { failed: reason } }))]) {
       if (this.stopping) return;
-      const answer = await this.register(box, endpoint);
+      const answer = await this.register(box, about);
       if (answer.ok) continue;
       if (answer.code === "node-revoked" || answer.code === "node-unknown") {
         this.options.log(`node: the organisation ${answer.code === "node-revoked" ? "revoked this node" : "no longer knows this node's credential"}; stopping its boxes`);
@@ -82,7 +89,7 @@ export class NodeRunner {
     }
   }
 
-  /** Starts every box, registers them, and keeps the heartbeat. A box that does not start is reported and skipped. */
+  /** Starts every box, registers them, and keeps the heartbeat. A box that does not start is reported to the organisation and skipped. */
   async start(): Promise<void> {
     for (const box of this.options.boxes) {
       try {
@@ -91,10 +98,12 @@ export class NodeRunner {
         this.started.push({ box, endpoint });
         this.options.log(`node: ${box.name} (${box.kind === "host" ? "native environment" : "docker"}) up at ${endpoint.baseUrl}`);
       } catch (error) {
-        this.options.log(`node: ${box.name} did not start: ${error instanceof Error ? error.message : String(error)}`);
+        const reason = error instanceof Error ? error.message : String(error);
+        this.failed.push({ box, reason });
+        this.options.log(`node: ${box.name} did not start: ${reason}`);
       }
     }
-    if (this.started.length === 0) {
+    if (this.started.length === 0 && this.failed.length === 0) {
       this.options.log("node: no box started; nothing to register");
       await this.stop("stopped");
       return;
@@ -110,6 +119,7 @@ export class NodeRunner {
     this.timer = undefined;
     const boxes = this.started;
     this.started = [];
+    this.failed = [];
     for (const { box } of boxes) await box.stop().catch(error => this.options.log(`node: ${box.name} did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`));
     const ending = this.ending;
     this.ending = undefined;

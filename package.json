@@ -84,6 +84,7 @@
       "assets/**",
       "vendor/**",
       "dist/third-party-licenses.txt",
+      "docker/box/boxd.cjs",
       "package.json",
       "!src/**/*.test.ts"
     ],

@@ -61,6 +61,11 @@ function quotaBlock() {
   return box;
 }
 
+/** One box of a node: its name and state; one that did not start says why, in the node's words (INV-2390). */
+function nodeBoxLine(row) {
+  return row.name + " (" + (row.state === "failed" ? t("ui.next.boxset.nodeBoxFailed", { reason: row.stateMessage || "" }) : row.state) + ")";
+}
+
 /** Machines enrolled to carry computers for the organisation; revoking one takes its computers away with it, so it is asked for twice. */
 function nodesBlock() {
   var nodes = boxMore.nodes;
@@ -68,7 +73,7 @@ function nodesBlock() {
   var box = el("section", "setting");
   box.appendChild(el("h2", "group", t("ui.next.boxset.nodes")));
   nodes.forEach(function (node) {
-    var line = el("div", "fact"), text = el("span", ""), boxes2 = (node.boxes || []).map(function (row) { return row.name + " (" + row.state + ")"; }).join(", ");
+    var line = el("div", "fact"), text = el("span", ""), boxes2 = (node.boxes || []).map(nodeBoxLine).join(", ");
     text.appendChild(el("b", "", node.name));
     text.appendChild(el("div", "why", [node.revoked ? t("ui.next.boxset.revoked") : "", node.version || "", node.lastSeenAt ? new Date(node.lastSeenAt).toLocaleString() : "", boxes2].filter(Boolean).join(" · ")));
     line.appendChild(text);

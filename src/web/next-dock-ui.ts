@@ -166,12 +166,26 @@ function receiptsAmong() {
     return row.receipt && row.assigneeId === chat.agentId && (row.conversation || "main") === chat.conversation && Date.now() - Date.parse(row.receipt.at) < RECEIPT_KEEP;
   }).sort(function (a, b) { return String(a.receipt.at).localeCompare(String(b.receipt.at)); });
   // What the person wrote is shown as theirs: from the record once the agent has heard it, as a bubble until then.
-  left = left.filter(function (row) { return !(receiptSaid(row.receipt) && receiptHeard(row)); });
-  var draw = function (row) { return receiptSaid(row.receipt) ? receiptBubble(row) : receiptLine(row); };
+  left = left.filter(function (row) { return !(receiptSaid(row.receipt) && !row.receipt.heard && receiptHeard(row)); });
+  // Typed in the conversation (INV-2384): the message is already the person's bubble, so the request it settled is a line under it.
+  var draw = function (row) { return receiptSaid(row.receipt) && !row.receipt.heard ? receiptBubble(row) : receiptLine(row); }, typed = [];
+  var due = function (receipt) { return !receipt.heard || typed.some(function (text) { return text.indexOf(String(receipt.text).replace(/…$/, "")) === 0; }); };
   return {
-    before: function (entry) { var out = []; while (left.length && entry.at && left[0].receipt.at <= entry.at) out.push(draw(left.shift())); return out; },
+    before: function (entry) {
+      var out = [];
+      while (left.length && entry.at && left[0].receipt.at <= entry.at && due(left[0].receipt)) out.push(draw(left.shift()));
+      if (entry.role === "user") typed.push(String(entry.text));
+      return out;
+    },
     rest: function () { return left.splice(0).map(draw); },
   };
+}
+
+/** The request for words a message typed here answers (INV-2384): the newest still waiting, as the host picks it (person-word.ts). */
+function typedAnswers() {
+  var asked = function (row) { return ((row.history || []).filter(function (change) { return change.by === row.assigneeId && change.status === "blocked"; }).pop() || row).at || ""; };
+  var rows = next.rows.filter(function (row) { return waitsHere(row) && nextNeedOf(row) === "tell"; });
+  return rows.sort(function (a, b) { return String(asked(b)).localeCompare(String(asked(a))); })[0] || null;
 }
 
 /** The work a typed reply is about: only the card the person pressed Reply on, while it is on show. Otherwise the box is the conversation. */

@@ -19,14 +19,16 @@
  * It grants nothing — the policy gate asks for what it holds on its own card.
  */
 import { BOOKKEEPERS } from "./review-settle.ts";
-import { splitAsk } from "./person-ask.ts";
-import type { Task, TaskChange } from "./tasks.ts";
+import { askOf, splitAsk } from "./person-ask.ts";
+import type { Task, TaskChange, TaskStore } from "./tasks.ts";
+import { personMessage } from "../agents/work-attention.ts";
+import type { InboundMessage } from "../agents/bus.ts";
 
 /** How a wait ended: the result accepted, sent back, the request answered, the work dropped, or ended by the host with nobody's word. */
 export type ReceiptKind = "accepted" | "returned" | "answered" | "dropped" | "closed" | "lapsed";
 
-/** One settled wait: what was asked, how it ended, who ended it, when, and what they said. */
-export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string }
+/** One settled wait: what was asked, how it ended, who ended it, when, what they said, and whether they said it in the conversation (INV-2384). */
+export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string; heard?: true }
 
 const clip = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
@@ -63,7 +65,7 @@ function settlement(task: Pick<Task, "history" | "assigneeId" | "title">, isAgen
     const change = task.history[index]!, what = answerIn(change, asked.status, task, isAgent);
     if (what === undefined) continue;
     const said = what === "closed" || what === "lapsed" ? "" : (change.note ?? "").trim();
-    return { index, receipt: { what, title: splitAsk(asked.note).ask?.title ?? task.title, by: change.by, at: change.at, ...(said !== "" ? { text: clip(said, 600) } : {}) } };
+    return { index, receipt: { what, title: splitAsk(asked.note).ask?.title ?? task.title, by: change.by, at: change.at, ...(said !== "" ? { text: clip(said, 600) } : {}), ...(change.heard ? { heard: true as const } : {}) } };
   }
   return undefined;
 }
@@ -126,9 +128,46 @@ export function watchPersonWord(
     // Only the change just made: an answer already on the record when something else moves is not said again.
     if (found === undefined || found.index !== task.history.length - 1 || task.assigneeId === undefined || task.proposedBy !== undefined) return;
     if (found.receipt.what !== "returned" && found.receipt.what !== "answered") return;
+    if (found.receipt.heard) return; // typed in the conversation: the member has it as the person's message already (answerTyped)
     const key = `${task.id}#${found.index}`;
     if (told.has(key)) return;
     told.add(key);
     deliver(task, personWordLine(task, found.receipt), found.receipt.text !== undefined ? found.receipt.by : undefined);
   });
+}
+
+/** The work a task is part of, by id: what a person's message must have been admitted to for it to answer the task's request. */
+const workOf = (task: Task): string | undefined => task.workRoot?.state.id ?? task.pursuit?.workId ?? task.progress?.active?.workId;
+
+/**
+ * Whom a request waits on (INV-2329/2340, as for a question): the person whose work it is, else the person who asked for the
+ * task; undefined when an agent asked for it, which makes it nobody's in particular.
+ */
+const waitsOn = (task: Task, isAgent: (id: string) => boolean): string | undefined =>
+  task.workRoot?.state.principal ?? (isAgent(task.requester) ? undefined : task.requester);
+
+/**
+ * A request for words is answered by replying in the conversation (INV-2384). The member asked "Please tell me: …" and the card
+ * says to reply below, as every chat does when it is asked something: so the person's next message in that conversation is
+ * their answer. It stays what it was — their bubble, delivered to the member as their message, in the work the request is
+ * part of — and it is also written on the task as their word, by the one write a card's Reply makes, so the card becomes its
+ * answered line and nothing waits on them any more. The write is marked `heard`, and `watchPersonWord` does not deliver it
+ * again: the member reads the words once, as the person's message.
+ *
+ * Only the newest unanswered request for words of that member in that conversation, waiting on the person who wrote: a
+ * request to do something, a go-ahead, a result to look at and what the policy gate holds are answered on their cards, never
+ * by typing; one the person put off is not on show and is left alone; a press, a chat's task message and a message
+ * admitted to other work answer nothing here.
+ */
+export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()): void {
+  // Typed, not pressed: a card's press and a chat's task message are admitted unsteerable, to the work they name.
+  if (!personMessage(message) || message.steerable === false || message.text.trim() === "") return;
+  const conversation = message.conversation ?? "main", by = message.principalId ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
+  const askedAt = (task: Task) => task.history.findLast(change => change.by === task.assigneeId && change.status === "blocked")?.at ?? "";
+  const open = tasks.list().filter(task =>
+    task.status === "blocked" && task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && askOf(task)?.kind === "tell" &&
+    !(Date.parse(task.snoozeUntil ?? "") > now) && receiptOf(task, isAgent) === undefined &&
+    (waitsOn(task, isAgent) ?? by) === by && (workOf(task) === undefined || workOf(task) === message.work?.id));
+  const newest = open.sort((a, b) => askedAt(b).localeCompare(askedAt(a)))[0];
+  if (newest !== undefined) tasks.update(newest.id, { note: message.text, heard: true }, by);
 }

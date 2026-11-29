@@ -716,6 +716,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.boxset.sync": ["同步通讯录", "Sync the directory"],
   "ui.next.boxset.nodes": ["登记为节点的机器", "Machines enrolled as nodes"],
   "ui.next.boxset.revoked": ["已撤销", "revoked"],
+  "ui.next.boxset.nodeBoxFailed": ["没有启动：{reason}", "did not start: {reason}"],
   "ui.next.boxset.revokeSure": ["它带的{n}个沙盒会一起下线，确认撤销", "Its {n} sandboxes go offline with it; confirm"],
   "ui.next.boxset.diagnostics": ["主机进程在用多少资源", "What the host process is using"],
   "ui.next.boxset.diag.memory": ["内存（占用 · 堆已用 / 堆总量）", "Memory (resident · heap used / heap total)"],
