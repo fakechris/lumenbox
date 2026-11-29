@@ -103,11 +103,11 @@ export function levelAllows(level: Level, tier: string): "allow" | "ask" | "deny
 const HAND_IN = new Set(["update", "submit", "request_check", "handoff", "propose_close"]);
 
 /**
- * A call that hands the result back: reading the board, moving the task this turn serves, showing a card or a line to
- * the person. L1 and L2 end in exactly that, so the task's level does not refuse it; every other call is still asked.
+ * A call that hands the result back: reading the board, moving the task this turn serves, showing the person a card or a line,
+ * asking them a question. L1 and L2 end in exactly that, so the task's level does not refuse it; every other call is still asked.
  */
 export function handsBack(tool: string, input: Record<string, unknown>, taskId: string | undefined): boolean {
-  if (tool === "ShowUI" || tool === "Tell") return true; // both speak to the person and change nothing
+  if (tool === "ShowUI" || tool === "Tell" || tool === "AskUser") return true; // each speaks to the person and changes nothing
   if (tool !== "Tasks") return false;
   const action = String(input.action ?? "");
   if (action === "read" || action === "list") return true;
