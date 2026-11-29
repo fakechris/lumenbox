@@ -417,6 +417,13 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/nodes/enrol": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
   "POST /api/nodes/revoke": { ledger: "tokens.jsonl", writer: "web/token-ledger.ts" },
   "POST /api/nodes": { not: "the prefix node-routes.ts matches on; its routes are listed one by one" },
+  // This computer's connected folders (INV-2393): only the app at that computer changes them, and each change is an act
+  "POST /api/this-computer": { not: "the prefix this-computer-routes.ts matches on; its routes are listed one by one" },
+  "POST /api/this-computer/connect": { acts: ["this-computer.connect"] },
+  "POST /api/this-computer/mode": { acts: ["this-computer.mode"] },
+  "POST /api/this-computer/disconnect": { acts: ["this-computer.disconnect"] },
+  "POST /api/this-computer/enabled": { acts: ["this-computer.enabled"] },
+  "POST /api/this-computer/daemon": { not: "the app's report about its own daemon; registering it reaches nobody's folders — the connections do" },
   // Admission and the organisation's library: their own record ledgers, written first and exported
   "POST /api/activations/person": { ledger: "activations.jsonl", writer: "host/activations.ts" },
   "POST /api/activations/department": { ledger: "activations.jsonl", writer: "host/activations.ts" },

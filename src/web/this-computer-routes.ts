@@ -1,0 +1,263 @@
+/**
+ * This computer (本机) over HTTP (INV-2393): what Settings → 本机 reads, and what only the desktop
+ * app's main process may change.
+ *
+ * `GET /api/this-computer` is the page's: the switch, the computer's name, whether it is online and
+ * when it last was, and the connected folders across agents. Everything else answers only the app,
+ * which proves it is the app with the shell token (`x-lumenbox-shell`). The app makes that token
+ * when it starts and hands it to this server through a pipe that only this process reads
+ * (config.ts `shellTokenFrom`), so it is in no environment a command could print, never reaches a
+ * page, and is gone when the app quits. A grant's path therefore comes only from what the app's
+ * main process sends after the person chose a folder in the system picker — never from text typed
+ * on a page, in a chat, by an agent or through the client API, which all hold some other credential.
+ *
+ *   - `GET  /api/this-computer/daemon`  how the app starts the daemon: bundle, environment, address.
+ *   - `POST /api/this-computer/daemon`  the app says how the daemon is (running, restarting, failed,
+ *     stopped) every half minute; `running` registers it as this computer's native environment, the
+ *     way `agentbox host up` does (host-box.ts `hostBoxChange`).
+ *   - `POST /api/this-computer/connect | mode | disconnect | enabled`  the list and the switch.
+ *
+ * An organisation's server has none of this: the folders stay on each member's own Mac (docs/96 §9).
+ */
+
+import { timingSafeEqual } from "node:crypto";
+import { closeSync, existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { BoxEntry } from "../box/boxes.ts";
+import { boxdBundle, headlessBoxdEnv, missingBoxd } from "../box/headless-boxd.ts";
+import { hostBoxChange } from "../host/host-box.ts";
+import { SECRET_FILE_PATTERNS } from "../host/local-access.ts";
+import { folderName, THIS_COMPUTER_BOX, ThisComputer, ThisComputerRefused } from "../host/this-computer.ts";
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
+import { unrecorded } from "./admin-act.ts";
+import { apiError } from "./api-error.ts";
+import type { ErrorCode } from "../i18n/server-errors.ts";
+
+type Reply = { status: number; body: unknown };
+
+/** The port the app's daemon listens on, loopback only. */
+export const THIS_COMPUTER_PORT = 13386;
+/** A report older than this means the app is gone: closed, asleep, or crashed. */
+const ONLINE_FOR_MS = 90_000;
+/** How often "last online" is written while the daemon runs. */
+const SEEN_EVERY_MS = 60_000;
+
+export type DaemonState = "starting" | "running" | "restarting" | "failed" | "stopped" | "unconfined";
+const DAEMON_STATES: readonly DaemonState[] = ["starting", "running", "restarting", "failed", "stopped", "unconfined"];
+
+/** What the app last said about its daemon, held by the server while it runs; when it was last online is kept on disk. */
+export class ThisComputerPresence {
+  private last: { state: DaemonState; reason?: string; at: number; name?: string } | undefined;
+  private seenWritten = 0;
+
+  constructor(readonly store: ThisComputer, private readonly now: () => number = Date.now) {}
+
+  report(input: { state: DaemonState; reason?: string; name?: string }): void {
+    const at = this.now();
+    this.last = { state: input.state, at, ...(input.reason !== undefined ? { reason: input.reason } : {}), ...(input.name !== undefined ? { name: input.name } : {}) };
+    if (input.state === "running" && at - this.seenWritten >= SEEN_EVERY_MS) {
+      this.seenWritten = at;
+      this.store.markSeen(input.name, new Date(at));
+    }
+  }
+
+  /** Whether an agent's call could reach this computer now: switched on, and the daemon running by a recent report. */
+  online(): boolean {
+    return this.last !== undefined && this.last.state === "running" && this.now() - this.last.at < ONLINE_FOR_MS && this.store.read().enabled;
+  }
+
+  daemon(): { state: DaemonState | "absent"; reason?: string } {
+    if (this.last === undefined || this.now() - this.last.at >= ONLINE_FOR_MS) return { state: "absent" };
+    return { state: this.last.state, ...(this.last.reason !== undefined ? { reason: this.last.reason } : {}) };
+  }
+
+  name(): string | undefined {
+    return this.last?.name ?? this.store.lastSeen().name;
+  }
+}
+
+export interface ThisComputerDeps {
+  presence: ThisComputerPresence;
+  /** The token the app handed this server at start; undefined when no app started it. */
+  shellToken: string | undefined;
+  header: (name: string) => string | undefined;
+  readJson: () => Promise<Record<string, unknown>>;
+  agents: () => { id: string; name: string }[];
+  /** Who is changing it: the person signed in. */
+  by: () => string;
+  /** The administration ledger, as this request writes it: every change is recorded before it takes effect (docs/111 §7). */
+  record: WriteAdminAct;
+  /** True when the caller is not an Admin, and the refusal was already sent: the route then answers status 0. */
+  refusedAdmin: () => boolean;
+  installationMode: () => "single-machine" | "organisation";
+  /** The built daemon (headless-boxd.ts `boxdBundle`). */
+  bundle: string;
+  boxes: {
+    byName: (name: string) => BoxEntry | undefined;
+    attach: (entry: BoxEntry) => Promise<{ connected: boolean; detail: string }>;
+    update: (name: string, changes: { endpoint: { baseUrl: string; tokenFile: string } }) => Promise<{ connected: boolean; detail: string }>;
+    connected: (name: string) => boolean;
+  };
+  isDirectory: (path: string) => boolean;
+  exists: (path: string) => boolean;
+  log: (line: string) => void;
+  home?: string;
+}
+
+/** Whether the caller is the app: the shell token, compared in constant time. */
+export function fromShell(deps: Pick<ThisComputerDeps, "shellToken" | "header">): boolean {
+  const held = deps.shellToken;
+  const presented = deps.header("x-lumenbox-shell");
+  if (held === undefined || held === "" || presented === undefined) return false;
+  const a = Buffer.from(held), b = Buffer.from(presented);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** A path as the list shows it: under the home folder, with `~`. */
+function shown(path: string, home: string): string {
+  return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/** What Settings → 本机 reads. */
+export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agents" | "home">): Record<string, unknown> {
+  const { presence } = deps;
+  const state = presence.store.read();
+  const names = new Map(deps.agents().map(agent => [agent.id, agent.name]));
+  const home = deps.home ?? homedir();
+  const seen = presence.store.lastSeen();
+  return {
+    available: true,
+    enabled: state.enabled,
+    computerName: presence.name() ?? null,
+    online: presence.online(),
+    lastOnlineAt: seen.at ?? null,
+    daemon: presence.daemon(),
+    secretPatterns: SECRET_FILE_PATTERNS,
+    grants: state.grants.map(grant => ({ ...grant, name: folderName(grant.path), display: shown(grant.path, home), agentName: names.get(grant.agentId) ?? null })),
+  };
+}
+
+function refusal(error: unknown): Reply {
+  if (error instanceof ThisComputerRefused) {
+    const status = error.code === "unknown-grant" || error.code === "unknown-agent" ? 404 : error.code === "already-connected" ? 409 : 400;
+    return { status, body: apiError(`this-computer-${error.code}` as ErrorCode, { path: error.message }) };
+  }
+  throw error;
+}
+
+async function daemonReport(deps: ThisComputerDeps): Promise<Reply> {
+  const body = await deps.readJson();
+  const state = DAEMON_STATES.find(known => known === body.state);
+  if (state === undefined) return { status: 400, body: apiError("this-computer-bad-state") };
+  const name = typeof body.computerName === "string" && body.computerName.trim() !== "" ? body.computerName.trim().slice(0, 120) : undefined;
+  const reason = typeof body.reason === "string" ? body.reason.slice(0, 600) : undefined;
+  deps.presence.report({ state, ...(reason !== undefined ? { reason } : {}), ...(name !== undefined ? { name } : {}) });
+  if (state !== "running") return { status: 200, body: { ok: true } };
+  // Running: this computer's native environment, registered (or moved) the way `host up` registers one, with nobody living in it.
+  const { workDir, tokenFile } = deps.presence.store.daemonPaths;
+  const baseUrl = `http://127.0.0.1:${THIS_COMPUTER_PORT}`;
+  const existing = deps.boxes.byName(THIS_COMPUTER_BOX);
+  const change = hostBoxChange(existing, { name: THIS_COMPUTER_BOX, baseUrl, tokenFile, workDir, members: [] });
+  if ("refused" in change) return { status: 409, body: { error: change.refused } };
+  if ("create" in change) {
+    const result = await deps.boxes.attach(change.create);
+    deps.log(`this computer: its native environment is registered as ${THIS_COMPUTER_BOX}: ${result.detail}`);
+    return { status: 200, body: { ok: true, ...result } };
+  }
+  const moved = existing?.endpoint?.baseUrl !== baseUrl || existing?.endpoint?.tokenFile !== tokenFile;
+  if (!moved && deps.boxes.connected(THIS_COMPUTER_BOX)) return { status: 200, body: { ok: true, connected: true } };
+  const result = await deps.boxes.update(THIS_COMPUTER_BOX, change.update);
+  return { status: 200, body: { ok: true, ...result } };
+}
+
+export async function thisComputerRoute(route: string, deps: ThisComputerDeps): Promise<Reply | undefined> {
+  if (!route.startsWith("GET /api/this-computer") && !route.startsWith("POST /api/this-computer")) return undefined;
+  if (deps.installationMode() === "organisation") return { status: 404, body: apiError("this-computer-organisation") };
+  if (route === "GET /api/this-computer") return deps.refusedAdmin() ? { status: 0, body: null } : { status: 200, body: thisComputerView(deps) };
+  if (!fromShell(deps)) return { status: 403, body: apiError("this-computer-app-only") };
+  const store = deps.presence.store;
+  if (route === "GET /api/this-computer/daemon") {
+    const state = store.read();
+    const { workDir, rootsFile } = store.daemonPaths;
+    store.writeRoots(state);
+    const env = headlessBoxdEnv({}, { bind: "127.0.0.1", port: THIS_COMPUTER_PORT, token: store.daemonToken(), workDir, repositories: store.roots(state), repositoriesFile: rootsFile });
+    const missing = deps.exists(deps.bundle) ? {} : { missing: missingBoxd(deps.bundle) };
+    return { status: 200, body: { enabled: state.enabled, bundle: deps.bundle, url: `http://127.0.0.1:${THIS_COMPUTER_PORT}`, env, ...missing } };
+  }
+  if (route === "POST /api/this-computer/daemon") return daemonReport(deps);
+  const body = await deps.readJson();
+  const state = store.read();
+  const grant = state.grants.find(entry => entry.id === String(body.grantId ?? ""));
+  // The act, before it takes effect: the folder by its name and the agent it is for, never the path (an organisation's audit never sees one).
+  const act = route === "POST /api/this-computer/connect" ? { act: "this-computer.connect", subject: folderName(String(body.path ?? "")), to: String(body.agentId ?? ""), after: "ro" }
+    : route === "POST /api/this-computer/mode"
+      ? { act: "this-computer.mode", subject: grant === undefined ? "" : folderName(grant.path), to: grant?.agentId ?? "", before: grant?.mode ?? "", after: String(body.mode ?? "") }
+    : route === "POST /api/this-computer/disconnect" ? { act: "this-computer.disconnect", subject: grant === undefined ? "" : folderName(grant.path), from: grant?.agentId ?? "" }
+    : route === "POST /api/this-computer/enabled" ? { act: "this-computer.enabled", before: state.enabled ? "on" : "off", after: body.enabled === true ? "on" : "off" }
+    : undefined;
+  if (act === undefined) return undefined;
+  const failed = unrecorded(deps.record, act);
+  if (failed !== undefined) return failed;
+  try {
+    if (route === "POST /api/this-computer/connect") {
+      const agentId = String(body.agentId ?? "");
+      const added = store.connect({ via: "picker", path: String(body.path ?? "") }, { agentId, agentKnown: deps.agents().some(agent => agent.id === agentId), by: deps.by(), isDirectory: deps.isDirectory });
+      deps.log(`this computer: ${added.path} connected read-only for ${agentId} by ${added.connectedBy}`);
+    } else if (route === "POST /api/this-computer/mode") {
+      const changed = store.setMode(String(body.grantId ?? ""), String(body.mode ?? ""));
+      deps.log(`this computer: ${changed.path} for ${changed.agentId} is now ${changed.mode === "rw" ? "can change" : "read-only"}`);
+    } else if (route === "POST /api/this-computer/disconnect") {
+      const ended = store.disconnect(String(body.grantId ?? ""));
+      deps.log(`this computer: ${ended.path} disconnected from ${ended.agentId}`);
+    } else {
+      store.setEnabled(body.enabled === true);
+      deps.log(`this computer: agents' use of this computer turned ${body.enabled === true ? "on" : "off"}`);
+    }
+  } catch (error) {
+    return refusal(error);
+  }
+  return { status: 200, body: thisComputerView(deps) };
+}
+
+/** The handover from the desktop app (INV-2393): the shell token on file descriptor 3, read once and closed, when `AGENTBOX_SHELL_FD` says it is there. */
+export function shellTokenFrom(env: { AGENTBOX_SHELL_FD?: string }, read: (fd: number) => string = fd => { try { return readFileSync(fd, "utf8"); } finally { closeSync(fd); } }): string | undefined {
+  if (env.AGENTBOX_SHELL_FD !== "3") return undefined;
+  delete env.AGENTBOX_SHELL_FD;
+  try {
+    return read(3).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** This computer as the web server holds it: one presence for the server's life, and the route with what each request adds. */
+export function serverThisComputer(input: {
+  home: string;
+  shellToken: string | undefined;
+  registry: { list(): { id: string; profile: { name: string } }[]; boxByName(name: string): BoxEntry | undefined };
+  orchestrator: {
+    attachBox(entry: BoxEntry): Promise<{ connected: boolean; detail: string }>;
+    updateBox(name: string, changes: { endpoint: { baseUrl: string; tokenFile: string } }): Promise<{ connected: boolean; detail: string }>;
+    boxStatus(): { name: string; connected: boolean }[];
+  };
+  log: (line: string) => void;
+}): { presence: ThisComputerPresence; route: (route: string, request: Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode">) => Promise<Reply | undefined> } {
+  const presence = new ThisComputerPresence(new ThisComputer(input.home));
+  const bundle = boxdBundle(join(dirname(fileURLToPath(import.meta.url)), ".."));
+  const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
+  const boxes: ThisComputerDeps["boxes"] = {
+    byName: name => input.registry.boxByName(name),
+    attach: entry => input.orchestrator.attachBox(entry),
+    update: (name, changes) => input.orchestrator.updateBox(name, changes),
+    connected: name => input.orchestrator.boxStatus().some(box => box.name === name && box.connected),
+  };
+  return {
+    presence,
+    route: (route, request) => {
+      const agents = () => input.registry.list().map(agent => ({ id: agent.id, name: agent.profile.name }));
+      return thisComputerRoute(route, { ...request, presence, shellToken: input.shellToken, agents, bundle, boxes, isDirectory, exists: existsSync, log: input.log });
+    },
+  };
+}

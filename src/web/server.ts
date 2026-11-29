@@ -304,7 +304,7 @@ import { answerGuest, guestMessageOf } from "../host/guest-turn.ts";
 import { guestAnswerReview } from "../host/answer-review.ts";
 import { guestRoute } from "./guest-routes.ts";
 import { GUEST_JS } from "./guest-ui.ts";
-import { boxRegisterRoute } from "./box-register-routes.ts";
+import { boxRegisterRoute } from "./box-register-routes.ts"; import { serverThisComputer } from "./this-computer-routes.ts"; import { xwatchdogEventsRoute } from "./xwatchdog-route.ts";
 import { nodeMembersRefusal, nodeOfBox, nodeRoute } from "./node-routes.ts";
 import { NODES_JS } from "./nodes-ui.ts";
 import { blockerProblem, dependencyView, notReady, parseBlockers } from "../host/task-deps.ts";
@@ -426,7 +426,7 @@ export interface WebOptions {
   loginFetch?: typeof fetch;
   directoryFetch?: typeof fetch;
   personalBoxDriver?: PersonalBoxDriver;
-  /** Where the home volume's fullness is read from (disk-watch.ts, INV-2338); a test or a screenshot fakes it. */ diskStatfs?: Statfs;
+  /** Where the home volume's fullness is read from (disk-watch.ts, INV-2338); a test or a screenshot fakes it. */ diskStatfs?: Statfs; shellToken?: string; // the desktop app's, handed over at start (INV-2393)
   port: number;
   /**
    * Shared secret for the UI. Anyone holding it can drive the agents, which is the whole
@@ -917,6 +917,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     },
     onBusEvent: event => { broadcast(event); orchestrator.agentFacts.noteTurnEvent(event); if (event.type === "boundary_probe") void probeKeeper?.report(event.agentId, { kind: event.kind as ProbeKind, detail: event.detail }).catch(error => log(`boundary probe: ${error instanceof Error ? error.message : String(error)}`)); }, // INV-1553
   });
+  const thisComputer = serverThisComputer({ home: agentboxHome(), shellToken: options.shellToken, registry, orchestrator, log }); // 本机, changed by the app only (INV-2393)
 
   // ── chat channels ────────────────────────────────────────────────────────────
   //
@@ -6019,6 +6020,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
+        const local = await thisComputer.route(route, { header: name => req.headers[name] as string | undefined, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), record: adminAct,
+          by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), installationMode: () => principals.installation().mode });
+        if (local !== undefined) { if (local.status !== 0) send(res, local.status, local.body); return; } // 本机 (INV-2393)
         const nodes = await nodeRoute(route, { recordMint, recordToken, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), person: () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id), installationMode: () => principals.installation().mode, connectCodes, box: id => registry.boxById(id), connected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), revokeBox: id => { connectCodes.revoke(id, caller.userId ?? "operator"); orchestrator.revokeBox(id); }, log }); if (nodes !== undefined) { if (nodes.status !== 0) send(res, nodes.status, nodes.body); return; } // an organisation's nodes (INV-1697)
         if (route === "GET /api/boxes") {
           await orchestrator.probeBoxes(1500);
@@ -6046,36 +6050,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // ── xwatchdog audit stream ──────────────────────────────────────────
-        if (route === "GET /api/xwatchdog/events") {
-          // The behaviour audit is an admin's to read, not any signed-in session's: it is the
-          // record of what people did on a company jump box, bound to their identity.
-          if (refusedRole("admin")) return;
-          const boxId = url.searchParams.get("boxId") ?? undefined;
-          const since = Number(url.searchParams.get("since") ?? 0);
-          const limit = Math.min(Number(url.searchParams.get("limit") ?? 100) || 100, 500);
-          const tail = url.searchParams.get("tail") === "1" || url.searchParams.get("tail") === "true";
-          const client = boxId ? orchestrator.boxClientById(boxId) : orchestrator.boxClient();
-          if (!client) {
-            send(res, 404, apiError("box-client-missing"));
-            return;
-          }
-          try {
-            const result = await client.xwatchdogEvents(since, limit, tail);
-            // A killed or unreachable auditor on a session that can sudo is the thing an operator
-            // must not miss. Logged here (the host, which the box user does not control) and
-            // flagged in the payload so the audit view can show the session red.
-            if (result.at_risk === true) {
-              log(`[audit] HIGH-RISK: xwatchdog not answering on box ${boxId ?? registry.box.id} — auditor may be down or killed`);
-            }
-            send(res, 200, { ...result, boxId: boxId ?? registry.box.id });
-          } catch (error) {
-            send(res, 502, {
-              ...apiError("watchdog-query-failed", { detail: error instanceof Error ? error.message : String(error) }),
-            });
-          }
-          return;
-        }
+        // ── xwatchdog audit stream (xwatchdog-route.ts) ──
+        const watchdogClient = (id: string | undefined) => (id ? orchestrator.boxClientById(id) : orchestrator.boxClient());
+        if (await xwatchdogEventsRoute(route, url, { refused: () => refusedRole("admin"), client: watchdogClient, ownBoxId: registry.box.id, send: (status, body) => send(res, status, body), log })) return;
 
         // Attaching is an owner's act: it puts another machine's authority in the roster.
         // Connection codes (INV-434): minted by an admin, one-time, fifteen minutes; the list

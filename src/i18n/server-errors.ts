@@ -357,6 +357,22 @@ export const SERVER_ERRORS = {
   "err.deliverable-missing": ["记录里有这个交付物，但保存的副本不见了或与摘要不符。", "The deliverable is on the record, but its kept copy is missing or does not match its digest."],
   "err.desktop-control-refused": ["这里只能观看桌面，不能操作。", "Here a desktop can only be watched, not driven."],
   "err.desktop-unavailable": ["这个智能体的沙盒现在没有可观看的桌面。", "This agent's sandbox has no desktop to watch now."],
+  // This computer's connected folders (INV-2393): changed only by the LumenBox app on this computer, from the system folder picker.
+  "err.this-computer-app-only": ["只能在本机的LumenBox应用里更改：连接文件夹要用系统的选择框。", "Only the LumenBox app on this computer changes this: folders are connected with the system folder picker."],
+  "err.this-computer-organisation": ["组织的服务器上没有本机：连接的文件夹只保存在成员自己的Mac上。", "An organisation's server has no \"this computer\": connected folders are kept only on each member's own Mac."],
+  "err.this-computer-not-picked": ["这个文件夹不是在系统的选择框里选的。", "This folder was not chosen in the system folder picker."],
+  "err.this-computer-not-absolute": ["文件夹路径必须是完整路径。", "A folder path must be absolute."],
+  "err.this-computer-root": ["不能连接整个磁盘。请选一个具体的文件夹。", "The whole disk cannot be connected. Choose one folder."],
+  "err.this-computer-home": ["不能连接整个个人文件夹。请选里面的一个文件夹。", "Your whole home folder cannot be connected. Choose a folder inside it."],
+  "err.this-computer-above-home": ["不能连接包含个人文件夹的文件夹。请选个人文件夹里的一个文件夹。", "A folder that holds your home folder cannot be connected. Choose a folder inside your home."],
+  "err.this-computer-credentials": ["这个文件夹放着登录凭据或密钥，不能连接。", "This folder holds sign-in credentials or keys and cannot be connected."],
+  "err.this-computer-installation": ["LumenBox自己的数据文件夹不能连接。", "LumenBox's own data folder cannot be connected."],
+  "err.this-computer-not-a-folder": ["{path}不是一个文件夹。", "{path} is not a folder."],
+  "err.this-computer-already-connected": ["这个文件夹已经连接给这个智能体了。", "This folder is already connected for this agent."],
+  "err.this-computer-unknown-agent": ["没有这个智能体。", "There is no such agent."],
+  "err.this-computer-unknown-grant": ["这个连接已经不在了。", "This connection is no longer there."],
+  "err.this-computer-bad-state": ["守护进程的状态只能是 starting、running、restarting、failed、stopped 或 unconfined。", "The daemon's state is one of starting, running, restarting, failed, stopped or unconfined."],
+  "err.this-computer-bad-mode": ["模式只能是只读（ro）或可修改（rw）。", "The mode is ro (read-only) or rw (can change)."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

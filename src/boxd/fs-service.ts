@@ -5,7 +5,7 @@
  * anyway, so a path jail here would be theatre. The container is the boundary.
  */
 
-import { Roots, parseRepositories, type Repository } from "./headless.ts";
+import { Roots, rootsFrom, type Repository } from "./headless.ts";
 import {
   constants,
   readdir,
@@ -83,17 +83,18 @@ const MEDIA_TYPES: Record<string, string> = {
   ".zip": "application/zip",
 };
 
-/** The directories this box may touch (INV-438); unrestricted unless BOXD_REPOSITORIES says. */
-let roots = new Roots(parseRepositories(process.env.BOXD_REPOSITORIES));
+/** The directories this box may touch (INV-438); unrestricted unless BOXD_REPOSITORIES or BOXD_REPOSITORIES_FILE says (INV-2393). */
+let roots = rootsFrom(process.env);
 export function setRoots(repositories: readonly Repository[]): void {
-  roots = new Roots(repositories);
+  const fixed = new Roots(repositories);
+  roots = () => fixed;
 }
 export function currentRoots(): Roots {
-  return roots;
+  return roots();
 }
 
 function requireInside(path: string, mode: "ro" | "rw"): string {
-  const refusal = roots.refusal(path, mode);
+  const refusal = roots().refusal(path, mode);
   if (refusal !== undefined) throw new Error(refusal);
   return path;
 }
