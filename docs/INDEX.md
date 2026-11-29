@@ -49,7 +49,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-29 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-11-29 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-11-06 |
-| [manual/channels](manual/channels.md) | Channels | current | 2026-11-28 |
+| [manual/channels](manual/channels.md) | Channels | current | 2026-11-29 |
 | [manual/memory](manual/memory.md) | Memory | current | 2026-11-29 |
 | [manual/README](manual/README.md) | The LumenBox manual | current | 2026-11-29 |
 | [manual/reference-commands](manual/reference-commands.md) | Reference: what you can say in a chat | current | generated |
