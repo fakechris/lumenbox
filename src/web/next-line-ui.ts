@@ -44,6 +44,9 @@ function memberLine(agent) {
   var awaiting = agent.facts && agent.facts.awaiting;
   if (awaiting && awaiting.kind === "question" && awaiting.reason) return awaiting.reason;
   if (awaiting) return t(MSG["ui.next.line.await." + awaiting.kind] ? "ui.next.line.await." + awaiting.kind : "ui.next.line.await.other");
+  // Waiting on somebody else in the sandbox (INV-2350): said, so the row is not idle, and never "waiting for you".
+  var other = agent.facts && agent.facts.waitingOn;
+  if (other) return t("ui.next.line.waiting-on", { name: other.name });
   var now = nowLine(agent);
   if (now) return now.text;
   return agent.running ? t("ui.next.agent.working") : roleOf(agent);

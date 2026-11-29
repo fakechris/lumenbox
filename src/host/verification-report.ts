@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { outcomeLine } from "../protocol/index.ts";
-import type { AttentionItem } from "./attention.ts";
+import { type AttentionItem, listedItem } from "./attention.ts";
 import type { TaskStore } from "./tasks.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
 
@@ -142,11 +142,7 @@ export function reportAttention(reports: VerificationReports, tasks: Pick<TaskSt
     seen.add(report.taskId);
     if (tasks.get(report.taskId)?.status !== "review") continue;
     const counts = reportCounts(report);
-    items.push({
-      kind: "verification", ref: report.id, with: report.agentName, failed: counts.failed,
-      title: `${report.agentName} verified ${report.taskId}: ${report.title}`,
-      detail: `${counts.passed} passed · ${counts.failed} failed${counts.unchecked ? ` · ${counts.unchecked} not checked` : ""} — ${report.conclusion ?? ""}`.slice(0, 300),
-    });
+    items.push({ ...listedItem.verification({ ...report, taskId: report.taskId }, counts), failed: counts.failed });
   }
   return items.sort((a, b) => b.failed - a.failed).map(({ failed: _failed, ...item }) => item);
 }

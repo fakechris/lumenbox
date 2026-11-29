@@ -309,6 +309,23 @@ test("an activity is never work: nothing new creates a card marked internal (doc
   assert.deepEqual(offenders, [], "record an activity on the work it belongs to instead of creating a card for it");
 });
 
+test("an item that waits on a person is built in attention.ts and nowhere else (INV-2350)", () => {
+  // An agent's row — and with it the desktop's "needs you" — once counted approvals, questions and spend pauses per agent, while
+  // the page's "waiting on you", /api/v1/inbox and the phone's push read attentionFor per person: the dock stayed silent on a
+  // draft the phone rang for, and a question put to one person showed as waiting on everybody. Every item is built in
+  // host/attention.ts — attentionFor, or listedItem for the few the page adds — and everything else reads the list.
+  const attention = sources().find(file => file.path === "host/attention.ts");
+  const union = /kind:\s*((?:"[a-z-]+"\s*\|\s*)+"[a-z-]+");/.exec(attention?.text ?? "")?.[1] ?? "";
+  const kinds = [...union.matchAll(/"([a-z-]+)"/g)].map(match => match[1]!);
+  assert.ok(kinds.includes("outbox") && kinds.includes("routine-paused"), "the kinds are read from AttentionItem in host/attention.ts");
+  const built = new RegExp(`\\bkind:\\s*"(?:${kinds.join("|")})",\\s*ref:`);
+  // The pattern has to catch what it is for, or the empty list below proves nothing.
+  assert.ok(built.test(`answer.mine.unshift({ kind: "spend-limit", ref: agentId, title: "paused", detail: "at its line" });`));
+  assert.ok(built.test(`items.push({\n      kind: "verification",\n      ref: report.id,`));
+  const elsewhere = sources().filter(file => file.path !== "host/attention.ts" && built.test(file.text)).map(file => file.path);
+  assert.deepEqual(elsewhere, [], "an item that waits on a person, built outside src/host/attention.ts: build it there (attentionFor, or listedItem) and read the list");
+});
+
 test("the client API builds documented resources: client-api/ imports no internal route, page or server, and only schema.ts declares a resource (docs/106 §7, INV-2213)", () => {
   // A handler that imported a route's body type, or the server's, would be returning an internal object under a
   // v1 name, and the inside could no longer change without breaking a phone. What it reads comes through

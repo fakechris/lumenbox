@@ -1,18 +1,21 @@
-/** A row's four facts, folded per agent, and the marker order blocked > unread > working (INV-1625). */
+/** A row's four facts, folded per agent, and the marker order blocked > unread > working (INV-1625); what waits is the person's own list (INV-2350). */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ConversationState } from "../host/conversation-state.ts";
-import { AgentFacts, agentFactsRoute } from "./agent-facts.ts";
+import { AgentFacts, agentFactsRoute, agentWaits } from "./agent-facts.ts";
+import { isDecision, listedItem } from "../host/attention.ts";
+import type { Draft } from "../host/outbox-drafts.ts";
+import type { PendingApproval } from "../host/policy.ts";
+import type { WatchedQuestion } from "../host/question-expiry.ts";
+import type { Task } from "../host/tasks.ts";
+import { type DecisionWorld, decisionsFor, type Viewer } from "./decisions.ts";
 
 function harness() {
-  const approvals: { agentId: string; description: string; requestedAt: string }[] = [];
-  const questions: { agentId: string; conversation: string; question: string; askedAt: number }[] = [];
-  const paused: { agentId: string; day: string }[] = [];
   const working = new Set<string>();
   const state = new ConversationState();
-  const facts = new AgentFacts(state, { approvals: () => approvals, questions: () => questions, pausedForSpend: () => paused, working: id => working.has(id) });
-  return { approvals, questions, paused, working, state, facts };
+  const facts = new AgentFacts(state, { working: id => working.has(id) });
+  return { working, state, facts };
 }
 
 test("a turn's prose counts once per conversation until the turn ends; the person's own words and a teammate's add nothing", () => {
@@ -38,26 +41,63 @@ test("a turn's prose counts once per conversation until the turn ends; the perso
   assert.equal(facts.forAgent("vic").unreadCount, 3);
 });
 
-test("waiting on the person comes from the records that wait, outranks unread, and clears with them; looking clears unread only", () => {
-  const { facts, approvals, questions, paused, state } = harness();
-  facts.noteTurnEvent({ type: "text", agentId: "ada", conversation: "main" });
-  approvals.push({ agentId: "ada", description: "bash — cp report.md  outbox/", requestedAt: "2026-11-05T12:00:00.000Z" });
-  let row = facts.forAgent("ada");
-  assert.equal(row.marker, "blocked");
-  assert.deepEqual(row.awaiting, { kind: "approval", reason: "bash — cp report.md outbox/", since: "2026-11-05T12:00:00.000Z" });
-  state.viewed("ada", "main");
-  row = facts.forAgent("ada");
-  assert.equal(row.unreadCount, 0);
-  assert.equal(row.marker, "blocked", "looking does not answer the approval");
-  questions.push({ agentId: "ada", conversation: "goal-1", question: "Which account?", askedAt: Date.parse("2026-11-05T13:00:00Z") });
-  assert.equal(facts.forAgent("ada").awaiting?.kind, "question", "the newest reason wins");
-  assert.equal(facts.awaitingFor("ada", "main")?.kind, "approval", "an approval is the agent's, a question its conversation's");
-  approvals.length = 0; questions.length = 0;
-  assert.equal(facts.forAgent("ada").marker, undefined);
-  paused.push({ agentId: "ada", day: "2026-11-05" });
-  assert.equal(facts.forAgent("ada").awaiting?.kind, "spend-limit");
-  assert.equal(facts.forAgent("bob").unreadCount, 0);
-  assert.equal(facts.forAgent("bob").marker, undefined);
+test("waiting on the person is their own list: an outbox draft, a close proposal and a held routine wait on the row as in the inbox, and one person's item is not another's (INV-2350)", async () => {
+  const { facts, state } = harness();
+  const drafts: Draft[] = [], tasks: Task[] = [], held: { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[] = [];
+  const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [];
+  const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => [], routinesHeld: async () => held,
+    undeliverable: () => [], unanswered: () => [], nameOf: (id: string) => ({ ann: "Ann", bea: "Bea" })[id] ?? id, personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
+    chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as unknown as DecisionWorld;
+  const sees = { agent: () => true, box: () => true, task: () => true };
+  const ann: Viewer = { principalId: "ann", identities: ["feishu:ou_ann"], all: false, sees }, bea: Viewer = { principalId: "bea", identities: [], all: false, sees };
+  const operator: Viewer = { principalId: "", identities: [], all: true, sees };
+  // The row agrees with the inbox: every agent the person's decisions are with is waiting, and no other.
+  const agree = async (viewer: Viewer) => {
+    const waits = await agentWaits(world, viewer);
+    const inbox = new Set((await decisionsFor(world, viewer)).mine.filter(item => isDecision(item.kind)).map(item => item.agentId));
+    for (const id of ["ada", "vic"]) assert.equal(facts.forAgent(id, waits).awaiting !== undefined, inbox.has(id), `${viewer.principalId || "operator"} on ${id}`);
+    return waits;
+  };
+
+  drafts.push({ id: "d1", agentId: "ada", agentName: "Ada", conversation: "main", kind: "message", target: "feishu:oc_team", body: "The report is ready", why: "you asked", approvalId: "ap1", createdAt: "2026-11-29T01:00:00.000Z", status: "waiting" } as Draft);
+  let waits = await agree(ann);
+  assert.equal(facts.forAgent("ada", waits).awaiting?.kind, "outbox", "a draft the agent wants to send waits on whoever reaches it");
+  assert.equal(facts.forAgent("ada", waits).marker, "blocked");
+  drafts.length = 0;
+
+  tasks.push({ id: "t1", title: "Old thread", status: "doing", requester: "ann", assigneeId: "vic", history: [], createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z",
+    closeProposal: { by: "vic", at: "2026-11-29T00:00:00.000Z", reason: "superseded", decideBy: "2026-11-30T00:00:00.000Z" } } as Task);
+  waits = await agree(ann);
+  assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "close-proposal", "Ann's work: the close is hers to stop");
+  waits = await agree(bea);
+  assert.equal(facts.forAgent("vic", waits).awaiting, undefined, "Bea shares the sandbox; Ann's close does not wait on her");
+  assert.deepEqual(facts.forAgent("vic", waits).waitingOn, { kind: "close-proposal", name: "Ann" }, "she is told whom it waits on instead");
+  assert.equal(facts.forAgent("vic", waits).marker, undefined);
+  tasks.length = 0;
+
+  held.push({ slug: "daily", name: "Daily digest", at: "2026-11-29T02:00:00.000Z", by: "host", code: "failing", reason: "failed 3 times", agentId: "ada" });
+  waits = await agree(bea);
+  assert.equal(facts.forAgent("ada", waits).awaiting?.kind, "routine-paused", "a routine the host held waits until somebody resumes it");
+  held.length = 0;
+
+  // A question put to Ann, asked in her chat: hers on the row as in the inbox; for Bea, the agent waits on somebody else.
+  questions.push({ id: "q1", agentId: "ada", agentName: "Ada", conversation: "feishu-1", question: "Which account?", askedAt: 0, expiresAt: Date.now() + 60_000, forPerson: "ann" } as WatchedQuestion);
+  assert.equal(facts.forAgent("ada", await agree(ann)).awaiting?.reason, "Which account?");
+  assert.deepEqual(facts.forAgent("ada", await agree(bea)).waitingOn, { kind: "question", name: "Ann" });
+  questions.length = 0;
+
+  // Nobody signed in, the desktop on its own: the operator is waited on for everything, as before, and for an agent at its spend line.
+  approvals.push({ id: "ap2", agentId: "vic", agentName: "Vic", description: "bash — cp report.md outbox/", requestedAt: "2026-11-29T03:00:00.000Z" } as PendingApproval);
+  waits = await agree(operator);
+  assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "approval");
+  state.viewed("vic", "main");
+  assert.equal(facts.forAgent("vic", waits).marker, "blocked", "looking does not answer the approval");
+  approvals.length = 0;
+  waits = await agentWaits(world, operator, listedItem.spendLimits([{ agentId: "ada", day: "2026-11-29" }], world.nameOf));
+  assert.equal(facts.forAgent("ada", waits).awaiting?.kind, "spend-limit");
+  waits = await agree(operator);
+  assert.equal(facts.forAgent("ada", waits).awaiting, undefined, "answered, it clears: nothing else records it");
+  assert.equal(facts.forAgent("ada").awaiting, undefined, "and a row read with no person's list waits on nobody");
 });
 
 test("the page's writes: viewed clears, unread restores, a stranger is refused, an unknown agent is 404", async () => {
