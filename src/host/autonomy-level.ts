@@ -69,21 +69,43 @@ export interface Inferred {
 }
 
 /** The level a new task starts at, and why. Read from the top: the words first, then what the task carries. */
+/** "Do my morning review now", "Run tonight's audit now", "现在跑一下": told to do it, whatever the thing is called (INV-2400). */
+const DO_NOW_EN = /(?:^[ \t]*|[.;:!?,]\s*|\b(?:and|then|also|please)\s+)(?:do|run|start)\s+(?:my|your|our|the|this|that|today's|tonight's)\b[^.\n]{0,60}?\bnow\b/im;
+const DO_NOW_ZH = /现在(?:就)?(?:做|跑|执行|开始)|(?:做|跑|执行)一下/;
+
+/**
+ * The person's own words, without what they pasted (INV-2400): a fenced block, quoted lines, and the rows of a
+ * table (two or more lines in a row with the same number of commas, tabs or bars, six separators or more among
+ * them). "Legal review" in a pipeline row is material to work on; it asks for nothing.
+ */
+export function withoutPasted(text: string): string {
+  const lines = text.replace(/```[\s\S]*?```/g, " ").split("\n").map(line => /^[ \t]*>/.test(line) ? "" : line);
+  const separators = lines.map(line => Math.max(line.split(",").length, line.split("\t").length, line.split("|").length) - 1);
+  for (let start = 0; start < lines.length;) {
+    let end = start + 1;
+    while (end < lines.length && separators[end] === separators[start]) end += 1;
+    if (separators[start]! >= 2 && end - start >= 2 && separators[start]! * (end - start) >= 6) for (let at = start; at < end; at += 1) lines[at] = "";
+    start = end;
+  }
+  return lines.join("\n");
+}
+
 export function inferLevel(input: LevelInput): Inferred {
-  const words = `${input.title}\n${input.description ?? ""}`;
+  const written = `${input.title}\n${input.description ?? ""}`; const words = withoutPasted(written);
   const reasons: string[] = [];
   let level: Level; const affirmative = words.replace(NEGATED, " "); const instructions = affirmative.replace(HOW_TO, " "); const leavesArtifact = ARTIFACT.test(affirmative) || OUTPUT_FILE.test(affirmative)
     || DELIVERABLE_FILE.test(affirmative);
-  if (TIDY.test(words) && !PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !WORK.test(instructions)) {
+  const toldToDo = WORK.test(instructions) || DO_NOW_EN.test(instructions) || DO_NOW_ZH.test(instructions);
+  if (TIDY.test(words) && !PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !toldToDo) {
     level = 1; reasons.push("asks to collect or summarise, not to act");
-  } else if (PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !WORK.test(instructions)) {
+  } else if (PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !toldToDo) {
     level = 2; reasons.push("asks for analysis or a proposal, not for the work itself");
   } else if (input.isPursuit === true || input.hasContract === true) {
     level = 5; reasons.push(input.isPursuit === true ? "a goal with its own gate: verified before it is called done" : "has a written acceptance the gate can verify");
   } else {
     level = 4; reasons.push("ordinary work: done by the agent, outward steps confirmed");
   }
-  if (OUTWARD.test(words)) {
+  if (OUTWARD.test(written)) { // everything written, pasted rows too: the cap errs toward asking
     if (level > 4) level = 4;
     reasons.push("names a step that reaches outside (a send, a publish, a payment, a delete): that step waits for confirmation");
   }
