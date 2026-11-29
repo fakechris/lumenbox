@@ -95,6 +95,14 @@ test("only the person who was asked answers it (INV-533)", () => {
   assert.deepEqual(page.noteReply("a1", "ivy", again.id, "main", T0 + 1), [], "Ivy cannot answer it from her inbox");
   assert.deepEqual(page.noteReply("a1", "dee", again.id, "main", T0 + 1).map(q => q.id), [again.id], "Dee can, from hers");
   assert.deepEqual(page.list(), []);
+  // INV-2398: typed on the page, the answer was left in "needs you" until the next sweep, up to a minute: it leaves when the
+  // message arrives, by the same rule — Ivy's message does not answer Dee's question, Dee's does, another conversation's nothing.
+  const typed = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", forPerson: "dee", now: T0 }).question;
+  page.noteSaid("a1", "main", "ivy", resolve, "ann", T0 + 1);
+  page.noteSaid("a1", "goal-3", "ding:dee-staff", resolve, "ann", T0 + 1);
+  assert.deepEqual(page.list().map(q => q.id), [typed.id]);
+  page.noteSaid("a1", "main", "ding:dee-staff", resolve, "ann", T0 + 2);
+  assert.deepEqual([page.list(), page.sweep(() => false, T0 + QUESTION_TTL_MS + 1).map(e => e.verdict)], [[], ["answered"]], "gone at once, and never its default");
 });
 
 test("an explicitly answered question cannot apply its default after restart before the sweep", () => {

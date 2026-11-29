@@ -21,6 +21,14 @@ function loadCards() {
   });
 }
 
+/**
+ * A consent in one sentence, in the reader's language (INV-2398): "Create the agent OpsOne", not the raw call. A request from
+ * before the sentence existed says what the host wrote for it, else its exact text cut short.
+ */
+function consentWords(item) {
+  return (item.phrase && (item.phrase["{{@locale}}"] || item.phrase.en)) || item.action || clip(item.description || item.detail || "", 120);
+}
+
 function cardBox(tone, heading) {
   var box = el("div", "card-" + tone);
   box.appendChild(el("div", "card-head", heading));
@@ -31,9 +39,12 @@ function approvalCard(approval, agent) {
   var box = cardBox("need", t("ui.next.card.consent", { name: agent.name })), acts = el("div", "acts");
   // A file that is run later says so in the reader's language, and who runs it (INV-1861); any other action is the host's phrase.
   if (approval.runLater) box.appendChild(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) })));
-  else if (approval.action) box.appendChild(el("b", "", approval.action));
+  else box.appendChild(el("b", "", consentWords(approval)));
   if (approval.why) box.appendChild(el("div", "why", t("ui.next.card.says", { name: agent.name, why: approval.why })));
-  box.appendChild(el("code", "card-code", approval.description));
+  // The exact text is what is consented to, and what "always" covers: there on demand, as a message's details are.
+  var exact = el("details", "exact");
+  exact.appendChild(el("summary", "", t("ui.next.consent.exact"))); exact.appendChild(el("code", "card-code", approval.description));
+  box.appendChild(exact);
   var scopes = approval.onceOnly ? ["once"] : ["once", "session", "always"];
   scopes.forEach(function (scope, index) {
     var allow = el("button", index === 0 ? "act-primary" : "act", t("ui.next.card.allow." + scope));

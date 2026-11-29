@@ -305,6 +305,7 @@ function refresh() {
     (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
     next.mine = got[1].mine || [];
     next.rows = got[2].tasks || [];
+    comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no
     // longer see is not where they are (INV-2064).
     if (chat.agentId && !next.agents[chat.agentId]) chat.agentId = "";
@@ -318,8 +319,15 @@ function refresh() {
   });
 }
 
-var refreshTimer = 0;
+var refreshTimer = 0, dueTimer = 0;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 400); }
+
+/** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
+function comeBackWhenDue() {
+  var waits = next.rows.map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
+  clearTimeout(dueTimer);
+  if (waits.length) dueTimer = setTimeout(refreshSoon, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
+}
 
 function writeViewAddress(view, pane) {
   var url = new URL(location.href), wasSettings = url.searchParams.get("view") === "settings";
@@ -411,7 +419,7 @@ function nextStart() {
   events.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     var kind = event && event.type;
-    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon();
+    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
       readWorkFiles(workFiles.box, workFiles.dir); render();

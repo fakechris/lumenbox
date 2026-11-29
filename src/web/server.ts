@@ -3136,7 +3136,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
     pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.prompt(...args),
     transcriptLength: (id, conversation) => registry.readTranscript(id, conversation).length, replySince: (id, from, conversation) => orchestrator.replySince(id, from, conversation),
-    admitted: event => broadcast({ type: "prompt", ...event }), failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
+    admitted: event => { questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, soleAdmin(principals.list())); broadcast({ type: "prompt", ...event }); },
+    failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
   const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)

@@ -44,7 +44,7 @@ import { agentRulesFor, type ToolPermissions } from "./tool-permissions.ts";
 import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import type { PolicyLimits } from "./policy-limits.ts";
 import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
-import { approvalReason, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";
+import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts"; import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 
 export { describeRequest, fingerprintOf, MAX_APPROVABLE_DESCRIPTION, tooLargeToApprove } from "./policy-describe.ts"; export type { PolicyLimits } from "./policy-limits.ts";
 
@@ -146,7 +146,7 @@ export interface PendingApproval {
    * machine". Shown above the verbatim description, never inside it — the fingerprint covers the
    * description, and a grant must not change meaning because a phrase was reworded.
    */
-  action?: string;
+  action?: string; phrase?: Phrase; // the card's one sentence in both languages (INV-2398); the description stays what is consented to
   requestedAt: string;
   /**
    * Set when the harness itself continues once this is answered (INV-861): an extension asked
@@ -245,7 +245,7 @@ export type PolicyEvent =
   | { at: string; kind: "reply-refused"; purpose: string; chatKey: string; reason: string } // A host push whose purpose's claim did not hold (INV-1459).
   | { at: string; kind: "observed"; slug: string; would: string } // A routine in observe mode was triggered and did not run (INV-1458).
   | { at: string; kind: "resume"; agentId: string; by: string }
-  | { at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string; action?: string; runLater?: RunLaterFinding; harnessResumes?: boolean; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; tier?: SideEffectTier } // why/taskLevel: the card's background survives a restart (INV-1651)
+  | ({ at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string; runLater?: RunLaterFinding; harnessResumes?: boolean; tier?: SideEffectTier } & Card) // the card survives a restart (INV-1651)
   | { at: string; kind: "approval-granted"; id: string; by: string }
   | { at: string; kind: "approval-granted-session"; id: string; by: string }
   | {
@@ -748,7 +748,7 @@ export class PolicyGate {
       agentName: request.agentName, ...(request.returnTo ? {returnTo:request.returnTo,grantFingerprint:actionFingerprint} : {}),
       description,
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
-      requestedAt: this.now().toISOString(), tier, ...(request.why !== undefined ? { why: request.why } : {}), ...(request.taskLevel !== undefined ? { taskLevel: request.taskLevel } : {}),
+      requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input) }),
       ...(this.lastTaint !== undefined ? { onceOnly: true as const } : {}),
     };
     this.awaiting.set(fingerprint, approval);
@@ -767,7 +767,7 @@ export class PolicyGate {
         fingerprint,
         agentId: approval.agentId, ...(approval.returnTo ? {returnTo:approval.returnTo,grantFingerprint:approval.grantFingerprint} : {}),
         description, ...(approval.runLater !== undefined ? { runLater: approval.runLater } : {}), ...(approval.tier !== undefined ? { tier: approval.tier } : {}),
-        ...(approval.action !== undefined ? { action: approval.action } : {}), ...(approval.why !== undefined ? { why: approval.why } : {}), ...(approval.taskLevel !== undefined ? { taskLevel: approval.taskLevel } : {}),
+        ...cardOf(approval),
       },
     };
   }
@@ -791,7 +791,7 @@ export class PolicyGate {
       agentId: input.agentId,
       agentName: input.agentName,
       description: input.description,
-      ...(input.action !== undefined ? { action: input.action } : {}), ...(input.why !== undefined ? { why: input.why } : {}), ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}),
+      ...cardOf(input),
       requestedAt: this.now().toISOString(),
       harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
     };
@@ -803,7 +803,7 @@ export class PolicyGate {
       fingerprint,
       agentId: approval.agentId,
       description: approval.description,
-      ...(approval.action !== undefined ? { action: approval.action } : {}), ...(approval.why !== undefined ? { why: approval.why } : {}), ...(approval.taskLevel !== undefined ? { taskLevel: approval.taskLevel } : {}),
+      ...cardOf(approval),
       harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
     });
     this.log(`waiting for a person to confirm: ${input.description}`);
@@ -1044,7 +1044,7 @@ export class PolicyGate {
             agentId: event.agentId, ...(event.returnTo ? {returnTo:event.returnTo,grantFingerprint:event.grantFingerprint} : {}),
             agentName: "",
             description: event.description, ...(event.runLater !== undefined ? { runLater: event.runLater } : {}), ...(event.tier !== undefined ? { tier: event.tier } : {}),
-            ...(event.action !== undefined ? { action: event.action } : {}), ...(event.why !== undefined ? { why: event.why } : {}), ...(event.taskLevel !== undefined ? { taskLevel: event.taskLevel } : {}),
+            ...cardOf(event),
             ...(event.harnessResumes === true ? { harnessResumes: true } : {}),
             requestedAt: event.at,
           };

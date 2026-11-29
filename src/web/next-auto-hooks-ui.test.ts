@@ -32,7 +32,7 @@ const SECRET = "whsec_" + "0".repeat(40); // a fixture's value, never a real one
 const URL_ = "http://127.0.0.1:7777/hooks/hk_fixture01";
 const ROUTINES = [
   { slug: "deploy-hook", name: "Deploy hook", kind: "webhook", paused: false, mode: "observe", modeDefaulted: false,
-    observed: [{ at: "2026-11-28T09:00:00Z", would: "run as Ada: deploy the site" }] },
+    observed: [{ at: "2026-11-28T09:00:00Z", would: "run as a-7f3e for a webhook call", agent: "a-7f3e" }] },
   { slug: "daily", name: "Daily report", kind: "schedule", paused: false, mode: "auto", modeDefaulted: true, observed: [] },
 ];
 
@@ -40,7 +40,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
   const reads: string[] = [], posts: Array<{ path: string; body: Record<string, unknown> }> = [], toasts: string[] = [], copied: string[] = [];
   let view = new Node("main");
   const context = vm.createContext({
-    settings: { routines: null, me: { role } }, boxes: { state: { connected: true } }, next: { view: "auto" }, chat: {},
+    settings: { routines: null, me: { role } }, boxes: { state: { connected: true } }, next: { view: "auto", agents: { "a-7f3e": { name: "Ada" } } }, chat: {},
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, MSG: {}, initial: () => "D",
     canOperateInstallation: () => role === "admin", canDriveAgents: () => role !== "viewer",
     toast: (words: string) => toasts.push(words), failed: (error: Error) => { throw error; },
@@ -108,7 +108,8 @@ test("a routine in observe says what it would have done and offers Let it run; o
   assert.match(at.row("Deploy hook").text(), /Observing/, "the row says it only watches");
   assert.doesNotMatch(at.row("Daily report").text(), /Observing|Off/);
   let view = await at.open("Deploy hook");
-  assert.match(view.text(), /Would have run 1 time\(s\) · last .*: run as Ada: deploy the site/);
+  assert.match(view.text(), /Would have run as Ada once · /, "in the reader's words, by the agent's name (INV-2398)");
+  assert.doesNotMatch(view.text(), /a-7f3e|webhook call/, "not the host's line, not the agent's id");
   assert.match(view.text(), /Only an Admin sees this routine's address and secret/);
   assert.ok(!at.reads.includes("/api/hooks"), "a member is not sent to a route that would refuse them");
   view.press(t("ui.next.auto.mode.letRun")); await at.settle();

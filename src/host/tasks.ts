@@ -82,6 +82,7 @@ export interface TaskChange {
   run?: string; reply?: true; // reply: the note is the agent's final reply to a side-door task (INV-1676), task-reply.ts
   closed?: "delivery" | "lapsed"; decide?: true; // INV-1904, review-settle.ts: ended without a person's word (never an acceptance); a check that could not settle it, so a person decides
   heard?: true; // the note is what the person typed in the conversation: the member has it (INV-2384)
+  putOff?: true; // the person put the work off until later (snoozeUntil): a decision about when, never an answer (INV-2398)
   /**
    * The review gate redirected this move: the assignee tried to accept its own work.
    *
@@ -620,7 +621,7 @@ export class TaskStore {
         ? { checked: changes.checked.map(line => line.slice(0, 120)).slice(0, 12) }
         : {}),
       ...(run !== undefined ? { run } : {}), ...(status === "done" && changes.closed !== undefined ? { closed: changes.closed } : {}), ...(changes.decide ? { decide: true as const } : {}),
-      ...(changes.heard ? { heard: true as const } : {}),
+      ...(changes.heard ? { heard: true as const } : {}), ...(changes.snoozeUntil ? { putOff: true as const } : {}),
     };
     if (change.note === undefined) {
       // A snooze or a waiting-on with nothing else said is still a decision about the

@@ -13,6 +13,7 @@
 
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type { PolicyEvent } from "./policy.ts";
+import type { Phrase } from "./activity-phrase.ts";
 
 /** How a consent ended: allowed at a scope, refused by somebody, or ended by the host with nobody's answer. */
 export type ConsentDecision = "once" | "session" | "always" | "refused" | "expired" | "withdrawn";
@@ -23,6 +24,8 @@ export interface ConsentDecided {
   /** The action as the card showed it: the exact text the consent covered. */
   description: string;
   action?: string;
+  /** The card's one sentence, in both languages (INV-2398); a request recorded before it has none. */
+  phrase?: Phrase;
   askedAt: string;
   /** The conversation the answer was taken back to, when the request carried one (approval-answer.ts). */
   conversation?: string;
@@ -81,7 +84,7 @@ export class ConsentRecord {
     if (asked === undefined || event.by === "compaction" || this.decided.has(event.id)) return;
     const reason = "reason" in event && decision === "refused" ? event.reason?.trim() : undefined;
     this.decided.set(event.id, {
-      id: event.id, agentId: asked.agentId, description: asked.description, ...(asked.action !== undefined ? { action: asked.action } : {}), askedAt: asked.at,
+      id: event.id, agentId: asked.agentId, description: asked.description, ...(asked.action !== undefined ? { action: asked.action } : {}), ...(asked.phrase !== undefined ? { phrase: asked.phrase } : {}), askedAt: asked.at,
       ...(asked.returnTo !== undefined ? { conversation: asked.returnTo.conversation } : {}), call: false, decision, by: event.by, at: event.at, ...(reason ? { reason } : {}),
     });
   }
