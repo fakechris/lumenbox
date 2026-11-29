@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-11-20
+     updated: 2026-11-29
 -->
 # Automations
 
@@ -18,7 +18,8 @@ matches. `deliver:` names the chat that gets the report. A routine is in one of 
 `off` never runs, `observe` records what it would have done, and `auto` runs.
 
 Observe mode reports and does not act: a routine in observe records that it would have run, and
-nothing runs. Check the Automations tab: "would have run N times · last …".
+nothing runs. Its row in the Automations tab says *Observing*; open it to read "Would have run N
+times · last …" and what it would have done.
 
 ## How to do it
 
@@ -28,13 +29,15 @@ nothing runs. Check the Automations tab: "would have run N times · last …".
   to run* — on a schedule, a webhook, or a message — and the agent it runs as.
 - **Turn it on:** new routines show as *Paused*. Select *Turn on* beside the routine when
   you are ready for it to run. A paused routine does not respond to its trigger or to *Run now*.
-- **Try it safely:** press *Observe* to watch what it would do, then *Let it run* when you trust
-  it. *Run now* runs it once at once.
+- **Try it safely:** press the routine's row to open it, press *Observe* to watch what it would
+  do, then *Let it run* when you trust it. *Run now* runs it once at once, in any mode.
 - **Pause or resume it:** *Pause* and *Turn on*.
-- **Read its history:** press *Runs*. You see the last runs with their outcome — done, partial,
-  failed, skipped, observed, running or interrupted — and the next ones due.
-- **Webhook routines:** *Show* and *Copy* give the secret; *New secret* replaces it. The old
-  secret keeps working for 24 hours; *Stop it now* ends that at once.
+- **Read its history:** press the routine's row. You see its mode and the last runs with their
+  outcome — done, partial, failed, skipped, observed, running or interrupted.
+- **Webhook routines:** press the routine's row to see the address to call; a routine you have
+  just made opens by itself. The secret shows as dots until you press *Show*. *Copy* copies a
+  ready `curl` command with the address and the secret. *New secret* asks first, then replaces
+  it; the old secret keeps working for 24 hours, and *Stop it now* (it asks too) ends that at once.
 - **Auto-pause:** Settings → Team → Routines → *Pause after failures in a row* (3 by default;
   0 never pauses).
 
@@ -56,8 +59,10 @@ with a valid secret. Turn it on and resend the POST.
 
 ## Where to see the result
 
-- The Automations tab: each routine's mode, its last run, and why it is paused.
-- *Runs* on a routine: its run history.
+- The Automations tab: each routine, whether it is on, and *Observing* or *Off* when it does not
+  run.
+- A routine's row, pressed: its mode, what it would have run, its run history and, for a webhook
+  routine, its address, its secret and how many times it was called.
 - The chat named by `deliver:`: the report itself.
 
 ## Limits
@@ -72,7 +77,9 @@ with a valid secret. Turn it on and resend the POST.
   another 7 days. A routine you paused yourself stays paused. Write `when_idle: run` in a
   routine's file to keep it running regardless — a weekly report, say.
   `AGENTBOX_ROUTINE_IDLE_DAYS` changes the 7; 0 never pauses.
-- A routine with no mode written runs: it is `auto`, shown as "auto (no mode set)".
+- A routine with no mode written runs: it is `auto`, shown as "Runs (no mode set in its file)".
+- Only an Admin sees a webhook routine's address and secret and may make a new secret; anyone else
+  is told so. A viewer may not switch a routine's mode.
 
 ## Next
 

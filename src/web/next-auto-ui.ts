@@ -3,14 +3,17 @@
  *
  * Default: one row per automation — its name, what it does, when it next runs, on or paused.
  * Detail, one press: its recent runs and how each ended. Making one asks four things: a name, what
- * to do, who does it, and what starts it. The routes are the classic page's.
+ * to do, who does it, and what starts it. The routes are the classic page's. An open routine also shows how far it is
+ * trusted to act and, for a webhook routine, its address and secret (next-auto-hooks-ui.ts).
  */
+import { NEXT_AUTO_HOOKS_JS } from "./next-auto-hooks-ui.ts";
+
 export const NEXT_AUTO_JS = `
 var auto = { draft: null, saving: false, problem: null, createdSlug: "", open: "", runs: null, trigger: "schedule", read: 0, poll: 0 };
 // minute hour day month weekday, as the scheduler reads it
 var AUTO_TIMES = [["hourly", "0 * * * *"], ["daily", "0 9 * * *"], ["weekdays", "0 9 * * 1-5"], ["monday", "0 9 * * 1"]];
 
-function reloadAuto() { settings.routines = null; render(); }
+function reloadAuto() { settings.routines = null; autoHooksForget(); render(); }
 
 function autoComputerNotice(lost) {
   var notice = el("section", lost ? "" : "setting");
@@ -59,7 +62,9 @@ function autoForm() {
     if (who.value) body.agent = who.value;
     auto.saving = save.disabled = cancel.disabled = true;
     postJson("/api/automations", body).then(function (result) {
-      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = result.slug; reloadAuto();
+      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = result.slug;
+      if (body.triggerType === "webhook") { auto.open = result.slug; auto.runs = null; } // its address is what a person needs next
+      reloadAuto();
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
   cancel.addEventListener("click", function () { auto.draft = auto.problem = null; render(); });
@@ -79,6 +84,7 @@ function autoForm() {
 /** How its recent runs ended, newest first. */
 function autoRuns(routine) {
   var box = el("div", "runs");
+  autoDetailHead(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson("/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&limit=10").then(function (got) { if (auto.open === routine.slug) { auto.runs = got; render(); } }, failed);
@@ -143,8 +149,10 @@ function renderAuto(view) {
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));
     open.appendChild(el("span", "who", initial(routine.agent || routine.name)));
     open.appendChild(body);
-    open.addEventListener("click", function () { auto.open = auto.open === routine.slug ? "" : routine.slug; auto.runs = null; render(); });
+    open.addEventListener("click", function () { auto.open = auto.open === routine.slug ? "" : routine.slug; auto.runs = null; autoHooksHide(); render(); });
     row.appendChild(open);
+    var modeChip = autoModeChip(routine);
+    if (modeChip) row.appendChild(modeChip);
     row.appendChild(el("span", routine.paused ? "chip" : "chip-run", t(routine.paused ? "ui.next.auto.paused" : "ui.next.auto.on")));
     toggle.addEventListener("click", function () {
       postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug }).then(function () {
@@ -164,4 +172,4 @@ function renderAuto(view) {
   });
   view.appendChild(list);
 }
-`;
+${NEXT_AUTO_HOOKS_JS}`;

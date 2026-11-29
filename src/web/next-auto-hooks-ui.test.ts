@@ -1,0 +1,126 @@
+/**
+ * A routine's detail on the rebuilt Automation tab (INV-2352): a webhook routine's address and secret for an Admin —
+ * the secret dots until Show, never in the row, a toast or a request it is not the answer to; New secret and Stop it
+ * now asked before they are sent — and the mode switch, Observe → Let it run, for anyone who may drive agents.
+ * Who the routes answer is automations.test.ts's.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
+import { tr } from "../i18n/messages.ts";
+
+class Node {
+  children: Node[] = [];
+  handlers = new Map<string, () => void>();
+  disabled = false;
+  hidden = false;
+  title = "";
+  style = {};
+  constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
+  appendChild(child: Node) { this.children.push(child); }
+  addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
+  setAttribute() {}
+  all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
+  text(): string { return this.all().map(node => node.textContent).join(" "); }
+  buttons(words: string): Node[] { return this.all().filter(node => node.tag === "button" && node.textContent === words); }
+  press(words: string) { const found = this.buttons(words); assert.equal(found.length, 1, `one button "${words}"`); found[0]!.handlers.get("click")!(); }
+}
+
+const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
+const SECRET = "whsec_" + "0".repeat(40); // a fixture's value, never a real one
+const URL_ = "http://127.0.0.1:7777/hooks/hk_fixture01";
+const ROUTINES = [
+  { slug: "deploy-hook", name: "Deploy hook", kind: "webhook", paused: false, mode: "observe", modeDefaulted: false,
+    observed: [{ at: "2026-11-28T09:00:00Z", would: "run as Ada: deploy the site" }] },
+  { slug: "daily", name: "Daily report", kind: "schedule", paused: false, mode: "auto", modeDefaulted: true, observed: [] },
+];
+
+function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}) {
+  const reads: string[] = [], posts: Array<{ path: string; body: Record<string, unknown> }> = [], toasts: string[] = [], copied: string[] = [];
+  let view = new Node("main");
+  const context = vm.createContext({
+    settings: { routines: null, me: { role } }, boxes: { state: { connected: true } }, next: { view: "auto" }, chat: {},
+    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, MSG: {}, initial: () => "D",
+    canOperateInstallation: () => role === "admin", canDriveAgents: () => role !== "viewer",
+    toast: (words: string) => toasts.push(words), failed: (error: Error) => { throw error; },
+    navigator: { clipboard: { writeText: (text: string) => { copied.push(text); return Promise.resolve(); } } },
+    setTimeout: () => 0, clearTimeout: () => {},
+    getJson: (path: string) => {
+      reads.push(path);
+      if (path === "/api/schedules") return Promise.resolve({ schedules: structuredClone(ROUTINES), runnerAgents: [] });
+      if (path === "/api/hooks") return Promise.resolve({ hooks: [{ slug: "deploy-hook", url: URL_, secret: SECRET, previousUntil: null, fired: 2, ...hook }], reachable: true });
+      return Promise.resolve({ runs: [] });
+    },
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ ok: true }); },
+    render: () => { view = new Node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
+  });
+  vm.runInContext(NEXT_AUTO_JS, context);
+  const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const draw = () => { vm.runInContext("render()", context); return view; };
+  const row = (name: string) => view.all().find(node => node.cls === "row" && node.text().includes(name))!;
+  const open = async (name: string) => { row(name).children[0]!.handlers.get("click")!(); await settle(); return view; };
+  return { reads, posts, toasts, copied, settle, draw, row, open, get view() { return view; } };
+}
+
+test("an Admin opens a webhook routine and sees its address; the secret only on Show, and New secret and Stop it now are asked first", async () => {
+  const at = page("admin", { previousUntil: "2099-01-01T00:00:00Z" });
+  at.draw(); await at.settle();
+  assert.ok(!at.reads.includes("/api/hooks"), "nothing about a hook is read until a webhook routine is opened");
+  let view = await at.open("Deploy hook");
+  assert.match(view.text(), new RegExp(URL_.replace(/[.?]/g, "\\$&")));
+  assert.ok(!view.text().includes(SECRET), "the secret is dots until a person asks for it");
+  assert.ok(!at.row("Deploy hook").text().includes(URL_), "the row itself carries neither the address nor the secret");
+
+  view.press(t("ui.next.auto.hook.show"));
+  view = at.view;
+  assert.equal(view.all().filter(node => node.textContent === SECRET).length, 1, "shown once, in its own field");
+  view.press(t("ui.next.auto.hook.hide"));
+  assert.ok(!at.view.text().includes(SECRET));
+
+  at.view.press(t("ui.next.auto.hook.copy")); await at.settle();
+  assert.match(at.copied[0]!, /^curl -X POST http:\/\/127\.0\.0\.1:7777\/hooks\/hk_fixture01 \\\n {2}-H 'Authorization: Bearer whsec_0+'/);
+  assert.ok(at.toasts.every(words => !words.includes(SECRET)), "no toast carries the secret");
+
+  at.view.press(t("ui.next.auto.hook.rotate"));
+  assert.equal(at.posts.length, 0, "New secret asks before it rotates");
+  assert.match(at.view.text(), /Make a new secret for this routine\?/);
+  at.view.press(t("ui.next.auto.cancel"));
+  assert.doesNotMatch(at.view.text(), /Make a new secret/);
+  at.view.press(t("ui.next.auto.hook.rotate"));
+  const ask = at.view.all().find(node => node.cls === "needbox")!;
+  ask.press(t("ui.next.auto.hook.rotate")); await at.settle();
+  assert.deepEqual(at.posts[0], { path: "/api/hooks/rotate", body: { slug: "deploy-hook" } });
+  assert.equal(at.reads.filter(path => path === "/api/hooks").length, 2, "the address and secret are read afresh after a rotation");
+
+  assert.match(at.view.text(), /The old secret works until/);
+  at.view.press(t("ui.next.auto.hook.revoke"));
+  assert.equal(at.posts.length, 1, "Stop it now asks first");
+  at.view.all().find(node => node.cls === "needbox")!.press(t("ui.next.auto.hook.revoke")); await at.settle();
+  assert.deepEqual(at.posts[1], { path: "/api/hooks/revoke-previous", body: { slug: "deploy-hook" } });
+  assert.ok(at.toasts.every(words => !words.includes(SECRET)));
+  assert.ok(at.posts.every(post => !JSON.stringify(post).includes(SECRET)), "the secret is sent nowhere");
+});
+
+test("a routine in observe says what it would have done and offers Let it run; one that runs offers Observe; a viewer gets neither switch", async () => {
+  const at = page("driver");
+  at.draw(); await at.settle();
+  assert.match(at.row("Deploy hook").text(), /Observing/, "the row says it only watches");
+  assert.doesNotMatch(at.row("Daily report").text(), /Observing|Off/);
+  let view = await at.open("Deploy hook");
+  assert.match(view.text(), /Would have run 1 time\(s\) · last .*: run as Ada: deploy the site/);
+  assert.match(view.text(), /Only an Admin sees this routine's address and secret/);
+  assert.ok(!at.reads.includes("/api/hooks"), "a member is not sent to a route that would refuse them");
+  view.press(t("ui.next.auto.mode.letRun")); await at.settle();
+  assert.deepEqual(at.posts[0], { path: "/api/schedules/mode", body: { slug: "deploy-hook", mode: "auto" } });
+
+  view = await at.open("Daily report");
+  assert.match(view.text(), /Runs \(no mode set in its file\)/);
+  view.press(t("ui.next.auto.mode.observe")); await at.settle();
+  assert.deepEqual(at.posts[1], { path: "/api/schedules/mode", body: { slug: "daily", mode: "observe" } });
+
+  const watcher = page("viewer");
+  watcher.draw(); await watcher.settle();
+  view = await watcher.open("Deploy hook");
+  assert.equal(view.buttons(t("ui.next.auto.mode.letRun")).length + view.buttons(t("ui.next.auto.mode.observe")).length, 0);
+});
