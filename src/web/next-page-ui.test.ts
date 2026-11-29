@@ -433,6 +433,55 @@ test("a sent message shows until the record holds it, by id, only in its own con
   assert.deepEqual(plain(context.sent.map(row => [row.agentId, row.conversation, row.messageId, row.text])), [["ada", "main", id, "我设置了新的模型，测试一下"]], "accepted, then held until the record has it");
 });
 
+// INV-2369: Ada's row said one unread and her conversation had nothing new. A read was a look only on a fresh read
+// while on screen; clicking the already-loaded conversation and the window coming back sent nothing.
+test("a look clears the count: a fresh read on screen, a click on the loaded conversation, the window coming back — never while hidden", async () => {
+  const chatUnread = pageFunction("chatUnread", {}) as (agent: unknown, conversation: string) => boolean;
+  assert.equal(chatUnread({ facts: { unreadCount: 1, unreadIn: [{ conversation: "main", count: 1 }] } }, "main"), true);
+  assert.equal(chatUnread({ facts: { unreadCount: 1, unreadIn: [{ conversation: "feishu-oc_x", count: 1 }] } }, "main"), false, "another conversation's unread is that one's");
+  assert.equal(chatUnread({ facts: { unreadCount: 1 } }, "main"), true, "a roster without the split still counts");
+  assert.equal(chatUnread({ facts: { unreadCount: 0 } }, "main"), false);
+  assert.equal(chatUnread(undefined, "main"), false);
+
+  const posted: unknown[] = [];
+  const world = (over: { loaded?: string; visible?: boolean; unread?: number } = {}) => {
+    posted.length = 0;
+    const chat = { agentId: "ada", conversation: "main", loadedFor: over.loaded ?? "ada" };
+    const next = { agents: { ada: { id: "ada", facts: { unreadCount: over.unread ?? 1, unreadIn: (over.unread ?? 1) > 0 ? [{ conversation: "main", count: over.unread ?? 1 }] : [] } } } };
+    return pageFunction("seeChat", { chat, next, chatUnread, chatVisible: () => over.visible ?? true, refreshSoon: () => {}, postJson: (path: string, body: unknown) => { posted.push([path, JSON.parse(JSON.stringify(body))]); return Promise.resolve({}); } }) as (force?: boolean) => void;
+  };
+  world()(false); assert.deepEqual(posted, [["/api/agents/viewed", { id: "ada", conversation: "main" }]], "loaded, on screen and unread: seen");
+  world({ unread: 0 })(false); assert.equal(posted.length, 0, "nothing unread: nothing to say");
+  world({ unread: 0 })(true); assert.equal(posted.length, 1, "a fresh read on screen is a look whatever the count");
+  world({ visible: false })(true); assert.equal(posted.length, 0, "never while hidden");
+  world({ loaded: "" })(false); assert.equal(posted.length, 0, "not before the conversation is on the page");
+
+  // The click on the agent whose conversation is already loaded.
+  const looked: unknown[] = [];
+  const openChat = pageFunction("openChat", {
+    chat: { agentId: "ada", find: "" }, next: { view: "chat", agents: { ada: { id: "ada" } } }, $: () => ({ hidden: false, value: "" }), document: { body: { dataset: {} } },
+    selectView: () => {}, writeViewAddress: () => {}, firstScreenSee: () => {}, render: () => {}, seeChat: (force: boolean) => looked.push(force),
+  }) as (id: string) => void;
+  openChat("ada");
+  assert.deepEqual(looked, [false]);
+
+  // The window coming back: the page listens from load, and a return to a loaded, unread conversation is a look.
+  const handlers: Record<string, () => void> = {}, sent: unknown[] = [];
+  const doc = { visibilityState: "hidden", addEventListener: (name: string, run: () => void) => { handlers[name] = run; } };
+  const context = vm.createContext({
+    document: doc, window: { addEventListener: (name: string, run: () => void) => { handlers[`window:${name}`] = run; }, matchMedia: () => ({ matches: false }) },
+    next: { view: "chat", agents: { ada: { id: "ada", facts: { unreadCount: 1, unreadIn: [{ conversation: "main", count: 1 }] } } } },
+    postJson: (path: string, body: unknown) => { sent.push([path, JSON.parse(JSON.stringify(body))]); return Promise.resolve({}); }, refreshSoon: () => {},
+  });
+  vm.runInContext(NEXT_CHAT_JS, context);
+  Object.assign(context.chat as Record<string, unknown>, { agentId: "ada", conversation: "main", loadedFor: "ada" });
+  handlers.visibilitychange!();
+  assert.equal(sent.length, 0, "hidden is not a look");
+  doc.visibilityState = "visible"; handlers.visibilitychange!();
+  assert.deepEqual(sent, [["/api/agents/viewed", { id: "ada", conversation: "main" }]], "back on screen with the unread conversation open: seen");
+  assert.equal(typeof handlers["window:focus"], "function", "focusing the window is a return too");
+});
+
 test("a lost response is uncertain, and a late response cannot clear another chat's draft (INV-2107)", async () => {
   const f = chatComposerTest();
   f.input.value = "First message";
