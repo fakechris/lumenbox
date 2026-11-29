@@ -14,7 +14,7 @@
  * Sign-ins are in `sign-ins.jsonl` (sign-in-limits.ts), desktop sessions in
  * `desktop-sessions.jsonl` (desktop-streams.ts), decisions on approvals in `policy.jsonl`.
  */
-import { appendLine, appendLineDurably } from "../host/jsonl.ts";
+import { auditLedgerAt } from "../host/admin-ledger.ts";
 import type { ClientTokenKind, Scope, ServiceView } from "./client-api/schema.ts";
 
 export const TOKENS_LEDGER = "tokens.jsonl";
@@ -42,17 +42,19 @@ export type TokenRecord =
   | { at: string; event: "revoked"; kind: "node"; label: string; by: string; boxes: string[] }
   | { at: string; event: "rotation-refused"; kind: "box"; box: string; boxName: string; by: string; reason: string };
 
-/** Appends to `<home>/tokens.jsonl`; a failed write is said, not thrown: a full disk must not undo a revocation. */
+/**
+ * Appends to `<home>/tokens.jsonl` and never throws: a full disk must not undo a revocation or a rotation. A line that
+ * cannot be written now waits and is written later with `recordedLate` (admin-ledger.ts `AuditLedger`, INV-2337).
+ */
 export function tokenLedger(path: string, log: (line: string) => void): (record: TokenRecord) => void {
-  return record => {
-    try { appendLine(path, JSON.stringify(record)); } catch (error) { log(`tokens: could not record a ${record.event} ${record.kind} token: ${error instanceof Error ? error.message : String(error)}`); }
-  };
+  const book = auditLedgerAt(path, undefined, log);
+  return record => book.append(record, true);
 }
 
 /**
- * Appends one record durably and throws when it cannot: for a credential an Admin is about to make, which is then not
- * made (docs/111 §7, INV-2313). A revocation keeps `tokenLedger`'s said-not-thrown write: refusing it would keep the credential alive.
+ * Appends one record durably and throws when it cannot: for a credential about to be made, which is then not made
+ * (docs/111 §7, INV-2313). The same file, the same order and the same waiting lines as `tokenLedger`.
  */
 export function appendTokenRecord(path: string, record: TokenRecord): void {
-  appendLineDurably(path, JSON.stringify(record));
+  auditLedgerAt(path).append(record, false);
 }

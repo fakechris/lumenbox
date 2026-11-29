@@ -78,6 +78,23 @@ ledger with who, what, to whom, when and from where — never a credential — b
 effect, and appears in the audit export. The server's log is not a record: it is gone with the
 process.
 
+**Grants fail closed; revocations always take effect** (decided 2026-11-29, INV-2337). An act
+that gives — a person added, a role raised, a sign-in linked, a credential minted, a setting
+changed — is refused when its line cannot be written. An act that takes away — signing one
+sign-in or all of a person's out, revoking a sign-in, removing a person, lowering a role,
+revoking a token, a device or a box — takes effect anyway. The reason: a member can fill the
+state volume (uploads, deliverables, messages; an organisation's is 1 Gi by default), and if
+taking their access away needed a line on that disk, filling it would keep them in. The one list
+is `REVOKING_ACTS` and `revokes()` in `src/host/admin-ledger.ts`. A revocation's line that
+cannot be written waits in memory, in order, and is written as soon as the file takes writes —
+tried on every write and every thirty seconds — keeping `at` (when it happened) and adding
+`recordedLate`. How many wait is kept in a small file made in advance (`<ledger>.unwritten`,
+rewritten in place, so a full disk still takes it); a restart that loses them writes a
+`ledger.lost` line with the count and logs it at start. A read-only disk takes even that, so
+then the count is in the server's log only. While anything waits, Settings → Team says why the
+file cannot be written (the disk full, read-only, not writable, failing) and how many lines
+wait; the audit export's manifest lists the windows written late or lost (`gaps`).
+
 | Ledger | Holds | In the export | Shown to an Admin |
 |---|---|---|---|
 | `sign-ins.jsonl` | Sign-ins that worked and that failed or were limited, with address and peer | Yes | **No** |
@@ -152,10 +169,10 @@ machine — the export is the way out.
 ## 7. What must hold
 
 - Every audit act in §3's sense writes its line before it takes effect; a failure to write
-  refuses the act (`admin-ledger-failed`). A credential's mint is the same: its `tokens.jsonl`
+  refuses a grant (`admin-ledger-failed`). A credential's mint is a grant: its `tokens.jsonl`
   line first, and no token, device, pairing code or node credential when it cannot be written.
-  One exception: revoking or rotating a credential is not refused when its line cannot be
-  written — that would keep the old credential alive — and the failure is logged.
+  A revocation, and a credential's rotation, is never refused for its line: it takes effect, and
+  its line is written late or its loss is counted (§3).
 - No audit line holds a credential, a secret's value, or the content of a box.
 - The export can be produced for the whole organisation for a time window, and a reader can tell
   from its manifest that nothing was removed from the middle of a ledger.
