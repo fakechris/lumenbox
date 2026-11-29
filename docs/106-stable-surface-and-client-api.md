@@ -516,6 +516,10 @@ all `work:decide`. What was decided here:
   still waits on the caller. The push itself: **Push (INV-2326)** below.
 - A question its person answered no longer waits, on the page or here, before the sweep settles it; it is
   settled once the answer is in the agent's queue, so an answer refused on the way leaves it waiting.
+  Only the person a question waits on settles it (INV-2340): their answer here, or their own words in the
+  conversation — a person's message in the transcript records who spoke (`by`, the principal it ran for).
+  Somebody else in the sandbox speaking there does not, and the question still expires to its default. A
+  question put to nobody in particular is settled by anyone speaking, as before.
 - **A question put to a person waits on that person alone** (INV-2329): the identity a chat door reached
   (`asker`) or the person whose turn asked (`forPerson`, the turn's principal, recorded by the question
   watch). Everyone else who may enter the sandbox still reads the exchange in the conversation, but it is

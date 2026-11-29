@@ -51,6 +51,39 @@ export interface WatchedQuestion {
 /** Whom a question waits on (INV-2329): the identity a chat reached, else the person whose turn asked; undefined is nobody in particular. */
 export const questionFor = (question: Pick<WatchedQuestion, "asker" | "forPerson">): string | undefined => question.asker ?? question.forPerson;
 
+/**
+ * Who spoke in these messages, by the principal each person's message ran for: what a transcript entry records as `by`
+ * (INV-2340), so a question put to one person is answered by that person and not by somebody else in the sandbox. A wake
+ * or the host's words name nobody; a person's message with no principal (the installation's own credential) is left out.
+ */
+export function speakersOf(messages: readonly { fromId: string; synthetic?: boolean; principalId?: string }[]): { by?: readonly string[] } {
+  const by = [...new Set(messages.filter(message => message.fromId === "user" && message.synthetic !== true && message.principalId !== undefined).map(message => message.principalId!))];
+  return by.length > 0 ? { by } : {};
+}
+
+/**
+ * Whether the conversation answered a question since it was asked, read off the transcript (INV-2340). Put to nobody in
+ * particular: any person's words, as before. Put to the person whose turn asked it (`forPerson`): only words that person
+ * spoke — an entry's `by`, compared after `resolve` (an identity to its principal). A person's message with no `by` (the
+ * installation's own credential, or written before `by` was) is `operator`'s: the sole Admin, as GET /api/me; with no
+ * sole Admin it could be anybody's and counts. Somebody else in the sandbox speaking does not answer it.
+ */
+export function spokeSince(
+  entries: readonly { role?: string; kind?: string; text?: unknown; at?: string; fromPerson?: boolean; by?: readonly string[]; host?: boolean }[],
+  question: Pick<WatchedQuestion, "askedAt" | "forPerson">,
+  resolve: (id: string) => string,
+  operator: string | undefined,
+): boolean {
+  const after = entries.filter(entry => entry.role === "user" && entry.kind === undefined && typeof entry.text === "string" && entry.at !== undefined && Date.parse(entry.at) > question.askedAt);
+  if (question.forPerson === undefined) return after.length > 0;
+  const asked = resolve(question.forPerson);
+  return after.some(entry => {
+    if (entry.by !== undefined) return entry.by.some(id => resolve(id) === asked);
+    if (entry.fromPerson !== true || entry.host === true) return false;
+    return operator === undefined || resolve(operator) === asked;
+  });
+}
+
 export type Expiry =
   | { question: WatchedQuestion; verdict: "answered" }
   | { question: WatchedQuestion; verdict: "superseded" }
@@ -152,7 +185,7 @@ export class QuestionWatch {
   noteReply(agentId: string, identity: string, questionId: string, conversation: string, now = Date.now()): WatchedQuestion[] {
     const hit: WatchedQuestion[] = [];
     for (const question of this.pending.values()) {
-      if (question.agentId !== agentId || question.asker !== identity || question.id !== questionId || question.conversation !== conversation || question.expiresAt <= now) continue;
+      if (question.agentId !== agentId || questionFor(question) !== identity || question.id !== questionId || question.conversation !== conversation || question.expiresAt <= now) continue;
       if (this.answered.has(question.id)) continue;
       // Persist acceptance now: a restart before the periodic sweep must not apply the
       // fallback after the person's answer was already admitted.
@@ -164,14 +197,17 @@ export class QuestionWatch {
   }
 
   /**
-   * Settles what is due. `answeredSince(question)` says whether the conversation moved on
-   * without a named person — the caller reads it off the transcript, and it is consulted
-   * only for questions nobody was named in. Everything settled is removed from the watch.
+   * Settles what is due. `answeredSince(question)` says whether the conversation moved on —
+   * the caller reads it off the transcript, by anyone for a question put to nobody, by its
+   * `forPerson` for one put to the person whose turn asked — and it is not consulted for a
+   * question a door put to somebody (`asker`). Everything settled is removed from the watch.
    */
   sweep(answeredSince: (question: WatchedQuestion) => boolean, now = Date.now()): Expiry[] {
     const out: Expiry[] = [];
     for (const [key, question] of this.pending) {
-      const replied = question.asker !== undefined ? this.answered.has(question.id) : answeredSince(question);
+      // Put to somebody at a door: only their bound answer. Otherwise the conversation says, and for a question put to the
+      // person whose turn asked it only their own words count (`answeredSince` reads who spoke, INV-2340).
+      const replied = question.asker !== undefined ? this.answered.has(question.id) : this.answered.has(question.id) || answeredSince(question);
       if (replied) {
         this.pending.delete(key);
         this.answered.delete(question.id);

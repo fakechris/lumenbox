@@ -143,4 +143,13 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   assert.equal(left.status, 200, await left.text());
   const kept = readFileSync(join(box.home, "devices.json"), "utf8");
   for (const letter of ["A", "B", "C", "I"]) assert.ok(!kept.includes(tokenOf(letter)), `capability ${letter} is gone from devices.json`);
+
+  // Dee answers her own question from her inbox (INV-2340): her answer settles it at once — it was hers — and the
+  // question to everyone, which she did not answer, still waits.
+  type Row = { id: string; kind: string; question?: { conversation: string } };
+  const rows = async () => ((await (await call(op("listInbox"), { token: dee })).json()) as { items: Row[] }).items.filter(item => item.kind === "question" && item.question !== undefined);
+  const mine = (await rows()).find(item => item.question!.conversation === "main")!;
+  const answered = await call(op("answerInboxItem"), { token: dee, id: mine.id, body: { action: "answer", text: "Serif." } });
+  assert.equal(answered.status, 200, await answered.text());
+  assert.deepEqual((await rows()).map(item => item.question!.conversation), ["anyone"], "answered by the person it was put to: gone at once");
 });
