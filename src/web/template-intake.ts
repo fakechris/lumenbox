@@ -11,18 +11,18 @@
 import { CATALOG_CREWS, CATALOG_EXPERTS, shelfListing, summaryIn } from "../host/catalog.ts";
 import { parseTemplate } from "../host/template.ts";
 import { fromZip } from "../host/template-directory.ts";
+import { catalogMembers } from "../host/catalog-install.ts";
 import type { Locale } from "../i18n/locale.ts";
 
 /** The built-in templates in the reader's language: template files, and the catalogue's entries for one agent and for a team. */
 export function shelfLists(locale: Locale) {
   const marketplace = shelfListing(locale);
-  const experts = new Map(CATALOG_EXPERTS.map(entry => [entry.slug, entry]));
   const catalog = [
     ...CATALOG_EXPERTS.map(entry => ({ kind: "expert", slug: entry.slug, name: entry.name, title: entry.title, summary: summaryIn(entry, locale), domain: entry.domain, skills: entry.skills })),
     ...CATALOG_CREWS.map(crew => ({
-      kind: "crew", slug: crew.slug, name: crew.name, title: "", summary: summaryIn(crew, locale), domain: crew.domain, members: crew.members,
+      kind: "crew", slug: crew.slug, name: locale === "zh" ? crew.name : crew.nameEn ?? crew.name, title: "", summary: summaryIn(crew, locale), domain: crew.domain, members: crew.members,
       // Who a team template makes, by name and by what each does: the page lists them before the press.
-      team: crew.members.flatMap(slug => { const member = experts.get(slug); return member === undefined ? [] : [{ name: member.name, title: member.title }]; }),
+      team: (catalogMembers(crew.slug) ?? []).map(member => ({ name: member.name, title: member.title })),
     })),
   ];
   return { marketplace, catalog };

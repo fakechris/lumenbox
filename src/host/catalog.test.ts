@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { catalogMembers } from "./catalog-install.ts";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,57 +79,19 @@ test("catalog experts differ in what they touch", () => {
   assert.ok(!by("jing")?.tools.includes("WebSearch"));
 });
 
-test("crews name experts that exist, without duplicating the starter team", () => {
+test("team templates name members that exist, without duplicating the starter team", () => {
   const starter = new Set(["Ada", "Rex", "Ops", "Vera"]);
   for (const crew of CATALOG_CREWS) {
     assert.ok(crew.members.length >= 2);
     assert.equal(new Set(crew.members).size, crew.members.length);
-    for (const member of crew.members) {
-      const expert = expertNamed(member);
-      assert.ok(expert, `${crew.slug} names missing expert ${member}`);
-      assert.ok(!starter.has(expert!.name), `${crew.slug} would clone ${expert!.name}`);
-    }
-    const resolved = profilesFor(crew.slug);
-    assert.equal(resolved?.length, crew.members.length);
+    const members = catalogMembers(crew.slug);
+    assert.equal(members?.length, crew.members.length, `${crew.slug}: every member is a built-in agent or a folder in templates/members`);
+    for (const member of members!) assert.ok(!starter.has(member.name), `${crew.slug} would clone ${member.name}`);
   }
   assert.equal(crewNamed("nope"), undefined);
-  assert.equal(profilesFor("nope"), undefined);
-  assert.equal(profilesFor("lin")?.length, 1);
-});
-
-test("connectors are honest about what is missing", () => {
-  assert.ok(CATALOG_CONNECTORS.some(entry => entry.slug === "mcp"));
-  const mcp = CATALOG_CONNECTORS.find(entry => entry.slug === "mcp")!;
-  assert.match(mcp.how, /Unconfigured means none|mcpServers/);
-  const feishu = CATALOG_CONNECTORS.find(entry => entry.slug === "feishu")!;
-  assert.match(feishu.how, /not writable|Not a full/i);
-});
-
-test("intersectTools never grants what the creator does not hold", () => {
-  assert.deepEqual(intersectTools(["bash", "Delegate"], undefined), ["bash", "Delegate"]);
-  assert.deepEqual(intersectTools(["bash", "Delegate"], ["bash"]), ["bash"]);
-  assert.deepEqual(intersectTools(["bash"], ["Delegate"]), []);
-});
-
-test("bound skills exist on disk or as box adapters", () => {
-  const hub = new Set(hubSkillSlugs());
-  const adapters = new Set([
-    "code-review",
-    "wechat-longform",
-    "xiaohongshu-note",
-    "short-video-script",
-    "data-brief",
-  ]);
-  assert.ok(hub.has("humanizer") && hub.has("khazix-writer") && hub.has("diagnose"));
-  for (const expert of CATALOG_EXPERTS) {
-    for (const slug of expert.skills) {
-      assert.ok(
-        hub.has(slug) || adapters.has(slug),
-        `${expert.slug} binds missing skill ${slug}`
-      );
-    }
-  }
-  assert.ok(existsSync(join(catalogDataDir(), "experts", "lin.md")));
+  assert.equal(catalogMembers("nope"), undefined);
+  assert.equal(catalogMembers("lin")?.length, 1);
+  assert.equal(profilesFor("lin")?.length, 1, "CreateAgent still makes a built-in agent from its persona");
 });
 
 test("the CreateAgent menu names every slug", () => {

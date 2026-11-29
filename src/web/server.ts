@@ -208,10 +208,9 @@ import {
   CATALOG_CREWS,
   CATALOG_EXPERTS,
   crewTeam, expertNamed,
-  profilesFor,
   shelfTemplates, summaryIn,
 } from "../host/catalog.ts";
-import { shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts";
+import { shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
 import { rescueMessage, rescueStuck } from "../host/rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
@@ -5115,7 +5114,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const targetBox = templateTarget(body.boxId);
           if (targetBox === undefined) return;
           const slug = String(body.slug ?? "").trim();
-          const rows = profilesFor(slug);
+          const rows = catalogMembers(slug);
           if (rows === undefined) {
             send(res, 404, apiError("catalog-unknown", { slug }));
             return;
@@ -5128,7 +5127,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             // The catalog is the first-party shelf of the same format (docs/29 §6): an expert
             // is installed the way any template is, so its origin is on its profile and its
             // first turn is the same first turn. A crew's members arrive on the crew's team.
-            const imported = orchestrator.importTemplate(catalogTemplate(row), {
+            const imported = orchestrator.importTemplate(row.template, {
               caller,
               connected: ["browser", ...channelRecords.map(record => record.type)],
               shareId: `catalog:${row.slug}`, tags: crewTeam(slug),
@@ -5200,14 +5199,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           if (typeof body.catalogSlug === "string" && body.catalogSlug !== "") {
-            const rows = profilesFor(body.catalogSlug);
+            const rows = catalogMembers(body.catalogSlug);
             if (rows === undefined) {
               send(res, 404, apiError("catalog-unknown", { slug: body.catalogSlug }));
               return;
             }
             const created: { id: string; name: string }[] = [];
             for (const row of rows) {
-              const imported = orchestrator.importTemplate(catalogTemplate(row), {
+              const imported = orchestrator.importTemplate(row.template, {
                 caller,
                 connected: ["browser", ...channelRecords.map(record => record.type)],
                 shareId: `catalog:${row.slug}`, tags: crewTeam(body.catalogSlug),
