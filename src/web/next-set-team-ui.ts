@@ -348,6 +348,7 @@ function renderTeamPane(view) {
   if (Date.now() - team.loadedAt > 15000) loadPeople();
   if (team.error) { view.appendChild(el("p", "why", team.error)); return; }
   watchTeamInvite();
-  [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock(), toolServersBlock()].forEach(function (block) { if (block) view.appendChild(block); });
+  var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock()];
+  blocks.concat([serviceTokensBlock(), toolServersBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;
