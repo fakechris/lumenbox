@@ -115,6 +115,35 @@ function receiptLine(row) {
   return line;
 }
 
+/**
+ * A consent answered or ended (INV-2385): what was allowed or refused, for how long, who answered and when, at the time it was.
+ * The line says the action as the card did, cut to the width; pressed, it opens to the exact text the consent covered.
+ */
+function consentLine(entry) {
+  var box = el("div", "consent"), line = el("button", "receipt"), allowed = ["once", "session", "always"].indexOf(entry.decision) >= 0, exact = null;
+  box.dataset.consent = entry.id; line.title = entry.detail;
+  line.appendChild(el("span", allowed ? "mark" : "mark-off", allowed ? "✓" : "↩"));
+  line.appendChild(el("span", "what", t("ui.next.consent." + (allowed ? "allowed" : entry.decision), { what: clip(entry.detail, 160) })));
+  line.appendChild(el("span", "why", consentMeta(entry, allowed)));
+  line.addEventListener("click", function () {
+    if (exact) { exact.remove(); exact = null; return; }
+    exact = el("code", "card-code", entry.detail); box.appendChild(exact);
+  });
+  box.appendChild(line);
+  if (entry.reason) box.appendChild(el("div", "why", t("ui.next.consent.reason", { reason: clip(entry.reason, 300) })));
+  return box;
+}
+
+/** For how long, who answered and through which door, and when: "this once · you · 10:42". */
+function consentMeta(entry, allowed) {
+  var by = entry.by || { door: "host" }, parts = allowed ? [t("ui.next.consent.scope." + entry.decision)] : [];
+  parts.push(by.you ? t("ui.next.consent.you") : by.name ? by.name : by.door === "host" ? t("ui.next.receipt.host") : t("ui.next.consent.someone"));
+  if (by.door === "phone" || by.door === "app") parts.push(t("ui.next.consent.door." + by.door));
+  else if (by.door !== "web" && by.door !== "host") parts.push(t(MSG["ui.next.receipt.door." + by.door] ? "ui.next.receipt.door." + by.door : "ui.next.receipt.door.other"));
+  parts.push(agoText(entry.at));
+  return parts.join(" · ");
+}
+
 /** The person's words on a card as the message they are, quoting the work they answer: until the record holds them (INV-2379). */
 function receiptBubble(row) {
   var node = bubble({ kind: "text", role: "user", text: row.receipt.text, answers: { task: row.id, title: row.title, what: row.receipt.what } }, true);

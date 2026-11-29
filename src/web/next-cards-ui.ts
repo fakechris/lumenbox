@@ -12,9 +12,12 @@ var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfac
 function loadCards() {
   var none = function () { return {}; };
   Promise.all([getJson("/api/policy").catch(none), getJson("/api/secrets/requests").catch(none), getJson("/api/handover").catch(none)]).then(function (got) {
-    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers]);
-    cards.approvals = got[0].pending || []; cards.secrets = got[1].requests || []; cards.handovers = got[2].pending || [];
+    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers]), now = got[0].pending || [];
+    // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
+    var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
+    cards.approvals = now; cards.secrets = got[1].requests || []; cards.handovers = got[2].pending || [];
     if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers]) && next.view === "chat") render();
+    if (settled && next.view === "chat") loadThread();
   });
 }
 

@@ -264,6 +264,7 @@ function drawEntries(target, entries, between, conversation) {
     if (entry.kind === "text") { var said = bubble(entry); said.dataset.entry = index; target.appendChild(said); }
     else if (entry.kind === "peer") target.appendChild(fold(withMembers(entry.messages || []), (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; })));
     else if (entry.kind === "sent") target.appendChild(sentRow(entry));
+    else if (entry.kind === "consent") target.appendChild(consentLine(entry));
     else if (entry.kind === "background") target.appendChild(backgroundRow(entry, conversation));
     else if (entry.kind === "status") target.appendChild(statusRow(entry));
     else if (entry.kind === "trigger" && entry.skipped) target.appendChild(earlierRow(entry, conversation));
