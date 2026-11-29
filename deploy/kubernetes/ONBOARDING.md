@@ -166,7 +166,7 @@ memory and disk sizing breakdown (including the box desktop + Chromium memory fl
 density). Three layers, independent:
 
 1. **Per box** — `AGENTBOX_K8S_MEMORY` (default 4Gi, request *and* limit, so the scheduler
-   reserves it) and `AGENTBOX_K8S_STORAGE` (default 10Gi per PVC, three PVCs per box). Values must
+   reserves it) and `AGENTBOX_K8S_STORAGE` (default 10Gi per PVC; two PVCs per organisation sandbox, `work` and `config`, three per control-plane tenant, which adds `hostd`). Values must
    be Kubernetes quantities (`4Gi`, not `4g`); the policy validates before the apiserver is asked.
 2. **Fleet total** — `quota.yaml` (not applied by default): a ResourceQuota caps the namespace's
    total memory / PVC count / storage, and a LimitRange supplies defaults and limits individual

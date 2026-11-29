@@ -32,8 +32,8 @@ page uses *sandbox* in prose and keeps `box` in code, paths and identifiers.
   `AGENTBOX_HOME`. In an organisation that is **one** volume for the whole organisation, `/state`
   (PVC `agentbox-organisation-state`).
 - Every sandbox is its own container or pod with **its own** volumes: `work` (what the agents
-  made) and `config` (sign-ins and browser profiles). On Kubernetes each also gets a third,
-  `hostd`, unused in an organisation (§3.2).
+  made) and `config` (sign-ins and browser profiles). Only a multi-tenant tenant's sandbox, which
+  runs its own orchestrator, gets a third, `hostd` (§3.2, §3.3).
 - The server drives a sandbox only through its daemon, `boxd`, over HTTP with a bearer token. No
   model key and no channel credential is put in a sandbox, except one started with its own
   orchestrator inside and no model relay (`--with-host`, §3.1); a multi-tenant sandbox gets a
@@ -348,7 +348,7 @@ sequenceDiagram
   S->>S: activations.jsonl, principals.json person
   S->>Q: queue the member's sandbox
   Q->>S: personal-boxes.sqlite provisioning
-  S->>K: Secret, 3 PVCs, Service, NetworkPolicy, Pod
+  S->>K: Secret, 2 PVCs (work, config), Service, NetworkPolicy, Pod
   K-->>S: Pod Ready (polled, up to 5 minutes)
   S->>X: attach, members = the member
   S->>S: home agent created in that sandbox
@@ -517,7 +517,6 @@ flowchart TB
       t1["Secret box-name-tokens: BOXD_TOKEN"]
       w1[("PVC box-name-work 10Gi")]
       c1[("PVC box-name-config 10Gi")]
-      h1[("PVC box-name-hostd 10Gi")]
     end
   end
   people -->|"HTTPS"| ing
@@ -530,7 +529,6 @@ flowchart TB
   s1 --> pod1
   pod1 --- w1
   pod1 --- c1
-  pod1 --- h1
   web -->|"outbound"| ext["Model provider, DingTalk, Feishu"]
   pod1 -->|"egress open"| inet["The internet"]
 ```
@@ -542,7 +540,7 @@ flowchart TB
 | Channel apps from the environment | `deploy/kubernetes/organisation.yaml` (Secret comment), `deploy/kubernetes/README.md` "The first Admin" |
 | Ingress and TLS are not shipped; the README gives one | `deploy/kubernetes/README.md` "TLS and the exposure level" |
 | The server pod may manage pods, Services, PVCs, Secrets and NetworkPolicies in its namespace, nothing else | `deploy/kubernetes/rbac.yaml` (Role `agentbox-control`), `organisation.yaml` (RoleBinding) |
-| Per member: a Pod, a ClusterIP Service, **three** PVCs (`work`, `config`, `hostd`), a Secret, a NetworkPolicy | `VOLUMES` and `manifests()` in `src/control/kube-box.ts`; `src/box/kubernetes-box.ts` (`provisionedBoxDriver`) |
+| Per member: a Pod, a ClusterIP Service, **two** PVCs (`work`, `config`), a Secret, a NetworkPolicy | `BOX_VOLUMES` and `provisionedBoxDriver()` in `src/box/kubernetes-box.ts`; `VOLUMES` and `manifests()` in `src/control/kube-box.ts` |
 | 10Gi per PVC and 4Gi memory by default | `staticDecision()` in `src/control/policy.ts`; `AGENTBOX_K8S_STORAGE`, `AGENTBOX_K8S_MEMORY` |
 | The server reaches a sandbox at `http://<name>.<namespace>.svc:1337` | `boxdUrlFor()` in `src/control/kube-box.ts` |
 | The NetworkPolicy admits only pods labelled `agentbox/role=control`; egress is left open | `manifests()` in `src/control/kube-box.ts` (`policyTypes: ["Ingress"]`) |
@@ -551,14 +549,15 @@ flowchart TB
 **The volumes, plainly.** The organisation has one state volume, `/state`, which every member's
 records share (the roster, every agent's transcripts and memory, every ledger: §4). Each member's
 sandbox has its own volumes: `work` (what the agents made, `/home/box/work`) and `config` (their
-sign-ins and browser profiles, `/home/box/.config`). The code also gives each member's pod a third
-PVC, `hostd` (`/home/hostd/.agentbox`), because `KubeBoxes` builds the same three volumes for both
-of its callers; in an organisation the orchestrator runs in the server pod, not in the sandbox
-(`fixedEnv` in `provisionedBoxDriver()` sets no `AGENTBOX_HOST_ENABLED`, and
-`docker/box/entrypoint.sh` starts no `hostd` without it), so that PVC is claimed and, as far as the
-code shows, left empty — **not verified** on a running cluster. `deploy/kubernetes/quota.yaml`
-counts three PVCs per sandbox (`Three PVCs per box plus the control plane's state volume`). What a member's sandbox costs the cluster is therefore 4Gi memory and
-3 × 10Gi storage as shipped.
+sign-ins and browser profiles, `/home/box/.config`). There is no third: `hostd`
+(`/home/hostd/.agentbox`) is the in-box orchestrator's state, and in an organisation the
+orchestrator runs in the server pod, not in the sandbox (`fixedEnv` in `provisionedBoxDriver()`
+sets no `AGENTBOX_HOST_ENABLED`, and `docker/box/entrypoint.sh` touches the path only with it), so
+the driver asks `KubeBoxes` for `work` and `config` alone (INV-2349). A sandbox created before
+0.4.14 may still hold a `hostd` claim; it goes with the sandbox's data (`destroy()` in
+`src/control/kube-box.ts`) or by hand (docs/releases/v0.4.14.md). What a member's sandbox costs
+the cluster is therefore 4Gi memory and 2 × 10Gi storage as shipped; `deploy/kubernetes/quota.yaml`
+is sized for 15 members on that basis (31 claims, 320Gi, 64Gi).
 
 Credentials across boundaries: the channel apps' secrets and the model key reach only the server
 pod. A sandbox's Secret holds only its own `BOXD_TOKEN` (no relay is configured for an
