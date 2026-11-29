@@ -369,6 +369,43 @@ export const CATALOG_CREWS: readonly CatalogCrew[] = [
     summaryZh: "一份素材，三种形式：长文、小红书笔记、短视频脚本。",
     members: ["jian", "he", "jing"],
   },
+  // The four below carry routines and connectors, so each member is a whole template in templates/members (INV-2371).
+  {
+    slug: "sales-desk",
+    domain: "sales",
+    name: "销售团队",
+    nameEn: "Sales team",
+    summary: "Each weekday morning, a brief on customers and leads in your chat; follow-ups drafted for you to send.",
+    summaryZh: "每个工作日早上把客户和线索晨报发到你的群里；跟进消息替你起草，由你来发。",
+    members: ["sales-brief", "sales-follow-up"],
+  },
+  {
+    slug: "data-desk",
+    domain: "data",
+    name: "数据团队",
+    nameEn: "Data team",
+    summary: "Answers questions from your warehouse with read-only queries, checked by a second agent; refuses anything that writes.",
+    summaryZh: "用只读查询回答关于数仓的问题，由另一个智能体复核；任何写操作一律拒绝。",
+    members: ["data-analyst", "data-checker"],
+  },
+  {
+    slug: "pm-desk",
+    domain: "product",
+    name: "产品团队",
+    nameEn: "Product team",
+    summary: "Reads the task board through the week and writes the product report each Friday.",
+    summaryZh: "一周里汇总任务板，每周五写出产品周报。",
+    members: ["pm-board", "pm-report"],
+  },
+  {
+    slug: "review-desk",
+    domain: "media",
+    name: "审核团队",
+    nameEn: "Review team",
+    summary: "Takes content from draft to published: one prepares it, a reviewer must pass it, one publishes only what passed.",
+    summaryZh: "把内容从稿子送到发布：一个整理，审核人把关，通过的才由另一个发布。",
+    members: ["review-editor", "review-gate", "review-publisher"],
+  },
 ];
 
 export const CATALOG_CONNECTORS: readonly CatalogConnector[] = [
