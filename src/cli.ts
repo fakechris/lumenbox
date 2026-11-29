@@ -1359,6 +1359,12 @@ State:
                             vault audit and network events for a time range as
                             JSON Lines plus a manifest, secrets redacted (INV-433).
                             Default range: the last 30 days.
+  audit export --all [--from <iso>] [--to <iso>] [--out <file>]
+                            The whole installation's audit ledgers, every box, as one
+                            .tar.gz with a manifest proving each ledger's lines are
+                            contiguous; no conversations, files or memory (INV-2314).
+  audit verify <package>    Check such a package offline; names a file with a line
+                            missing, added or changed.
 
 Chat:
   chat [agent] [message]    Talk to an agent. Omit the message for a REPL,
@@ -1992,37 +1998,19 @@ async function main(): Promise<number> {
     }
 
     case "audit": {
-      // One box, one range, every ledger — as files (INV-433). The export is the
-      // compliance copy; the app's audit pages are the live view of the same ledgers.
-      if (rest[0] !== "export") {
-        err("usage: agentbox audit export --box <id|name> [--from <iso>] [--to <iso>] [--out <dir>]");
-        return 2;
-      }
-      const flags = new Map<string, string>();
-      for (let i = 1; i < rest.length; i += 2) {
+      // One box, or the whole installation (--all), one range, every audit ledger; or a package checked offline (INV-433, INV-2314).
+      if (rest[0] !== "export" && rest[0] !== "verify") { err((await import("./host/audit-cli.ts")).AUDIT_USAGE); return 2; }
+      const flags = new Map<string, string>(), named: string[] = [];
+      for (let i = 1; i < rest.length; i += 1) {
         const key = rest[i] ?? "";
-        if (!key.startsWith("--") || rest[i + 1] === undefined) {
-          err(`audit export: ${key || "(nothing)"} needs a value`);
-          return 2;
-        }
-        flags.set(key.slice(2), rest[i + 1]!);
+        if (key === "--all") flags.set("all", "yes");
+        else if (!key.startsWith("--")) named.push(key);
+        else if (rest[i + 1] === undefined) { err(`audit ${rest[0]}: ${key} needs a value`); return 2; }
+        else flags.set(key.slice(2), rest[++i]!);
       }
-      const { exportAudit, describeExport, heldValues } = await import("./host/audit-export.ts");
-      const registry = new AgentRegistry();
-      const box = flags.get("box") ?? registry.box.id;
-      const now = new Date();
-      const from = flags.get("from") ?? new Date(now.getTime() - 30 * 86_400_000).toISOString();
-      const to = flags.get("to") ?? now.toISOString();
-      const stamp = (iso: string) => iso.slice(0, 10);
-      const outDir = flags.get("out") ?? join(agentboxHome(), "exports", `audit-${box.replace(/[^A-Za-z0-9._-]/g, "_")}-${stamp(from)}-${stamp(to)}`);
-      try {
-        const manifest = exportAudit({ home: agentboxHome(), registry, box, from, to, out: outDir, held: heldValues(agentboxHome()) });
-        for (const line of describeExport(manifest, outDir)) out(line);
-        return 0;
-      } catch (error) {
-        err(`audit export: ${error instanceof Error ? error.message : String(error)}`);
-        return 1;
-      }
+      const { auditCommand } = await import("./host/audit-cli.ts");
+      return auditCommand(rest[0], { box: flags.get("box"), all: flags.has("all"), from: flags.get("from"), to: flags.get("to"), out: flags.get("out"), package: named[0] },
+        { home: agentboxHome(), registry: () => new AgentRegistry(), out, err });
     }
 
     case "scan-records": {

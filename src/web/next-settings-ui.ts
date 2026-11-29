@@ -92,9 +92,9 @@ function renderLongWork(view) {
   view.appendChild(long);
 }
 
-var SETTING_PANES = ["model", "boxes", "doors", "team", "mine", "memory", "supervision", "guests"];
+var SETTING_PANES = ["model", "boxes", "doors", "team", "audit", "mine", "memory", "supervision", "guests"];
 var NATIVE_PANES = {
-  mine: renderMinePane, model: renderModelPane, doors: renderDoorsPane, team: renderTeamPane, boxes: renderBoxesPane,
+  mine: renderMinePane, model: renderModelPane, doors: renderDoorsPane, team: renderTeamPane, audit: renderAuditPane, boxes: renderBoxesPane,
   memory: renderMemoryPane, supervision: renderSupervisionPane, guests: renderGuestsPane, machine: renderMachinePane, organisations: renderOrganisationsPane, organisation: renderOrganisationPane,
 };
 `;

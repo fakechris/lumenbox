@@ -253,6 +253,7 @@ import { Directories } from "../host/directory.ts"; import { Activations, activa
 import { directoryHelpers } from "../channels/directory-sources.ts";
 import { mayReadScopedEvent } from "./event-visibility.ts";
 import { PersonalBoxes, type PersonalBoxDriver } from "../host/personal-boxes.ts";
+import { auditExportRoute, organisationAuditStream } from "./audit-export-routes.ts";
 import { personalBoxRoute, planBoxDispositions } from "./personal-box-routes.ts"; import { AutoPersonalBoxes, personalBoxAt } from "../host/auto-personal-box.ts";
 import { provisionedBoxDriver } from "../box/kubernetes-box.ts";
 import { personalAllocationRefusal, personalBoxesOf, personalQuotaFor } from "../host/box-quota.ts";
@@ -835,6 +836,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   };
   const residentRules = boxRules(registry, () => orchestrator.bus.activeAgentIds()), adminRecord = administrationLedger(agentboxHome(), undefined, log); // INV-2298, INV-2337
   const diskWatch = new DiskWatch(agentboxHome(), { statfs: options.diskStatfs, log }).start(); // INV-2338: an Admin is told before the volume fills
+  const auditStream = organisationAuditStream(agentboxHome(), registry, () => vault.heldValues()); // the organisation's audit package (INV-2314)
   const personalBoxes = new PersonalBoxes({
     home: join(agentboxHome(), "personal-boxes"), entries: () => registry.listBoxes(),
     quota: personalQuota, authorize: mayProvision, checkResidents: residentRules.check,
@@ -3754,6 +3756,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           } catch { send(res, 503, apiError("directory-sync-failed")); }
           return;
         }
+        if (await auditExportRoute(route, url, res, { refusedAdmin: () => refusedRole("admin", currentCallerRole()), caller: caller.userId ?? "operator", record: adminAct,
+          readJson: () => readJson(req), send: (status, body) => send(res, status, body), stream: auditStream, log })) return; // Settings → Audit's export (INV-2314)
         if (url.pathname === "/api/personal-boxes" || url.pathname.startsWith("/api/personal-boxes/")) {
           await personalBoxRoute(route, { boxes: personalBoxes, principals, identity: caller.userId, quota: personalQuota, authorize: mayProvision,
             connections: () => kubernetes ? orchestrator.boxStatus() : undefined,

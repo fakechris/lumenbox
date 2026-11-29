@@ -426,6 +426,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/memory/team-review/setting": { acts: ["memory.team-review-setting"] },
   "POST /api/memory/team-review": { not: "the prefix team-memory-review-routes.ts matches on" },
   "POST /api/diagnostics/heap-snapshot": { acts: ["diagnostics.heap-snapshot"] },
+  "POST /api/audit/export": { acts: ["audit.export"] }, // reading the whole organisation's audit is itself on the record (INV-2314)
   // Guests (docs/97): who an agent answers in a group chat and what it may tell them
   "POST /api/guests/answers": { acts: ["guest.answers"] },
   "POST /api/guests/cap": { acts: ["guest.cap"] },

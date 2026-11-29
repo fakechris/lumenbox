@@ -40,7 +40,7 @@ import { NEXT_SET_BOXES_MORE_JS } from "./next-set-boxes-more-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts"; import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts"; import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
-import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts";
+import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
@@ -526,6 +526,7 @@ ${NEXT_SET_PHONES_JS}
 ${NEXT_SET_MODEL_JS}
 ${NEXT_SET_DOORS_JS}
 ${NEXT_SET_TEAM_JS}
+${NEXT_SET_AUDIT_JS}
 ${NEXT_SET_DIRECTORY_JS}
 ${NEXT_SET_ORG_SKILLS_JS}
 ${NEXT_SET_LIMITS_JS}
