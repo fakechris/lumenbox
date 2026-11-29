@@ -25,6 +25,7 @@ import { awaitDelegatedConsent } from "./delegated-consent.ts";
 import { type DelegateReport, validateDelegateReport } from "./delegate-report.ts";
 import type { PolicyGate } from "./policy.ts";
 import type { McpServerTool } from "../web/mcp-server.ts";
+import { isLoopbackHost } from "../egress/loopback.ts";
 
 export const MCP_FACE_TOKEN_VARIABLE = "LUMENBOX_MCP_TOKEN";
 export const ROUTE_PATH = /^\/mcp\/r\/([0-9a-f]{32})$/;
@@ -462,6 +463,6 @@ export function faceBaseUrl(port: number, env: NodeJS.ProcessEnv = process.env):
   const configured = env.AGENTBOX_MCP_FACE_URL;
   if (configured !== undefined && configured !== "") return configured;
   const boxd = env.AGENTBOX_BOXD_URL ?? "";
-  const selfContained = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(boxd);
+  const selfContained = /^https?:\/\//.test(boxd) && URL.canParse(boxd) && isLoopbackHost(new URL(boxd).hostname);
   return selfContained ? `http://127.0.0.1:${port}` : `http://host.docker.internal:${port}`;
 }

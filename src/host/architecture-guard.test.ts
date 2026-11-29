@@ -334,6 +334,40 @@ test("an item that waits on a person is built in attention.ts and nowhere else (
   assert.deepEqual(elsewhere, [], "an item that waits on a person, built outside src/host/attention.ts: build it there (attentionFor, or listedItem) and read the list");
 });
 
+test("whether something is this machine is decided in egress/loopback.ts and nowhere else (INV-2361)", () => {
+  // Seven copies once answered it with seven rules: a set of three spellings, any `127.` prefix (which took `127.evil.com`
+  // for this machine), `*.localhost` here and not there, the IPv4-mapped form stripped in one place and missed in the next.
+  // An exposure rule is as strong as its weakest copy. So outside the module nothing compares against a loopback spelling.
+  // Comparisons only: a bind address, a default URL or a listen() names loopback and decides nothing.
+  const spelling = String.raw`(?:127\.[0-9.]*|::1|\[::1\]|localhost|\.localhost|::ffff:127\.[0-9.]*|::ffff:7f00:1)`;
+  const quoted = String.raw`["'\x60]${spelling}["'\x60]`;
+  const compared = new RegExp([
+    String.raw`(?:===|!==|==|!=)\s*${quoted}`, // peer !== "127.0.0.1"
+    String.raw`${quoted}\s*(?:===|!==|==|!=)`,
+    String.raw`\bcase\s+${quoted}\s*:`,
+    String.raw`\.(?:startsWith|endsWith|includes|has|indexOf|test|match)\(\s*${quoted}`, // bare.endsWith(".localhost")
+    String.raw`\[[^\]]*${quoted}[^\]]*\]\s*\)?\s*\.(?:includes|has|indexOf|some)\(`, // ["localhost", "127.0.0.1"].includes(h)
+    String.raw`new Set\(\s*\[[^\]]*${quoted}`, // a set of loopback spellings exists to be asked
+    // An anchored regex decides what a value is (/^127\./.test(bare)); an unanchored one searches prose, as a journey's scorer does.
+    String.raw`(?:^|[=(,:!&|?]|return)\s*\/\^(?:\\.|[^/\n\\])*(?:127\\\.|localhost|::1)(?:\\.|[^/\n\\])*\/[dgimsuy]*`,
+  ].join("|"));
+  const offences = (text: string) => text.split("\n").filter(line => !/^\s*(?:\/\/|\/?\*)/.test(line) && compared.test(line));
+  // The pattern has to catch what it is for, or the empty list below proves nothing.
+  for (const line of [`if (peer !== "127.0.0.1" && peer !== "::1") return false;`, `const loopback = url.hostname === "localhost";`,
+    `return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname);`, `const LOOPBACK = new Set(["127.0.0.1", "::1"]);`,
+    String.raw`return /^127\./.test(bare);`, `return bare.endsWith(".localhost");`, String.raw`const selfContained = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(boxd);`]) {
+    assert.equal(offences(line).length, 1, line);
+  }
+  // And has to leave alone what decides nothing.
+  for (const line of ['server.listen(0, "127.0.0.1", resolve);', 'const host = options.host ?? "127.0.0.1";', "const url = `http://127.0.0.1:${port}/`;",
+    '(options.host === "0.0.0.0" ? "127.0.0.1" : options.host)', 'return { host: "127.0.0.1", port };', '// a peer !== "127.0.0.1" in prose',
+    String.raw`r => refused(r, /127\.0\.0\.1|private|loopback/i)`]) {
+    assert.deepEqual(offences(line), [], line);
+  }
+  const elsewhere = sources().filter(file => file.path !== "egress/loopback.ts").flatMap(file => offences(file.text).map(line => `${file.path}: ${line.trim()}`));
+  assert.deepEqual(elsewhere, [], "ask isLoopbackPeer (a socket's address) or isLoopbackHost (a hostname) from src/egress/loopback.ts instead");
+});
+
 test("the client API builds documented resources: client-api/ imports no internal route, page or server, and only schema.ts declares a resource (docs/106 §7, INV-2213)", () => {
   // A handler that imported a route's body type, or the server's, would be returning an internal object under a
   // v1 name, and the inside could no longer change without breaking a phone. What it reads comes through

@@ -25,6 +25,7 @@
 import { BlockList, isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { appendLine } from "../host/jsonl.ts";
+import { isLoopbackPeer } from "../egress/loopback.ts";
 
 export interface Backoff {
   /** Wrong tries that cost nothing. */
@@ -142,7 +143,7 @@ export class SignInLimiter {
 export function clientAddress(req: Pick<IncomingMessage, "headers"> & { socket: { remoteAddress?: string | undefined } }, behindProxy: boolean, trusted?: BlockList): string {
   const peer = (req.socket.remoteAddress ?? "unknown").replace(/^::ffff:/, "");
   if (!behindProxy) return peer;
-  if (trusted !== undefined && peer !== "127.0.0.1" && peer !== "::1" && !(isIP(peer) !== 0 && trusted.check(peer, isIP(peer) === 6 ? "ipv6" : "ipv4"))) return peer;
+  if (trusted !== undefined && !isLoopbackPeer(peer) && !(isIP(peer) !== 0 && trusted.check(peer, isIP(peer) === 6 ? "ipv6" : "ipv4"))) return peer;
   const header = req.headers["x-forwarded-for"];
   const last = (Array.isArray(header) ? header.join(",") : header ?? "").split(",").map(entry => entry.trim()).filter(entry => entry !== "").pop();
   return last !== undefined && isIP(last) !== 0 ? last : peer;

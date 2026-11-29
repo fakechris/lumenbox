@@ -19,6 +19,7 @@ import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, out
 import { BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
 import { inspectImagePlatformProblem } from "./image-platform.ts";
 import { packageVersion } from "../host/build-info.ts";
+import { isLoopbackPeer } from "../egress/loopback.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -158,16 +159,13 @@ function warnOnce(message: string): void {
  * Where the daemon is published. Loopback unless somebody deliberately moved it.
  *
  * The override exists for a remote Docker engine, where the published port lives on that
- * engine rather than here. It is also the one way to undo the fix that closed a live
- * exposure — the daemon was reachable from the LAN and its desktop socket was
- * unauthenticated — so taking it says so out loud. A deviation nobody can see is
- * indistinguishable from the default that was never applied.
+ * engine. It is also the one way to undo the fix that closed a live exposure — the daemon
+ * was reachable from the LAN and its desktop socket was unauthenticated — so taking it
+ * says so out loud: a deviation nobody can see looks like a default never applied.
  */
 function publishAddress(): string {
-  const configured = process.env.AGENTBOX_BOXD_PUBLISH_ADDRESS;
-  if (configured === undefined || configured === "" || configured === "127.0.0.1") {
-    return "127.0.0.1";
-  }
+  const configured = process.env.AGENTBOX_BOXD_PUBLISH_ADDRESS || "127.0.0.1";
+  if (isLoopbackPeer(configured)) return configured;
   warnOnce(
     `the box daemon is published on ${configured}, not loopback. Anything that can reach ` +
       "that address can reach the daemon; its desktop socket is authenticated by the box " +

@@ -38,6 +38,9 @@ function authorizeCdp(method?: string, params?: Record<string, unknown>): void {
 /** How long a single CDP command may take before the caller is told it did not answer. */
 const COMMAND_TIMEOUT_MS = 30_000;
 
+/** Where the box's own Chromium listens: a name for the default endpoint, compared as identity rather than as "is this loopback". */
+export const BOX_CDP_HOST = "127.0.0.1";
+
 export class CdpError extends Error {}
 
 interface Pending {
@@ -60,7 +63,7 @@ export interface CdpTarget {
  * `host` defaults to the box's loopback; an externally registered endpoint (external
  * registry) names its own host, reachable from this box.
  */
-export async function listTargets(port: number, host = "127.0.0.1"): Promise<CdpTarget[]> {
+export async function listTargets(port: number, host = BOX_CDP_HOST): Promise<CdpTarget[]> {
   let response: Response;
   try {
     response = await fetch(`http://${host}:${port}/json/list`, {
@@ -77,7 +80,7 @@ export async function listTargets(port: number, host = "127.0.0.1"): Promise<Cdp
 }
 
 /** Opens a new tab and returns it, so a fresh task does not disturb what is already open. */
-export async function openTarget(port: number, url: string, host = "127.0.0.1"): Promise<CdpTarget> {
+export async function openTarget(port: number, url: string, host = BOX_CDP_HOST): Promise<CdpTarget> {
   authorizeCdp();
   const response = await fetch(
     `http://${host}:${port}/json/new?${encodeURIComponent(url)}`,
@@ -91,7 +94,7 @@ export async function openTarget(port: number, url: string, host = "127.0.0.1"):
 /**
  * Closes a tab. Best effort: a tab that has already gone is the outcome we wanted.
  */
-export async function closeTarget(port: number, targetId: string, host = "127.0.0.1"): Promise<void> {
+export async function closeTarget(port: number, targetId: string, host = BOX_CDP_HOST): Promise<void> {
   authorizeCdp();
   await fetch(`http://${host}:${port}/json/close/${targetId}`, {
     signal: AbortSignal.timeout(5000),

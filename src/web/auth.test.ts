@@ -14,12 +14,13 @@ import { join } from "node:path";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { gatewayTrust, publicKeyText, signIdentity } from "./gateway-identity.ts";
 import {
-COOKIE_NAME, authorize, isLoopback, parseCookies,
+COOKIE_NAME, authorize, parseCookies,
   boxSideRefusal,
   callerOf,
   mayDrive,
   refusalToDrive,
 } from "./auth.ts";
+import { isLoopbackHost as isLoopback } from "../egress/loopback.ts";
 
 const TOKEN = "s3cret-token-value";
 

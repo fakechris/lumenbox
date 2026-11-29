@@ -224,6 +224,7 @@ test("a secret goes only into a credential input whose form posts to a host it n
   // Cleartext to the right host is still cleartext; a page on this machine is exempt.
   assert.match(secretFieldRefusal({ ...login, submitTargets: ["http://github.com/session"] }, domains) ?? "", /not https/);
   assert.equal(secretFieldRefusal({ ...login, submitTargets: ["http://localhost:3000/login"] }, ["localhost:3000"]), undefined);
+  assert.match(secretFieldRefusal({ ...login, submitTargets: ["http://127.evil.com/login"] }, ["127.evil.com"]) ?? "", /not https/, "cleartext only to this machine");
   // A clobbered or unreadable action fails closed.
   assert.match(secretFieldRefusal({ ...login, submitTargets: ["[object HTMLInputElement]"] }, domains) ?? "", /unreadable address/);
 });
@@ -397,6 +398,7 @@ test("the person's details going into a third-party page are asked about, naming
   assert.equal(sensitiveInputReason(field({ label: "Quantity" }), "4111111111111112", shop), undefined, "fails Luhn: an order number, not a card");
   assert.equal(sensitiveInputReason(field({ type: "tel" }), "", shop), undefined);
   assert.equal(sensitiveInputReason(field({ type: "tel" }), "13812345678", "localhost:3000"), undefined);
+  assert.match(sensitiveInputReason(field({ type: "tel" }), "13812345678", "127.evil.com") ?? "", /phone number/, "a name that starts like 127. is somebody's site");
   assert.equal(sensitiveInputReason(field({ type: "email", signIn: true }), "me@example.com", "github.com"), undefined, "signing in is what naming the site asked for");
   assert.match(sensitiveInputReason(field({ autocomplete: "cc-number", signIn: true }), "4111111111111111", shop) ?? "", /payment card/, "a card is still a card on a form with a password");
 });

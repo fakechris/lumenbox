@@ -28,6 +28,7 @@
 import { MCP_SEPARATOR } from "./mcp.ts";
 import { sideEffectOf } from "./side-effects.ts";
 import { permitted } from "../egress/relay.ts";
+import { isLoopbackHost } from "../egress/loopback.ts";
 
 /**
  * What a turn read that makes its outbound calls a question. `vault`: a secret, so leaving the
@@ -96,7 +97,6 @@ const SCHEME_URL = /\b[a-z][a-z0-9+.-]*:\/\/(?:[^@\s'"/]+@)?([^\s'"/:?#]+)(?::(\
 /** Commands that reach the network by themselves; a line with one and no readable host is "unknown". */
 const NETWORK_WORDS = /(^|[\s;&|(])(curl|wget|ssh|scp|sftp|rsync|ftp|nc|ncat|telnet|socat|openssl)(\s|$)/;
 const GIT_REMOTE = /(^|[\s;&|(])git\s+(push|pull|fetch|clone|ls-remote|remote\s+add)(\s|$)/;
-const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0)$/i;
 
 function hostsInCommand(command: string): { hosts: string[]; named: boolean } {
   const hosts = new Set<string>();
@@ -122,7 +122,7 @@ function hostsInCommand(command: string): { hosts: string[]; named: boolean } {
   for (const match of command.matchAll(/(^|[\s;&|(])(curl|wget|nc|ncat|telnet)\s+((?:-\S+(?:\s+\S+)?\s+)*)([a-z0-9.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(\s|:|\/|$)/gi)) {
     hosts.add(match[4]!.toLowerCase());
   }
-  return { hosts: [...hosts].filter(host => !LOOPBACK.test(host)), named: hosts.size > 0 };
+  return { hosts: [...hosts].filter(host => !isLoopbackHost(host)), named: hosts.size > 0 };
 }
 
 /** Where a call would reach, or undefined when it does not leave the box. */
@@ -131,7 +131,7 @@ export function outboundOf(tool: string, input: Record<string, unknown>): Outbou
     if (typeof value !== "string" || value.trim() === "") return undefined;
     try {
       const host = new URL(value.trim()).hostname.toLowerCase();
-      return LOOPBACK.test(host) ? undefined : { hosts: [host] };
+      return isLoopbackHost(host) ? undefined : { hosts: [host] };
     } catch {
       return { unknown: "an address the host could not read" };
     }

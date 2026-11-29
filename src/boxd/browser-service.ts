@@ -26,7 +26,7 @@ import type { ActionVerification, ComputerProgress, Outcome, WaitOutcome, ActExp
 import { spawn } from "node:child_process";
 import { inputValueHash, sameSensitiveInput, type SensitiveInput, type SensitiveInputApproval } from "../protocol/sensitive-input.ts";
 import { realpathSync, statSync } from "node:fs";
-import { CdpError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
+import { BOX_CDP_HOST, CdpError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
 import { sameEndpointBinding, type BrowserEndpointRegistry, type EndpointBinding } from "./browser-endpoints.ts";
 import { MAX_NODES, MAX_READ_CHARS, READ_SCRIPT, snapshotScript, findScript, MUTATIONS_SCRIPT, STALE_MUTATIONS } from "./browser-snapshot.ts";
 
@@ -637,9 +637,9 @@ class BrowserPage {
   ) {}
 
   static async attach(host: string, port: number, target: CdpTarget, binding?: EndpointBinding): Promise<BrowserPage> {
-    // An externally registered endpoint rewrites where the debugger socket opens: the
-    // browser's own advertisement is its network view, not the box's.
-    const session = await CdpSession.open(target, host === "127.0.0.1" ? undefined : { host, port });
+    // Any endpoint but the box's own rewrites where the debugger socket opens: the
+    // browser's advertisement is its network view, not the box's.
+    const session = await CdpSession.open(target, host === BOX_CDP_HOST ? undefined : { host, port });
     const page = new BrowserPage(session, host, port, binding);
 
     session.on("Runtime.executionContextCreated", params => {
@@ -1468,9 +1468,8 @@ export class BrowserService {
   private readonly lastSeen = new Map<number, string>();
 
   /**
-   * The external desktop endpoint registry. Absent in tests that predate
-   * it; when present it decides where each desktop's browser lives — an external
-   * registration, or the local box-chrome on 127.0.0.1:9222+N.
+   * The external desktop endpoint registry, absent in older tests. It decides where
+   * each desktop's browser lives: an external registration, or box-chrome on BOX_CDP_HOST:9222+N.
    */
   constructor(private readonly endpoints?: BrowserEndpointRegistry) {}
 
@@ -1488,7 +1487,7 @@ export class BrowserService {
     binding: EndpointBinding | undefined;
   } {
     if (this.endpoints === undefined) {
-      return { host: "127.0.0.1", port: portForDisplay(display), external: false, binding: undefined };
+      return { host: BOX_CDP_HOST, port: portForDisplay(display), external: false, binding: undefined };
     }
     const resolution = this.endpoints.resolve(display);
     if (resolution.kind === "blocked") throw new CdpError(resolution.reason);
@@ -1501,7 +1500,7 @@ export class BrowserService {
         binding: { host, port, generation, browserInstanceId, endpointEpoch },
       };
     }
-    return { host: "127.0.0.1", port: portForDisplay(display), external: false, binding: undefined };
+    return { host: BOX_CDP_HOST, port: portForDisplay(display), external: false, binding: undefined };
   }
 
   /**

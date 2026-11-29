@@ -36,6 +36,7 @@ import { DEVICE_SCOPES } from "./client-api/schema.ts";
 import type { DeviceHolder, DeviceStore } from "./device-credentials.ts";
 import type { PairingFor } from "./device-sign-in.ts";
 import { QR_MAX_BYTES, qrSvg } from "./qr.ts";
+import { isLoopbackHost } from "../egress/loopback.ts";
 import type { TokenRecord } from "./token-ledger.ts";
 import {
   type DuplexRelayStream,
@@ -59,8 +60,7 @@ export function relayAddressOf(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   try {
     const url = new URL(raw);
-    const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
-    return url.protocol === "wss:" || (url.protocol === "ws:" && loopback) ? url.href.replace(/\/$/, "") : undefined;
+    return url.protocol === "wss:" || (url.protocol === "ws:" && isLoopbackHost(url.hostname)) ? url.href.replace(/\/$/, "") : undefined;
   } catch {
     return undefined;
   }

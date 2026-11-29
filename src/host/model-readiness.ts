@@ -1,5 +1,6 @@
 import { loadConfig as loadAnthropicConfig } from "@anthropic-ai/sdk/core/credentials";
 import { hasCredential, type ProviderProfile } from "./provider.ts";
+import { isLoopbackHost } from "../egress/loopback.ts";
 
 /** Refuse only a known absence, without making a model request or refreshing a token. */
 export async function modelConfigured(
@@ -10,7 +11,7 @@ export async function modelConfigured(
   if (credentialPresent) return true;
   if (profile.baseUrl) {
     try {
-      if (["localhost", "127.0.0.1", "[::1]"].includes(new URL(profile.baseUrl).hostname)) return true;
+      if (isLoopbackHost(new URL(profile.baseUrl).hostname)) return true;
     } catch { return true; }
   }
   if (profile.keyEnv !== "ANTHROPIC_API_KEY") return false;

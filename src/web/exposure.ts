@@ -35,7 +35,7 @@
  * person can reach are held to one rule. It reads no environment: the caller passes what it read.
  */
 import type { IncomingMessage } from "node:http";
-import { isLoopback } from "./auth.ts";
+import { isLoopbackHost, isLoopbackPeer } from "../egress/loopback.ts";
 import { originOf } from "./browser-guard.ts";
 
 export type ExposureLevel = "local" | "private" | "public";
@@ -90,7 +90,8 @@ export function resolveExposure(input: ExposureInput): Exposure {
   if (declared !== "" && !LEVELS.includes(declared as ExposureLevel)) {
     throw new Error(`AGENTBOX_EXPOSURE is "${input.declared}"; it is one of local, private, public. Refusing to start on a level nobody can name.`);
   }
-  const wide = !isLoopback(input.host);
+  // A bound name is read by the system resolver, so `localhost` and not `*.localhost` (egress/loopback.ts).
+  const wide = !isLoopbackHost(input.host);
   const level: ExposureLevel = declared !== "" ? (declared as ExposureLevel) : wide ? "private" : "local";
   const source = declared !== "" ? "declared" : "derived";
   const publicUrl = input.publicUrl?.trim() ?? "";
@@ -176,7 +177,6 @@ const FORWARDING_HEADERS = ["x-forwarded-for", "x-forwarded-proto", "x-forwarded
  * Traefik and the tunnels do), and one that sets none makes its visitors look local.
  */
 export function isDirectLocal(req: Pick<IncomingMessage, "headers"> & { socket: { remoteAddress?: string | undefined } }): boolean {
-  const peer = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
-  if (peer !== "127.0.0.1" && peer !== "::1") return false;
+  if (!isLoopbackPeer(req.socket.remoteAddress)) return false;
   return FORWARDING_HEADERS.every(name => req.headers[name] === undefined);
 }
