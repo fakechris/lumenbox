@@ -7,7 +7,9 @@
 -->
 # Data
 
-There is no database. The data model is the filesystem, and that is a decision with real
+There is no database server. The data model is the filesystem (four SQLite files where a transaction or
+an index was needed: `personal-boxes/personal-boxes.sqlite`, `personal-boxes/auto-personal-box.sqlite`,
+`agents/transcript-index.sqlite`, the control plane's `control/control.db`), and that is a decision with real
 consequences — the ones it buys are in §6, the ones it costs are in §7.
 
 ## 1. Where state lives
@@ -771,10 +773,11 @@ Settled steps are never re-run; `MAX_RESUMES` and the give-up note apply to both
 
 #### 2.4.1 Every ledger says what kind of thing it is
 
-Twelve files here compact, and until INV-634 none of them said which of four things it was, so
-each `compact()` was written by copying whichever neighbour was open. Each now declares
-`export const LEDGER_KIND` (`src/host/jsonl.ts`) and an architecture guard fails the build on a
-thirteenth that does not.
+Twelve files compacted when INV-634 found that none of them said which of four things it was, so
+each `compact()` had been written by copying whichever neighbour was open. Every ledger that compacts
+now declares `export const LEDGER_KIND` (`src/host/jsonl.ts`), and an architecture guard fails the
+build on one that does not; 29 files declare a kind as of 2026-11-29 (`git grep "export const
+LEDGER_KIND" -- src`), and the table names the first of each kind, not all of them.
 
 | kind | what compaction may do | files |
 |---|---|---|
@@ -881,8 +884,8 @@ Append-only, one record per model round:
 
 `seq` is monotonic and continues across a restart and across a torn last line, because the reader
 is a collector that remembers an offset: one reading by timestamp either double-counts or skips,
-depending on which way its clock is wrong. Compacted to its tail past 20,000 records, preserving
-sequence numbers.
+depending on which way its clock is wrong. Past 20,000 records it is compacted to the last 5,000 or
+everything from the last 48 hours, whichever holds more (`src/host/usage.ts`), preserving sequence numbers.
 
 No prices. A record says tokens; what a token costs belongs to whoever bills and would be wrong in
 a file nobody remembers to update.
@@ -1574,8 +1577,9 @@ Honestly, since these are the findings a review should raise:
   individual transcript entry or profile still does not say which version wrote it: a change to
   one record's shape that is not made a migration has to be backward-compatible by inspection, and
   the upgrade fixture is what notices when it is not. Box volumes carry no number of their own.
-- **No backup.** Documented as a directory to copy ([06-deployment.md](06-deployment.md) §6);
-  nothing does it.
+- **Backup is off unless asked for.** `agentbox backup` copies the home now, and
+  `AGENTBOX_BACKUP_HOURS` takes one on a timer, keeping the last seven (`src/host/backup.ts`); with
+  neither, nothing copies it.
 - **Concurrent orchestrators are undefined.** Two writing one agent's transcript interleave
   entries. Nothing prevents it and nothing detects it.
 

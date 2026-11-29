@@ -26,13 +26,13 @@ this file and the headers disagree. Edit the header, not this table.
 | [05-data](05-data.md) | Data | current | 2026-11-29 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-11-20 |
-| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-11-28 |
-| [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-28 |
+| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-11-29 |
+| [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-11-29 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-08-28 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-27 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-29 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-11-28 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-12 |
@@ -105,6 +105,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [107-organisation-sign-in](107-organisation-sign-in.md) | Signing in to an organisation with DingTalk: activation by an Admin, a box on first sign-in | superseded by [109-organisation-onboarding](109-organisation-onboarding.md) — activation now makes the person, their box and their agent at once; the rest is restated there | 2026-11-27 |
 | [110-mobile-clients](110-mobile-clients.md) | Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push | current | 2026-11-28 |
 | [112-one-vocabulary-both-editions](112-one-vocabulary-both-editions.md) | One vocabulary and one first screen for the personal and the organisation editions | current | 2026-11-29 |
+| [114-architecture-assessment-2026-11-29](114-architecture-assessment-2026-11-29.md) | Architecture assessment, 2026-11-29: where the code departs from seven engineering properties | current | 2026-11-29 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |

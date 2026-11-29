@@ -75,7 +75,7 @@ export function appendLineDurably(path: string, record: string): void {
 /**
  * A ledger's own account of what it is, declared where it is written.
  *
- * Eight files here compact, and until 2026-09 none of them said which of four things it
+ * Eight files compacted in 2026-09 (29 declare a kind now), and until then none of them said which of four things it
  * was, so `compact()` was written by copying whichever neighbour was open. Two of them
  * described themselves in prose as records of what happened and were compacted as queues:
  * `ingress.jsonl`, every arrival from outside and its fate, kept only what was still

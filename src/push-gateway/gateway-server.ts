@@ -1,5 +1,5 @@
 /**
- * Stateless Wake-Only Push Gateway HTTP server (docs/109 §5, INV-2215).
+ * Wake-Only Push Gateway HTTP server (docs/110 §5, INV-2215); its device registrations are in SQLite (store.ts), in memory unless given a file.
  *
  * Endpoints:
  * - `GET /health` -> `200 { ok: true }`
