@@ -1262,13 +1262,13 @@ test("an image is said to be current, ready, to be downloaded, or not this versi
   assert.deepEqual(["", "3", "99", "100", "1.5", "-1", "two"].map(text => plain(quotaValue(text))), [{ ok: true, value: null }, { ok: true, value: 3 }, { ok: true, value: 99 }, { ok: false }, { ok: false }, { ok: false }, { ok: false }]);
 });
 
-test("a supervision run's ceilings are read strictly, and the desktop app's panes are offered only where its shell is", () => {
+test("a supervision run's ceilings are read strictly; 本机 is offered on a personal installation in the app and in a browser, the organisations only in the app", () => {
   const supervisionNumbers = pageFunction("supervisionNumbers", {});
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(supervisionNumbers({ maxMinutes: "30", maxModelCalls: "40", budget: "" })), { maxMinutes: 30, maxModelCalls: 40, budget: "" });
   assert.deepEqual([{ maxMinutes: "0", maxModelCalls: "40", budget: "" }, { maxMinutes: "30", maxModelCalls: "1.5", budget: "" }, { maxMinutes: "30", maxModelCalls: "40", budget: "-2" }].map(form => plain(supervisionNumbers(form)).bad), ["maxMinutes", "maxModelCalls", "budget"]);
-  const panes = (shell: unknown) => plain(pageFunction("shellPanes", { appShell: () => shell ?? {} })());
-  assert.deepEqual([panes(undefined), panes({ machine: {} }), panes({ machine: {}, organisations: {} })], [[], ["machine"], ["machine", "organisations"]]);
+  const panes = (shell: unknown, organisation = false) => plain(pageFunction("shellPanes", { appShell: () => shell ?? {}, isOrganisation: () => organisation })());
+  assert.deepEqual([panes(undefined), panes({ machine: {} }), panes({ machine: {}, organisations: {} }), panes(undefined, true)], [["machine"], ["machine"], ["machine", "organisations"], []]);
 });
 
 test("a sandbox that is not there says why in words a person can act on: no Docker, Docker stopped, or simply not started", () => {

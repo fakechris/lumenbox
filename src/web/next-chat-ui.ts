@@ -18,7 +18,7 @@ function agentsHere() {
 }
 /** The sandboxes to choose between: the ones the server lists, else the ones the agents name. */
 function boxesKnown() {
-  if (boxes.list.length) return boxes.list.map(function (box) { return { id: box.id, name: box.name, kind: box.kind, connected: box.connected !== false, personal: !!box.personal, yours: !!box.yours }; });
+  if (boxes.list.length) return boxes.list.map(function (box) { return { id: box.id, name: box.name, kind: box.kind, connected: box.connected !== false, personal: !!box.personal, yours: !!box.yours, members: box.members }; });
   var seen = {}, list = [];
   Object.keys(next.agents).forEach(function (id) {
     var agent = next.agents[id];

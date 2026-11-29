@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: vocabulary
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # Glossary and controlled vocabulary
 
@@ -78,7 +78,9 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
 | **machine** / 机器 | box host: where a box runs — `BoxEntry.kind` `docker`, `attached` or `host`, or a pod of a server's `AGENTBOX_BOX_BACKEND=kubernetes` (docs/96 §2) | none in today's code: `GET /api/boxes` gives each box's `kind` and, for a VM or a native environment, its endpoint address; the box name names a box, not a machine; a node's id arrives with INV-1697 | this computer (本机) · a VM · the organisation's cluster · an organisation node | Settings → Sandboxes · — · `agentbox box up`, `box attach`, `host up`, `box connect` |
 | **machine use** / 这台机器的用途 | the first-run choice (docs/96 §3, INV-1696) | one per machine, in this machine's configuration | personal machine (个人的机器) · personal + organisation (个人 + 组织) · organisation node (组织的节点) | the first-run wizard, Settings → This machine (本机) · — · — |
 | **organisation node** / 组织的节点 | a machine the organisation owns, running LumenBox with no personal installation; its boxes are the organisation's (docs/96 §4, INV-1697) | the node credential the organisation issued | online · offline · revoked | the organisation's Settings → Sandboxes · — · the first run's "organisation node" |
-| **native environment** / 原生环境 | box kind `host`: the box daemon headless on the machine itself (INV-438, `src/boxd/headless.ts`) | box name, e.g. `studio-mac` | running · stopped · unavailable | Settings → Sandboxes · — · `agentbox host up <name>` |
+| **native environment** / 原生环境 | box kind `host`: the box daemon headless on the machine itself (INV-438, `src/boxd/headless.ts`) | box name, e.g. `studio-mac` | running · stopped · unavailable | Settings → Sandboxes; on a personal machine the app runs this computer's, Settings → 本机 (INV-2393) · — · `agentbox host up <name>` |
+| **this computer** / 本机 | the Mac the desktop app runs on, and its native environment the app runs (docs/96 §9); seen from another device it is called by the Mac's own name, never 电脑 | the Mac's system name, e.g. "Chris的MacBook Pro" | online · not online (last online …) · off | Settings → 本机 · — · — |
+| **connected folder** / 连接的文件夹 | a grant in `this-computer.json` (`LocalGrant`, src/host/this-computer.ts): one folder for one agent, chosen in the system folder picker | the folder's name, e.g. 项目A | read-only (只读) · can change (可修改) | Settings → 本机 · — · — |
 | **person** / 人 | Principal, Identity | principal id; identity `<channel id>:<subject>` | viewer · driver · admin | Settings → Team → People · `bind CODE` · — |
 | **Owner** / 机主 | Principal with role `admin` on an installation whose `installation.mode` is `single-machine` (installation.ts, docs/22 §1a) | principal id `local:owner`; the ids a merge folded in are its aliases (INV-1698) | Owner (the only person; never converted) | Settings → Team → People (Owner · 机主; *See whether these are all me* on an older desktop roster) · `bind CODE` with the Owner's own code · `agentbox web --desktop` (the app passes it) |
 | **Admin** / 管理员 | Principal with role `admin` on an organisation installation (`installation.mode` absent or `organisation`) | principal id | admin | Settings → Team → People · the bootstrap code's sign-in page · — |
