@@ -22,6 +22,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri } from "../../mobile-relay/index.ts";
 import { AttachedBoxProvisioner } from "../../box/provisioner.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
@@ -30,7 +31,7 @@ import { overHttp, overRelay, pairingOfferFromLink, ReferenceClient } from "./te
 
 /** The relay, in a process of its own (scripts/local-relay.mjs): its address, and how to stop it. */
 async function relayProcess(t: TestContext): Promise<string> {
-  const child = spawn(process.execPath, ["--experimental-transform-types", "--no-warnings", new URL("../../../scripts/local-relay.mjs", import.meta.url).pathname], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, ["--experimental-transform-types", "--no-warnings", fileURLToPath(new URL("../../../scripts/local-relay.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
   t.after(() => { child.kill("SIGTERM"); });
   return new Promise((resolve, reject) => {
     let out = "";
@@ -145,7 +146,8 @@ async function upgrade(base: string, path: string): Promise<string> {
       socket.write(`GET ${path} HTTP/1.1\r\nhost: ${hostname}:${port}\r\nconnection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nx-forwarded-for: 198.51.100.7\r\n\r\n`);
     });
     let answer = "";
-    socket.on("data", chunk => { answer += String(chunk); socket.destroy(); });
+    // The status line may come in pieces: wait for all of it before hanging up.
+    socket.on("data", chunk => { answer += String(chunk); if (answer.includes("\r\n")) socket.destroy(); });
     socket.on("close", () => resolve(answer.split("\r\n")[0] ?? "closed"));
     socket.on("error", () => resolve("closed"));
   });
