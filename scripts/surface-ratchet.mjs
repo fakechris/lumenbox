@@ -33,7 +33,7 @@
  * Three outcomes for an item:
  *
  *   - **added** (measured, not in the baseline): fails until the baseline has it — run
- *     `node scripts/surface-ratchet.mjs --write-baseline` and add a line to the release notes.
+ *     `node scripts/surface-ratchet.mjs --write-baseline` and add a release note (docs/releases/next/<slug>.md).
  *     An addition is a promise; making one should be a visible diff, not an accident.
  *   - **removed or changed** (in the baseline, gone or different): fails, unless
  *     `src/deprecations.ts` lists the item and this release line is at or past its
@@ -304,7 +304,7 @@ function contractProblems(baseline, measured) {
   if (was !== undefined && !versionAbove(now, was)) {
     return [`the contract package changed (${changed.slice(0, 5).join(", ")}${changed.length > 5 ? `, and ${changed.length - 5} more` : ""}) and its version is still ${was}: an app pinned to ${was} would read other bytes under the same number. Raise PACKAGE_REVISION in scripts/contract-package.mjs, run node scripts/contract-package.mjs --write, then node scripts/surface-ratchet.mjs --write-baseline`];
   }
-  return [`the contract package is at ${now}${was === undefined ? "" : `, the baseline at ${was}`}: record it with \`node scripts/surface-ratchet.mjs --write-baseline\` and say in the release notes what the apps get`];
+  return [`the contract package is at ${now}${was === undefined ? "" : `, the baseline at ${was}`}: record it with \`node scripts/surface-ratchet.mjs --write-baseline\` and say in a release note (docs/releases/next/<slug>.md) what the apps get`];
 }
 
 export function verify(baseline, measured, deprecations = [], version = "0.0.0") {
@@ -321,7 +321,7 @@ export function verify(baseline, measured, deprecations = [], version = "0.0.0")
   measured = Object.fromEntries(Object.entries(measured).filter(([item]) => item !== "api/revision"));
   const added = Object.keys(measured).filter(item => baseline[item] === undefined);
   if (added.length > 0) {
-    problems.push(`${added.length} item(s) are new on the stable surface: ${added.join(", ")}. Each is a promise from now on (docs/106 §3). Update the baseline — \`node scripts/surface-ratchet.mjs --write-baseline\` — and add a line to the release notes saying what was added`);
+    problems.push(`${added.length} item(s) are new on the stable surface: ${added.join(", ")}. Each is a promise from now on (docs/106 §3). Update the baseline — \`node scripts/surface-ratchet.mjs --write-baseline\` — and add a release note saying what was added, docs/releases/next/<slug>.md`);
   }
   for (const [item, was] of Object.entries(baseline)) {
     const now = measured[item];
@@ -420,7 +420,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
       writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
       if (document !== openapi) { mkdirSync(dirname(documentPath), { recursive: true }); writeFileSync(documentPath, openapi); console.log(`[surface] ${OPENAPI_FILE} written from src/web/client-api/schema.ts`); }
       const left = verify(next, items, deprecations, version).problems;
-      console.log(`[surface] ${BASELINE_FILE}: ${Object.keys(next).length} item(s); additions written, removals only where ${DEPRECATIONS_FILE} allows. An addition needs a line in the release notes`);
+      console.log(`[surface] ${BASELINE_FILE}: ${Object.keys(next).length} item(s); additions written, removals only where ${DEPRECATIONS_FILE} allows. An addition needs a release note: docs/releases/next/<slug>.md`);
       if (left.length > 0) {
         console.error(`[surface] --write-baseline does not remove or change a promise; ${left.length} problem(s) are left to a person:\n  ${left.join("\n  ")}`);
         process.exitCode = 1;
