@@ -15,6 +15,8 @@ export interface InboundMessage {
   resumeOf?: ResumeMarker;
   /** Authenticated host identity, frozen at admission; never supplied by an agent tool. */
   principalId?: string;
+  /** Whose words the host carries in its own voice — an answer written on a card — by principal (INV-2387): speech for the question watch, authority for nothing. */
+  wordOf?: string;
   /** How often a person's work interrupted this message's side turn and it was queued again (INV-1824). */
   redriven?: number;
   /** Taken on the side lane: a colleague's errand beside a person's waiting work (docs/99 §5). Set by the bus only. */

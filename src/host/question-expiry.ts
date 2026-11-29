@@ -55,18 +55,24 @@ export const questionFor = (question: Pick<WatchedQuestion, "asker" | "forPerson
  * Who spoke in these messages, by the principal each person's message ran for: what a transcript entry records as `by`
  * (INV-2340), so a question put to one person is answered by that person and not by somebody else in the sandbox. A wake
  * or the host's words name nobody; a person's message with no principal (the installation's own credential) is left out.
+ * A person's words the host carried in its own voice — an answer written on a card (`wordOf`, INV-2387) — are that
+ * person speaking, wherever they were written; `UNSIGNED` when nobody was signed in to write them.
  */
-export function speakersOf(messages: readonly { fromId: string; synthetic?: boolean; principalId?: string }[]): { by?: readonly string[] } {
-  const by = [...new Set(messages.filter(message => message.fromId === "user" && message.synthetic !== true && message.principalId !== undefined).map(message => message.principalId!))];
+export function speakersOf(messages: readonly { fromId: string; synthetic?: boolean; principalId?: string; wordOf?: string }[]): { by?: readonly string[] } {
+  const by = [...new Set(messages.flatMap(message => message.wordOf !== undefined ? [message.wordOf] : message.fromId === "user" && message.synthetic !== true && message.principalId !== undefined ? [message.principalId] : []))];
   return by.length > 0 ? { by } : {};
 }
+
+/** Who wrote on the page with nobody signed in (the installation's own credential), as the board records it. */
+export const UNSIGNED = "web";
 
 /**
  * Whether the conversation answered a question since it was asked, read off the transcript (INV-2340). Put to nobody in
  * particular: any person's words, as before. Put to the person whose turn asked it (`forPerson`): only words that person
- * spoke — an entry's `by`, compared after `resolve` (an identity to its principal). A person's message with no `by` (the
- * installation's own credential, or written before `by` was) is `operator`'s: the sole Admin, as GET /api/me; with no
- * sole Admin it could be anybody's and counts. Somebody else in the sandbox speaking does not answer it.
+ * spoke — an entry's `by`, compared after `resolve` (an identity to its principal). Words nobody signed in wrote (a
+ * person's message with no `by`, as the installation's own credential or before `by` was; a card answered as `UNSIGNED`)
+ * are `operator`'s: the sole Admin, as GET /api/me; with no sole Admin they could be anybody's and count. Somebody else
+ * in the sandbox speaking does not answer it.
  */
 export function spokeSince(
   entries: readonly { role?: string; kind?: string; text?: unknown; at?: string; fromPerson?: boolean; by?: readonly string[]; host?: boolean }[],
@@ -76,11 +82,10 @@ export function spokeSince(
 ): boolean {
   const after = entries.filter(entry => entry.role === "user" && entry.kind === undefined && typeof entry.text === "string" && entry.at !== undefined && Date.parse(entry.at) > question.askedAt);
   if (question.forPerson === undefined) return after.length > 0;
-  const asked = resolve(question.forPerson);
+  const asked = resolve(question.forPerson), unsigned = operator === undefined || resolve(operator) === asked;
   return after.some(entry => {
-    if (entry.by !== undefined) return entry.by.some(id => resolve(id) === asked);
-    if (entry.fromPerson !== true || entry.host === true) return false;
-    return operator === undefined || resolve(operator) === asked;
+    if (entry.by !== undefined) return entry.by.some(id => (id === UNSIGNED ? unsigned : resolve(id) === asked));
+    return entry.fromPerson === true && entry.host !== true && unsigned;
   });
 }
 

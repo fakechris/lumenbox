@@ -84,13 +84,17 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   board.update(quiet.id, { status: "done", note: "ended: nothing waited on a look", closed: "delivery" }, "settle");
   assert.deepEqual([receiptOf(board.get(quiet.id)!, isAgent)!.what, receiptOf(board.get(quiet.id)!, isAgent)!.text], ["closed", undefined]);
   // A word is told once, and only a word that asks something of the member.
-  const heard: string[] = [];
+  const heard: string[] = [], spoke: (string | undefined)[] = [];
   const again = new TaskStore(null);
-  watchPersonWord(again, isAgent, (_task, text) => heard.push(text));
+  watchPersonWord(again, isAgent, (_task, text, by) => { heard.push(text); spoke.push(by); });
   const sent = again.create({ title: "Export", requester: "web", assigneeId: "mia" })!;
   again.deliveryCommand(sent.id, "submit", "mia", { note: "Result: fixed." });
   again.update(sent.id, { status: "doing" }, "web");
   again.update(sent.id, { snoozeUntil: null }, "web");
   assert.equal(heard.length, 1, "sent back without a reason is still told, once");
   assert.match(heard[0]!, /without saying why/);
+  // Who spoke, for a question asked beside the card (INV-2387): words are the person speaking; a press with none is nobody's.
+  again.deliveryCommand(sent.id, "submit", "mia", { note: "Result: fixed again." });
+  again.update(sent.id, { status: "doing", note: "Still off by one." }, "ann");
+  assert.deepEqual(spoke, [undefined, "ann"], "a send-back without a reason names nobody; one with a reason names who gave it");
 });
