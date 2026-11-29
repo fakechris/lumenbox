@@ -1,7 +1,7 @@
 /**
  * Channel records: the door as an entity, with an id a rename cannot break.
  *
- * docs/22 §2/§4: a channel is a door into exactly one box. Its `id` is immutable
+ * docs/22 §2/§4: a channel is a door; who a message reaches follows its writer (§2 Routing). Its `id` is immutable
  * and mints every identity and chatKey under it; `name` is a display label and
  * nothing persistent hangs on it. The three singletons this replaces are
  * grandfathered with their type as their id — `feishu:ou_x` strings recorded over

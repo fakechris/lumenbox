@@ -508,7 +508,7 @@ flowchart TB
     subgraph dep["Deployment agentbox-organisation, replicas 1, Recreate"]
       web["Pod: node /opt/hostd/hostd.mjs web, :7777, label agentbox/role=control"]
     end
-    pvc[("PVC agentbox-organisation-state at /state, 1Gi as shipped")]
+    pvc[("PVC agentbox-organisation-state at /state, 20Gi as shipped")]
     sec["Secret agentbox-organisation-env: channel app credentials"]
     subgraph m1["One member's sandbox (repeated per member)"]
       pod1["Pod box-name: boxd :1337, UI port :7777 unused"]
@@ -538,7 +538,7 @@ flowchart TB
 | Element | Backed by |
 |---|---|
 | One server, `replicas: 1`, `strategy: Recreate`, `AGENTBOX_EXPOSURE=private`, `AGENTBOX_BOX_BACKEND=kubernetes` | `deploy/kubernetes/organisation.yaml` (Deployment) |
-| **One** state volume for the whole organisation: PVC `agentbox-organisation-state` at `/state` (`AGENTBOX_HOME`), 1Gi as shipped | `deploy/kubernetes/organisation.yaml` (PersistentVolumeClaim); INV-2338 raises it |
+| **One** state volume for the whole organisation: PVC `agentbox-organisation-state` at `/state` (`AGENTBOX_HOME`), 20Gi as shipped; Admins are told on Settings → Team past 85% and in red past 95% | `deploy/kubernetes/organisation.yaml` (PersistentVolumeClaim); `src/host/disk-watch.ts` (`DISK_WARN`, `DISK_CRITICAL`); sizing in docs/108 §2.4 |
 | Channel apps from the environment | `deploy/kubernetes/organisation.yaml` (Secret comment), `deploy/kubernetes/README.md` "The first Admin" |
 | Ingress and TLS are not shipped; the README gives one | `deploy/kubernetes/README.md` "TLS and the exposure level" |
 | The server pod may manage pods, Services, PVCs, Secrets and NetworkPolicies in its namespace, nothing else | `deploy/kubernetes/rbac.yaml` (Role `agentbox-control`), `organisation.yaml` (RoleBinding) |
@@ -651,7 +651,10 @@ Kinds are the four of docs/05 §2.4.1, declared as `LEDGER_KIND` in the file tha
 (`src/host/jsonl.ts`): **record** (compaction moves lines to a monthly archive
 `<name>.<yyyy-mm>.jsonl`, never loses one), **queue** (settled lines dropped), **state** (one line
 per key kept), **feed** (old lines fall off). *Append-only* means a file that never compacts and so
-declares no kind. *Export* means `agentbox audit export` (`src/host/audit-export.ts`). Paths are
+declares no kind. *Export* means `agentbox audit export` (`src/host/audit-export.ts` for one box;
+`--all`, or Settings → Audit, for the whole organisation over a window as one package that
+`agentbox audit verify` checks offline: `src/host/org-audit-export.ts`, `src/host/audit-verify.ts`,
+docs/111 §3.1). Paths are
 relative to `AGENTBOX_HOME` unless a volume is named.
 
 | Data | Where | Written by → read by | Kind | Retention and export | Sensitivity |
@@ -687,7 +690,8 @@ Anything that must be known later is in a ledger above, not in a log.
 ### 4.3 What grows in the server's state volume
 
 An **estimate**, reasoned from the code and docs/05, not measured: nothing here reads a live
-installation, and INV-2338's capacity table should replace these numbers with measured ones.
+installation. docs/108 §2.4 holds the sizing table an operator plans with (roughly 5–250 MiB per
+person per month by how hard they use it); where the two differ, docs/108 is the one to use.
 
 **Bounded**, whatever the number of people: `usage.jsonl` (5,000 lines or 48 hours), `changes.jsonl`
 (200,000 lines; at a few hundred bytes a line, tens of MB), `activity.jsonl`, the queues and the
@@ -706,8 +710,9 @@ and pages).
 
 So for an organisation the state volume grows roughly as *members × (transcripts + deliverables)*:
 on the assumptions above, 100 active members add of the order of a few GB a month, mostly
-transcripts and deliverable copies. The shipped claim is 1Gi (`deploy/kubernetes/organisation.yaml`);
-INV-2338 raises it and adds a disk-use warning. A member's own files and sign-ins are not here: they
+transcripts and deliverable copies. The shipped claim is 20Gi (`deploy/kubernetes/organisation.yaml`,
+"about 70 people for a year at moderate use"), and the server tells Admins before it fills
+(`src/host/disk-watch.ts`). A member's own files and sign-ins are not here: they
 are in that member's sandbox volumes, 10Gi each as shipped.
 
 ## 5. Seams still open

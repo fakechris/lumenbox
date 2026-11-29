@@ -272,7 +272,7 @@ import { describeReceipts } from "../host/receipts.ts";
 import { resolveLocale } from "../i18n/locale.ts";
 import { activityPhrase, activityPhrases } from "../host/activity-phrase.ts";
 import { MESSAGES, tr } from "../i18n/messages.ts";
-import { QuestionWatch } from "../host/question-expiry.ts";
+import { QuestionWatch, spokeSince, type WatchedQuestion } from "../host/question-expiry.ts";
 import { compileSurface, parseActionText, SurfaceLedger, surfaceLedgerPath, type A2uiMessage } from "../host/show-ui.ts";
 import { appendLine } from "../host/jsonl.ts";
 import { seedStarterSkills } from "../host/starter-skills.ts";
@@ -2089,13 +2089,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // conversation after the ask (the transcript says); otherwise the agent is woken with
   // the default or the skip, the chat hears one line, and the ledger keeps the verdict.
   const questionTimer = setInterval(() => { for (const stale of staleApprovals(openTurnsOf(orchestrator.turns, orchestrator.steps), orchestrator.policy.pending(), Date.now())) if (orchestrator.policy.deny(stale.id, "host", stale.reason, "approval-expired")) log(`approval ${stale.id.slice(0, 8)} (${stale.agentName}) expired: ${stale.reason}`); // nothing waits on it, or it waited a day (INV-1622)
-    // Consulted only for a question nobody was named in: a page question, answered by
-    // whoever is at the page. Everything asked of a person is settled by that person
-    // speaking, which the door reports as it happens (INV-533).
-    const answeredSince = (q: { agentId: string; conversation: string; askedAt: number }): boolean => {
+    // Not consulted for a question a door put to somebody: that person's reply settles it as
+    // the door reports it (INV-533). A page question put to the person whose turn asked is
+    // settled by their words alone, one put to nobody by anyone's (spokeSince, INV-2340).
+    const answeredSince = (q: WatchedQuestion): boolean => {
       if (!registry.has(q.agentId)) return true;
-      const entries = registry.readTranscript(q.agentId, q.conversation === "main" ? undefined : q.conversation) as { role?: string; kind?: string; text?: unknown; at?: string }[];
-      return entries.some(entry => entry.role === "user" && entry.kind === undefined && typeof entry.text === "string" && entry.at !== undefined && Date.parse(entry.at) > q.askedAt);
+      const entries = registry.readTranscript(q.agentId, q.conversation === "main" ? undefined : q.conversation) as Parameters<typeof spokeSince>[0];
+      return spokeSince(entries, q, id => principals.resolve(id).id, soleAdmin(principals.list()));
     };
     for (const expiry of questions.sweep(answeredSince)) {
       if (expiry.verdict === "answered" || expiry.verdict === "superseded") continue;

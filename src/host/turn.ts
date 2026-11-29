@@ -28,7 +28,7 @@ import { buildInfo } from "./build-info.ts";
 import { envNumber, hostTokens } from "../config.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
-import type { AgentBus, InboundMessage } from "../agents/bus.ts";
+import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
@@ -716,7 +716,7 @@ export type TranscriptEntry =
        * talked to this agent in this conversation. That is what decides whether it may reach
        * them (docs/42 §2) — a worker nobody has spoken to has no chat anyone is reading.
        */
-      fromPerson?: true;
+      fromPerson?: true; by?: readonly string[]; // by: who spoke, by principal (INV-2340); question-expiry.ts speakersOf writes it, spokeSince reads it
       /** Turns from a person when a teammate opened this one (INV-1277); absent means 0. */
       hops?: number;
       /**
@@ -1972,7 +1972,7 @@ ${outcome.text}`;
     // list of uuids. Without it a turn holds no trace of what set it off, so "who caused this" can
     // not be walked backwards however precisely everything was timed.
     causedBy: inbound.map(message => message.id),
-    ...(personOpened ? { fromPerson: true as const } : {}),
+    ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
     ...(chainHops > 0 ? { hops: chainHops } : {}),
     // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
     ...(goal !== undefined || (inbound.length > 0 && inbound.every(message => message.origin !== undefined)) ? { host: true as const } : {}), // and a turn only the host's prompts opened (INV-1571)
@@ -2358,7 +2358,7 @@ ${outcome.text}`;
       registry.appendTranscript(agent.id, {
         role: "user", text: buildTurnPrompt(messages), at: new Date().toISOString(),
         causedBy: messages.map(message => message.id),
-        ...(messages.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}),
+        ...(messages.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(messages),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     });

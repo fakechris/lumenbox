@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch } from "./question-expiry.ts";
+import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, spokeSince } from "./question-expiry.ts";
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 
@@ -66,6 +66,27 @@ test("only the person who was asked answers it (INV-533)", () => {
   assert.deepEqual(watch.noteReply("a1", "feishu:ou_chris", asked.id, asked.conversation, T0 + QUESTION_TTL_MS), []);
   assert.deepEqual(watch.noteReply("a1", "feishu:ou_chris", asked.id, asked.conversation, T0 + 1).map(q => q.id), [asked.id]);
   assert.deepEqual(watch.sweep(() => false, T0 + 60_000).map(e => e.verdict), ["answered"]);
+
+  // Put on the page to the person whose turn asked it (INV-2340): Ivy, who shares the sandbox, speaking in the
+  // conversation does not answer Dee's question, so it still expires to its default; Dee's own words, or her answer
+  // from her inbox, do. A question put to nobody is answered by anybody, as before.
+  const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
+  const resolve = (id: string) => (id === "ding:dee-staff" ? "dee" : id);
+  const ivySpoke = [{ role: "user", text: "lunch?", at: at(1), fromPerson: true, by: ["ivy"] }];
+  const deeSpoke = [...ivySpoke, { role: "user", text: "the work account", at: at(2), fromPerson: true, by: ["ding:dee-staff"] }];
+  const page = new QuestionWatch();
+  const toDee = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", fallback: "work", forPerson: "dee", now: T0 }).question;
+  assert.equal(spokeSince(ivySpoke, toDee, resolve, "ann"), false, "somebody else in the sandbox is not an answer");
+  assert.equal(spokeSince(deeSpoke, toDee, resolve, "ann"), true, "Dee's words, from any of her identities");
+  assert.equal(spokeSince([{ role: "user", text: "go", at: at(1), fromPerson: true }], toDee, resolve, "dee"), true, "a message with nobody signed in is the sole Admin's");
+  assert.equal(spokeSince([{ role: "user", text: "go", at: at(1), fromPerson: true }], toDee, resolve, "ann"), false);
+  assert.equal(spokeSince([{ role: "user", text: "[host] carry on", at: at(1), host: true }], toDee, resolve, "dee"), false, "the host's words are nobody's answer");
+  assert.equal(spokeSince(ivySpoke, { askedAt: T0 }, resolve, "ann"), true, "a question put to nobody: anybody's words");
+  assert.deepEqual(page.sweep(question => spokeSince(ivySpoke, question, resolve, "ann"), T0 + QUESTION_TTL_MS + 1).map(e => e.verdict), ["default"], "Ivy spoke; the agent still gets its default");
+  const again = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", forPerson: "dee", now: T0 }).question;
+  assert.deepEqual(page.noteReply("a1", "ivy", again.id, "main", T0 + 1), [], "Ivy cannot answer it from her inbox");
+  assert.deepEqual(page.noteReply("a1", "dee", again.id, "main", T0 + 1).map(q => q.id), [again.id], "Dee can, from hers");
+  assert.deepEqual(page.list(), []);
 });
 
 test("an explicitly answered question cannot apply its default after restart before the sweep", () => {
