@@ -80,9 +80,13 @@ Everything a person picks from is under `src/host/catalog-data/templates/`:
 - `legacy/` holds the 56 ported templates the list replaced. They are not on the list. They
   still import by path.
 
-A team template with a member from `members/` is added by a person, from the page.
-`CreateAgent` makes an agent from a description and installs no routine, so `catalogMenu()`
-lists these teams apart and tells the agent to recommend one by name and say where to press.
+A team template with a member from `members/` is added by a person from the page, or by an
+agent that holds `CreateAgent`, with `from: <team slug>` once the person agrees
+(`createFromCatalog`, src/host/catalog-install.ts). The agent's way goes through the same
+template import: each member lands in the creator's box, on the team named after the
+template, for the person the creator is working for, with no tool the creator does not hold.
+A member whose name is already taken there is left as it is and named in the answer, so
+asking twice makes nobody twice. `catalogMenu()` lists these teams with the other crews.
 
 A routine that cannot run without a connector says so in its frontmatter
 (`connectors: mcp:crm`), with the key every skill uses. The template still installs when

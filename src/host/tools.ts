@@ -45,7 +45,8 @@ import {
 import type { AcpDelegates } from "./acp-delegate.ts";
 import { optionLabel } from "./ask-options.ts";
 import type { BundleStore } from "./bundles.ts";
-import { catalogMenu, crewTeam, intersectTools, profilesFor } from "./catalog.ts";
+import { catalogMenu } from "./catalog.ts";
+import { type CreateBeside, createFromCatalog } from "./catalog-install.ts";
 import { type Claims, heldElsewhere } from "./claims.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { deliveryInstructions, reportPath } from "./delegate-report.ts";
@@ -324,6 +325,8 @@ export interface ToolContext extends TellContext {
   pendingWork?: PendingWork;
   /** Runs fan-out plans (INV-862). Absent means the Orchestrate tool answers that it is unavailable. */
   orchestrations?: Orchestrations;
+  /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
+  createBeside?: CreateBeside;
   /** The MCP face (docs/33): routes a delegated engine may call the host's MCP tools through. */
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
@@ -4605,53 +4608,10 @@ export async function dispatchTool(
       const held = context.agent.profile.tools;
       const askedTags = Array.isArray(input.tags) ? normaliseTags(input.tags) : [];
       if (from !== "") {
-        const rows = profilesFor(from);
-        if (rows === undefined) {
-          return { text: `No catalog entry named ${from}.`, isError: true };
-        }
-        const existing = new Set(context.registry.list().map(agent => agent.profile.name));
-        const created: { name: string; id: string }[] = [];
-        const skipped: string[] = [];
-        for (const row of rows) {
-          const name = rows.length === 1 && String(input.name ?? "").trim() !== ""
-            ? String(input.name).trim()
-            : row.name;
-          if (existing.has(name)) {
-            skipped.push(name);
-            continue;
-          }
-          const record = context.registry.create({
-            name,
-            description: row.description,
-            title: row.title,
-            tools: [...intersectTools(row.tools, held)],
-            beside: context.agent.id,
-            // A crew arrives as a team named after it (crewTeam); a single expert joins its
-            // creator's teams, the way any new teammate does.
-            tags: askedTags.length > 0 ? askedTags : crewTeam(from).length > 0 ? crewTeam(from) : (context.agent.profile.tags ?? []),
-          });
-          existing.add(name);
-          created.push({ name: record.profile.name, id: record.id });
-          greetNewAgent(context, record.id);
-        }
-        if (created.length === 0) {
-          return {
-            text:
-              skipped.length === 0
-                ? `Nothing to add from ${from}.`
-                : `${from} is already on the roster (${skipped.join(", ")}).`,
-            isError: true,
-          };
-        }
-        const lines = created.map(
-          row =>
-            `Created agent "${row.name}" (id: ${row.id}). It exists now — on the roster, listed by ` +
-            `Teammates, nothing to verify in the box. Message it by name with SendToAgent.`
-        );
-        if (skipped.length > 0) {
-          lines.push(`Already present, left as they were: ${skipped.join(", ")}.`);
-        }
-        return { text: lines.join("\n") };
+        return createFromCatalog({
+          from, name: String(input.name ?? "").trim(), tags: askedTags, creator: context.agent, registry: context.registry,
+          greet: id => greetNewAgent(context, id), createBeside: context.createBeside,
+        });
       }
 
       const name = String(input.name ?? "").trim();
