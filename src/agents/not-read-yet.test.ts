@@ -42,7 +42,7 @@ test("a message sent while a turn runs is unread until the turn takes it as stee
     assert.deepEqual(w.unread(bus), []);
     const steered = w.events.find(event => event.type === "steered");
     assert.deepEqual(steered && steered.type === "steered" ? steered.messageIds.length : 0, 2, "the page hears that it was taken in");
-    w.gates.splice(0).forEach(release => release()); await bus.idle();
+    for (const release of w.gates.splice(0)) release(); await bus.idle();
   } finally { w.cleanup(); }
 });
 
@@ -72,6 +72,6 @@ test("a message the bus holds stays unread, across a restart, until it is delive
     assert.deepEqual(w.unread(after), ["while you are paused"], "the record says the same after a restart");
     clearPause(w.registry.dirFor(w.ada.id)); void after.wake(w.ada.id); await tick();
     assert.deepEqual(w.unread(after), [], "delivered once the pause is lifted");
-    w.gates.splice(0).forEach(release => release()); await after.idle();
+    for (const release of w.gates.splice(0)) release(); await after.idle();
   } finally { w.cleanup(); }
 });
