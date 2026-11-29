@@ -13,7 +13,7 @@ one reviews it.
 
 ## Architecture
 
-The `ship` crew (研发小队 in the app) adds three agents from the catalog. Each has its own
+The `ship` team template (研发团队 in the app) makes three agents. Each has its own
 desktop and files in the same sandbox. The split is real because each one can do different
 things, not because each one is described differently.
 
@@ -62,7 +62,7 @@ memory.
 
 ### Credentials
 
-The crew needs no secret of its own. A coding engine runs through LumenBox's model connection;
+The team needs no secret of its own. A coding engine runs through LumenBox's model connection;
 the `engine-check` skill installs one in the sandbox. A private repository needs a deploy key or a
 token in the sandbox. Store it with Settings → Team (secrets), so that a "Before Lin can start"
 card asks for it instead of the agent failing halfway.
@@ -71,7 +71,7 @@ card asks for it instead of the agent failing halfway.
 
 | | Minimal | Daily |
 |---|---|---|
-| Agents | Mo, Lin and Heng, on the `ship` team the crew puts them on | The same three |
+| Agents | Mo, Lin and Heng, on the `ship` team the team puts them on | The same three |
 | Sandbox | The default Docker sandbox | A sandbox with the repository checked out under `/home/box/work` and an engine installed (`engine-check`) |
 | Tools | As the catalog gives them | Heng: `edit_file` off; Lin: `bash` on ask me until you trust it |
 | Review | You read Heng's review file | A task with Heng as reviewer: Lin's `done` moves it to `review`, Heng's closes it |
@@ -95,9 +95,9 @@ assume no cache writes, and the provider reported 0.
 | The costliest reviewer turn of the 71 | — | — | — | — | — | 1.43 |
 | All 93 reviewer turns (71 done, 13 stopped at the 60-call limit, 9 aborted) | 10.8 h | — | — | — | — | 23.73 |
 
-What is not measured yet: the whole crew on one task. Lin was not installed on this
+What is not measured yet: the whole team on one task. Lin was not installed on this
 installation. Mo's only turn, on 2026-09-08, was its set-up turn, and its usage rows were
-compacted after 48 hours. Measure it this way: install the crew and give Mo one change to
+compacted after 48 hours. Measure it this way: make the team from its template and give Mo one change to
 specify. Let Lin build it and Heng review it, with `AGENTBOX_USAGE_RETAIN_HOURS` long enough.
 Then run `agentbox usage --task tN` on the task.
 
@@ -105,7 +105,7 @@ Then run `agentbox usage --task tN` on the task.
 
 ### In the app
 
-1. Press `+` on the first sandbox heading in the sidebar. Under *From catalog*, press `研发小队`.
+1. Press `+` on the first sandbox heading in the sidebar. Press *From a template*, find `研发团队`, and press its *Create 3* button.
 2. Read the three agents in the preview and press *Create these 3 in <sandbox>*. They arrive on
    the `ship` team, and the sidebar lists them under SHIP.
 3. Pick Mo and write the wish: who it is for, and what counts as done.
@@ -125,7 +125,7 @@ agentbox chat Mo "给团队写一页说明：……给谁用、怎样算做成�
 agentbox usage --task t12                        # what that task cost, once it has turns
 ```
 
-The crew is added from the app or by an agent's `CreateAgent` with `from: ship`; there is no
+The team is made from the app or by an agent's `CreateAgent` with `from: ship`; there is no
 install command.
 
 ## Run monitoring
@@ -145,15 +145,15 @@ install command.
 
 - You decide `done`. A reviewer's approval moves the task; nobody else's word closes it.
 - The repository's access: a deploy key or token, and who may push.
-- Merging and releasing: the crew writes the change and the review, and a person merges.
-- A Feishu or DingTalk app registered in that platform's console, if the crew works in a group.
+- Merging and releasing: the team writes the change and the review, and a person merges.
+- A Feishu or DingTalk app registered in that platform's console, if the team works in a group.
 
 ## Extensions
 
 - Add `xi` (分析师) when the work needs numbers with sources behind them.
 - Make a routine that has Heng review every new change each night (Automations → *+ New*).
 - Save the tuned Lin as a template (Configure → *Ask it to draft a template*) for the next sandbox.
-- Install the LumenBox skill for Claude Code or Codex (`agentbox skill install`) to hand the crew
+- Install the LumenBox skill for Claude Code or Codex (`agentbox skill install`) to hand the team
   work from your own editor.
 
 ## The run this page is based on
@@ -163,7 +163,7 @@ install command.
   arithmetic is above, so it can be re-run.
 - The minimal version, reproduced on 2026-11-06 in a new, empty home. It ran
   `agentbox web --no-box` with a scripted model that has no key (`AGENTBOX_PROVIDER=custom`
-  pointed at a local stub). Steps 1–3 of *In the app* ran: the crew was added,
+  pointed at a local stub). Steps 1–3 of *In the app* ran: the team was made,
   three agents appeared (on the `ship` team since INV-1680), Mo answered with one usage row (`in 1,200 out 60`), and
   `agentbox usage` printed it. Without a sandbox, each agent logged "cannot install its recipe; it
   will start blank". Not reproduced: step 4 (it needs a sandbox and a model), the chat steps, and

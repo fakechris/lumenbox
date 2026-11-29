@@ -45,7 +45,7 @@ chat. A dash means there is no entry there yet.
 | sandbox | Settings → Sandboxes; `+ box` in the sandbox bar | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | sandbox online · sandbox unavailable | [sandbox](box.md) |
 | agent | sidebar `+`; Configure; Settings → Team → Agents | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | Running · Waiting for you · paused | [agent](agent.md) |
 | team | Configure → Teams; `teams` in the sidebar | `团队` | — | on or off an agent | [agent](agent.md) |
-| crew | New agent → From catalog | — | — | in the catalog · added | [templates](templates.md) |
+| team template | New agent → From a template | — | — | on offer · made | [templates](templates.md) |
 | template | sidebar Templates → Stamp | — | `agentbox template import`, `share`, `download` | staged · stamped | [templates](templates.md) |
 | configuration version | Configure → History; the `config vN` chip | — | — | in effect · applies from the next turn | [agent](agent.md) |
 | tool permission | Configure → Tools chips | — | — | allowed · ask me · off | [approvals](approvals.md) |
@@ -105,8 +105,8 @@ Each line is one thing that looks like another, and where to check which one you
 
 ## X and Y: what is the difference?
 
-**Team, crew, and the default agent.** A *team* is a label on agents in one sandbox, so they are
-listed together; an agent can be on up to 5 teams. A *crew* is a catalog entry that adds
+**Team, team template, and the default agent.** A *team* is a label on agents in one sandbox, so they are
+listed together; an agent can be on up to 5 teams. A *team template* is a template that makes
 several agents in one step, as one team. The *default agent* is the one that answers a message
 in a channel that names nobody; you set it per channel in Settings → Channels.
 
@@ -146,8 +146,8 @@ how to build the smallest version, and what to watch while it runs.
 
 | Team | What it is for | Agents | Cost on record | Page |
 |---|---|---|---|---|
-| ship (研发小队) | Code: a spec, a change, a review by somebody else | Mo, Lin, Heng | one reviewer's turns | [ship](teams/ship.md) |
-| media-desk (内容小队) | Content: one source as an article, a note and a script | Jian, He, Jing | not measured yet | [media desk](teams/media-desk.md) |
+| ship (研发团队) | Code: a spec, a change, a review by somebody else | Mo, Lin, Heng | one reviewer's turns | [ship](teams/ship.md) |
+| media-desk (内容团队) | Content: one source as an article, a note and a script | Jian, He, Jing | not measured yet | [media desk](teams/media-desk.md) |
 | starter team | Your chat group's first contact, research, machine work and checking | Ada, Rex, Ops, Vera | docs/83's measured episodes | [starter team](teams/starter.md) |
 
 ## Pages

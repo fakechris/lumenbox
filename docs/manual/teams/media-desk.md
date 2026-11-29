@@ -13,7 +13,7 @@ and a short-video script, each written by the agent whose form it is.
 
 ## Architecture
 
-The `media-desk` crew (内容小队 in the app) adds three agents from the catalog. Each owns one form
+The `media-desk` team template (内容团队 in the app) makes three agents. Each owns one form
 and hands the others' forms on instead of shortening its own.
 
 | Role | Agent | What it writes | What it touches | What it does not do |
@@ -42,7 +42,7 @@ reach.
 - Jian and He have the desk tools plus the web: the sandbox browser, `WebFetch`, `WebSearch` and
   `ReadFeishuDoc`.
 - Jing has the desk tools only; a script is written from the article, not from the web.
-- Nothing in the crew posts anywhere. Posting to an outside service goes through a connector,
+- Nothing in the team posts anywhere. Posting to an outside service goes through a connector,
   and you set it to ask me in Configure → Tools.
 
 ### Skills
@@ -66,7 +66,7 @@ signed in on that agent's desktop: take it over and sign in yourself.
 
 | | Minimal | Daily |
 |---|---|---|
-| Agents | Jian, He and Jing, on the `media-desk` team the crew puts them on | The same three |
+| Agents | Jian, He and Jing, on the `media-desk` team the team puts them on | The same three |
 | Input | One link or file per request | A routine that collects sources each morning (Automations → *+ New*) |
 | Search | The sandbox browser | A search key in Settings → Model |
 | Hand-off | You ask He and Jing after Jian finishes | Jian is told to hand the article on; the division of work shows the chain |
@@ -75,12 +75,12 @@ signed in on that agent's desktop: take it over and sign in yourself.
 
 ## Running cost
 
-**Basis:** not measured yet. This installation's records hold the crew's set-up turns only. On
+**Basis:** not measured yet. This installation's records hold the team's set-up turns only. On
 2026-09-08 (model MiniMax-M3), Jian's took 4.0 s and Jing's 3.7 s; He was never installed. Their
-usage rows were compacted after 48 hours, so no token count survives. No run of the crew on one
+usage rows were compacted after 48 hours, so no token count survives. No run of the team on one
 source is on record, so this page gives no figure.
 
-To measure it: install the crew on a sandbox with a model key, set `AGENTBOX_USAGE_RETAIN_HOURS`
+To measure it: make the team on a sandbox with a model key, set `AGENTBOX_USAGE_RETAIN_HOURS`
 longer than the run, and give Jian one source with "article, then note and script". Record
 `agentbox usage --task tN` for the task, the wall-clock time from its history, and the model and
 rates in effect that day. A cost per *accepted* piece also needs your verdict on each of the
@@ -90,8 +90,8 @@ three files ([docs/75](../../75-cost-per-accepted-task.md)).
 
 ### In the app
 
-1. Press `+` on the first sandbox heading in the sidebar. Under *From catalog*, press `内容小队`, then *Create these 3 in
-   <sandbox>*. They arrive on the `media-desk` team, listed together in the sidebar.
+1. Press `+` on the first sandbox heading in the sidebar. Press *From a template*, find `内容团队`, and press its *Create 3* button.
+   They arrive on the `media-desk` team, listed together in the sidebar.
 2. Pick Jian, paste the source and say who reads it.
 3. When the article is in the sandbox, ask He for a note and Jing for a script from it.
 4. Open the task: *Deliverables* lists each file with *Download*.
@@ -124,22 +124,22 @@ agentbox usage --task t12                    # what the piece cost, once it has 
 ## Outside the sandbox
 
 - Publishing: the WeChat official account, the Xiaohongshu account and the video account are
-  yours. The crew writes; a person posts.
+  yours. The team writes; a person posts.
 - The facts: the agents mark what they could not confirm, and you decide whether that is enough.
 - Rights to images and quotes you add.
-- A Feishu or DingTalk app registered in that platform's console, if the crew works in a group.
+- A Feishu or DingTalk app registered in that platform's console, if the team works in a group.
 
 ## Extensions
 
 - Add a morning routine that collects sources for Jian, and keep it in observe for a week first.
 - Add `xi` (分析师) when a piece rests on numbers.
-- Stamp a ready-made template from the shelf for a channel the crew does not cover.
+- Make an agent from a template for a channel the team does not cover.
 - Save a tuned Jian as a template so another sandbox starts with your style.
 
 ## The run this page is based on
 
 - No cost run exists yet; see *Running cost* for what was found and what would measure it.
 - The set-up turns cited above are in this installation's `turns.jsonl` (2026-09-08, `how: done`).
-- The install path is the one reproduced for the [ship crew](ship.md) in an empty home. The same
-  `POST /api/catalog/install` adds this crew; it was not reproduced separately.
+- The install path is the one reproduced for the [ship team](ship.md) in an empty home. The same
+  `POST /api/catalog/install` makes this team; it was not reproduced separately.
 - Design: [docs/94](../../94-catalog.md) (the catalog).

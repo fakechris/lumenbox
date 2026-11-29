@@ -210,8 +210,9 @@ import {
   crewTeam,
   expertNamed,
   profilesFor,
-  shelfListing, shelfTemplates, summaryIn,
+  shelfTemplates, summaryIn,
 } from "../host/catalog.ts";
+import { shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts";
 import { rescueMessage, rescueStuck } from "../host/rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
@@ -5156,11 +5157,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const imported = visibleAgents
             .filter(agent => agent.profile.importedFrom !== undefined && !String(agent.profile.importedFrom.id ?? "").startsWith("catalog:"))
             .map(agent => ({ agentId: agent.id, agentName: agent.profile.name, boxId: registry.boxOf(agent.id).id, from: agent.profile.importedFrom }));
-          const marketplace = shelfListing(localeOf(req, url));
-          const catalog = [
-            ...CATALOG_EXPERTS.map(entry => ({ kind: "expert", slug: entry.slug, name: entry.name, title: entry.title, summary: summaryIn(entry, localeOf(req, url)), domain: entry.domain })),
-            ...CATALOG_CREWS.map(crew => ({ kind: "crew", slug: crew.slug, name: crew.name, title: "", summary: summaryIn(crew, localeOf(req, url)), domain: crew.domain, members: crew.members })),
-          ];
+          const { marketplace, catalog } = shelfLists(localeOf(req, url)); // template-intake.ts
           const labels = personalBoxes.names();
           send(res, 200, { mine, imported, catalog, marketplace, boxes: orchestrator.boxStatus().filter(box => mayReadBox(box.id)).map(box => ({ ...withBoxBackend(box), name: labels.get(box.id) ?? box.name })) });
           return;
@@ -6297,7 +6294,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const body = await readJson(req);
           const boxId = templateTarget(body.boxId);
           if (boxId === undefined) return;
-          let raw = typeof body.template === "string" ? body.template : body.template !== undefined ? JSON.stringify(body.template) : "";
+          const given = templateDocumentOf(body); // its JSON text, or a zip of the directory form (INV-2370)
+          if ("problem" in given) { send(res, 400, { error: given.problem }); return; }
+          let raw = given.raw;
           let shareId: string | undefined;
           if (raw === "" && typeof body.shareId === "string" && /^[A-Za-z0-9_-]{21}$/.test(body.shareId)) {
             const control = controlPlane();
@@ -6489,6 +6488,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         // A shared template by id, fetched from the control plane with this box's token: the
         // storefront for the dialog, then the document for the import.
+        if (route === "POST /api/templates/preview") { // what a template a person was sent holds; nothing is made by asking (INV-2370)
+          if (refused()) return;
+          const preview = templatePreviewOf(templateDocumentOf(await readJson(req)));
+          send(res, "problem" in preview ? 400 : 200, "problem" in preview ? { error: preview.problem } : preview); return;
+        }
         if (route === "GET /api/templates/preview") {
           const control = controlPlane();
           const shareId = url.searchParams.get("shareId") ?? "";

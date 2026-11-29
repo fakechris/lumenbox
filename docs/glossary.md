@@ -27,11 +27,12 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
    bot, buddy, worker, expert or specialist, and in Chinese not 机器人 or 成员. 成员 is a person in an
    organisation and nothing else. *Bot* survives only inside a product name (Grok Bot) and as the
    IM platform's own object in a sentence about that platform's console.
-3. **Team, crew and front are three different things.**
+3. **Team, team template and front are three different things.**
    - A **team** is a label a person or an agent puts on agents in one box, so they are listed
      together; an agent may be on up to five teams (docs/45).
-   - A **crew** is a catalog entry that adds several agents in one step; once added, they are
-     an ordinary team named after the crew (docs/94).
+   - A **team template** is a template that makes several agents in one step; once made, they
+     are an ordinary team named after the template (docs/94). The code keeps *crew*
+     (`CATALOG_CREWS`); a person never reads it (INV-2370).
    - **Front** and **workers** are internal roles (docs/42): the agent a person talks to keeps
      its turns short and hands heavy work to background runs. A person sees *the default
      agent* (who answers a message that names nobody) and *background runs*; the words
@@ -68,9 +69,9 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
 | **sandbox** / 沙盒 | box (Box); "room" in docs/22 §1 | box name, e.g. `default`; Docker container `agentbox-box` | preparing · ready · stopped · failed (docs/112 §3) | the sidebar's sandbox headings, Settings → Sandboxes · — · `agentbox box up/attach/list/down/status` |
 | **agent** / 智能体 | Agent, AgentProfile; "worker" in docs/22 | agent id (lowercase name), e.g. `ada` | idle · working · paused | sidebar `+`, Configure, Settings → Team · `@name` · `agentbox agent new` |
 | **team** / 团队 | agent `tags` | lowercase name with hyphens, at most 24 characters | — (a label: on or off an agent) | Configure → Teams field · — · `CreateAgent`/`UpdateAgent` `tags` |
-| **crew** / 小队 | `CATALOG_CREWS` (catalog.ts) | crew slug, e.g. `media-desk` | in the catalog · added | New agent → catalog chips · — · `GET /api/catalog` |
+| **team template** / 团队模板 | `CATALOG_CREWS` (catalog.ts) | crew slug, e.g. `media-desk` | on offer · made | New agent → From a template · — · `GET /api/templates/shelf` |
 | **catalog** / 目录 | catalog.ts: experts, crews, connectors | entry slug | in the catalog · added | New agent → catalog chips · — · `GET /api/catalog` |
-| **template** / 模板 | AgentTemplate, `.lumenbox-template.json` | template slug | staged · imported · stamped | sidebar Templates shelf · — · `agentbox template import/share/download` |
+| **template** / 模板 | AgentTemplate, `.lumenbox-template.json` or a directory with `template.json`; one agent per template | template slug | staged · imported · stamped | New agent → From a template, Import a template file · — · `agentbox template import/share/download` |
 | **channel** / 渠道 | door, Channel record (docs/22, docs/53) | channel id, the prefix of every identity it mints, e.g. `feishu-work:ou_…` | connected · not connected · needs a restart | Settings → Channels · the chat itself · — |
 | **group chat** / 群 | chat, "room" in channel code | platform chat id, e.g. `oc_…` | group rule `addressed` · `all` | Settings → Channels group rule · the group · — |
 | **installation** / 安装 | Installation: the roster's `installation.mode` (docs/22 §1a), its kinds in docs/95 | personal: this computer; organisation: its name and address | personal (个人) · organisation (组织) | the sidebar's first level (INV-1691) · — · `agentbox web --desktop` (personal, the app passes it), `agentbox web` on a server (organisation) |
@@ -132,6 +133,9 @@ its spelling.
 | `box`, `boxes`, `shared box`, `personal box` | sandbox, your sandbox, team sandbox | docs/112. Code, specs and the CLI keep *box*: write a command in backticks (`agentbox box up`). Case is not checked, so *Box* is refused too. |
 | `盒子`, `电脑`, `个人 Box`, `共享 box` | 沙盒, 你的沙盒, 团队沙盒；this computer itself is 本机 | docs/112. 电脑 collided with this computer; 机器 stays for where a sandbox runs (decision 5). |
 | `agent`, `agents` | 智能体 | In Chinese copy only: English keeps *agent* (docs/112). |
+| `crew`, `crews` | team template | INV-2370: one word for what agents are made from. The code keeps *crew*. |
+| `小队` | 团队模板 | INV-2370. |
+| `ready-made` | template | INV-2370: where a template comes from is not another name for it. |
 
 ## Not checked by `npm test` (docs/112)
 

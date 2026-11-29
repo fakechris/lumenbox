@@ -13,7 +13,7 @@ group, finds things out and checks its own work.
 
 ## Architecture
 
-A new installation makes these four when it has no agents at all. It is not a catalog crew: you
+A new installation makes these four when it has no agents at all. It is not a team template: you
 do not add it, and deleting one does not bring it back. Ada is first, so she answers a channel
 that names nobody.
 
@@ -152,7 +152,7 @@ agentbox usage --day 2026-11-06    # what the day cost
 
 - Add a catalog agent when the work needs one: Ada proposes it, and you agree.
 - Start a supervised goal for long work (Settings → Supervision).
-- Add the [ship crew](ship.md) for code, or the [media desk](media-desk.md) for content.
+- Add the [ship team](ship.md) for code, or the [media desk](media-desk.md) for content.
 - `agentbox skill install` lets Claude Code or Codex hand work to this team over MCP.
 
 ## The run this page is based on
