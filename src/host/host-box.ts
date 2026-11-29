@@ -14,6 +14,7 @@
  * ask for routine work; it cannot lift the sandbox.
  */
 
+import { attachedBox, type BoxEntry } from "../box/boxes.ts";
 import type { BundleStore, Repository } from "./bundles.ts";
 import { classifyShell } from "./shell-readonly.ts";
 import { isComputerWrite } from "../cua/execution.ts";
@@ -70,4 +71,21 @@ export function recordHostBoxBundle(bundles: BundleStore, box: string, repositor
   file.bundles = [...file.bundles.filter(b => b.id !== id), { id, name: `Host box ${box}`, secretIds: [], repositories: repositories.map(r => ({ ...r })), instructions: `You are on ${box}, ${whose}, ${screen ? HOST_BOX_SCREEN : "with no desktop"}. You may read and write only under: ${roots}. ${HOST_BOX_INSTRUCTION}` }];
   file.boxes = { ...file.boxes, [box]: [...new Set([...(file.boxes[box] ?? []), id])] };
   bundles.save(file);
+}
+
+/**
+ * The box record of a native environment on this machine, one home for `agentbox host up` and the
+ * desktop app (INV-2393): a new `host` box, or the new address of the one already there. Refused
+ * when the name is taken by a box of another kind.
+ */
+export function hostBoxChange(
+  existing: BoxEntry | undefined,
+  input: { name: string; baseUrl: string; tokenFile: string; workDir: string; members?: BoxEntry["members"] }
+): { create: BoxEntry } | { update: { endpoint: { baseUrl: string; tokenFile: string } } } | { refused: string } {
+  if (existing !== undefined && existing.kind !== "host") return { refused: `${input.name} is a ${existing.kind} box already. Pick another name.` };
+  if (existing === undefined) {
+    const members = input.members !== undefined ? { members: input.members } : {};
+    return { create: attachedBox({ name: input.name, baseUrl: input.baseUrl, tokenFile: input.tokenFile, kind: "host", displayFloor: 1, workDir: input.workDir, ...members }) };
+  }
+  return { update: { endpoint: { baseUrl: input.baseUrl, tokenFile: input.tokenFile } } };
 }
