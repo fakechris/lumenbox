@@ -144,7 +144,7 @@ import {
   type ToolContext,
   type ToolOutcome,
   describeCall,
-} from "./tools.ts";
+} from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
@@ -630,7 +630,7 @@ export interface TurnDeps {
   /** What kind of box the agent lives in; a host box (INV-438) has no desktop and its writes are reviewed. */
   boxKind?: "docker" | "attached" | "host";
   /** The box's work directory: with the kind, where a delegated engine's files go (box-paths.ts). */
-  boxWorkDir?: string;
+  boxWorkDir?: string; /** The engines its image carries (INV-2359): `Delegate` offers only these; absent, all. */ boxEngines?: readonly string[];
   /**
    * The ledger handle for this turn, when it is a resumption of an earlier one.
    *
@@ -2067,7 +2067,7 @@ ${outcome.text}`;
   // The split (INV-1341): the resident built-ins ride in the list; the deferred ones wait in the
   // catalog behind the lookup pair, which a fork never gets (MCP tools are outward channels too,
   // docs/32 §2). A routine that named a deferred tool or an external one keeps the pair.
-  const roster = splitRoster(toolsInBox(offered, { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered); // as this box reads them (INV-1737)
+  const roster = splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered); // as this box reads them (INV-1737), engines and all (INV-2359)
   const deferred = isForkConversation(conversation) ? [] : roster.deferred;
   const tools: Anthropic.Tool[] = isForkConversation(conversation)
     ? roster.resident
@@ -3364,7 +3364,7 @@ ${outcome.text}`;
             ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
-            ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}),
+            ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
             allowedMcpTools: allowedMcp.map(tool => tool.name),
             deferredTools: deferred,
             ...(deps.templateSetup !== undefined ? { templateSetup: deps.templateSetup } : {}),

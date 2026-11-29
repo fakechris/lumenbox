@@ -473,7 +473,7 @@ export function cssClassesIn(...sheets: string[]): Set<string> {
 /** Every source file of the web UI the guard reads: the page, the Settings dialog, the sections beside it. */
 export function uiSources(webDir = join(import.meta.dirname, "..", "web")): { path: string; text: string }[] {
   return readdirSync(webDir)
-    .filter(name => /^(app-html|settings-dialog-html|supervision-wizard|jev-settings|inline-ask)\.ts$|-ui\.ts$/.test(name))
+    .filter(name => /^(app-html|login-html|settings-dialog-html|supervision-wizard|jev-settings|inline-ask)\.ts$|-ui\.ts$/.test(name))
     .sort()
     .map(name => ({ path: `src/web/${name}`, text: readFileSync(join(webDir, name), "utf8") }));
 }
@@ -481,7 +481,8 @@ export function uiSources(webDir = join(import.meta.dirname, "..", "web")): { pa
 /** The class names the page's stylesheets define, so a class list is not taken for words. */
 export function uiCssClasses(webDir = join(import.meta.dirname, "..", "web")): Set<string> {
   const sheets = (text: string) => [...text.matchAll(/<style>([\s\S]*?)<\/style>|export const UI_CSS = `([\s\S]*?)`;/g)].map(match => match[1] ?? match[2] ?? "");
-  return cssClassesIn(...sheets(readFileSync(join(webDir, "app-html.ts"), "utf8")), ...sheets(readFileSync(join(webDir, "ui-style.ts"), "utf8")));
+  const read = (name: string) => sheets(readFileSync(join(webDir, name), "utf8"));
+  return cssClassesIn(...read("app-html.ts"), ...read("login-html.ts"), ...read("ui-style.ts"));
 }
 
 /** The literals in one source file, with their line numbers, for a report. */

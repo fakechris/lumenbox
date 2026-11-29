@@ -87,7 +87,7 @@ import { runOperationTool, withOperationTool } from "./operation-tool.ts"; impor
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import { type CommitHow, forkTag, type PendingWork } from "./pending-work.ts";
 import type { PolicyGate } from "./policy.ts";
-import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, PRESETS, presetNamed, probeCommand, quoteForShell } from "./presets.ts";
+import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
@@ -338,7 +338,7 @@ export interface ToolContext extends TellContext {
   deferredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
-  boxWorkDir?: string;
+  boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
   /**
    * Reads Feishu documents with the bot's own workspace identity. Present only where
    * a Feishu app is configured; absent withholds the tool entirely, so an agent on an
@@ -940,82 +940,7 @@ export function buildTools(
           required: ["brief", "items", "prompt"],
         },
       },
-      {
-        name: "Delegate",
-        description:
-          "Hand a self-contained piece of work to a specialist engine installed in your " +
-          "box — deep work on a repository, where reading dozens of files and iterating " +
-          "against tests is the job itself. Available engines: " +
-          PRESETS.map(preset => `${preset.name} (${preset.summary})`).join(" ") +
-          "\n\nIt runs as a background job, so you get a job id back and use `Jobs` to " +
-          "wait for it and read what it did. Say what done looks like — the engine cannot " +
-          "ask you a question, so an ambiguous brief comes back as confident work on the " +
-          "wrong thing. It works in the directory you name and can change files there. " +
-          "What it spends is billed to whoever asked you, like everything else you do. When a " +
-          "[host] note says this turn has read a lot and the work left is deep work in one " +
-          "repository, this is where it goes." +
-          "\n\nWith mode \"session\" (engines that support it: " +
-          PRESETS.filter(preset => preset.acp !== undefined).map(preset => preset.name).join(", ") +
-          ") the engine stays up between briefs: you get a session id, you are told when a brief " +
-          "finishes, and meanwhile you can `steer` it with a correction, `cancel` the brief, give it " +
-          "the next brief with `session_id` + `prompt`, or `close` it. Its permission questions go " +
-          "to the person through the usual approval.",
-        input_schema: {
-          type: "object",
-          properties: {
-            preset: {
-              type: "string",
-              enum: PRESETS.map(preset => preset.name),
-              description: "Which engine.",
-            },
-            prompt: {
-              type: "string",
-              description:
-                "The whole brief, self-contained: what to do, where, and what finished " +
-                "looks like. It is the only thing the engine will be told.",
-            },
-            cwd: {
-              type: "string",
-              description: "Directory to work in — usually a repository checkout.",
-            },
-            tools: {
-              type: "array",
-              items: { type: "string" },
-              description:
-                "MCP tools the engine may call through this host, by name (`server__tool`) or a " +
-                "whole server (`server__*`) — only ones you can call yourself. Name what the brief " +
-                "needs and nothing more: the engine sees exactly this list. Omit for none.",
-            },
-            session: {
-              type: "boolean",
-              description:
-                "Resume the engine's own thread from the last delegation in this conversation " +
-                "with the same directory and model (default true where the engine supports it). " +
-                "False starts a fresh thread.",
-            },
-            install: {
-              type: "boolean",
-              description:
-                "When the engine is not in the box: install it now, at the pinned version, on " +
-                "the work volume (it survives a rebuild). Takes a few minutes and runs as a job; " +
-                "ask the person first, then call again with the brief once the job has finished.",
-            },
-            mode: {
-              type: "string",
-              enum: ["job", "session"],
-              description: "job (default): one run, read with Jobs. session: the engine stays up and can be steered, cancelled and given further briefs.",
-            },
-            session_id: {
-              type: "string",
-              description: "An open session of yours to act on: with `prompt` the next brief; with `steer` a correction into the running brief; with `cancel` or `close`.",
-            },
-            steer: { type: "string", description: "Text for the engine to take into the brief it is working on now. Delivered is not adopted; check its output." },
-            cancel: { type: "boolean", description: "Stop the brief in flight; the session stays open." },
-            close: { type: "boolean", description: "End the session; a brief in flight is stopped." },
-          },
-          required: ["preset"],
-        },
-      },
+      delegateTool(),
       {
         name: "Jobs",
         description:
@@ -3049,10 +2974,11 @@ export async function dispatchTool(
 
     case "Delegate": {
       const box = requireBox(context);
-      const preset = presetNamed(String(input.preset ?? ""));
+      // Only what this box's image carries (INV-2359): an engine it does not is refused in one sentence, not left to fail to start.
+      const offered = presetsIn(context.boxEngines), preset = offered.find(p => p.name === String(input.preset ?? ""));
       if (preset === undefined) {
         return {
-          text: `No preset named ${String(input.preset ?? "")}. Installed: ${PRESETS.map(p => p.name).join(", ")}.`,
+          text: `${String(input.preset ?? "") || "That engine"} is not an engine this box carries; it has ${offered.map(p => p.name).join(", ")}.`,
           isError: true,
         };
       }
@@ -3066,7 +2992,7 @@ export async function dispatchTool(
       }
       const sessionMode = input.mode === "session";
       if (sessionMode && preset.acp === undefined) {
-        return { text: `${preset.name} has no session form; run it as a job, or pick ${PRESETS.filter(p => p.acp !== undefined).map(p => p.name).join(", ") || "an engine that has one"}.`, isError: true };
+        return { text: `${preset.name} has no session form; run it as a job, or pick ${offered.filter(p => p.acp !== undefined).map(p => p.name).join(", ") || "an engine that has one"}.`, isError: true };
       }
       if (sessionMode && context.acpDelegates === undefined) {
         return { text: "This installation does not keep delegate sessions; run the engine as a job.", isError: true };
