@@ -413,3 +413,41 @@ and framing code, and checks the files against `manifest.json`'s digests. Moving
 is a pull request in the app that replaces the directory: the manifest's `version` is the pin. A tag
 is used rather than a separate release asset because the package changes only with the server, and
 the tag already names both.
+
+The `client-codegen` job decodes the package with the code both generators make: every file the
+manifest names, through a table of the schemas it may be, and the forward-compatibility samples
+through the generated client.
+
+### 6.2 End-to-end protocol acceptance (INV-2217)
+
+`src/web/client-api/acceptance.test.ts` (`npm run accept:api`; also part of `npm test` and CI,
+about two seconds) walks both modes as an app does. It runs a reference client,
+`testing/reference-client.test.ts`, against a real server with a temporary home, a scripted
+model and a stand-in sandbox. The client finds each operation by its `operationId` in the
+package's document, and holds every answer to it: strictly, with the package's own checker.
+
+- **Personal.**
+  - The installation connects out to a relay running as a separate process
+    (`scripts/local-relay.mjs`).
+  - The client pairs from the QR link's `#fragment` (`Noise_NK`) and resumes through the relay
+    (`Noise_IK`).
+  - It reads `/me`, `/meta`, `/changes`, `/agents` and `/conversations`, and sends a message
+    (idempotent by `clientMessageId`).
+  - It rotates its refresh token through the relay.
+  - One of two phones is removed: its session closes, its key is refused on resume, and its
+    token answers `access-removed`. The other phone goes on.
+- **Organisation.**
+  - PKCE sign-in: the app's start, a stand-in system browser through the DingTalk door and the
+    stand-in vendor, the state checked, the code exchanged. The same code a second time is
+    `auth-code-invalid`.
+  - Two rotations.
+  - A copied refresh token presented after the retry window ends that device and its current
+    tokens.
+  - A wake: `setDevicePush`, something comes to wait on the person, the stand-in push gateway
+    is sent `{ to, connId, seq }` only, and the words come from `/notifications/{seq}`.
+  - A read-only (`view`) desktop ticket opens the desktop once.
+  - Removing the person makes every call answer `401 access-removed`.
+
+Not covered: switching to a direct LAN or tailnet path (`relay.e2e.test.ts` covers the
+candidate choice against the relay library; a personal installation does not listen directly
+for phones yet), and leaving through a directory sync rather than an Admin's removal.

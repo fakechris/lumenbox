@@ -391,9 +391,11 @@ disk, `changes.jsonl` (docs/05 §2.4.1), not the page's 512-frame ring:
 
 **Generation.** `clients/codegen/` holds a Swift package (swift-openapi-generator) and a Kotlin
 project (openapi-generator, `kotlinx.serialization`, as lumenbox-android uses) that generate from
-the document and decode answers from a newer server (`clients/codegen/fixtures`: an unknown field
-and an unknown value in each). CI's `client-codegen` workflow runs both when the document, the
-schema or the check changes; the contract test holds the fixtures to the schema.
+the document and decode every example of the contract package (`clients/contract`, docs/110 §6.1):
+the real answers, refusals and live events, and each as a newer server sends it. CI's
+`client-codegen` workflow runs both when the document, the schema, the package or the check
+changes; the package's own check holds its examples to the document (INV-2217 replaced the
+hand-written `clients/codegen/fixtures` with it).
 
 **Device credentials (INV-2214, part 1).** `src/web/device-credentials.ts` (the store, `devices.json`),
 `src/web/device-sign-in.ts` (starts, codes and pairing codes, in memory), `client-api/auth.ts` (the

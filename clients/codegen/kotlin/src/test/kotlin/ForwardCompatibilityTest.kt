@@ -1,140 +1,129 @@
-// Answers from a server newer than this client (clients/codegen/fixtures), decoded with the models and the
-// serializer openapi-generator made from docs/api/v1.openapi.json: a field the client does not know is ignored,
-// and a value of an open enumeration it does not know arrives as itself, for the app's own OpenEnum.Other(raw).
+// The contract package (clients/contract, INV-2217), decoded with the models and the serializer openapi-generator made
+// from docs/api/v1.openapi.json: every real answer, refusal and live event, and each as a newer server sends it — a field
+// the client does not know is ignored, a value of an open enumeration it does not know arrives as itself, for the app's own
+// OpenEnum.Other(raw), and a 64-bit integer past 2^32 decodes. The manifest says which schema each file is; one this table
+// does not know fails the test, so a new resource is added here when the package gains it.
 import com.lumenopen.lumenbox.generated.infrastructure.Serializer
-import com.lumenopen.lumenbox.generated.models.Me
-import com.lumenopen.lumenbox.generated.models.Meta
-import com.lumenopen.lumenbox.generated.models.Changes
+import com.lumenopen.lumenbox.generated.models.Agent
+import com.lumenopen.lumenbox.generated.models.AgentPage
 import com.lumenopen.lumenbox.generated.models.AuthProviderList
-import com.lumenopen.lumenbox.generated.models.DevicePage
-import com.lumenopen.lumenbox.generated.models.DeviceSignIn
-import com.lumenopen.lumenbox.generated.models.InboxPage
-import com.lumenopen.lumenbox.generated.models.DecisionAck
-import com.lumenopen.lumenbox.generated.models.WorkPage
-import com.lumenopen.lumenbox.generated.models.MessagePage
-import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.Board
+import com.lumenopen.lumenbox.generated.models.Changes
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
-import com.lumenopen.lumenbox.generated.models.Upload
+import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.DecisionAck
+import com.lumenopen.lumenbox.generated.models.Deliverable
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
+import com.lumenopen.lumenbox.generated.models.DeviceEnded
+import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.DevicePush
+import com.lumenopen.lumenbox.generated.models.DevicePushRemoved
+import com.lumenopen.lumenbox.generated.models.DeviceSignIn
+import com.lumenopen.lumenbox.generated.models.DeviceTokens
+import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.Me
+import com.lumenopen.lumenbox.generated.models.MessagePage
+import com.lumenopen.lumenbox.generated.models.MessageSent
+import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.Notification
+import com.lumenopen.lumenbox.generated.models.OAuthStarted
+import com.lumenopen.lumenbox.generated.models.TurnStop
+import com.lumenopen.lumenbox.generated.models.Upload
+import com.lumenopen.lumenbox.generated.models.Work
+import com.lumenopen.lumenbox.generated.models.WorkChangePage
+import com.lumenopen.lumenbox.generated.models.WorkPage
 import com.lumenopen.lumenbox.generated.models.Error as ApiError
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class ForwardCompatibilityTest {
-    private fun fixture(name: String) = File("../fixtures/$name").readText()
+    private fun read(path: String) = File("../../contract/$path").readText()
     private val json = Serializer.kotlinxSerializationJson
+    private val added = "added-later"
 
-    @Test fun metaWithUnknownFieldsAndValues() {
-        val meta = json.decodeFromString(Meta.serializer(), fixture("meta.json"))
-        assertEquals("1.7", meta.api)
-        assertEquals("federation", meta.installation.mode)
+    private val schemas: Map<String, KSerializer<*>> = mapOf(
+        "Agent" to Agent.serializer(),
+        "AgentPage" to AgentPage.serializer(),
+        "AuthProviderList" to AuthProviderList.serializer(),
+        "Board" to Board.serializer(),
+        "Changes" to Changes.serializer(),
+        "ConversationEvent" to ConversationEvent.serializer(),
+        "ConversationPage" to ConversationPage.serializer(),
+        "DecisionAck" to DecisionAck.serializer(),
+        "Deliverable" to Deliverable.serializer(),
+        "DesktopTicket" to DesktopTicket.serializer(),
+        "DeviceEnded" to DeviceEnded.serializer(),
+        "DevicePage" to DevicePage.serializer(),
+        "DevicePush" to DevicePush.serializer(),
+        "DevicePushRemoved" to DevicePushRemoved.serializer(),
+        "DeviceSignIn" to DeviceSignIn.serializer(),
+        "DeviceTokens" to DeviceTokens.serializer(),
+        "InboxPage" to InboxPage.serializer(),
+        "Me" to Me.serializer(),
+        "MessagePage" to MessagePage.serializer(),
+        "MessageSent" to MessageSent.serializer(),
+        "Meta" to Meta.serializer(),
+        "Notification" to Notification.serializer(),
+        "OAuthStarted" to OAuthStarted.serializer(),
+        "TurnStop" to TurnStop.serializer(),
+        "Upload" to Upload.serializer(),
+        "Work" to Work.serializer(),
+        "WorkChangePage" to WorkChangePage.serializer(),
+        "WorkPage" to WorkPage.serializer(),
+        "Error" to ApiError.serializer(),
+    )
+
+    @Test fun everyExampleInThePackageDecodes() {
+        val manifest = json.parseToJsonElement(read("manifest.json")).jsonObject
+        var decoded = 0
+        for (file in manifest["files"]!!.jsonArray) {
+            val entry = file.jsonObject
+            val schema = entry["schema"]?.jsonPrimitive?.content ?: continue
+            val path = entry["path"]!!.jsonPrimitive.content
+            val serializer = schemas[schema] ?: fail("$path is a $schema, which this check does not decode yet: add it to schemas")
+            try { json.decodeFromString(serializer, read(path)) } catch (e: Exception) { fail("$path does not decode as $schema: ${e.message}") }
+            decoded += 1
+        }
+        assertTrue(decoded > 100, "every response, error, event and forward-compatibility example")
     }
 
-    @Test fun meWithUnknownFieldsAndValues() {
-        val me = json.decodeFromString(Me.serializer(), fixture("me.json"))
-        assertEquals("overseer", me.role)
-        assertEquals("robot", me.credential.kind)
-        assertEquals(listOf("work:read", "time:travel"), me.credential.scopes)
-        assertEquals(listOf("a7"), me.credential.view?.agentIds)
+    @Test fun anInboxWithAKindThisClientDoesNotKnow() {
+        val page = json.decodeFromString(InboxPage.serializer(), read("examples/forward-compat/listInbox.json"))
+        assertTrue(page.items.all { it.kind == added }, "an inbox kind added later arrives as itself")
+        assertTrue(page.items.first().title.isNotEmpty(), "and still has its words")
+    }
+
+    @Test fun changesOfATypeThisClientDoesNotKnow() {
+        val changes = json.decodeFromString(Changes.serializer(), read("examples/forward-compat/getChanges.json"))
+        assertTrue(changes.items.all { it.type == added })
+        assertEquals(9007199254740001L, changes.durableSeq, "a sequence past 2^32 decodes")
+    }
+
+    @Test fun theRealAnswersAreWhatTheServerSays() {
+        val me = json.decodeFromString(Me.serializer(), read("examples/responses/getMe.json"))
+        assertEquals("personal", me.credential.kind)
         assertNotNull(me.credential.lastUsedAt)
-    }
-
-    @Test fun workWithAStateThisClientDoesNotKnow() {
-        val page = json.decodeFromString(WorkPage.serializer(), fixture("work-page.json"))
-        assertEquals("paused", page.items.first().state)
-        assertEquals("sign-off", page.items.first().waitKind)
-        assertEquals(true, page.items.first().waitsOnMe)
-    }
-
-    @Test fun changesOfAKindThisClientDoesNotKnow() {
-        val changes = json.decodeFromString(Changes.serializer(), fixture("changes.json"))
-        assertEquals(listOf("work", "conversation"), changes.items.map { it.type })
-        assertEquals(9007199254740001L, changes.durableSeq)
-    }
-
-    @Test fun providersOfATypeThisClientDoesNotKnow() {
-        val providers = json.decodeFromString(AuthProviderList.serializer(), fixture("auth-providers.json"))
-        assertEquals(listOf("dingtalk", "wecom"), providers.items.map { it.type })
-    }
-
-    @Test fun aSignInWithUnknownFieldsAndValues() {
-        val signedIn = json.decodeFromString(DeviceSignIn.serializer(), fixture("device-sign-in.json"))
+        val signedIn = json.decodeFromString(DeviceSignIn.serializer(), read("examples/responses/exchangeOAuthCode.json"))
         assertEquals("authenticated", signedIn.status)
-        assertEquals("DPoP", signedIn.tokens?.tokenType)
-        assertEquals("device", signedIn.me?.credential?.kind)
-        val other = json.decodeFromString(DeviceSignIn.serializer(), fixture("device-sign-in-other.json"))
-        assertEquals("mfa_required", other.status)
-        assertNull(other.tokens)
+        assertEquals("Bearer", signedIn.tokens?.tokenType)
     }
 
-    @Test fun devicesOfAPlatformThisClientDoesNotKnow() {
-        val page = json.decodeFromString(DevicePage.serializer(), fixture("device-page.json"))
-        assertEquals(listOf("visionos", "ios"), page.items.map { it.platform })
-        assertEquals("passkey", page.items.first().signInMethod)
+    @Test fun aNewerServersSignInTicketAndEvent() {
+        assertEquals(added, json.decodeFromString(DeviceSignIn.serializer(), read("examples/forward-compat/exchangeOAuthCode.json")).status)
+        assertEquals(added, json.decodeFromString(DesktopTicket.serializer(), read("examples/forward-compat/issueDesktopTicket.json")).mode)
+        assertEquals(added, json.decodeFromString(ConversationEvent.serializer(), read("examples/forward-compat/streamConversation.text.json")).kind)
     }
 
-    @Test fun anInboxWithKindsThisClientDoesNotKnow() {
-        val page = json.decodeFromString(InboxPage.serializer(), fixture("inbox-page.json"))
-        assertEquals(listOf("approval", "meeting-invite", "outbox"), page.items.map { it.kind })
-        assertEquals("Writer invites you to a review at 15:00", page.items[1].title)
-        assertEquals("teleport", page.items[0].approval?.tier)
-        assertEquals("fax", page.items[2].draft?.kind)
-    }
-
-    @Test fun aDecisionWithAnOutcomeThisClientDoesNotKnow() {
-        val ack = json.decodeFromString(DecisionAck.serializer(), fixture("decision-ack.json"))
-        assertEquals("escalated", ack.outcome)
-    }
-
-    @Test fun messagesOfAKindThisClientDoesNotKnow() {
-        val page = json.decodeFromString(MessagePage.serializer(), fixture("message-page.json"))
-        assertEquals(listOf("person", "card", "poll", "steps"), page.items.map { it.kind })
-        assertEquals("Red or blue?", page.items[2].text)
-        assertEquals("pick", page.items[1].card?.surfaceId)
-    }
-
-    @Test fun conversationsOfAKindThisClientDoesNotKnow() {
-        val page = json.decodeFromString(ConversationPage.serializer(), fixture("conversation-page.json"))
-        assertEquals(listOf("group", "main"), page.items.map { it.kind })
-    }
-
-    @Test fun aLiveEventOfAKindThisClientDoesNotKnow() {
-        val event = json.decodeFromString(ConversationEvent.serializer(), fixture("conversation-event.json"))
-        assertEquals("thinking", event.kind)
-        assertNull(event.text)
-    }
-
-    @Test fun anUploadOfAKindThisClientDoesNotKnow() {
-        val upload = json.decodeFromString(Upload.serializer(), fixture("upload.json"))
-        assertEquals("video", upload.kind)
-        assertEquals(5000000000L, upload.sizeBytes)
-    }
-
-    @Test fun aDesktopTicketOfAModeThisClientDoesNotKnow() {
-        val ticket = json.decodeFromString(DesktopTicket.serializer(), fixture("desktop-ticket.json"))
-        assertEquals("annotate", ticket.mode)
-    }
-
-    @Test fun aNotificationAboutWorkThatEndedAWayThisClientDoesNotKnow() {
-        val notification = json.decodeFromString(Notification.serializer(), fixture("notification.json"))
-        assertEquals("work", notification.kind)
-        assertEquals("archived", notification.work?.state)
-        assertEquals("Find a photographer", notification.title)
-    }
-
-    @Test fun aWakeLevelThisClientDoesNotKnow() {
-        val push = json.decodeFromString(DevicePush.serializer(), fixture("device-push.json"))
-        assertEquals("everything", push.level)
-        assertEquals("Asia/Shanghai", push.timeZone)
-    }
-
-    @Test fun anErrorWithAnUnknownCode() {
-        val error = json.decodeFromString(ApiError.serializer(), fixture("error.json"))
-        assertEquals("api-teapot", error.code)
+    @Test fun anErrorWithACodeThisClientDoesNotKnow() {
+        val error = json.decodeFromString(ApiError.serializer(), read("examples/forward-compat/error.json"))
+        assertEquals(added, error.code)
     }
 }

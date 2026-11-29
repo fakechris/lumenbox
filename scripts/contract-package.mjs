@@ -8,9 +8,11 @@
  *   examples/responses/<operationId>.json  a real answer of every JSON operation, from the contract tests
  *   examples/errors/<code>.json            a real refusal for every documented code (four the tests cannot
  *                                           provoke from outside are built from the error table, and say so)
- *   examples/forward-compat/<name>.json    each answer as a newer server would send it: a field added to every
+ *   examples/events/<operationId>.<kind>.json  a real event of each kind a live stream sent (conversations.test.ts)
+ *   examples/forward-compat/<name>.json    each answer and event as a newer server would send it: a field added to every
  *                                           object, every open enumeration's value one this version does not
- *                                           list (an inbox kind, a change type, an error code…). An app decodes
+ *                                           list (an inbox kind, a change type, an error code…), every 64-bit
+ *                                           integer past 2^32. An app decodes
  *                                           these without failing and shows `.other(raw)`.
  *   vectors/noise-cacophony.json          the Noise specification's NK and IK vectors
  *   vectors/noise-relay.json              NK pairing and IK reconnect with prologue `lumenbox-relay/1`
@@ -43,24 +45,27 @@ import { hermeticEnv } from "./test-env.mjs";
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const PACKAGE_DIR = "clients/contract";
 /** Raise with any change to what the package holds; the surface ratchet refuses a change without it. */
-export const PACKAGE_REVISION = 1;
+export const PACKAGE_REVISION = 2;
 const OPENAPI = "docs/api/v1.openapi.json";
-const CAPTURED_FROM = ["src/web/client-api/contract.test.ts", "src/web/client-api/contract-errors.test.ts"];
+const CAPTURED_FROM = ["src/web/client-api/contract.test.ts", "src/web/client-api/contract-errors.test.ts", "src/web/client-api/conversations.test.ts"];
 
 // --- the document ---------------------------------------------------------------------------------
 
 /** Each JSON operation's answer schema, and each error code's status, read off the document alone. */
 export function documentFacts(doc) {
   const operations = new Map();
+  const streams = new Map();
   const errors = new Map();
   for (const [path, methods] of Object.entries(doc.paths)) {
     for (const [method, op] of Object.entries(methods)) {
       const ref = op.responses?.["200"]?.content?.["application/json"]?.schema?.$ref;
       if (ref !== undefined) operations.set(op.operationId, { method: method.toUpperCase(), path, schema: ref.split("/").pop() });
+      const event = op.responses?.["200"]?.["x-event-data"]?.$ref;
+      if (event !== undefined) streams.set(op.operationId, event.split("/").pop());
       for (const [status, response] of Object.entries(op.responses ?? {})) for (const code of response["x-error-codes"] ?? []) errors.set(code, Number(status));
     }
   }
-  return { operations, errors };
+  return { operations, streams, errors };
 }
 
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -156,10 +161,10 @@ function capture() {
     }
     const names = readdirSync(dir).filter(name => name.endsWith(".json")).sort();
     const stable = stabiliser();
-    const out = { responses: {}, errors: {} };
+    const out = { responses: {}, errors: {}, events: {} };
     for (const name of names) {
       const [kind, id] = name.replace(/\.json$/, "").split("--");
-      out[kind === "error" ? "errors" : "responses"][id] = stable(JSON.parse(readFileSync(join(dir, name), "utf8")));
+      out[kind === "error" ? "errors" : kind === "event" ? "events" : "responses"][id] = stable(JSON.parse(readFileSync(join(dir, name), "utf8")));
     }
     return out;
   } finally {
@@ -175,10 +180,14 @@ const REQUEST_ID = "00000000-0000-4000-8000-000000000000";
 export const ADDED_FIELD = "fieldAddedLater";
 export const ADDED_VALUE = "added-later";
 
-/** The answer as a newer server would send it: a field added to every object, every open enumeration a value this version does not list. */
+/** Past 2^32 and inside a double's exact integers: what a 32-bit decoder gets wrong and every 64-bit one reads. */
+export const BIG_INTEGER = 9007199254740001;
+
+/** The answer as a newer server would send it: a field added to every object, every open enumeration a value this version does not list, every 64-bit integer past 2^32. */
 export function newerServer(doc, schema, value) {
   if (schema.$ref !== undefined) return newerServer(doc, doc.components.schemas[schema.$ref.split("/").pop()], value);
   if (typeof value === "string" && schema["x-extensible-enum"] !== undefined) return ADDED_VALUE;
+  if (Number.isInteger(value) && schema.format === "int64" && schema.maximum === undefined) return BIG_INTEGER;
   if (Array.isArray(value)) return value.map(item => newerServer(doc, schema.items ?? {}, item));
   if (value && typeof value === "object") {
     const next = Object.fromEntries(Object.entries(value).map(([name, item]) => [name, schema.properties?.[name] ? newerServer(doc, schema.properties[name], item) : item]));
@@ -197,14 +206,14 @@ function readCaptured(dir) {
   const manifest = existsSync(join(dir, "manifest.json")) ? JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) : { files: [] };
   const built = new Set(manifest.files.filter(entry => entry.role === "error" && entry.source !== "contract test").map(entry => entry.code));
   const errors = Object.fromEntries(Object.entries(read("errors")).filter(([code]) => !built.has(code)));
-  return { responses: read("responses"), errors };
+  return { responses: read("responses"), errors, events: read("events") };
 }
 
 /** Every file of the package, path → text, from the document, the examples given and the vectors this tree makes. */
 export async function buildPackage(captured, root = ROOT) {
   const docText = readFileSync(join(root, OPENAPI), "utf8");
   const doc = JSON.parse(docText);
-  const { operations, errors } = documentFacts(doc);
+  const { operations, streams, errors } = documentFacts(doc);
   const vectors = await import(pathToFileURL(join(root, "src/mobile-relay/contract-vectors.ts")).href);
   const { SERVER_ERRORS } = await import(pathToFileURL(join(root, "src/i18n/server-errors.ts")).href);
   const files = new Map();
@@ -217,6 +226,12 @@ export async function buildPackage(captured, root = ROOT) {
     if (body === undefined) continue;
     add(`examples/responses/${operationId}.json`, json(body), { role: "response", operationId, schema, source: "contract test" });
     add(`examples/forward-compat/${operationId}.json`, json(newerServer(doc, { $ref: `#/components/schemas/${schema}` }, body)), { role: "forward-compat", operationId, schema, source: `examples/responses/${operationId}.json, as a newer server` });
+  }
+  for (const [name, body] of Object.entries(captured.events ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const schema = streams.get(name.split(".")[0]);
+    if (schema === undefined) continue;
+    add(`examples/events/${name}.json`, json(body), { role: "event", operationId: name.split(".")[0], schema, source: "a live stream in a contract test" });
+    add(`examples/forward-compat/${name}.json`, json(newerServer(doc, { $ref: `#/components/schemas/${schema}` }, body)), { role: "forward-compat", operationId: name.split(".")[0], schema, source: `examples/events/${name}.json, as a newer server` });
   }
   for (const [code, status] of [...errors].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const real = captured.errors[code];
@@ -259,12 +274,13 @@ export async function checkPackage(dir = join(ROOT, PACKAGE_DIR), root = ROOT) {
   for (const path of onDisk) if (!built.has(path)) out.push(`${path}: not part of the package`);
 
   const doc = JSON.parse(built.get("openapi/v1.openapi.json"));
-  const { operations, errors } = documentFacts(doc);
+  const { operations, streams, errors } = documentFacts(doc);
+  for (const operationId of streams.keys()) if (operationId === "streamConversation" && !Object.keys(captured.events).some(name => name.startsWith(`${operationId}.`))) out.push(`examples/events/${operationId}.*.json: no event of this stream — run node scripts/contract-package.mjs --capture`);
   for (const operationId of operations.keys()) if (captured.responses[operationId] === undefined) out.push(`examples/responses/${operationId}.json: no example of this operation — run node scripts/contract-package.mjs --capture`);
   const manifest = JSON.parse(built.get("manifest.json"));
   for (const entry of manifest.files) {
     const value = JSON.parse(built.get(entry.path));
-    if (entry.role === "response" || entry.role === "error") {
+    if (entry.role === "response" || entry.role === "error" || entry.role === "event") {
       for (const problem of problems(doc, { $ref: `#/components/schemas/${entry.schema}` }, value, true)) out.push(`${entry.path}: ${problem}`);
     }
     if (entry.role === "error") {

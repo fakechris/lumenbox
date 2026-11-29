@@ -1,5 +1,5 @@
 {
-  "seq": 6,
+  "seq": 9007199254740001,
   "itemId": "outbox:dr-1",
   "kind": "added-later",
   "title": "Writer: message to the newsletter list",

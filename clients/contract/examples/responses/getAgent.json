@@ -1,9 +1,9 @@
 {
-  "id": "00000000-0000-4000-8000-00000000002a",
+  "id": "00000000-0000-4000-8000-00000000002c",
   "name": "Writer",
   "title": "editor",
   "description": "Writes the newsletter.",
-  "boxId": "box_JqV33sWU4JpEhR9RQSNpngyd9uc5hvxZUxic",
+  "boxId": "box_l2SPu4ijcj1vT2b5EG9_nYIgi-ZYmw-7uC4j",
   "boxName": "agentbox-box",
   "teams": [
     "media"
