@@ -52,7 +52,7 @@ export const SAME_IN_BOTH = new Set([
   "DeepSeek", "MiniMax", "Kimi", "Moonshot", "Qwen", "GLM", "Zhipu", "OpenRouter", "Ollama", "Gemini", "Google", "Jev",
   "Tailscale", "WebSearch", "ID", "IDs", "PR", "CLI", "HTTP", "HTTPS", "OAuth", "SSO", "Esc", "Ctrl", "Cmd", "Shift", "Alt",
   "Enter", "Tab", "git", "pi", "claude", "AM", "PM", "MiB", "KiB", "GiB", "UTC", "LLM", "LumenOpen", "Involute", "cron", "md", "txt", "csv", "pdf", "png", "zip",
-  "agentbox", "lumenbox", "localhost", "agentbox-box", "skill", "skills", "box", "boxes", "agent", "agents", "A2UI", "OK",
+  "agentbox", "lumenbox", "localhost", "curl", "agentbox-box", "skill", "skills", "box", "boxes", "agent", "agents", "A2UI", "OK",
 ]);
 
 /** Calls whose string arguments are code: selectors, routes, events, storage keys, patterns. */

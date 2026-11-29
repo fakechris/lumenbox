@@ -1,0 +1,37 @@
+/**
+ * A routine's detail on the rebuilt page's Automation tab (INV-2352): a webhook routine's address and secret, and the
+ * routine's mode (Observe, Let it run). The classic page's words, kept. No space beside a {blank} in the Chinese.
+ */
+export const UI_AUTO_HOOKS: Record<string, readonly [string, string]> = {
+  "ui.next.auto.hook.postHere": ["用 POST 调用这个地址，并带上 Authorization: Bearer <密钥>", "POST to this address, with Authorization: Bearer <secret>"],
+  "ui.next.auto.hook.unreachable": ["这个地址指向本机。要让手机或其他系统访问，请把 AGENTBOX_PUBLIC_URL 设为外部可解析的地址（隧道，或你网络中的一台主机）。", "This address points at this machine. For a phone or another system to reach it, set AGENTBOX_PUBLIC_URL to an address that resolves from outside (a tunnel, or a host on your network)."],
+  "ui.next.auto.hook.show": ["显示密钥", "Show"],
+  "ui.next.auto.hook.hide": ["隐藏", "Hide"],
+  "ui.next.auto.hook.copy": ["复制调用命令", "Copy"],
+  "ui.next.auto.hook.copied": ["已复制：一条带地址和密钥的 curl 命令。", "Copied: a curl command with the address and the secret."],
+  "ui.next.auto.hook.rotate": ["新密钥", "New secret"],
+  "ui.next.auto.hook.rotateAsk": ["为这个例行任务生成新密钥？旧密钥会继续有效 24 小时，方便你更新调用方。", "Make a new secret for this routine? The old one keeps working for 24 hours so you can update what uses it."],
+  "ui.next.auto.hook.rotated": ["已生成新密钥。旧密钥还能用 24 小时。", "A new secret is made. The old one works for 24 more hours."],
+  "ui.next.auto.hook.oldUntil": ["旧密钥有效至{when}", "The old secret works until {when}"],
+  "ui.next.auto.hook.revoke": ["立即停用", "Stop it now"],
+  "ui.next.auto.hook.revokeAsk": ["立即停用旧密钥？仍在使用它的地方会失效。", "Stop the old secret now? Anything still using it stops working."],
+  "ui.next.auto.hook.revoked": ["旧密钥已停用。", "The old secret has stopped working."],
+  "ui.next.auto.hook.called": ["已调用{n}次", "Called {n} time(s)"],
+  "ui.next.auto.hook.neverCalled": ["从未被调用", "Never called"],
+  "ui.next.auto.hook.last": ["上次{when}", "last {when}"],
+  "ui.next.auto.hook.adminOnly": ["只有管理员能看到这个例行任务的地址和密钥。", "Only an Admin sees this routine's address and secret."],
+  "ui.next.auto.hook.failed": ["读不到地址和密钥：{error}", "Could not read the address and secret: {error}"],
+  "ui.next.auto.mode.auto": ["放手运行：到点或被触发时就运行。", "Runs: when it comes due or is called, it runs."],
+  "ui.next.auto.mode.defaulted": ["放手运行（文件里没写模式）。", "Runs (no mode set in its file)."],
+  "ui.next.auto.mode.observe.note": ["观察中：只记录本会运行什么，什么都不运行。", "Observing: it records what it would have run, and nothing runs."],
+  "ui.next.auto.mode.off.note": ["已关闭：从不运行。", "Off: it never runs."],
+  "ui.next.auto.mode.chip.observe": ["观察中", "Observing"],
+  "ui.next.auto.mode.chip.off": ["已关闭", "Off"],
+  "ui.next.auto.mode.wouldHave": ["本应运行{n}次 · 上次{when}：{what}", "Would have run {n} time(s) · last {when}: {what}"],
+  "ui.next.auto.mode.observe": ["观察", "Observe"],
+  "ui.next.auto.mode.observeHint": ["只记录会运行什么，不实际运行", "Record what it would run; nothing runs"],
+  "ui.next.auto.mode.letRun": ["放手运行", "Let it run"],
+  "ui.next.auto.mode.letRunHint": ["到点或被触发时真正运行", "Run for real when it comes due or is called"],
+  "ui.next.auto.mode.nowObserving": ["现在只观察：它会记录本会运行什么。", "Now observing: it records what it would have run."],
+  "ui.next.auto.mode.nowRunning": ["现在放手运行。", "It runs now when it comes due."],
+};

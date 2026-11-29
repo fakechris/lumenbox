@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -8,8 +8,9 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { startWebServer } from "./server.ts";
+import { sessionCookie, sessionKey } from "./session.ts";
 
-test("new routines stay paused until explicitly turned on, then reach preflight (INV-1969)", async () => {
+test("new routines stay paused until explicitly turned on, then reach preflight (INV-1969); a hook's secret is an Admin's, its mode a driver's (INV-2352)", async () => {
   const home = mkdtempSync(join(tmpdir(), "agentbox-automations-"));
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
@@ -46,6 +47,9 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
     assert.ok(address && typeof address !== "string");
     const provisioner = new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${address.port}`, token: "test-daemon" });
     new AgentRegistry().create({ name: "Nova" });
+    writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [
+      { id: "p-bo", name: "Bo", role: "driver", identities: ["web:bo"] }, { id: "p-vi", name: "Vi", role: "viewer", identities: ["web:vi"] },
+    ] }));
     let base = "";
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "test-ui", boxProvisioner: provisioner, onReady: url => { base = url; } });
     const headers = { authorization: "Bearer test-ui" };
@@ -83,6 +87,31 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
 
       if (triggerType !== "message") {
         files.set(path, files.get(path)!.replace("paused: true", "paused: true\nsecrets: missing-routine-test-secret"));
+      }
+      if (hook) {
+        // The address and secret are an Admin's: a driver is refused all three routes, and /api/schedules, which any session reads, never has the secret.
+        const bo = { cookie: sessionCookie("web:bo", sessionKey("test-ui")).split(";")[0]! };
+        assert.equal((await fetch(base + "/api/hooks", { headers: bo })).status, 403);
+        for (const route of ["/api/hooks/rotate", "/api/hooks/revoke-previous"]) {
+          const refused = await fetch(base + route, { method: "POST", headers: { ...bo, "content-type": "application/json" }, body: JSON.stringify({ slug }) });
+          assert.equal(refused.status, 403, `${route} is an Admin's`);
+        }
+        assert.ok(!JSON.stringify(await (await fetch(base + "/api/schedules", { headers: bo })).json()).includes(hook.secret));
+        const rotated = await (await post("/api/hooks/rotate", { slug })).json();
+        const listed = async () => (await (await fetch(base + "/api/hooks", { headers })).json()).hooks.find((row: { slug: string }) => row.slug === slug);
+        assert.ok((await listed()).previousUntil, "the old secret's day of grace is on the list the page reads");
+        assert.equal((await post("/api/hooks/revoke-previous", { slug })).status, 200);
+        assert.equal((await listed()).previousUntil, null);
+        hook.secret = rotated.secret;
+
+        // The mode is anyone's who may drive: a viewer is refused, a driver switches it, and it is the file's line.
+        const vi = { cookie: sessionCookie("web:vi", sessionKey("test-ui")).split(";")[0]!, "content-type": "application/json" };
+        const asViewer = await fetch(base + "/api/schedules/mode", { method: "POST", headers: vi, body: JSON.stringify({ slug, mode: "observe" }) });
+        assert.equal(asViewer.status, 403);
+        const asDriver = await fetch(base + "/api/schedules/mode", { method: "POST", headers: { ...bo, "content-type": "application/json" }, body: JSON.stringify({ slug, mode: "observe" }) });
+        assert.equal(asDriver.status, 200);
+        assert.match(files.get(path)!, /^mode: observe$/m);
+        assert.equal((await post("/api/schedules/mode", { slug, mode: "auto" })).status, 200);
       }
       const resumed = await post("/api/schedules/resume", { slug });
       assert.equal(resumed.status, 200);
