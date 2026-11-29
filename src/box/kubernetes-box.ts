@@ -3,7 +3,7 @@
  *
  * A server installation provisions boxes one at a time — today the personal boxes members take
  * within quota — through the `PersonalBoxDriver` seam that `PersonalDocker` also fills. This is the
- * Kubernetes filling, keyed per *box*: one box record, one pod, its own three volumes, its own
+ * Kubernetes filling, keyed per *box*: one box record, one pod, its own two volumes, its own
  * Secret with its own token, its own NetworkPolicy. It reuses the control plane's `KubeBoxes` for
  * everything a box is in a cluster; the only thing decided here is the key and the labels.
  *
@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { boxBackendFromEnvironment } from "../config.ts";
-import { BoxStartError, KubeBoxes, type KubeBoxPlacement } from "../control/kube-box.ts";
+import { BoxStartError, KubeBoxes, type KubeBoxPlacement, type VolumeName } from "../control/kube-box.ts";
 import { kubeApiFromEnvironment, KubernetesError, type KubeApi } from "../control/kube-client.ts";
 import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
 import { type AllocationDecision, staticDecision } from "../control/policy.ts";
@@ -28,6 +28,12 @@ import { PersonalDocker } from "./personal.ts";
 
 const BOX_LABEL = "agentbox/box";
 const OWNER_LABEL = "agentbox/owner";
+
+/**
+ * The agent's files and settings. No hostd: this server is the orchestrator, outside the box, and the
+ * box's entrypoint writes the hostd path only when it runs one inside (INV-2349).
+ */
+export const BOX_VOLUMES: readonly VolumeName[] = ["work", "config"];
 
 function shortHash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 12);
@@ -162,6 +168,7 @@ export function provisionedBoxDriver(desktop: boolean, inject: { api?: KubeApi; 
     api: inject.api ?? kubeApiFromEnvironment(namespace),
     namespace,
     defaultImage: () => image,
+    volumes: BOX_VOLUMES,
     ...(settings.storageClassName !== undefined ? { storageClassName: settings.storageClassName } : {}),
     ...(settings.imagePullPolicy !== undefined ? { imagePullPolicy: settings.imagePullPolicy } : {}),
     // What PersonalDocker gives the same box: a desktop of this size, boxd only — the orchestrator

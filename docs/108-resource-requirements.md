@@ -2,7 +2,7 @@
      title: Resource requirements and capacity sizing
      family: guide
      status: current
-     updated: 2026-11-28
+     updated: 2026-11-29
 -->
 # Resource requirements and capacity sizing
 
@@ -17,7 +17,7 @@ cluster and a personal machine. Every default below comes from the deployment ma
 | Component | CPU | Memory | Disk |
 |---|---|---|---|
 | **Kubernetes server pod** (`organisation.yaml` or `control-plane.yaml`) | Unset in manifest; recommend `250m–500m` request, `1–2` cores limit | Unset in manifest (`1Gi` request / `4Gi` limit when `quota.yaml` is applied); `512Mi–2Gi` is enough in practice | Organisation: `20Gi` RWO PVC, sized by head count (§2.4); control plane: `1Gi`. Plus ~1.6 GB node image cache |
-| **Kubernetes box pod** (one per box or per tenant) | Unset by default (`staticPolicy`); recommend `2` request / `4` limit on shared nodes | **`4Gi` request and limit** by default (`AGENTBOX_K8S_MEMORY`, includes `1Gi` `/dev/shm`); `2Gi` practical minimum for a single desktop | **`30Gi` total** by default: three `10Gi` RWO PVCs (`work`, `config`, `hostd`; `AGENTBOX_K8S_STORAGE`), plus ~1.6 GB node image cache |
+| **Kubernetes box pod** (one per box or per tenant) | Unset by default (`staticPolicy`); recommend `2` request / `4` limit on shared nodes | **`4Gi` request and limit** by default (`AGENTBOX_K8S_MEMORY`, includes `1Gi` `/dev/shm`); `2Gi` practical minimum for a single desktop | Organisation sandbox: **`20Gi` total** by default, two `10Gi` RWO PVCs (`work`, `config`; `AGENTBOX_K8S_STORAGE`). Control-plane tenant: **`30Gi`**, a third for `hostd`. Plus ~1.6 GB node image cache |
 | **Desktop app (remote connections only)** | 2+ cores (< 5% of one core when idle) | ~0.4–1.2 GB steady state; renderer auto-recycles above `2048 MB` (`LUMENBOX_MEMGUARD_MB`) | ~380 MB unpacked app (~140 MB `.dmg`), ~1–2 GB free space including logs and local state |
 | **Desktop app + local Docker box** | Box capped at `max(2, floor(engine_cores / 2))` cores (`AGENTBOX_CPUS`); **4 cores minimum, 8+ cores recommended** on the machine | Box capped at `4g` (`AGENTBOX_MEMORY`); **8 GB RAM minimum, 16 GB+ recommended** on the machine | ~0.4 GB app + ~1.6 GB box image + Docker volumes; **10 GB free minimum, 25 GB+ recommended** |
 
@@ -43,13 +43,20 @@ create box pods through `KubeBoxes` (`src/control/kube-box.ts`) and size them th
   `LimitRange` or replace `staticPolicy()` with explicit `cpuRequest` / `cpuLimit` (for example
   `cpuRequest: "2"`, `cpuLimit: "4"` for compute-heavy tiers; see
   [ONBOARDING.md](../deploy/kubernetes/ONBOARDING.md#6-capacity)).
-- **Persistent volumes (`AGENTBOX_K8S_STORAGE`, default `10Gi` per PVC, `30Gi` per box).** Every
-  box claims three `ReadWriteOnce` PVCs sized identically:
+- **Persistent volumes (`AGENTBOX_K8S_STORAGE`, default `10Gi` per PVC).** Each claim is
+  `ReadWriteOnce` and sized identically; which claims a box gets is its caller's choice
+  (`KubeBoxesOptions.volumes`):
   1. `<box>-work` mounted at `/home/box/work` — agent workspace, desktop recordings, job logs and
-     exec spool.
+     exec spool. Every box.
   2. `<box>-config` mounted at `/home/box/.config` — Chromium profiles, logins and desktop config.
-  3. `<box>-hostd` mounted at `/home/hostd/.agentbox` — in-box orchestrator state (used by
-     control-plane tenant boxes; mounted empty on externally driven personal boxes).
+     Every box.
+  3. `<box>-hostd` mounted at `/home/hostd/.agentbox` — in-box orchestrator state. Only a
+     control-plane tenant's box (`TENANT_VOLUMES`, `src/control/kubernetes.ts`), which runs its own
+     orchestrator. An organisation's sandbox (`BOX_VOLUMES`, `src/box/kubernetes-box.ts`) does not
+     get it: the server is its orchestrator, and the box image writes the path only with
+     `AGENTBOX_HOST_ENABLED=1` (INV-2349). So **`20Gi` per organisation sandbox, `30Gi` per tenant**.
+     A sandbox created before 0.4.14 may still hold a `hostd` claim; it is deleted with the
+     sandbox's data, or by hand (docs/releases/v0.4.14.md).
 - **Work-volume retention and low-disk waterlines (`docs/06-deployment.md` §4).** `boxd` bounds
   its own disk growth on `/home/box/work`: ended job logs keep 7 days / `1024 MB`
   (`BOXD_LOG_KEEP_MB`), desktop recordings keep 14 days / `2048 MB` (`BOXD_RECORDINGS_KEEP_MB`),
@@ -79,13 +86,16 @@ in the compute or browser path of a box:
 
 ### 2.3 Namespace quota and node sizing
 
-`deploy/kubernetes/quota.yaml` ships an optional namespace ceiling tuned for roughly **15 boxes**
-plus the server pod at default sizes:
+`deploy/kubernetes/quota.yaml` ships an optional namespace ceiling for an organisation of
+**15 members**, one sandbox each, plus the server pod at default sizes; the three lines agree:
 
-- `requests.memory: 64Gi` and `limits.memory: 64Gi` (15 × `4Gi` boxes + server headroom)
-- `persistentvolumeclaims: "60"` (3 PVCs × 15 boxes = 45, plus `/state` and spare claims)
-- `requests.storage: 200Gi` (raise to `500Gi+` if 15 boxes all claim `30Gi` without thin
-  provisioning)
+- `requests.memory: 64Gi` and `limits.memory: 64Gi` (15 × `4Gi` sandboxes + the server's `4Gi`
+  LimitRange limit)
+- `persistentvolumeclaims: "31"` (2 PVCs × 15 sandboxes = 30, plus `/state`)
+- `requests.storage: 320Gi` (15 × 2 × `10Gi` = 300Gi, plus the `20Gi` `/state`)
+
+A sandbox kept after its member left still holds its two claims and `20Gi` without a pod: add that
+per kept sandbox. A control-plane namespace sizes a tenant at 3 claims and `30Gi`.
 - `LimitRange` container ceiling: `defaultRequest: 1Gi`, `default: 4Gi`, `max: 8Gi`
 
 Worker node sizing: reserve kubelet / system daemon overhead before dividing node RAM by `4Gi`.

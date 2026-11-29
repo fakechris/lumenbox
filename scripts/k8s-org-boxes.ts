@@ -6,7 +6,7 @@
  * `KubeBoxes` and the real `HttpKubeApi` — to a cluster:
  *
  *   1. two boxes are created, for two members;
- *   2. each has its own pod, Service, three PVCs, Secret and NetworkPolicy;
+ *   2. each has its own pod, Service, two PVCs (work, config), Secret and NetworkPolicy;
  *   3. they cannot reach each other — from inside box A, box B's boxd does not answer — while a
  *      pod labelled `agentbox/role=control` (where the server runs) reaches both, and each box
  *      accepts only its own token;
@@ -31,7 +31,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoxEntry } from "../src/box/boxes.ts";
-import { KubernetesBoxDriver } from "../src/box/kubernetes-box.ts";
+import { BOX_VOLUMES, KubernetesBoxDriver } from "../src/box/kubernetes-box.ts";
 import { KubeBoxes } from "../src/control/kube-box.ts";
 import { kubeApiFromEnvironment } from "../src/control/kube-client.ts";
 import { staticDecision } from "../src/control/policy.ts";
@@ -93,6 +93,7 @@ function server(): PersonalBoxes {
     api: kubeApiFromEnvironment(args.namespace),
     namespace: args.namespace,
     defaultImage: () => args.image,
+    volumes: BOX_VOLUMES,
     imagePullPolicy: "IfNotPresent",
     fixedEnv: { DISPLAY_WIDTH: "1280", DISPLAY_HEIGHT: "800" },
     onOutput: line => console.log(`  [kube] ${line}`),

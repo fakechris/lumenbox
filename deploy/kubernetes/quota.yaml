@@ -17,12 +17,21 @@ metadata:
     app.kubernetes.io/managed-by: agentbox
 spec:
   hard:
-    # 64Gi / 4Gi per box ≈ 16 boxes, minus the control plane's own share.
+    # Sized for an organisation of 15 members, one sandbox each, at the defaults. All three lines
+    # say the same 15; change them together.
+    #
+    # Memory: 15 sandboxes × 4Gi + the organisation server's 4Gi (the LimitRange below gives it
+    # that limit when organisation.yaml sets none) = 64Gi.
     requests.memory: 64Gi
     limits.memory: 64Gi
-    # Three PVCs per box plus the control plane's state volume.
-    persistentvolumeclaims: "60"
-    requests.storage: 200Gi
+    # Claims: 15 sandboxes × 2 (work, config) + the server's state volume = 31.
+    # Storage: 15 × 2 × 10Gi + the 20Gi state volume = 320Gi.
+    # A sandbox kept after its member left (data kept, no pod) still holds its 2 claims and 20Gi:
+    # add that per kept sandbox. A control-plane tenant's box has a third claim, hostd — size a
+    # control-plane namespace at 3 claims and 30Gi a box. An organisation sandbox created before
+    # 0.4.14 may still hold a hostd claim, which counts here until it is deleted (docs/releases/v0.4.14.md).
+    persistentvolumeclaims: "31"
+    requests.storage: 320Gi
 ---
 # A LimitRange is the complement: it applies to anything created in the namespace that did NOT
 # come through the allocator (a debugging pod someone runs by hand), which a ResourceQuota with

@@ -7,14 +7,14 @@
 import { quantityBytes } from "../control/policy.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoxEntry } from "./boxes.ts";
-import { KubernetesBoxDriver, provisionedBoxDriver } from "./kubernetes-box.ts";
+import { BOX_VOLUMES, KubernetesBoxDriver, provisionedBoxDriver } from "./kubernetes-box.ts";
 import { PersonalDocker } from "./personal.ts";
-import { KubeBoxes } from "../control/kube-box.ts";
-import { KubernetesError, parseMinimalYaml } from "../control/kube-client.ts";
+import { KubeBoxes, type VolumeName } from "../control/kube-box.ts";
+import { HttpKubeApi, KubernetesError, parseMinimalYaml } from "../control/kube-client.ts";
 import { staticDecision } from "../control/policy.ts";
 import { fakeKubeApi } from "../control/testing/fake-kube.ts";
 import { PersonalBoxes } from "../host/personal-boxes.ts";
@@ -25,7 +25,7 @@ import type { RotatableBox } from "./token-rotation.ts";
 function fixture(fake = fakeKubeApi(), image = "fakechris/lumenbox:0.3.28", log?: (line: string) => void) {
   const home = mkdtempSync(join(tmpdir(), "kube-org-boxes-"));
   const entries: BoxEntry[] = [];
-  const kube = new KubeBoxes({ api: fake.api, namespace: "org", defaultImage: () => image, pollIntervalMs: 1, startTimeoutMs: 50 });
+  const kube = new KubeBoxes({ api: fake.api, namespace: "org", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 });
   const driver = new KubernetesBoxDriver({ boxes: kube, image, decision: staticDecision({ memory: "2Gi", storage: "1Gi" }), log });
   const open = (with_ = driver) =>
     new PersonalBoxes({
@@ -53,7 +53,10 @@ test("each box is its own pod, volumes, secret and policy, reached at its own Se
       assert.ok(!(container.env as { name: string }[]).some(({ name }) => name === "AGENTBOX_INSECURE"));
       assert.ok(fake.policies.has(record.name));
       assert.ok(fake.secrets.has(`${record.name}-tokens`));
-      for (const volume of ["work", "config", "hostd"]) assert.ok(fake.pvcs.has(`${record.name}-${volume}`));
+      // Two claims, two mounts: no hostd — this server is the orchestrator, outside the box (INV-2349).
+      assert.deepEqual([...fake.pvcs.keys()].filter(key => key.startsWith(`${record.name}-`)).sort(), [`${record.name}-config`, `${record.name}-work`]);
+      assert.deepEqual((container.volumeMounts as { name: string }[]).map(({ name }) => name), ["work", "config", "shm"]);
+      assert.deepEqual((fake.pods.get(record.name)!.spec.volumes as { name: string }[]).map(({ name }) => name), ["work", "config", "shm"]);
       const entry = entries.find(e => e.id === record.id)!;
       assert.equal(entry.endpoint?.baseUrl, `http://${record.name}.org.svc:1337`);
       assert.deepEqual(entry.members, [record.owner], "membership is the box entry's, decided by the installation");
@@ -84,7 +87,7 @@ test("each box is its own pod, volumes, secret and policy, reached at its own Se
     assert.equal(web.env.find(variable => variable.name === "AGENTBOX_IMAGE")?.value, web.image);
     // The order a reader can hold the code to, per box: nothing references what does not exist yet.
     const order = fake.calls.filter(c => c.verb === "apply" && c.name.startsWith(a.name)).map(c => c.kind);
-    assert.deepEqual(order, ["secret", "pvc", "pvc", "pvc", "service", "networkpolicy", "pod"]);
+    assert.deepEqual(order, ["secret", "pvc", "pvc", "service", "networkpolicy", "pod"]);
   } finally {
     cleanup();
   }
@@ -145,7 +148,7 @@ test("after a server restart a lost pod is recreated on its volumes with its tok
     const b = await first.create("bob", "r1");
     const token = fake.secrets.get(`${a.name}-tokens`)!.data.BOXD_TOKEN;
     fake.pods.delete(a.name); // the node lost it while the server was down
-    for (const suffix of ["work", "config", "hostd"]) fake.pvcs.delete(`${b.name}-${suffix}`);
+    for (const suffix of ["work", "config"]) fake.pvcs.delete(`${b.name}-${suffix}`);
     fake.pods.delete(b.name);
     fake.services.delete(b.name); // and someone deleted b outright
 
@@ -267,7 +270,7 @@ test("removing keeps or takes the data as asked", async () => {
   }
 });
 
-test("kubernetes is a server's backend: the desktop app refuses it, and docker stays the default", (t) => {
+test("kubernetes is a server's backend: the desktop app refuses it, and docker stays the default", async (t) => {
   const api = fakeKubeApi().api;
   // The pinned image, named, so choosing the driver reads no installation config under test.
   const previous = process.env.AGENTBOX_IMAGE;
@@ -281,4 +284,77 @@ test("kubernetes is a server's backend: the desktop app refuses it, and docker s
   assert.deepEqual(["4Gi", "500Mi", "4096000000000m", "4g"].map(quantityBytes), [4 * 2 ** 30, 500 * 2 ** 20, 4096000000, undefined], "and in bytes, millibytes too; what is not a size is none");
   assert.throws(() => provisionedBoxDriver(true, { api, env: { AGENTBOX_BOX_BACKEND: "kubernetes" } }), /server installation/);
   assert.throws(() => provisionedBoxDriver(false, { api, env: { AGENTBOX_BOX_BACKEND: "nomad" } }), /docker or kubernetes/);
+  // INV-2349: what the server's own driver asks a cluster for — two claims and two mounts, no hostd.
+  const cluster = fakeKubeApi();
+  const home = mkdtempSync(join(tmpdir(), "kube-org-driver-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, "token"), "box-token");
+  const record = { id: "box_1", owner: "alice", request: "r", name: "personal-1", tokenFile: join(home, "token"), status: "ready" as const, createdAt: "" };
+  await provisionedBoxDriver(false, { api: cluster.api, env: { AGENTBOX_BOX_BACKEND: "kubernetes" } }).start(record);
+  assert.deepEqual([...cluster.pvcs.keys()].sort(), ["personal-1-config", "personal-1-work"]);
+  const pod = cluster.pods.get("personal-1")!;
+  assert.deepEqual((pod.spec.volumes as { name: string }[]).map(({ name }) => name), ["work", "config", "shm"]);
+  const mounts = ((pod.spec.containers as Record<string, unknown>[])[0]!.volumeMounts as { name: string; mountPath: string }[]);
+  assert.deepEqual(mounts.map(({ mountPath }) => mountPath), ["/home/box/work", "/home/box/.config", "/dev/shm"]);
+});
+
+test("INV-2349: an organisation box made with a hostd claim is recreated without it and no update is refused; its old claim is never touched until destroy takes it", async () => {
+  // The apiserver the real client talks to, as far as this needs it: a pod's spec cannot be updated
+  // (422 — INV-1995's class of error), a bound claim's spec cannot change, deletes and 404s are real.
+  const live = new Map<string, Record<string, unknown>>();
+  const writes: string[] = [];
+  const api = new HttpKubeApi({ server: "https://kube.example", token: "test" }, "org");
+  (api as unknown as { request: (method: string, path: string, body?: unknown) => Promise<unknown> }).request = async (method, path, body) => {
+    const collection = path.replace(/\/[^/]+$/, "");
+    const key = method === "POST" ? `${path}/${(body as { metadata: { name: string } }).metadata.name}` : path;
+    if (method !== "GET") writes.push(`${method} ${key.split("/namespaces/org/")[1]}`);
+    if (method === "GET") { if (!live.has(key)) throw new KubernetesError("not found", 404); return live.get(key); }
+    if (method === "DELETE") { if (!live.delete(key)) throw new KubernetesError("not found", 404); return {}; }
+    if (method === "POST") {
+      if (live.has(key)) throw new KubernetesError("already exists", 409);
+      const object = body as Record<string, unknown>;
+      live.set(key, path.endsWith("/pods") ? { ...object, status: { phase: "Running", conditions: [{ type: "Ready", status: "True" }] } } : object);
+      return object;
+    }
+    if (collection.endsWith("/pods")) throw new KubernetesError("Pod is invalid: spec: Forbidden: pod updates may not change fields other than ...", 422);
+    if (collection.endsWith("/persistentvolumeclaims") && JSON.stringify((body as { spec: unknown }).spec) !== JSON.stringify(live.get(key)?.spec)) {
+      throw new KubernetesError(`${key}: spec is immutable after creation`, 422);
+    }
+    live.set(key, body as Record<string, unknown>);
+    return body;
+  };
+  const home = mkdtempSync(join(tmpdir(), "kube-org-upgrade-"));
+  try {
+    writeFileSync(join(home, "token"), "box-token");
+    const record = { id: "box_1", owner: "alice", request: "r", name: "personal-1", tokenFile: join(home, "token"), status: "ready" as const, createdAt: "" };
+    const driverWith = (volumes: readonly VolumeName[]) => new KubernetesBoxDriver({
+      boxes: new KubeBoxes({ api, namespace: "org", defaultImage: () => "fakechris/lumenbox:0.4.13", volumes, pollIntervalMs: 1, startTimeoutMs: 50 }),
+      image: "fakechris/lumenbox:0.4.13",
+      decision: staticDecision({ memory: "2Gi", storage: "1Gi" }),
+    });
+    // The release before: three claims, three mounts.
+    await driverWith(["work", "config", "hostd"]).start(record);
+    const claims = () => [...live.keys()].filter(key => key.includes("/persistentvolumeclaims/")).map(key => key.split("/").pop()).sort();
+    assert.deepEqual(claims(), ["personal-1-config", "personal-1-hostd", "personal-1-work"]);
+    const before = live.get("/api/v1/namespaces/org/persistentvolumeclaims/personal-1-hostd");
+
+    // This release, every way a running box's pod is made again: a retry (pod present) and a recovery (pod lost).
+    const upgraded = driverWith(BOX_VOLUMES);
+    writes.length = 0;
+    await upgraded.start(record);
+    live.delete("/api/v1/namespaces/org/pods/personal-1");
+    assert.equal((await upgraded.recover(record)).state, "restarted");
+    const pod = live.get("/api/v1/namespaces/org/pods/personal-1") as { spec: { volumes: { name: string }[] } };
+    assert.deepEqual(pod.spec.volumes.map(({ name }) => name), ["work", "config", "shm"]);
+    assert.ok(!writes.some(write => write.startsWith("PUT pods/")), `a pod is deleted and created, never updated: ${writes.join(", ")}`);
+    assert.ok(!writes.some(write => write.includes("personal-1-hostd")), "the old claim is left exactly as it was");
+    assert.equal(live.get("/api/v1/namespaces/org/persistentvolumeclaims/personal-1-hostd"), before);
+
+    // Deleting the box's data takes the claim the earlier release made as well.
+    await upgraded.remove(record, true);
+    assert.deepEqual(claims(), []);
+    assert.equal(live.size, 0, "nothing of the box is left");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

@@ -10,7 +10,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { STARTER_TEAM, seedStarterTeam } from "../host/orchestrator.ts";
 import { boxBackendFromEnvironment } from "../config.ts";
 import { KubeBoxes } from "../control/kube-box.ts";
-import { KubernetesBoxDriver } from "../box/kubernetes-box.ts";
+import { BOX_VOLUMES, KubernetesBoxDriver } from "../box/kubernetes-box.ts";
 import { staticDecision } from "../control/policy.ts";
 import { fakeKubeApi } from "../control/testing/fake-kube.ts";
 import { ChatRoute } from "../host/chat-route.ts";
@@ -63,7 +63,7 @@ async function organisation(t: { after(fn: () => void): void }, before: (dir: st
   // What `agentbox web` does before it starts the server.
   const seeded = seedStarterTeam(new AgentRegistry(join(dir, "agents")), startsWithStarterTeam(boxBackendFromEnvironment()));
   const fake = fakeKubeApi(), image = "lumenbox:test-version";
-  const kube = new KubeBoxes({ api: fake.api, namespace: "org-test", defaultImage: () => image, pollIntervalMs: 1, startTimeoutMs: 50 });
+  const kube = new KubeBoxes({ api: fake.api, namespace: "org-test", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 });
   const request = await boot(t, { personalBoxDriver: new KubernetesBoxDriver({ boxes: kube, image, decision: staticDecision({}) }) });
   return { dir, seeded, fake, request };
 }

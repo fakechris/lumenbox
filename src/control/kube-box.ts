@@ -17,8 +17,9 @@
  *
  *   - a **Pod** running the box image, `restartPolicy: Always`;
  *   - a **ClusterIP Service** of the same name — `http://<name>.<ns>.svc:1337` never drifts;
- *   - **three PVCs** — work, config, hostd — at the paths Docker mounts them, because the image
- *     must not be able to tell which allocator launched it;
+ *   - **a PVC per volume the caller asks for** — work and config always; hostd only for a box that
+ *     runs its own orchestrator (the control plane's tenant). Each at the path Docker mounts it,
+ *     because the image must not be able to tell which allocator launched it;
  *   - a **Secret** holding the box's tokens, injected with `envFrom` (never in the pod spec, which
  *     `kubectl describe` shows to anyone with read access);
  *   - a **NetworkPolicy** admitting ingress only from pods labelled `agentbox/role=control`, so a
@@ -42,15 +43,23 @@ export const CONTROL_ROLE = "control";
 export const DIGEST_ANNOTATION = "agentbox/config-digest";
 
 /**
- * The three persistent volumes every box gets. PVC construction, the pod's mounts and destroy's
- * loop all derive from this one list: a volume added in one place and forgotten in another is
- * either a mount that never binds or data destroy leaves behind.
+ * Every persistent volume a box may have, and where it is mounted. A caller chooses which of these
+ * its boxes get (`KubeBoxesOptions.volumes`); PVC construction and the pod's mounts derive from that
+ * choice, and destroy's loop from this whole list — a box of this name may have been created by an
+ * earlier release that asked for more, and a claim destroy leaves behind is inherited by the next
+ * box of the name (INV-2349).
+ *
+ *   - `work`, `config`: the agent's files and its settings — every box.
+ *   - `hostd`: the in-box orchestrator's state (`AGENTBOX_HOME`). Only docker/box/entrypoint.sh
+ *     writes it, and only with `AGENTBOX_HOST_ENABLED=1` — a control-plane tenant. An
+ *     organisation's box is driven by the server outside it and never touches the path.
  */
 export const VOLUMES = [
   { name: "work", mountPath: "/home/box/work" },
   { name: "config", mountPath: "/home/box/.config" },
   { name: "hostd", mountPath: "/home/hostd/.agentbox" },
 ] as const;
+export type VolumeName = (typeof VOLUMES)[number]["name"];
 
 /** A deleted pod's name still held after a minute is a wedged kubelet, not a slow one. */
 const POD_DELETION_WAIT_MS = 60_000;
@@ -105,6 +114,11 @@ export interface KubeBoxesOptions {
   namespace: string;
   /** The image when a spec names none. A function so reading config waits until it is needed. */
   defaultImage: () => string;
+  /**
+   * The volumes this caller's boxes get, from `VOLUMES`. Must include `work`: `locate` tells a
+   * stopped box from a gone one by it.
+   */
+  volumes: readonly VolumeName[];
   storageClassName?: string;
   imagePullPolicy?: string;
   /** Set: the relay endpoint and the per-box relay token reach the box through the Secret. */
@@ -147,12 +161,20 @@ export class KubeBoxes {
 
   constructor(private readonly options: KubeBoxesOptions) {
     this.namespace = options.namespace;
+    if (!options.volumes.includes("work")) {
+      throw new KubernetesError(`a box's volumes must include work (asked for: ${options.volumes.join(", ") || "none"}) — locate finds a stopped box by it`);
+    }
     if (!DNS_LABEL.test(this.namespace)) {
       throw new KubernetesError(
         `namespace "${this.namespace}" is not a DNS-1123 label (lowercase letters, digits and ` +
           `dashes, not starting or ending with a dash) — every box address derives from it`
       );
     }
+  }
+
+  /** The caller's volumes, with their mount paths, in `VOLUMES` order. */
+  private get mounted(): readonly (typeof VOLUMES)[number][] {
+    return VOLUMES.filter(({ name }) => this.options.volumes.includes(name));
   }
 
   /** The addresses never move — that is the entire reason the Service exists. */
@@ -240,7 +262,7 @@ export class KubeBoxes {
       ),
     };
 
-    const pvcs: KubePvc[] = VOLUMES.map(({ name: suffix }) => ({
+    const pvcs: KubePvc[] = this.mounted.map(({ name: suffix }) => ({
       metadata: { name: `${name}-${suffix}`, labels },
       spec: {
         accessModes: ["ReadWriteOnce"],
@@ -328,13 +350,13 @@ export class KubeBoxes {
               failureThreshold: 12,
             },
             volumeMounts: [
-              ...VOLUMES.map(({ name: volume, mountPath }) => ({ name: volume, mountPath })),
+              ...this.mounted.map(({ name: volume, mountPath }) => ({ name: volume, mountPath })),
               { name: "shm", mountPath: "/dev/shm" },
             ],
           },
         ],
         volumes: [
-          ...VOLUMES.map(({ name: volume }) => ({ name: volume, persistentVolumeClaim: { claimName: `${name}-${volume}` } })),
+          ...this.mounted.map(({ name: volume }) => ({ name: volume, persistentVolumeClaim: { claimName: `${name}-${volume}` } })),
           // Docker's `--shm-size 1g`: Chrome needs more than the default 64MiB of /dev/shm.
           { name: "shm", emptyDir: { medium: "Memory", sizeLimit: "1Gi" } },
         ],
@@ -408,7 +430,12 @@ export class KubeBoxes {
     await allOrFirst([() => this.options.api.deletePod(name), () => this.options.api.deleteService(name)]);
   }
 
-  /** Everything, volumes last and loud: a PVC left behind is inherited by the next box of this name. */
+  /**
+   * Everything, volumes last and loud: a PVC left behind is inherited by the next box of this name.
+   * Every name in `VOLUMES`, not only this caller's: a claim an earlier release made (an
+   * organisation box's `hostd`, before INV-2349) goes with the box. A claim that is not there is a
+   * 404, which deletion already treats as done.
+   */
   async destroy(name: string): Promise<void> {
     await allOrFirst([
       () => this.options.api.deletePod(name),

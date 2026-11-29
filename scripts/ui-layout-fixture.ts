@@ -14,7 +14,7 @@ import { agentboxHome } from "../src/config.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { buildWakePrompt } from "../src/host/prompt.ts";
-import { KubernetesBoxDriver } from "../src/box/kubernetes-box.ts";
+import { BOX_VOLUMES, KubernetesBoxDriver } from "../src/box/kubernetes-box.ts";
 import { KubeBoxes } from "../src/control/kube-box.ts";
 import { staticDecision } from "../src/control/policy.ts";
 import { fakeKubeApi } from "../src/control/testing/fake-kube.ts";
@@ -25,7 +25,7 @@ new Principals().save([{ id: "layout-viewer", name: "Layout reader", role: "admi
   ...(personal ? [member("alice", "Alice"), member("bob", "Bob")] : [])]);
 const cluster: { waitingReason?: string } = {}, image = "fakechris/lumenbox:0.4.9";
 const personalBoxDriver = personal ? new KubernetesBoxDriver({ image, decision: staticDecision({}),
-  boxes: new KubeBoxes({ api: fakeKubeApi(cluster).api, namespace: "fixture", defaultImage: () => image, pollIntervalMs: 1, startTimeoutMs: 50 }) }) : undefined;
+  boxes: new KubeBoxes({ api: fakeKubeApi(cluster).api, namespace: "fixture", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 }) }) : undefined;
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const agent = registry.create({ name: "Nova" });
 registry.appendTranscript(agent.id, { role: "assistant", text: "Anonymous layout fixture", at: new Date().toISOString() });
