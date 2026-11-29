@@ -16,7 +16,7 @@ export const NODES_JS = `(function () {
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ("HTTP " + r.status)); return d; }); });
   }
   var field, list, note;
-  var STATE = { connected: "{{ui.nodes.connected}}", offline: "{{ui.nodes.offline}}", revoked: "{{ui.nodes.revoked}}" };
+  var STATE = { connected: "{{ui.nodes.connected}}", offline: "{{ui.nodes.offline}}", revoked: "{{ui.nodes.revoked}}", failed: "{{ui.nodes.failed}}" };
   var KIND = { native: "{{ui.nodes.native}}", docker: "{{ui.nodes.docker}}" };
   function when(at) { return at ? new Date(at).toLocaleString() : "{{ui.nodes.never}}"; }
   function render(nodes) {
@@ -39,7 +39,9 @@ export const NODES_JS = `(function () {
         var row = el("div", { class: "ui-list-row", style: "margin-left:16px", "data-node-box": b.name, "data-state": b.state });
         row.appendChild(el("span", { class: "dot", style: "width:8px;height:8px;background:" + (b.state === "connected" ? "var(--ok, #3fb950)" : "var(--warn)") }));
         row.appendChild(el("span", { class: "ui-grow" }, b.name + " · " + (KIND[b.kind] || b.kind) + (b.screen ? " · {{ui.nodes.screen}}" : "") + " · " + (STATE[b.state] || b.state)));
-        if (b.kind === "native" && b.state !== "revoked") {
+        // A box the node could not start says why, in the node's words (INV-2390).
+        if (b.stateMessage) row.appendChild(el("span", { class: "dim", "data-node-box-why": b.name }, b.stateMessage));
+        if (b.kind === "native" && b.state !== "revoked" && b.state !== "failed") {
           var closed = Array.isArray(b.members) && b.members.length === 0;
           row.appendChild(el("span", { class: "dim" }, closed ? "{{ui.nodes.native-closed}}" : "{{ui.nodes.native-open}}"));
           if (closed) {

@@ -7,8 +7,9 @@
  *     The organisation issues the node credential in the reply, once. Nobody types or copies a
  *     code: the sign-in is the proof. A non-Admin's session is refused, and so is the installation's
  *     own credential, which names nobody and so could not say who enrolled the machine.
- *   - `GET /api/nodes` — every node, its boxes, whether each is connected, and when the node was
- *     last heard (its registrations repeat as a heartbeat; box-register-routes.ts).
+ *   - `GET /api/nodes` — every node, its boxes, whether each is connected (or failed to start, and
+ *     why), and when the node was last heard (its registrations repeat as a heartbeat;
+ *     box-register-routes.ts).
  *   - `POST /api/nodes/revoke` — cuts the node off: every box on it is revoked as one box is
  *     (`POST /api/boxes/revoke`), and its credential is refused from then on.
  *
@@ -19,7 +20,7 @@
 import type { TokenRecord } from "./token-ledger.ts";
 import { unrecordedMint } from "./admin-act.ts";
 import type { BoxEntry } from "../box/boxes.ts";
-import type { ConnectCodeStore, Registration } from "../box/connect-codes.ts";
+import type { ConnectCodeStore, NodeBoxFailure, Registration } from "../box/connect-codes.ts";
 import { apiError } from "./api-error.ts";
 
 type Reply = { status: number; body: unknown };
@@ -44,20 +45,39 @@ export interface NodeRouteDeps {
   log: (line: string) => void;
 }
 
-/** One box of a node, as the organisation's Boxes list shows it: the box model's state and reason (INV-1692, INV-712). */
-function nodeBoxView(registration: Registration, deps: Pick<NodeRouteDeps, "box" | "connected">) {
+/**
+ * One box of a node, as the organisation's Boxes list shows it: the box model's state and reason
+ * (INV-1692, INV-712). A box the node said did not start is `failed`, with the node's words as its
+ * message (INV-2390): a registered box that stopped starting, or one that never registered at all.
+ */
+function nodeBoxView(registration: Registration, failure: NodeBoxFailure | undefined, deps: Pick<NodeRouteDeps, "box" | "connected">) {
   const entry = deps.box(registration.boxId);
   const connected = entry !== undefined && deps.connected(entry.id);
-  const state = registration.revoked !== undefined ? "revoked" : connected ? "connected" : "offline";
+  const state = registration.revoked !== undefined ? "revoked" : connected ? "connected" : failure !== undefined ? "failed" : "offline";
   return {
     id: registration.boxId,
     name: registration.name,
     kind: entry?.kind === "host" ? "native" : "docker", ...(entry?.screen === "native" ? { screen: true } : {}),
     state,
     ...(state === "revoked" ? { stateReason: "NodeRevoked" } : state === "offline" ? { stateReason: "NotAnswering" } : {}),
+    ...(state === "failed" ? failedView(failure!) : {}),
     members: entry?.members ?? [],
     lastSeenAt: registration.lastSeenAt,
   };
+}
+
+function failedView(failure: NodeBoxFailure) {
+  return { stateReason: "DaemonDidNotStart", stateMessage: failure.reason, failedAt: failure.at };
+}
+
+/** A node's boxes: those that registered, then those that never did because they did not start. */
+function nodeBoxes(boxes: Registration[], failed: NodeBoxFailure[], deps: Pick<NodeRouteDeps, "box" | "connected">) {
+  const failure = (name: string) => failed.find(entry => entry.name === name);
+  const never = failed.filter(entry => !boxes.some(registration => registration.name === entry.name));
+  return [
+    ...boxes.map(registration => nodeBoxView(registration, failure(registration.name), deps)),
+    ...never.map(entry => ({ name: entry.name, kind: entry.kind === "host" ? "native" : "docker", state: "failed", ...failedView(entry), members: [] })),
+  ];
 }
 
 export async function nodeRoute(route: string, deps: NodeRouteDeps): Promise<Reply | undefined> {
@@ -66,7 +86,8 @@ export async function nodeRoute(route: string, deps: NodeRouteDeps): Promise<Rep
   if (deps.installationMode() !== "organisation") return { status: 409, body: apiError("nodes-personal") };
   const { connectCodes, log } = deps;
   if (route === "GET /api/nodes") {
-    return { status: 200, body: { nodes: connectCodes.listNodes().map(({ boxes, ...node }) => ({ ...node, boxes: boxes.map(registration => nodeBoxView(registration, deps)) })) } };
+    const nodes = connectCodes.listNodes().map(({ boxes, failedBoxes, ...node }) => ({ ...node, boxes: nodeBoxes(boxes, failedBoxes ?? [], deps) }));
+    return { status: 200, body: { nodes } };
   }
   const body = await deps.readJson();
   if (route === "POST /api/nodes/enrol") {
