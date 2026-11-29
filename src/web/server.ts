@@ -713,6 +713,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // then put to the person, under the identity it was put to — only their reply
       // answers it. A question from the page names nobody, and any voice in that
       // conversation is the one that was asked.
+      // It waits on the person whose turn asked, not on all who share the sandbox (INV-2329); a turn nobody signed in to is the installation's one Admin's, as GET /api/me (INV-2343).
+      const forPerson = input.principalId ?? soleAdmin(principals.list());
       const watched = questions.ask({ work: input.work,
         agentId: input.agentId,
         agentName: input.agentName,
@@ -720,7 +722,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         question: input.question,
         ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
         ...(input.expiresInMinutes !== undefined ? { ttlMs: input.expiresInMinutes * 60_000 } : {}),
-        ...(input.principalId !== undefined ? { forPerson: input.principalId } : {}), // it waits on the person whose turn asked, not on all who share the sandbox (INV-2329)
+        ...(forPerson !== undefined ? { forPerson } : {}),
       }).question;
       const where = chats?.askQuestion({ ...input, questionId: watched.id, expiresAt: watched.expiresAt });
       if (where !== undefined) questions.setAsker(watched.id, where);

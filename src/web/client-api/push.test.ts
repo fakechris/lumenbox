@@ -82,7 +82,8 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   assert.ok((await inboxOf(dee)).includes("Which font, serif or sans?"));
   assert.ok(!(await inboxOf(ivy.tokens.accessToken)).includes("Which font, serif or sans?"), "nor in Ivy's inbox");
 
-  // A question put to nobody in particular — the installation's own credential drove the turn — waits on everyone in the sandbox.
+  // A turn nobody signed in to — the installation's own credential drove it — is its one Admin's, as GET /api/me (INV-2343). With
+  // two Admins (Ann and Ada) there is no one, and its question is nobody's in particular: it waits on everyone in the sandbox.
   from = gateway.sent.length;
   const prompted = await fetch(`${box.base}/api/prompt`, { method: "POST", headers: box.operator, body: JSON.stringify({ agent: box.ids.writer, conversation: "anyone", text: "Ask me about the font." }) });
   assert.equal(prompted.status, 202, await prompted.text());
@@ -92,6 +93,22 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   assert.deepEqual(shared.map(wake => wake.to), [tokenOf("A"), tokenOf("B"), tokenOf("I")], "Dee's phones and Ivy's");
   assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(shared[0]!.seq) })).status, 200);
   assert.equal((await inboxOf(ivy.tokens.accessToken)).filter(title => title === "Which font, serif or sans?").length, 1, "Ivy may answer it");
+
+  // Ada leaves and Ann is the one Admin: the same kind of turn now asks Ann, and wakes Ann's phone alone.
+  const ann = await box.phone("union-ann");
+  await register(ann.tokens.accessToken, { pushToken: tokenOf("N"), connId: "conn_ann" });
+  const gone = await fetch(`${box.base}/api/principals/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ principalId: "ada" }) });
+  assert.equal(gone.status, 200, await gone.text());
+  from = gateway.sent.length;
+  const asAdmin = await fetch(`${box.base}/api/prompt`, { method: "POST", headers: box.operator, body: JSON.stringify({ agent: box.ids.writer, conversation: "admin", text: "Ask me about the font." }) });
+  assert.equal(asAdmin.status, 202, await asAdmin.text());
+  for (let tries = 0; tries < 100 && box.model.requests.filter(request => /"tu-ask"/.test(request.last)).length < 3; tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
+  await look();
+  const toAnn = (await next(1, from))[0]!;
+  assert.deepEqual(toAnn.map(wake => wake.to), [tokenOf("N")], "Ann's phone, not Dee's or Ivy's");
+  assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(toAnn[0]!.seq) })).status, 404);
+  assert.equal((await call(op("getNotification"), { token: ann.tokens.accessToken, id: String(toAnn[0]!.seq) })).status, 200);
+  assert.equal((await inboxOf(ivy.tokens.accessToken)).filter(title => title === "Which font, serif or sans?").length, 1, "Ivy still has only the question to everyone");
 
   // Work Dee asked for ends: only the phone that asked for completions, and the words name the work while it stays ended.
   from = gateway.sent.length;
