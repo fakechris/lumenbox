@@ -55,7 +55,7 @@ test("Settings speaks the reader's language: prompt parts, connector setup, the 
       assert.match((await read("/api/provider/rests", lang)).quota, forecast, `${lang}: the usage forecast`);
       // The shelf's templates and each channel's status (INV-1702): a variable's name stays as typed.
       const shelf = (await read("/api/templates/shelf", lang)).marketplace as { slug: string; description: string }[];
-      assert.match(shelf.find(t => t.slug === "ad-spend-watch")!.description, lang === "zh" ? /^盯着你的广告花费/ : /^Watches your ad spend/, `${lang}: a shelf template's line`);
+      assert.match(shelf.find(t => t.slug === "daily-brief")!.description, lang === "zh" ? /^每天早上按你选的主题/ : /^Reads the open web each morning/, `${lang}: a shelf template's line`);
       const statuses = (await read("/api/channels", lang)).channels as { name: string; detail: string }[];
       assert.equal(statuses.find(s => s.name === "feishu")!.detail, lang === "zh" ? "请设置 FEISHU_APP_ID 和 FEISHU_APP_SECRET" : "set FEISHU_APP_ID and FEISHU_APP_SECRET", `${lang}: a channel's status`);
       if (lang === "zh") assert.deepEqual(shelf.filter(t => !/\p{Script=Han}/u.test(t.description)).map(t => t.slug), [], "every shelf template carries its Chinese line");

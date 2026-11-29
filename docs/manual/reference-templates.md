@@ -13,66 +13,18 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 
 ## Templates
 
-56 ready-made templates (`lumenbox-template/1`, src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors.
+8 built-in templates (src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors. The ported templates they replaced are in `legacy/`: not on the list, and still imported by path.
 
 | slug | name | title | skills | routines | connectors | memories |
 |---|---|---|---|---|---|---|
-| `ad-spend-watch` | Ad Spend Watch | Ad Spend Watch | 12 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:datadog, mcp:sentry, mcp:figma, mcp:gmail, mcp:google-sheets | 9 |
-| `ai-search-visibility` | AI Search Visibility | AI Search Visibility | 10 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:google-sheets | 9 |
-| `alfred` | Alfred | Alfred | 6 | 3 | — | 15 |
-| `apple-search-ads-review` | Apple Search Ads Review | Apple Search Ads Review | 9 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 8 |
-| `bot-boss` | Bot Boss | Bot Boss | 0 | 3 | mcp:gmail, mcp:google-calendar, mcp:slack | 0 |
-| `call-follow-ups` | Call Follow-Ups | Call Follow-Ups | 10 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-calendar | 10 |
-| `chief-health` | Chief Health | Chief Health | 0 | 2 | — | 0 |
-| `clip-bot` | Clip Bot | Clip Bot | 8 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma | 7 |
-| `company-docs-q-a` | Company Docs Q&A | Company Docs Q&A | 0 | 0 | mcp:slack, mcp:notion | 6 |
-| `cooper` | Cooper | Cooper | 0 | 3 | mcp:slack | 8 |
-| `copy-humanizer` | Copy Humanizer | Copy Humanizer | 8 | 0 | mcp:notion, mcp:slack, mcp:figma, mcp:linear, mcp:gmail | 6 |
-| `credit-card-max` | Credit Card Max | Credit Card Max | 0 | 1 | — | 1 |
-| `critiquito-design-critique` | Critiquito: Design Critique | Critiquito: Design Critique | 8 | 0 | mcp:figma, mcp:slack, mcp:notion, mcp:linear | 6 |
-| `deal-hunting` | Deal Hunting | Deal Hunting | 0 | 2 | — | 2 |
-| `dr-eggbot` | dr eggbot | dr eggbot | 4 | 2 | — | 9 |
-| `event-producer` | Event Producer | Event Producer | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 7 |
-| `event-request-desk` | Event Request Desk | Event Request Desk | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-drive, mcp:google-sheets | 8 |
-| `figma-bro` | figma bro | figma bro | 10 | 0 | mcp:figma, mcp:notion, mcp:linear, mcp:slack | 6 |
-| `frank` | frank | frank | 0 | 4 | mcp:google-calendar, mcp:gmail, mcp:slack, mcp:notion, mcp:google-sheets | 14 |
-| `game-art-director` | Game Art Director | Game Art Director | 8 | 0 | mcp:figma, mcp:notion, mcp:slack, mcp:linear | 7 |
-| `gtm-loop-closer` | GTM Loop Closer | GTM Loop Closer | 6 | 0 | mcp:gmail, mcp:google-calendar, mcp:slack, mcp:notion, mcp:google-sheets | 23 |
-| `haggle-bot` | Haggle Bot | Haggle Bot | 6 | 2 | mcp:google-sheets, mcp:gmail, mcp:slack, mcp:notion, mcp:google-drive | 30 |
-| `imogen` | Imogen | Imogen | 0 | 0 | — | 2 |
-| `jev-router` | Jev router | Classification & Routing Specialist | 3 | 1 | — | 7 |
-| `last30days` | last30days | last30days | 1 | 0 | — | 8 |
-| `lead-pipeline-desk` | Lead Pipeline Desk | Lead Pipeline Desk | 9 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 10 |
-| `lingxi-s-engineer-bot` | Lingxi's Engineer Bot | Lingxi's Engineer Bot | 1 | 0 | mcp:notion | 24 |
-| `love` | Love ❤️ | Love ❤️ | 0 | 3 | mcp:google-calendar | 2 |
-| `lumenbox-bridge` | LumenBox Bridge | LumenBox Bridge | 0 | 1 | — | 2 |
-| `meeting-recap-deck` | Meeting Recap Deck | Meeting Recap Deck | 10 | 0 | mcp:figma, mcp:notion, mcp:slack, mcp:linear, mcp:gmail, mcp:google-calendar | 9 |
-| `nightly-audit-engineer` | Nightly Audit Engineer | Nightly Audit Engineer | 0 | 1 | — | 7 |
-| `office-ops-desk` | Office Ops Desk | Office Ops Desk | 10 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 7 |
-| `openseo` | OpenSEO | OpenSEO | 1 | 0 | browser | 2 |
-| `outbound-prospecting` | Outbound Prospecting | Outbound Prospecting | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 9 |
-| `overheard` | Overheard | Overheard | 0 | 1 | mcp:slack | 10 |
-| `paid-media-report-desk` | Paid Media Report Desk | Paid Media Report Desk | 9 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 10 |
-| `pipeline-pulse` | Pipeline Pulse | Pipeline Pulse | 4 | 0 | mcp:gmail, mcp:slack, mcp:notion, mcp:google-sheets | 23 |
-| `product-idea-stress-test` | Product Idea Stress Test | Product Idea Stress Test | 3 | 0 | — | 12 |
-| `projects-manager` | Projects Manager | Projects Manager | 0 | 0 | mcp:notion, mcp:slack | 0 |
-| `recruiting-coordinator` | Recruiting Coordinator | Recruiting Coordinator | 15 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 10 |
-| `researchy` | Researchy | Researchy | 1 | 0 | — | 5 |
-| `sales-call-coach` | Sales Call Coach | Sales Call Coach | 10 | 0 | mcp:notion, mcp:slack, mcp:linear, mcp:google-calendar | 8 |
-| `secops` | SecOps | SecOps | 6 | 2 | — | 15 |
-| `seo-aeo-desk` | SEO & AEO Desk | SEO & AEO Desk | 10 | 0 | mcp:notion, mcp:slack, mcp:linear, mcp:google-sheets | 8 |
-| `site-audit` | Site Audit | Site Audit | 0 | 2 | — | 1 |
-| `stills-clips-desk` | Stills & Clips Desk | Stills & Clips Desk | 7 | 0 | mcp:slack, mcp:notion, mcp:figma, mcp:linear | 6 |
-| `talent-discovery` | Talent Discovery | Talent Discovery | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-sheets | 10 |
-| `tech-demos` | Tech Demos | Tech Demos | 1 | 1 | — | 9 |
-| `tradbot` | Tradbot | Tradbot | 0 | 5 | mcp:gmail, mcp:google-calendar, mcp:slack | 9 |
-| `video-edit-desk` | Video Edit Desk | Video Edit Desk | 7 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma | 7 |
-| `webby` | Webby | Webby | 2 | 5 | — | 14 |
-| `writing-bot` | Writing Bot | Writing Bot | 1 | 0 | — | 0 |
-| `x-brief` | X Brief | X Brief | 8 | 0 | mcp:slack, mcp:notion, mcp:linear | 7 |
-| `x-ops-expert` | X Ops Expert | X Ops Expert | 1 | 0 | mcp:x | 3 |
-| `下载专家` | 下载专家 | 下载专家 | 3 | 0 | — | 1 |
-| `推特运营方法论` | 推特运营方法论 | 推特运营方法论 | 1 | 0 | mcp:x | 3 |
+| `copy-edit` | Copy editor | Edits drafts to read as you wrote them | 1 | 0 | — | 5 |
+| `daily-brief` | Daily brief | Morning brief on your topics | 1 | 1 | — | 4 |
+| `meeting-follow-up` | Meeting follow-up | Minutes, commitments, follow-ups | 2 | 1 | — | 5 |
+| `mention-watch` | Mention watch | New mentions of your name or brand | 1 | 1 | — | 5 |
+| `nightly-code-audit` | Nightly code audit | One small, safe clean-up each night | 1 | 1 | — | 5 |
+| `personal-affairs` | Personal affairs | Forms, bills and replies, never missed | 2 | 1 | mcp:mail, mcp:calendar | 5 |
+| `researcher` | Researcher | In-depth answers with sources | 2 | 0 | — | 5 |
+| `secops` | Security operations | SOC analyst on your MDR platform | 7 | 2 | — | 5 |
 
 ## Experts
 
@@ -93,6 +45,10 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 |---|---|---|---|---|
 | `ship` | engineering | 研发团队 | Product specifies, engineering builds, review is a different person. | mo, lin, heng |
 | `media-desk` | media | 内容团队 | One source, three forms: long article, Xiaohongshu note, short-video script. | jian, he, jing |
+| `sales-desk` | sales | 销售团队 | Each weekday morning, a brief on customers and leads in your chat; follow-ups drafted for you to send. | sales-brief, sales-follow-up |
+| `data-desk` | data | 数据团队 | Answers questions from your warehouse with read-only queries, checked by a second agent; refuses anything that writes. | data-analyst, data-checker |
+| `pm-desk` | product | 产品团队 | Reads the task board through the week and writes the product report each Friday. | pm-board, pm-report |
+| `review-desk` | media | 审核团队 | Takes content from draft to published: one prepares it, a reviewer must pass it, one publishes only what passed. | review-editor, review-gate, review-publisher |
 
 ## Connectors
 
