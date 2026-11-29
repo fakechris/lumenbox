@@ -2,10 +2,13 @@
  * Managing everything that runs, will run or has run, on the rebuilt page (INV-1825): an admin's view
  * across agents — what is executing now, what is set to start later, what ended, and the agents
  * themselves — with stop, pause, disable and discard. Nothing is done on a press: the server first
- * says exactly what the action covers and what it cannot know, and the second press does it.
+ * says exactly what the action covers and what it cannot know, and the second press does it. What one press
+ * changed stays findable: its detail is next-manage-operation-ui.ts's.
  */
+import { NEXT_MANAGE_OPERATION_JS } from "./next-manage-operation-ui.ts";
+
 export const NEXT_MANAGE_JS = `
-var manage = { section: "running", search: "", offset: 0, archive: false, data: null, error: "", pending: null, result: null, timer: 0 };
+var manage = { section: "running", search: "", offset: 0, archive: false, data: null, error: "", pending: null, result: null, operation: null, timer: 0 };
 var MANAGE_SECTIONS = ["running", "future", "history", "members"];
 
 function loadManage() {
@@ -70,11 +73,13 @@ function manageBody(body) {
     manage.timer = setTimeout(loadManage, 300);
   });
   body.appendChild(find);
+  if (manage.operation) body.appendChild(manageOperation());
   if (manage.pending) body.appendChild(managePending());
   if (manage.result) {
     (manage.result.results || []).forEach(function (result) {
       body.appendChild(el("div", "fact", t("ui.next.manage.result." + result.state) + (result.detail ? " · " + manageWord(result.detail) : "")));
     });
+    if (manage.result.id) body.appendChild(manageOperationLink(manage.result.id, t("ui.next.manage.op.open")));
   }
   (data.unknown || []).forEach(function (line) { body.appendChild(el("p", "why", manageWord(line))); });
   if (!(data.rows || []).length) body.appendChild(el("p", "why", t("ui.next.manage.none")));
@@ -88,6 +93,7 @@ function manageBody(body) {
       act.addEventListener("click", function () { manageAsk(row, action); });
       acts.appendChild(act);
     });
+    if (row.kind === "operation" && row.target && row.target.id) acts.appendChild(manageOperationLink(row.target.id, t("ui.next.manage.op.open")));
     line.appendChild(text); line.appendChild(acts); body.appendChild(line);
   });
   var more = el("div", "acts"), shown = (data.offset || 0) + (data.rows || []).length;
@@ -111,4 +117,4 @@ function manageBlock2() {
   box.appendChild(systemFold(t("ui.next.manage.all"), "manage", manageBody));
   return box;
 }
-`;
+${NEXT_MANAGE_OPERATION_JS}`;

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: web-ui
-     updated: 2026-11-12
+     updated: 2026-11-29
 -->
 # The web UI's visual rules: type, spacing, components
 
@@ -155,6 +155,9 @@ It stores revocations and operation receipts, not another task or execution stat
 underlying authority checks its barrier on startup and before the relevant continuation/dispatch.
 Results distinguish confirmed cleanup from requested/unconfirmed cleanup and external effects.
 Unconfirmed operations remain visible after restart and retry only their original unfinished scope.
+On the rebuilt page an operation's detail (`GET /api/work-management/operation`) is read-only: who,
+when, each selection's action and result; it opens from the apply result and from an unconfirmed
+operation's row in history, and answers only the Admin who made it.
 An unfinished member-pause reservation restores the real pause authority before inbox recovery;
 a completed pause never overrides a later explicit resume.
 Read/search/preview cannot execute a model, resend a reply, or mutate real work.

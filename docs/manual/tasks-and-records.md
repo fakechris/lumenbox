@@ -4,7 +4,7 @@
      status: current
      covers: task
      audience: user
-     updated: 2026-11-24
+     updated: 2026-11-29
 -->
 # Tasks and records
 
@@ -58,6 +58,12 @@ nobody takes it until a person presses *Commit*.
 - **Adjust execution scope:** *Advanced management* inside the task's results view explains
   authorization in words. State correction and execution-scope changes affect the real task,
   remain permission checked and are recorded. These are not progress or priority controls.
+- **Tidy up in bulk, and look back at it (an Admin):** *System* → *Manage everything that runs or
+  will run* lists what is running, set to start, ended, and the agents. Choose *Stop*, *Pause*,
+  *Disable* or *Discard* on a row; the server says what it covers before the second press does it.
+  *See what it changed* — under the result, and on that operation's row in *Ended* while any of its
+  items is not confirmed — shows who did it and when, each item with its action and whether it was
+  confirmed, and any error. It is read-only, and opens only for the Admin who made the operation.
 - **Open a task:** click its id or title. The detail shows *Deliverables* (each file with
   *Download*), *Configuration vN* (the agent's settings it ran on), *Division of work*, and the
   history with its evidence.
