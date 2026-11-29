@@ -194,6 +194,12 @@ the way an attached box is. It is not `RunOnHost`, which is the orchestrator's o
 | Desktop | — | None: the desktop routes answer 409, and no display is started (`src/host/orchestrator.ts:1463`) |
 | Authority | Outside every box: an operator's decision, off by default | The box's own, by docs/22 §0: what it reaches, every agent in it reaches |
 
+> **Since this was written** (a pointer, not a rewrite): INV-1700 put the native environment's
+> shell, jobs and engines under the same OS sandbox as `RunOnHost`, and the gate asks before each
+> write; INV-2395 limited its reads to the granted folders, its own directories, the system's and
+> a measured list of tool places. What holds now is in
+> `docs/solutions/native-box-shell-needs-the-os-sandbox.md`.
+
 Today a native environment box is therefore weaker than `RunOnHost` on two counts. Its shell
 runs outside the granted directories and outside any OS sandbox. Its writes are classified, not
 approved. On the Owner's own computer that is the Owner's risk to take. On an organisation node

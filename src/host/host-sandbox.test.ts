@@ -45,6 +45,7 @@ test("the rules are written in words and in the profile: cwd and tmp writable, t
     assert.match(wrapped.rules.join("\n"), /never under .*~\/\.ssh/);
     assert.match(wrapped.rules.join("\n"), /loopback port 8791/);
     assert.doesNotMatch(profile, /mach-lookup|process-exec/, "a host command keeps the Keychain: hiding it is the native box's rule");
+    assert.doesNotMatch(profile, /\(deny file-read\*\)/, "and its reads: confining them is the native box's rule too (INV-2395), a host command is approved each time");
     // The native box hides the Keychain (INV-1711): a service, so the Mach lookups are refused, not only the files.
     mkdirSync(join(h.home, "Library", "Keychains"), { recursive: true });
     const hidden = sandbox.wrap("/bin/sh", ["-c", "true"], { cwd: h.cwd, hideCredentials: true }).args[1]!;
