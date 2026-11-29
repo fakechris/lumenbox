@@ -163,30 +163,6 @@ test("tokens: a viewer mints their own, only an Admin mints a service token and 
   assert.ok(existsSync(join(box.home, "tokens.jsonl")));
 });
 
-test("the generation check's fixtures stand for a newer server: each fits its schema once unknowns are allowed, and each has an unknown field and an unknown value", () => {
-  // clients/codegen decodes these with the Swift and Kotlin code generated from the document (CI's client-codegen job).
-  const fixtures: [string, keyof typeof SCHEMAS][] = [
-    ["meta.json", "Meta"], ["me.json", "Me"], ["error.json", "Error"], ["work-page.json", "WorkPage"], ["changes.json", "Changes"],
-    // A device's sign-in (INV-2214): a provider type, a sign-in status, a token type, a platform and a sign-in method added later.
-    ["auth-providers.json", "AuthProviderList"], ["device-sign-in.json", "DeviceSignIn"], ["device-sign-in-other.json", "DeviceSignIn"], ["device-page.json", "DevicePage"],
-    // Decisions (INV-2214): an inbox kind, an action, a tier, a draft kind and an outcome added later.
-    ["inbox-page.json", "InboxPage"], ["decision-ack.json", "DecisionAck"],
-    // Conversations (INV-2214): a message, a conversation, a live event and an upload of a kind added later, each with a field added later.
-    ["message-page.json", "MessagePage"], ["conversation-page.json", "ConversationPage"], ["conversation-event.json", "ConversationEvent"], ["upload.json", "Upload"],
-    // Desktops (INV-2214): a ticket of a mode added later.
-    ["desktop-ticket.json", "DesktopTicket"],
-    // Push (INV-2326): a notification about work that ended a way added later, and a wake level added later.
-    ["notification.json", "Notification"], ["device-push.json", "DevicePush"],
-  ];
-  for (const [file, name] of fixtures) {
-    const body = JSON.parse(readFileSync(new URL(`../../../clients/codegen/fixtures/${file}`, import.meta.url), "utf8")) as unknown;
-    assert.deepEqual(problemsOf(body, SCHEMAS[name] as Schema, false), [], `${file} is a ${name}, as a newer server would send it`);
-    const strict = problemsOf(body, SCHEMAS[name] as Schema, true);
-    assert.ok(strict.some(problem => problem.endsWith("not in the schema")), `${file} has a field this schema does not`);
-    assert.ok(strict.some(problem => problem.endsWith("is not a known value")), `${file} has a value this schema does not list`);
-  }
-});
-
 test("agents, work and the board show what the page shows this person: their boxes' agents and work, 404 for the rest, the page's waiting mark and order, and a service token only its view", async t => {
   const box = await server(t);
   const { ids } = box;

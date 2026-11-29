@@ -1,0 +1,12 @@
+{
+  "kind": "added-later",
+  "turn": {
+    "state": "added-later",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

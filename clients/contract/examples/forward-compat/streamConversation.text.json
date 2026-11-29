@@ -1,0 +1,12 @@
+{
+  "kind": "added-later",
+  "text": {
+    "delta": "Done.",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

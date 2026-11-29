@@ -1,10 +1,10 @@
 {
-  "id": "up_75f35c99715148a5387b91abd704e361",
-  "conversationId": "c_ITIAVZYpWKCZfJ2r_fkTyOKny7zu_0408XnpCRHlj8fAtOvClvPKetP",
+  "id": "up_1374793068f3645c26cbbf50b5ea00af",
+  "conversationId": "c_idWFs4_kjStko-FBYWQSUuBa4X5ehV2o5YPVFYPGwDi6XL8GdO41EWo",
   "name": "cover.png",
   "mimeType": "image/png",
   "kind": "added-later",
-  "sizeBytes": 40,
+  "sizeBytes": 9007199254740001,
   "expiresAt": "2026-11-29T10:00:00Z",
   "fieldAddedLater": {
     "note": "A field this version of the document does not have."

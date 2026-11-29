@@ -1,5 +1,5 @@
 {
-  "authorizationUrl": "https://box.example.test/auth/ding?device=34d9641d2b83f7fd472efaea0641ecb1",
+  "authorizationUrl": "https://box.example.test/auth/ding?device=6f68012da051ff686a7adcd7f2fcfc47",
   "state": "s",
   "expiresAt": "2026-11-28T10:10:00Z",
   "fieldAddedLater": {

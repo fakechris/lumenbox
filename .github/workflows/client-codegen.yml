@@ -3,8 +3,9 @@
 # `npm run arch` holds the OpenAPI document to additions only, and the contract tests hold the server
 # to the document. Neither proves the document generates: that swift-openapi-generator (lumenbox-ios)
 # and openapi-generator's Kotlin generator with kotlinx.serialization (lumenbox-android) accept it,
-# that what they make compiles, and that it decodes an answer from a newer server — a field it does
-# not know, a value of an open enumeration it does not list — instead of failing. That is this job.
+# that what they make compiles, and that it decodes every example of the contract package (clients/contract):
+# the real answers and each as a newer server sends it — a field it does not know, a value of an open
+# enumeration it does not list — instead of failing. That is this job.
 #
 # Not in `npm run check`: Swift and a JVM are not on every machine that runs the suite, and both
 # fetch their generators from the network. The runner image carries Swift and Java 17; Gradle is pinned below.
@@ -18,12 +19,14 @@ on:
       - docs/api/**
       - src/web/client-api/**
       - clients/codegen/**
+      - clients/contract/**
       - .github/workflows/client-codegen.yml
   pull_request:
     paths:
       - docs/api/**
       - src/web/client-api/**
       - clients/codegen/**
+      - clients/contract/**
       - .github/workflows/client-codegen.yml
   workflow_dispatch:
 

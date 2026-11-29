@@ -314,9 +314,10 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
 
 /**
  * Keeps a real answer for the contract package's examples (scripts/contract-package.mjs `--capture`, INV-2217): only when
- * `AGENTBOX_TEST_CONTRACT_CAPTURE` names a directory, the first answer of each operation and of each error code, as sent.
+ * `AGENTBOX_TEST_CONTRACT_CAPTURE` names a directory, the first answer of each operation and of each error code, and the first event of
+ * each kind on a stream, as sent.
  */
-export function capture(kind: "response" | "error", name: string, body: unknown): void {
+export function capture(kind: "response" | "error" | "event", name: string, body: unknown): void {
   const dir = process.env.AGENTBOX_TEST_CONTRACT_CAPTURE;
   if (dir === undefined || dir === "") return;
   mkdirSync(dir, { recursive: true });

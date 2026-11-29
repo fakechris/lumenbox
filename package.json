@@ -36,6 +36,7 @@
     "check": "npm run typecheck && npm run lint && npm run arch && npm run test:ci",
     "arch": "node scripts/arch-ratchet.mjs",
     "contract": "node scripts/contract-package.mjs",
+    "accept:api": "node scripts/flaky.mjs src/web/client-api/acceptance.test.ts --runs 1",
     "app": "electron .",
     "dist:app": "node scripts/dist.mjs --dir",
     "dist:mac": "node scripts/dist.mjs --mac",
