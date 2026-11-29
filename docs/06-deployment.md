@@ -263,7 +263,7 @@ State it plainly, because a deployment decision depends on it.
 - **Egress is off unless configured**, and the relay refuses to run without a token. With no
   relay named, the box connects to the internet directly and nothing decides or records it;
   with one named, a Docker box is confined to it at the network (§3.4, INV-816). Which of the
-  two a box is, is printed at every start; docs/03 §5 has the whole table.
+  two a box is, is printed at every start; docs/113 §6.2 has the whole table.
 - **Through the egress relay, two targets are refused before any allow list** (INV-1224,
   `src/egress/hard-deny.ts`): every cloud metadata address (169.254.0.0/16, `fd00:ec2::254`,
   `metadata.google.internal`), and the host itself — loopback, `host.docker.internal` and its
