@@ -201,7 +201,7 @@ import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
-import { asRequests, spanOf } from "./request-thread.ts";
+import { threadAnswer } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
   CATALOG_CONNECTORS,
@@ -418,7 +418,7 @@ import { catchUpFloor } from "../channels/ingress.ts";
 import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
-import { DISPLAY_TAIL, latestForDisplay, toDisplayEntries } from "./transcript.ts";
+import { toDisplayEntries } from "./transcript.ts";
 import { isReactionEmoji, readReactions, setReaction } from "./reactions.ts";
 import { editDiffOf } from "./line-diff.ts";
 
@@ -3127,6 +3127,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id,
   };
   const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
+  const consentLines = consentsIn(orchestrator.policy.path, principals); // what was allowed or refused, a line where it was (INV-2385)
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string) => toDisplayEntries(registry.readTranscript(id, conversation), registry.list().map(record => ({ id: record.id, name: record.profile.name })),
     callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? []);
@@ -5899,7 +5900,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // Mapped for reading, not replayed raw: the stored form is written for the
           // model, and the roster is what lets a wake prompt be split back into the
           // messages that caused it.
-          const shown = displayOf(id, conversation), span = /^(\d+)-(\d+)$/.exec(url.searchParams.get("span") ?? ""), asked = url.searchParams.get("requests") === "1" ? asRequests(shown) : shown, drawn = url.searchParams.get("sent") === "1" ? withSent(asked, sentLedger.in(conversation)) : asked; send(res, 200, span ? spanOf(shown, Number(span[1]), Number(span[2])) : url.searchParams.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(url.searchParams.get("tail")) || DISPLAY_TAIL, 1), 5000))); // the newest part only, unless asked (INV-1624); what the chat was sent beside it, when asked (INV-1841)
+          const shown = displayOf(id, conversation); send(res, 200, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)))); // the newest part only, unless asked (INV-1624); what the chat was sent beside it (INV-1841) and the consents answered (INV-2385), when asked
           return;
         }
 

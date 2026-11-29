@@ -1489,6 +1489,35 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   for (const key of ASK_SENTENCES) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.ask.${key}`], askLabel(key, locale), key);
 });
 
+// INV-2385: a consent card answered left a toast, and nothing in the conversation said what was allowed, for how long, by whom.
+test("an answered consent is one line saying what, for how long, who and when; pressed, the exact text it covered", async () => {
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const { MESSAGES } = await import("../i18n/messages.ts");
+  const consentMeta = pageFunction("consentMeta", { t, MSG: MESSAGES.en, agoText: () => "10:42" });
+  const consentLine = pageFunction("consentLine", { el: fakeEl, t, clip: (text: string) => text, consentMeta }) as (entry: unknown) => Fake;
+  const line = (decision: string, by: Record<string, unknown>, reason?: string) => consentLine({ kind: "consent", id: "a1", at: "2026-11-29T10:42:00.000Z", decision, detail: "Ada: bash — rm build/a.txt", by, ...(reason ? { reason } : {}) });
+  const words = (box: Fake) => [box.kids[0]!.kids.map(kid => kid.text), ...box.kids.slice(1).map(kid => kid.text)];
+  assert.deepEqual(words(line("always", { door: "web", name: "Chris", you: true })), [["✓", "ui.next.consent.allowed(Ada: bash — rm build/a.txt)", "ui.next.consent.scope.always · ui.next.consent.you · 10:42"]], "allowed, for good, by you");
+  assert.deepEqual(words(line("once", { door: "feishu", name: "Dee" })), [["✓", "ui.next.consent.allowed(Ada: bash — rm build/a.txt)", "ui.next.consent.scope.once · Dee · ui.next.receipt.door.feishu · 10:42"]], "answered in a chat says which");
+  assert.deepEqual(words(line("refused", { door: "phone", name: "Dee" }, "Not before the numbers are checked")),
+    [["↩", "ui.next.consent.refused(Ada: bash — rm build/a.txt)", "Dee · ui.next.consent.door.phone · 10:42"], "ui.next.consent.reason(Not before the numbers are checked)"], "a refusal has no scope, and says why when the person did");
+  assert.deepEqual(words(line("expired", { door: "host" })), [["↩", "ui.next.consent.expired(Ada: bash — rm build/a.txt)", "ui.next.receipt.host · 10:42"]], "nobody answered: LumenBox ended it");
+  const box = line("session", { door: "web", name: "Chris" });
+  assert.equal(box.kids[0]!.kids.length, 3); box.kids[0]!.press!();
+  assert.deepEqual([box.kids.at(-1)!.cls, box.kids.at(-1)!.text], ["card-code", "Ada: bash — rm build/a.txt"], "the exact text, on demand");
+  for (const key of ["allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
+
+  // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
+  const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };
+  let policy = { pending: [{ id: "a1", agentId: "ada" }] as unknown[] };
+  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), JSON,
+    Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : {}) }) as () => void;
+  loadCards(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, [], "still waiting: nothing to read again");
+  policy = { pending: [] }; loadCards(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, ["thread"]);
+});
+
 // INV-2379: words said on a card are the person's bubble, quoting the work; a person's own words are never read as markdown.
 test("a person's words are their bubble as typed, and words said on a card quote the work they answer", () => {
   type Node = { cls: string; text: string; html?: string; kids: Node[]; tabIndex?: number; dataset: Record<string, string> };

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: user-work
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # 99. A person's work: requests, work, and what happens inside it
 
@@ -274,6 +274,21 @@ answers (read from the record where the agent heard it, `transcript.ts`); a deci
 words — confirmed, dropped, or ended by the host with nobody's word — is one line there. The
 work's panel holds everything the card said, and its badge says the agent's move once answered.
 The inbox across agents stays the second way in.
+
+**A consent answered is a line where it was decided** (INV-2385). The policy gate's card asks
+for one exact action; once it is answered — on the page, in a chat, from a phone — or ended by
+the host (nobody answered in time, or nothing waits on it any more), the conversation holds one
+line at the time of the answer: what was allowed or refused, in the words the card showed, the
+exact text it covered one press away; for how long (this once, for this session, always); who
+answered — "you" for the reader — and through which door; and when. A refusal with a reason
+shows the reason. The line is read from the gate's own record (`policy.jsonl`, through
+`src/host/consent-record.ts`) and placed among what was said by the transcript's merge
+(`src/web/sent-in-thread.ts`), so it is there after a reload and for every person who may read
+the conversation. It belongs to the conversation holding the step that waited on it; a consent
+no step waited on (an extension's confirmation, a draft) to the conversation its answer was
+taken back to. It grants and reveals nothing the card did not. `/api/v1` does not carry it yet:
+a v1 message's id is its place among the drawn entries, so a line set among them would move the
+ids of the messages after it; it needs a message kind of its own whose id does not take a place.
 
 The card carries what was handed over — the files by name, the conclusion of a check of the
 result — and a picture, a recording or a text opens where the card stands. When the work is

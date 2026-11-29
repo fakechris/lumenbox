@@ -11,7 +11,7 @@
  * where it happened into one line that says how much there was, and opens to it.
  */
 
-import type { DisplayEntry } from "./transcript.ts";
+import { DISPLAY_TAIL, latestForDisplay, type DisplayEntry } from "./transcript.ts";
 
 /** Runs of background entries become one entry each; everything else is left exactly as it was. */
 export function asRequests(display: readonly DisplayEntry[]): DisplayEntry[] {
@@ -43,4 +43,15 @@ export function spanOf(display: readonly DisplayEntry[], first: number, last: nu
   if (!(to >= from)) return { entries: [], more: 0 };
   const start = Math.max(from, to - SPAN_SHOWN + 1);
   return { entries: display.slice(start, to + 1), more: start - from };
+}
+
+/**
+ * What `GET /api/transcript` answers: one folded line's span, or the thread — by request when asked, with what the
+ * chat was sent and the consents answered beside it when asked (`beside`) — whole or its newest part (INV-1624).
+ */
+export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[]) {
+  const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
+  if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
+  const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
+  return params.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000));
 }
