@@ -55,12 +55,12 @@ test("a changed type fails like a removal: an optional field made required, a st
   assert.match(verify(baseline, retyped).problems.join("\n"), /^config\/activityLimit changed from "number" to "string"/);
 });
 
-test("an addition fails until the baseline has it, and the message says to update the baseline and the release notes", () => {
+test("an addition fails until the baseline has it, and the message says to update the baseline and add a release-note fragment", () => {
   const more = surface({ tools: [{ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, priority: { type: "number" } } } }] });
   const { problems } = verify(baseline, more);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /^1 item\(s\) are new on the stable surface: mcp\/tool\/assign_task\/priority\./);
-  assert.ok(problems[0].includes("Update the baseline") && problems[0].includes("--write-baseline") && problems[0].includes("add a line to the release notes"), problems[0]);
+  assert.ok(problems[0].includes("Update the baseline") && problems[0].includes("--write-baseline") && problems[0].includes("add a release note") && problems[0].includes("docs/releases/next/"), problems[0]);
   const next = written(baseline, more);
   assert.equal(next["mcp/tool/assign_task/priority"], "number", "--write-baseline adds it");
   assert.deepEqual(verify(next, more), { problems: [], due: [] });
