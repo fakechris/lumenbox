@@ -12,6 +12,12 @@ const sq = text => String(text ?? "").replace(/\s+/g, "");
 const inc = (text, words) => sq(text).includes(sq(words));
 const has = (list, words) => list.some(line => inc(line, words));
 const want = (ok, sentence) => (ok ? [] : [sentence]);
+/** The order the agent's two streamed lines (A, B) and the person's message (P) stand in on the page; "-" for one not shown. */
+const placed = (c, seen) => {
+  const flat = sq(seen.visible), at = words => flat.indexOf(sq(words));
+  const found = [["A", at(c.s.streamA)], ["B", at(c.s.streamB)], ["P", at(c.w.midway)]];
+  return found.some(([, index]) => index < 0) ? found.map(([name, index]) => (index < 0 ? "-" : name)).join(" ") : found.sort((a, b) => a[1] - b[1]).map(([name]) => name).join(" ");
+};
 
 export const STEPS = [
   {
@@ -230,6 +236,22 @@ export const STEPS = [
     expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`)],
     known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
     needs: 0,
+  },
+  {
+    // INV-2495: the agent's words were on screen above the person's message when it was sent; once the turn took it in, the
+    // message stood above them. Read at each moment it could move: sent, taken in, the turn ended, and after a reload.
+    name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",
+    act: async c => {
+      await c.send(c.w.streamed);
+      await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50);
+      await c.send(c.w.midway); c.orders = { sent: placed(c, await c.seen()) };
+      await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
+      await c.idle(); c.orders["turn ended"] = placed(c, await c.seen());
+    },
+    expect: async (c, seen) => Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
+      want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),
+    needs: 0,
+    reload: "once the turn has ended",
   },
   {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",

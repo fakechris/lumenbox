@@ -75,6 +75,7 @@ function sentRow(entry) {
 
 /** Whether the newest thing in the thread is the person's own request: then what runs now is theirs to watch. */
 function ownTurn() {
+  if ((chat.unread || []).some(function (entry) { return entry.sending; })) return true; // just sent here, and not in the record yet (INV-2367)
   for (var i = chat.entries.length - 1; i >= 0; i--) {
     var entry = chat.entries[i];
     if (entry.kind === "background") return false;

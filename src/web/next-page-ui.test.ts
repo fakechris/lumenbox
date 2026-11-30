@@ -324,7 +324,7 @@ const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
 const seen = (card: Fake): Fake[] => [...card.kids, ...(card.more?.kids ?? [])];
 const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
 
-test("the working line says what the tool is doing in the reader's language, never the phrase object", () => {
+test("the working line says what the tool is doing in the reader's language, never the phrase object", async () => {
   const f = chatComposerTest();
   f.context.render = () => {};
   f.context.ownTurn = () => true;
@@ -341,7 +341,17 @@ test("the working line says what the tool is doing in the reader's language, nev
   // INV-2380: what it said before a step stayed on screen only until the step began, then came back when the turn ended.
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "text", delta: "能建。我先看一下任务板。" });
   say({ type: "tool_start", tool: "Tasks" });
-  assert.deepEqual([...(f.chat.live as { kept: string[] }).kept], ["能建。我先看一下任务板。"], "kept for the turn, until the record says what it was");
+  // INV-2495: it was kept beside the record and drawn after all of it, so a message sent below it stood above it once the record
+  // was read again. It is now an entry where it was said, as the record has it (transcript.ts `live`), and drawn as said.
+  const said = (f.chat.entries as Array<Record<string, unknown>>).at(-1);
+  assert.deepEqual(said && [said.text, said.aside, said.live], ["能建。我先看一下任务板。", true, true], "in the thread where it was said, as the record holds it");
+  const { toDisplayEntries } = await import("./transcript.ts");
+  const recorded = toDisplayEntries([{ role: "user", text: "你可以创建agent吗", fromPerson: true, at: "t" }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "先看参数。" }, { type: "tool_use", id: "1", name: "Tasks", input: {} }] },
+    { role: "user", kind: "results", at: "t", blocks: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "能建。我先看一下任务板。" }, { type: "tool_use", id: "2", name: "Tasks", input: {} }] }] as never, []);
+  assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
+  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) as (target: Fake, entries: unknown[]) => unknown;
+  drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
+  assert.deepEqual(thread.kids.map(node => node.text), ["能建。我先看一下任务板。"], "drawn as said; commentary nobody was shown stays out");
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
   assert.equal(f.chat.live, null, "and the record's copy replaces it when the turn ends");
 });
@@ -668,6 +678,8 @@ test("a sent message shows until the record holds it, by id, only in its own con
   const ownTurn = (entries: unknown[]) => pageFunction("ownTurn", { chat: { entries } })() as boolean;
   assert.equal(ownTurn(older), false, "the bug: with the person's message missing, the newest entry is older work");
   assert.equal(ownTurn(before.entries), true, "with it shown, what runs now is the person's turn");
+  // INV-2495: it waits at the end, below what the agent is saying now, not among the record's entries; it still makes the turn theirs.
+  assert.equal((pageFunction("ownTurn", { chat: { entries: older, unread: before.entries.slice(2) } }) as () => boolean)(), true, "drawn below the live words, still the person's turn");
 
   const f = chatComposerTest();
   f.input.value = "我设置了新的模型，测试一下";
