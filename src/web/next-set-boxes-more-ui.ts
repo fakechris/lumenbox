@@ -4,13 +4,42 @@
  * what the host process itself is using. Each is shown only where the installation has it.
  */
 export const NEXT_SET_BOXES_MORE_JS = `
-var boxMore = { quotas: null, directories: null, nodes: null, resources: null, snapshot: "" };
+var boxMore = { quotas: null, directories: null, nodes: null, resources: null, snapshot: "", sites: null };
 
 function loadBoxMore() {
   var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
   also("/api/quotas", function (got) { boxMore.quotas = got; });
   also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
   also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
+  if (settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
+}
+
+/**
+ * The private sites the sandbox's browser may open (INV-2368): an Admin's list, shown as the sites on
+ * Settings → 本机 are — a chip per site with its ×, a field and Add — and saved whole on each change.
+ */
+function browserSitesBlock() {
+  var sites = boxMore.sites;
+  if (!sites || !(settings.me && settings.me.role === "admin")) return null;
+  var box = el("section", "setting"), list = el("div", "tc-sites"), entries = sites.sites || [];
+  var save = function (next2) { postJson("/api/browser-sites", { sites: next2 }).then(function (got) { boxMore.sites = got; render(); }, failed); };
+  box.appendChild(el("h2", "group", t("ui.bsites.title")));
+  box.appendChild(el("p", "tc-say", t("ui.bsites.about")));
+  box.appendChild(el("p", "tc-note", t("ui.bsites.never")));
+  box.appendChild(el("p", "tc-note", t(sites.backend === "kubernetes" ? "ui.bsites.kubernetes" : "ui.bsites.docker")));
+  if (!entries.length) box.appendChild(el("p", "tc-say", t("ui.bsites.none")));
+  entries.forEach(function (site) {
+    var chip = el("span", "chip tc-site", site), drop = el("button", "tc-x", "×");
+    drop.setAttribute("aria-label", t("ui.bsites.remove", { site: site }));
+    drop.addEventListener("click", function () { save(entries.filter(function (other) { return other !== site; })); });
+    chip.appendChild(drop); list.appendChild(chip);
+  });
+  box.appendChild(list);
+  var line = el("div", "tc-connect"), input = el("input"), add = el("button", "act", t("ui.bsites.add"));
+  input.placeholder = t("ui.bsites.placeholder"); input.setAttribute("aria-label", t("ui.bsites.title"));
+  add.addEventListener("click", function () { var site = input.value.trim(); if (!site) { input.focus(); return; } save(entries.concat([site])); });
+  line.appendChild(input); line.appendChild(add); box.appendChild(line);
+  return box;
 }
 
 /** A quota typed into a field: empty inherits (null), otherwise a whole number from 0 to 99; anything else is not sent. */

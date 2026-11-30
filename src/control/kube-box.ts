@@ -32,6 +32,7 @@ import type { BoxSpec } from "./allocator.ts";
 import { DEFAULT_RELAY_PROVIDER } from "./allocator.ts";
 import type { KubeApi, KubeNetworkPolicy, KubePod, KubePvc, KubeSecret, KubeService } from "./kube-client.ts";
 import { KubernetesError } from "./kube-client.ts";
+import { policyBlocks } from "../egress/browser-sites.ts";
 import type { AllocationDecision } from "./policy.ts";
 
 export const MANAGED_BY = "app.kubernetes.io/managed-by";
@@ -47,6 +48,8 @@ export const CONTROL_ROLE = "control";
  */
 export const INSIDE_IPV4 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"];
 export const INSIDE_IPV6 = ["fc00::/7", "fe80::/10"];
+/** The one policy that carries the installation's private sites for every box (`applyBrowserSites`). */
+export const BROWSER_SITES_POLICY = "agentbox-browser-sites";
 const BOX_EGRESS = [
   // Wherever the cluster answers DNS: kube-dns is a ClusterIP, and a node-local cache is on 169.254.20.10.
   { ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }] },
@@ -442,6 +445,34 @@ export class KubeBoxes {
   /** The Secret alone, re-written from the placement's tokens: what a pod started after this is given. Nothing running changes. */
   async applySecret(placement: KubeBoxPlacement): Promise<void> {
     await this.options.api.applySecret(this.manifests(placement).secret);
+  }
+
+  /**
+   * The installation's private sites the browser may open (INV-2368, browser-sites.ts), at the network:
+   * one more NetworkPolicy, `agentbox-browser-sites`, selecting every box pod (managed here, with an
+   * instance, without the control role) and allowing egress to the listed addresses and CIDRs, each with
+   * the never-ranges inside it excepted. Policies add up, so this widens each box's own policy by exactly
+   * the list; a list with no address or CIDR removes it. A listed *name* cannot be carried — a
+   * NetworkPolicy knows addresses only — so on a cluster a name needs its addresses listed as well.
+   * Every process in the pod gets these, not only the browser: the network cannot tell them apart.
+   */
+  async applyBrowserSites(sites: readonly string[]): Promise<void> {
+    const blocks = policyBlocks(sites);
+    if (blocks.length === 0) {
+      await this.options.api.deleteNetworkPolicy(BROWSER_SITES_POLICY);
+      return;
+    }
+    await this.options.api.applyNetworkPolicy({
+      metadata: { name: BROWSER_SITES_POLICY, labels: { [MANAGED_BY]: "agentbox" } },
+      spec: {
+        podSelector: {
+          matchLabels: { [MANAGED_BY]: "agentbox" },
+          matchExpressions: [{ key: INSTANCE, operator: "Exists" }, { key: ROLE_LABEL, operator: "DoesNotExist" }],
+        },
+        policyTypes: ["Egress"],
+        egress: [{ to: blocks.map(ipBlock => ({ ipBlock })) }],
+      },
+    });
   }
 
   /** Pod and Service go; PVCs, Secret and policy stay — reversible, like compose's stop. */

@@ -15,6 +15,7 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, connect as netConnect, isIP, type Server, type Socket } from "node:net";
+import { siteAllows } from "./browser-sites.ts";
 import { browserDenied, hardDenied, hardDeniedAddress } from "./hard-deny.ts";
 import { decodeCall } from "./call.ts";
 import {
@@ -211,7 +212,7 @@ export function startEgressRelay(options: RelayOptions): Server {
       // port at all, except a private address an allow list names. Everything else as before.
       const named = request.class === "browser" && namedBy(request, who.allow);
       const judge = (addresses: readonly string[]) =>
-        request.class === "browser" ? browserDenied(request.host, addresses, named) : undefined;
+        request.class === "browser" ? browserDenied(request.host, addresses, { allow: address => named || siteAllows(request.host, address, request.sites ?? []) }) : undefined;
       const denied = judge([]) ?? hardDenied(request.host, request.port, { channelPorts: channelPorts(options) });
       if (denied !== undefined) {
         log(`relay: ${who.box}: ${request.host}:${request.port} refused outright: ${denied}`);

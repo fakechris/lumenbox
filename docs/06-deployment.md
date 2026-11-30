@@ -287,8 +287,18 @@ State it plainly, because a deployment decision depends on it.
   name resolves: by the relay (the stream says `Class: browser`) when one is named, in the sandbox
   when not. Refused: every address `forbiddenAddress` calls inside (this machine, private, carrier,
   link-local and metadata, unspecified, in every spelling) and the host's names on every port, with
-  no channel exception. A private address the relay's allow list **names** (not `*`, not an empty
-  list) is the one exception, so an intranet the browser should open is listed by the operator.
+  no channel exception. **Private sites the browser may open** (Settings → Sandboxes, Admin only,
+  `<home>/browser-sites.json`, `src/egress/browser-sites.ts`) is the way through, relay or not: exact
+  host names, addresses and CIDRs, empty by default; each change is a `box.browser-sites` line in the
+  administration ledger. A listed name admits the private addresses it resolves to on that
+  connection (still pinned, so rebinding gains nothing); a listed address or CIDR the addresses in it.
+  The host sends the list with every browser action and boxd holds it in memory only — nothing on
+  the sandbox's disk, which an agent can write, decides it — so a change applies from the next
+  browser action, and a restarted daemon opens no private address until then. Through a relay the
+  list rides the stream (`Sites:`), and a private address the relay's own allow list names
+  explicitly (not `*`) is let through as well. No list reaches loopback, link-local and metadata,
+  the sandbox's gateway, the cluster's API server (`KUBERNETES_SERVICE_HOST`), its control ports
+  or the host's names — not even `0.0.0.0/0`.
   The sandbox's own `localhost` is opened in the sandbox, except its daemon, 7777, the browsers'
   debugging ports (9222+), VNC (5900+) and noVNC (6080+) and the proxies. The agent's result says
   what was not opened and why. The agent's own commands keep the relay's ordinary rules above.

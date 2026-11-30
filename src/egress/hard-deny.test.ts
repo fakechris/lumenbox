@@ -45,7 +45,7 @@ test("the browser's class refuses every inside address, by name, literal or answ
   const { browserDenied } = await import("./hard-deny.ts");
   for (const [host, answers, reason] of [
     ["127.0.0.1", [], /127\.0\.0\.1 is this machine|the machine the box runs on/],
-    ["[::ffff:7f00:1]", [], /the machine the box runs on/],
+    ["[::ffff:7f00:1]", [], /127\.0\.0\.1 is this machine/],
     ["host.docker.internal", [], /the machine the box runs on/],
     ["metadata.google.internal", [], /cloud metadata address/],
     ["169.254.169.254", [], /169\.254\.169\.254 is link-local, where cloud instances keep their credentials/],
@@ -55,17 +55,18 @@ test("the browser's class refuses every inside address, by name, literal or answ
     ["[fd12::1]", [], /fd12::1 is a private network/],
     ["[fe80::1]", [], /fe80::1 is link-local/],
     ["100.64.0.1", [], /carrier-internal/],
-    ["0.0.0.0", [], /the machine the box runs on/],
+    ["0.0.0.0", [], /0\.0\.0\.0 is unspecified/],
+    ["kubernetes.default.svc", [], /the cluster's API server/],
     ["example.com", ["93.184.216.34", "192.168.1.9"], /example\.com resolves to 192\.168\.1\.9, which is a private network/],
     ["example.com", ["::ffff:c0a8:101"], /resolves to 192\.168\.1\.1/],
     ["example.com", ["64:ff9b::a9fe:a9fe"], /link-local/],
   ] as const) {
-    assert.match(browserDenied(host, answers, false) ?? "", reason, `${host} → ${answers.join(",")}`);
+    assert.match(browserDenied(host, answers) ?? "", reason, `${host} → ${answers.join(",")}`);
   }
-  assert.equal(browserDenied("example.com", ["93.184.216.34"], false), undefined);
-  assert.equal(browserDenied("intranet.example", ["10.0.0.5"], true), undefined, "named by the operator");
-  assert.equal(browserDenied("10.0.0.5", [], true), undefined);
+  assert.equal(browserDenied("example.com", ["93.184.216.34"]), undefined);
+  assert.equal(browserDenied("intranet.example", ["10.0.0.5"], { allow: () => true }), undefined, "named by the operator");
+  assert.equal(browserDenied("10.0.0.5", [], { allow: () => true }), undefined);
   for (const answer of ["127.0.0.1", "169.254.169.254", "fd00:ec2::254", "fe80::1", "0.0.0.0"]) {
-    assert.ok(browserDenied("intranet.example", [answer], true) !== undefined, `${answer} even when named`);
+    assert.ok(browserDenied("intranet.example", [answer], { allow: () => true }) !== undefined, `${answer} even when named`);
   }
 });

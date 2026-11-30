@@ -232,6 +232,14 @@ the CNI does; this policy is what holds every other process in the pod.
   http://169.254.169.254/` — it must time out.
 - **Pod or Service CIDRs outside those ranges** (a cluster numbered from public space) are not
   covered: add them to the excepted list in your own copy of the policy, or block them at the CNI.
+- **Intranet sites for the box's browser:** an Admin lists them in Settings → Sandboxes → Private
+  sites the browser may open. The organisation server writes the listed addresses and CIDRs into one
+  more policy, `agentbox-browser-sites`, over every box pod (each with the metadata, loopback and
+  multicast ranges excepted), and removes it when the list has none. A NetworkPolicy knows addresses
+  only: **a listed host name also needs its address or CIDR in the list**, or the cluster's network
+  blocks it. The policy applies to every process in the box, not only the browser. A control-plane
+  tenant's list is not carried into the control plane's policies: allow its sites with a policy of
+  your own, as below.
 - **A box that must reach something inside** (an internal Git server, a registry mirror): policies
   add up, so allow it with one more policy of your own, by address:
 

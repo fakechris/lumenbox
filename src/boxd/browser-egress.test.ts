@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { headlessFetch } from "./browser-recovery.ts";
-import { Refusals, refusalNote, refusedLocalPort } from "./browser-egress.ts";
+import { BrowserEgress, refusalNote, refusedLocalPort } from "./browser-egress.ts";
 import { proxiedGet, ProxyRefused } from "../egress/proxied-get.ts";
 import { startEgressProxy } from "../egress/proxy.ts";
 import { startEgressRelay, type NetworkEvent } from "../egress/relay.ts";
@@ -215,7 +215,7 @@ test("the browser's proxy with a relay: the relay holds a browser stream to the 
 });
 
 test("what the browser was refused while an action ran is said on that action's result, and only that action's", async () => {
-  const refusals = new Refusals();
+  const refusals = new BrowserEgress();
   refusals.add({ host: "old.example", port: 80, detail: "before the action" });
   const result = await refusals.noted("call-a", async () => {
     refusals.add({ host: "10.0.0.5", port: 443, detail: "10.0.0.5 is a private network", call: "call-a" });
@@ -232,4 +232,68 @@ test("what the browser was refused while an action ran is said on that action's 
     /ERR_TUNNEL_CONNECTION_FAILED\. Not opened: 169\.254\.169\.254 is link-local/
   );
   assert.deepEqual((await refusals.noted("call-c", async (): Promise<{ note?: string }> => ({}))).note, undefined, "nothing refused, nothing said");
+});
+
+test("the installation's private sites, without a relay and through one: a listed LAN host opens, the rest stays refused, and a listed name is still pinned per stream", async () => {
+  const { server, port } = await site();
+  let rebinds = 0;
+  const answers: Record<string, () => string[]> = {
+    "intranet.example": () => ["10.20.0.5"],
+    "unlisted.example": () => ["10.30.0.5"],
+    // Listed by name: the first answer is a private address it may open, the second the metadata service.
+    "rebind.example": () => [rebinds++ === 0 ? "10.20.0.6" : "169.254.169.254"],
+  };
+  const dialled: string[] = [];
+  const lookup = async (host: string) => {
+    const found = answers[host];
+    if (found === undefined) throw new Error(`ENOTFOUND ${host}`);
+    return found().map(address => ({ address, family: 4 }));
+  };
+  // Every allowed private address is the site; nothing else may be dialled.
+  const dial = (address: string) => {
+    dialled.push(address);
+    if (!["10.20.0.5", "10.20.0.6", "10.40.0.9"].includes(address)) throw new Error(`dialled ${address}`);
+    return connect({ host: "127.0.0.1", port });
+  };
+  const traffic = new BrowserEgress();
+  // What boxd takes from the host's request: the list, cleaned; anything that is not a site is dropped.
+  await traffic.browse({ browserSites: ["intranet.example", "rebind.example", "10.40.0.0/16", "0.0.0.0/0", "::/0", "*.bad"] }, async () => ({}));
+  assert.deepEqual(traffic.sites, ["intranet.example", "rebind.example", "10.40.0.0/16", "0.0.0.0/0", "::/0"]);
+  const proxy = startEgressProxy({ token: "unused", port: 0, class: "browser", sites: () => traffic.sites, never: () => ["172.17.0.1"], refusedLocal: p => refusedLocalPort(p, [1337]), lookup, dial: address => dial(address) });
+  const proxyPort = await listening(proxy);
+  const get = (url: string) => headlessFetch(url, (target, headers) => proxiedGet(target, { host: "127.0.0.1", port: proxyPort }, headers));
+  try {
+    assert.match((await get(`http://intranet.example:${port}/`)).text, /hello/, "a listed name opens its private address");
+    assert.match((await get(`http://10.40.0.9:${port}/`)).text, /hello/, "a listed CIDR opens an address in it");
+    // 0.0.0.0/0 is listed, and still: metadata, the gateway, the box's control ports, the host's names.
+    for (const [url, refused] of [
+      ["http://169.254.169.254/latest/meta-data/", /link-local/], ["http://[::ffff:a9fe:a9fe]/", /link-local/], ["http://172.17.0.1/", /gateway/],
+      ["http://127.0.0.1:1337/", /this box's daemon/], ["http://host.docker.internal/", /the machine the box runs on/], ["http://kubernetes.default.svc/", /cluster's API server/],
+    ] as const) await assert.rejects(get(url), refused, url);
+    assert.match((await get(`http://rebind.example:${port}/`)).text, /hello/);
+    await assert.rejects(get(`http://rebind.example:${port}/`), /rebind\.example resolves to 169\.254\.169\.254, which is link-local/, "a listed name rebinding to metadata is refused");
+    assert.deepEqual(dialled, ["10.20.0.5", "10.40.0.9", "10.20.0.6"], "only what was judged, each once");
+    // An empty list again: the LAN host is refused, and the refusal says where an Admin allows it.
+    await traffic.browse({ browserSites: [] }, async () => ({}));
+    await assert.rejects(get(`http://intranet.example:${port}/`), /private network; an Admin can allow it in Settings → Sandboxes → Private sites the browser may open/);
+    await assert.rejects(get(`http://unlisted.example:${port}/`), /unlisted\.example resolves to 10\.30\.0\.5/);
+  } finally {
+    proxy.close();
+  }
+
+  // Through a relay: the box hands the relay what could admit the stream, and the relay judges where it resolves.
+  const relay = startEgressRelay({ token: "relay-token-1234567890", port: 0, lookup, dial: address => dial(address) });
+  const relayPort = await listening(relay);
+  const viaRelay = startEgressProxy({ relay: `127.0.0.1:${relayPort}`, token: "relay-token-1234567890", port: 0, class: "browser", sites: () => ["intranet.example", "10.40.0.0/16"] });
+  const relayedPort = await listening(viaRelay);
+  const relayed = (url: string) => headlessFetch(url, (target, headers) => proxiedGet(target, { host: "127.0.0.1", port: relayedPort }, headers));
+  try {
+    assert.match((await relayed(`http://intranet.example:${port}/`)).text, /hello/);
+    assert.match((await relayed(`http://10.40.0.9:${port}/`)).text, /hello/);
+    await assert.rejects(relayed(`http://unlisted.example:${port}/`), /10\.30\.0\.5, which is a private network/);
+  } finally {
+    viaRelay.close();
+    relay.close();
+    server.close();
+  }
 });

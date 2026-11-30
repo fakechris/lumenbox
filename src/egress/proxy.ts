@@ -20,6 +20,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { tokenFromProxyAuthorization } from "./call.ts";
 import { dialerFor, type DialOptions } from "./dial.ts";
+import { ALLOW_HINT, ALLOW_HINT_ZH } from "./hard-deny.ts";
 import { parseProxyTarget, type StreamRequest } from "./protocol.ts";
 
 export interface ProxyOptions extends DialOptions {
@@ -117,7 +118,7 @@ export function startEgressProxy(options: ProxyOptions): Server {
         }
         // A page the browser shows for a plain request; a CONNECT's body is not shown, which is why
         // boxd puts the same sentence on the action's result.
-        const text = dialed.policy ? `Not opened: ${dialed.refused}.\r\n` : `${dialed.refused}\r\n`;
+        const text = dialed.policy ? `Not opened: ${dialed.refused}.\r\n${dialed.refused.includes(ALLOW_HINT) ? `${ALLOW_HINT_ZH}\r\n` : ""}` : `${dialed.refused}\r\n`;
         const status = dialed.policy ? "403 Forbidden" : "502 Bad Gateway";
         const marked = `${REFUSED_HEADER}: ${dialed.policy ? "refused" : "failed"}`;
         client.end(`HTTP/1.1 ${status}\r\n${marked}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);

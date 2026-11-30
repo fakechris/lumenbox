@@ -783,7 +783,9 @@ The sandbox's browser is a row of its own in every one of these (INV-2368): its 
 browser's proxy in the sandbox by its launch flags, which a page cannot change, and each stream —
 redirect hops, subresources, a script's `fetch` and WebSockets included — is judged where its name
 resolves (the relay, or the sandbox when none is named) and the judged address is dialled. Inside
-addresses are refused except a private one an allow list names (docs/06 §9). That boundary holds
+addresses are refused except a private one an Admin lists in Settings → Sandboxes → Private sites the
+browser may open, or the relay's allow list names; on Kubernetes the listed addresses are carried
+into a NetworkPolicy too (docs/06 §9). That boundary holds
 against a page; against the agent's own shell, the rows above are what holds.
 
 ### 6.3 Failure model

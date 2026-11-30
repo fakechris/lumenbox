@@ -20,13 +20,14 @@
  * failing loudly over rather than defaulting to.
  */
 
+import { browserSites } from "./browser-sites.ts";
 import { isCallToken } from "./call.ts";
 
 export const PROTOCOL = "AGENTBOX-EGRESS";
 export const VERSION = 1;
 
 /** Bounded so a malformed or hostile preamble cannot be read forever. */
-export const MAX_PREAMBLE_BYTES = 4096;
+export const MAX_PREAMBLE_BYTES = 8192;
 
 export interface StreamRequest {
   token: string;
@@ -44,6 +45,12 @@ export interface StreamRequest {
    * applies its ordinary rules; an unknown value is read as no class.
    */
   class?: "browser";
+  /**
+   * For a browser stream: the installation's private sites that could admit it (browser-sites.ts).
+   * Believed from whoever holds the box's token, because that is boxd's proxy, and anything else
+   * holding it already has the ordinary class, which reaches a private network without any list.
+   */
+  sites?: readonly string[];
 }
 
 export class EgressProtocolError extends Error {}
@@ -68,6 +75,7 @@ export function encodeRequest(request: StreamRequest): string {
     `Host: ${request.host}:${request.port}\r\n` +
     (request.call !== undefined ? `Call: ${request.call}\r\n` : "") +
     (request.class !== undefined ? `Class: ${request.class}\r\n` : "") +
+    (request.sites !== undefined && request.sites.length > 0 ? `Sites: ${browserSites(request.sites).join(",")}\r\n` : "") +
     "\r\n"
   );
 }
@@ -101,6 +109,7 @@ export function decodeRequest(
   let target: string | undefined;
   let call: string | undefined;
   let streamClass: StreamRequest["class"];
+  let sites: string[] = [];
   for (const line of headers) {
     const at = line.indexOf(":");
     if (at <= 0) continue;
@@ -112,6 +121,7 @@ export function decodeRequest(
     // the token and host are the access control.
     if (name === "call" && isCallToken(value)) call = value;
     if (name === "class" && value === "browser") streamClass = "browser";
+    if (name === "sites") sites = browserSites(value.split(","));
   }
 
   if (!token) throw new EgressProtocolError("No token");
@@ -129,7 +139,7 @@ export function decodeRequest(
     throw new EgressProtocolError(`Not a port: ${JSON.stringify(target.slice(split + 1))}`);
   }
 
-  return { request: { token, host, port, ...(call !== undefined ? { call } : {}), ...(streamClass !== undefined ? { class: streamClass } : {}) }, rest: buffer.subarray(end + 4) };
+  return { request: { token, host, port, ...(call !== undefined ? { call } : {}), ...(streamClass !== undefined ? { class: streamClass } : {}), ...(sites.length > 0 ? { sites } : {}) }, rest: buffer.subarray(end + 4) };
 }
 
 export function encodeResponse(ok: boolean, detail = ""): string {

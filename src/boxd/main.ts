@@ -636,7 +636,7 @@ const routes: Record<string, Handler> = {
     // action in flight (call.ts). Released however the action ends.
     const release = body.call !== undefined ? calls.beginAmbient(body.call) : () => {};
     try {
-      return await boxEgress.refusals.noted(body.call, () => browserRoute(body));
+      return await boxEgress.browser.browse(body, () => browserRoute(body));
     } finally {
       release();
     }
@@ -1211,7 +1211,7 @@ function releaseModifiers(index: number): Promise<void> {
 // its bridge address, not loopback. The bearer token is the access control.
 // The agents' egress proxy when a relay is named; the browser's on every desktop box (INV-2368).
 const listenPort = process.env.BOXD_PORT ? parseInt(process.env.BOXD_PORT, 10) : BOXD_PORT;
-const boxEgress = startBoxEgress({ relay: process.env.AGENTBOX_EGRESS_RELAY, token: process.env.AGENTBOX_EGRESS_TOKEN ?? token, browser: !HEADLESS, boxdPorts: [listenPort], calls, log });
+const boxEgress = startBoxEgress({ relay: process.env.AGENTBOX_EGRESS_RELAY, token: process.env.AGENTBOX_EGRESS_TOKEN ?? token, browser: !HEADLESS, boxdPorts: [listenPort], calls, clusterApi: process.env.KUBERNETES_SERVICE_HOST, log });
 if (boxEgress.agentsPort !== undefined) { egressProxyPort = boxEgress.agentsPort; confinement?.bridge(boxEgress.agentsPort); }
 // 0.0.0.0 in a container, where Docker is the only way in. As a drop-in on somebody else's
 // machine — Grok Bot's VM, reached over an SSH tunnel — loopback, so the daemon is not one

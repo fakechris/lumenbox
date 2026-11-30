@@ -25,6 +25,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { connect as netConnect, isIP, type Socket } from "node:net";
 import { plainAddress } from "./address.ts";
+import { siteAllows } from "./browser-sites.ts";
 import { browserDenied } from "./hard-deny.ts";
 import { isLoopbackHost } from "./loopback.ts";
 import { decodeResponse, encodeRequest, type StreamRequest } from "./protocol.ts";
@@ -43,6 +44,10 @@ export interface DialOptions {
   class?: "browser";
   /** Why a port on the box's loopback is not the browser's to open, or undefined when it is. */
   refusedLocal?: (port: number) => string | undefined;
+  /** The installation's private sites the browser may open (browser-sites.ts), as boxd holds them now. */
+  sites?: () => readonly string[];
+  /** Addresses never opened whatever the list says: the sandbox's gateway, the cluster's API server. */
+  never?: () => readonly string[];
   lookup?: (host: string) => Promise<readonly { address: string; family: number }[]>;
   /** How an address is dialled; tests stand a public address in for a loopback upstream. */
   dial?: (address: string, port: number) => Socket;
@@ -65,10 +70,16 @@ export function dialerFor(options: DialOptions): Dialer {
       const candidates = isIP(literal) !== 0 ? [literal] : ["127.0.0.1", "::1"];
       return firstOpen(candidates, request.port, dial, timeoutMs);
     }
-    if (options.relay !== undefined) return throughRelay(options.relay, { ...request, ...(options.class !== undefined ? { class: options.class } : {}) }, timeoutMs);
+    const sites = options.sites?.() ?? [];
+    if (options.relay !== undefined) {
+      // The relay judges where it resolves, so it is handed what could admit this stream: the name if listed, every address and CIDR.
+      const relevant = sites.filter(site => site === request.host.toLowerCase() || /[\d:]/.test(site[0] ?? "") || site.includes("/"));
+      return throughRelay(options.relay, { ...request, ...(options.class !== undefined ? { class: options.class } : {}), ...(relevant.length > 0 ? { sites: relevant } : {}) }, timeoutMs);
+    }
     if (options.class !== "browser") return { refused: "no relay is configured", policy: false };
     // The name first (the host's names, a metadata name, an inside literal): refused without asking DNS.
-    const byName = browserDenied(request.host, [], false);
+    const allowance = { allow: (address: string) => siteAllows(request.host, address, sites), never: options.never?.() ?? [] };
+    const byName = browserDenied(request.host, [], allowance);
     if (byName !== undefined) return { refused: byName, policy: true };
     const host = plainAddress(request.host);
     let addresses: string[];
@@ -80,7 +91,7 @@ export function dialerFor(options: DialOptions): Dialer {
     const first = addresses[0];
     if (first === undefined) return { refused: `${request.host} does not resolve`, policy: false };
     for (const address of addresses) {
-      const refused = browserDenied(request.host, [address], false);
+      const refused = browserDenied(request.host, [address], allowance);
       if (refused !== undefined) return { refused, policy: true };
     }
     return firstOpen([first], request.port, dial, timeoutMs);

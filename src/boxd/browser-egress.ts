@@ -17,7 +17,9 @@
  * on that action's result (`refusalNote`).
  */
 
+import { readFileSync } from "node:fs";
 import type { Server } from "node:net";
+import { browserSites } from "../egress/browser-sites.ts";
 import { BOXD_PORT, MAX_DISPLAY_INDEX, UI_PORT } from "../protocol/index.ts";
 import { BROWSER_PORT, DEFAULT_PORT as EGRESS_PROXY_PORT, startEgressProxy } from "../egress/proxy.ts";
 
@@ -45,8 +47,8 @@ export interface Refusal {
   call?: string;
 }
 
-/** The last refusals, numbered, so an action can ask for the ones made while it ran. */
-export class Refusals {
+/** What the browser's proxy holds for boxd: the private sites it may open, and the last refusals, numbered, so an action can ask for the ones made while it ran. */
+export class BrowserEgress {
   private next = 1;
   private readonly recent: Refusal[] = [];
   add(refusal: Omit<Refusal, "seq">): void {
@@ -56,6 +58,20 @@ export class Refusals {
   mark(): number {
     return this.next;
   }
+  /**
+   * The installation's private sites the browser may open (browser-sites.ts), as the host last sent
+   * them with a browser action (`browserSites` on the request): held in memory only, so a daemon that
+   * restarted opens none until the next action says which. Never from the box's disk, which an agent
+   * can write.
+   */
+  sites: readonly string[] = [];
+
+  /** Runs a browser action — taking the sites it carries — and puts what the browser was refused meanwhile on its result, or on its error. */
+  async browse<T extends { note?: string }>(body: { call?: string; browserSites?: unknown }, run: () => Promise<T>): Promise<T> {
+    if (Array.isArray(body.browserSites)) this.sites = browserSites(body.browserSites);
+    return this.noted(body.call, run);
+  }
+
   /** Runs a browser action and puts what the browser was refused meanwhile on its result, or on its error. */
   async noted<T extends { note?: string }>(call: string | undefined, run: () => Promise<T>): Promise<T> {
     const mark = this.mark();
@@ -80,8 +96,8 @@ export function refusalNote(refusals: readonly Refusal[]): string | undefined {
   if (refusals.length === 0) return undefined;
   const shown = [...new Set(refusals.map(refusal => refusal.detail))].slice(0, 3);
   return (
-    `Not opened: ${shown.join("; ")}. The browser in this box does not open this machine, a private ` +
-    "network or the cloud metadata service, and nothing was sent there."
+    `Not opened: ${shown.join(". ")}. The browser in this box does not open this machine, the cloud metadata ` +
+    "service, or a private network an Admin has not listed, and nothing was sent there."
   );
 }
 
@@ -92,12 +108,27 @@ export interface BoxEgressOptions {
   browser: boolean;
   boxdPorts: readonly number[];
   calls: { resolve(credential: string | undefined): string | undefined };
+  /** The cluster's API server as the pod is told it (`KUBERNETES_SERVICE_HOST`), when in one. */
+  clusterApi?: string;
   log: (line: string) => void;
 }
 
+/** The default gateway, from the kernel's routing table: on Docker the bridge's address, which is the host. Undefined off Linux. */
+export function defaultGateway(table: () => string = () => readFileSync("/proc/net/route", "utf8")): string | undefined {
+  let text: string;
+  try { text = table(); } catch { return undefined; }
+  for (const line of text.split("\n").slice(1)) {
+    const [, destination, gateway] = line.trim().split(/\s+/);
+    if (destination !== "00000000" || gateway === undefined || !/^[0-9A-F]{8}$/i.test(gateway)) continue;
+    // Little-endian hex: 0101A8C0 is 192.168.1.1.
+    return [6, 4, 2, 0].map(at => String(Number.parseInt(gateway.slice(at, at + 2), 16))).join(".");
+  }
+  return undefined;
+}
+
 /** Starts what this box needs; `agentsPort` is set when the agents' proxy is up. */
-export function startBoxEgress(options: BoxEgressOptions): { agentsPort: number | undefined; refusals: Refusals } {
-  const refusals = new Refusals();
+export function startBoxEgress(options: BoxEgressOptions): { agentsPort: number | undefined; browser: BrowserEgress } {
+  const traffic = new BrowserEgress();
   const started = (server: Server, what: string) =>
     // Not fatal: a port another daemon holds leaves this one without that proxy, said in the log.
     server.on("error", error => options.log(`${what} proxy not started: ${error.message}`));
@@ -112,20 +143,22 @@ export function startBoxEgress(options: BoxEgressOptions): { agentsPort: number 
   }
   if (options.browser) {
     try {
-      const browser = startEgressProxy({
+      const proxy = startEgressProxy({
         ...(options.relay ? { relay: options.relay } : {}),
         token: options.token,
         port: BROWSER_PORT,
         class: "browser",
         calls: options.calls,
         refusedLocal: port => refusedLocalPort(port, options.boxdPorts),
-        onRefused: refusal => refusals.add(refusal),
+        sites: () => traffic.sites,
+        never: () => [defaultGateway(), options.clusterApi].filter((address): address is string => address !== undefined && address !== ""),
+        onRefused: refusal => traffic.add(refusal),
         log: options.log,
       });
-      started(browser, "browser egress");
+      started(proxy, "browser egress");
     } catch (error) {
       options.log(`browser egress proxy not started, so the browser has no network: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return { agentsPort, refusals };
+  return { agentsPort, browser: traffic };
 }

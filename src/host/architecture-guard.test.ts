@@ -457,6 +457,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/boxes/stranded/delete": { acts: ["agent.delete"] },
   "POST /api/box/image/update": { acts: ["box.image-update"] },
   "POST /api/box/limits": { acts: ["box.limits"] },
+  "POST /api/browser-sites": { acts: ["box.browser-sites"] },
   "POST /api/box/reset": { acts: ["box.reset"] },
   "POST /api/box/up": { not: "starts the installation's own box; changes nobody's authority" },
   "POST /api/box/image/check": { not: "asks whether a newer image exists; changes nothing" },

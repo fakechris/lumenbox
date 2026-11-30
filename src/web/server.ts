@@ -16,7 +16,6 @@ import { DeliveryRecovery, replyExecutionKey } from "../host/delivery-recovery.t
 import { deliveryRecoveryRoute } from "./delivery-recovery-routes.ts";
 import { taskAudience } from "../host/task-audience.ts";
 import {workControlFor, workControlRoute} from "./work-control-routes.ts";
-import {WORK_CONTROL_JS} from "./work-control-ui.ts";
 import { conversationProgress } from "./work-attention.ts";
 import { summarizeTaskProgress, type ProgressSourceAccess } from "../host/task-progress.ts";
 import { progressLines } from "../host/task-progress-view.ts";
@@ -80,11 +79,6 @@ import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says
 import { JEV_SETTINGS_JS, jevSettings, jevSettingsChange } from "./jev-settings.ts";
 import { defaultSupervisionLog, supervisionRoute } from "./supervision-routes.ts";
 import { calibrationRoute } from "./calibration-routes.ts"; // Settings → Supervision → calibration (INV-1773)
-import { SUPERVISION_JS } from "./supervision-ui.ts";
-import { SUPERVISION_WIZARD_JS } from "./supervision-wizard.ts";
-import { BOX_UPDATE_JS } from "./box-update-ui.ts";
-import { INLINE_ASK_JS } from "./inline-ask.ts";
-import { UI_STYLE_JS } from "./ui-style.ts";
 import { desktopRunner } from "../host/operation-desktop.ts";
 import { buildInfo } from "../host/build-info.ts";
 import { faceBaseUrl, RENEW_EVERY_MS, ROUTE_PATH } from "../host/mcp-face.ts";
@@ -236,28 +230,18 @@ import { UnknownAgentError } from "../host/task-agents.ts";
 import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
 import { BoxUpdateService, boxUpdateRoute } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
-import { PERSON_JS } from "./person-ui.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
 import { agentCaseText } from "../host/consent-case.ts";
-import { ROW_ORDER_JS } from "./row-order.ts";
-import { BOARD_ORDER_JS } from "./board-order.ts";
 import { teamMemoryReviewRoute } from "./team-memory-review-routes.ts";
 import { outboxRoute } from "./outbox-routes.ts";
-import { OUTBOX_JS } from "./outbox-ui.ts";
 import { chatTarget } from "../host/outbox-drafts.ts";
-import { TEAM_MEMORY_REVIEW_JS } from "./team-memory-review-ui.ts";
 import { orgKnowledgeRoute } from "./org-knowledge-routes.ts";
 import { orgCorrectionRoute } from "./org-correction-routes.ts";
-import { ORG_CORRECTION_JS } from "./org-correction-ui.ts";
-import { ORG_KNOWLEDGE_JS } from "./org-knowledge-ui.ts";
 import { pendingReviews } from "../host/team-memory-review.ts";
-import { CLAIM_ACCOUNT_JS } from "./claim-account-ui.ts";
 import { DIGEST_HOUR, heldSection, PushBudget } from "../host/push-budget.ts";
 import { pushBudgetRoute } from "./push-budget-routes.ts";
-import { PUSH_BUDGET_JS } from "./push-budget-ui.ts";
 import { SpendLimits, todaysRows } from "../host/spend-limits.ts";
 import { spendLimitRoute } from "./spend-limit-routes.ts";
-import { SPEND_LIMIT_JS } from "./spend-limit-ui.ts";
 import { configuredRates } from "../host/provider-fallback.ts";
 import { BoxKeeper } from "./box-keeper.ts";
 import { AgentPauses } from "../host/agent-pause.ts";
@@ -271,44 +255,28 @@ import { reminderRoute } from "./reminder-routes.ts";
 import { historySearchRoute } from "./history-search-routes.ts";
 import { installationHeld } from "../host/search-history-tool.ts";
 import { exceptionRetryDeps, exceptionRoute, noteDelivery } from "./exception-routes.ts";
-import { EXCEPTIONS_JS } from "./exceptions-ui.ts";
-import { AGENT_PAUSE_JS } from "./agent-pause-ui.ts";
 import { diagnosticsRoute } from "./diagnostics-routes.ts";
-import { DIAGNOSTICS_JS } from "./diagnostics-ui.ts";
+import { SUPERVISION_SCRIPTS } from "./supervision-scripts.ts";
+import { browserSitesRoute } from "./browser-sites-routes.ts"; import { BrowserSitesStore } from "../host/browser-sites-store.ts"; import { feedBrowserSites } from "../box/browser-sites-feed.ts";
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
-import { PROVIDER_REST_JS } from "./provider-rest-ui.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
-import { PROVIDER_FALLBACK_JS } from "./provider-fallback-ui.ts";
 import { routineRunsRoute } from "./routine-runs-routes.ts";
-import { ROUTINE_RUNS_JS } from "./routine-runs-ui.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
-import { DELIVERABLES_JS } from "./deliverables-ui.ts";
-import { DIVISION_JS } from "./division-ui.ts";
 import { taskGateRoute } from "./task-gate-routes.ts";
-import { TASK_GATE_JS } from "./task-gate-ui.ts";
 import { isForkChild } from "../host/pending-work.ts";
 import { readToolPermissions, toolPermissionRoute } from "./tool-permission-routes.ts";
-import { TOOL_PERMS_JS } from "./tool-permissions-ui.ts";
 import { configVersionRoute } from "./config-version-routes.ts";
-import { CONFIG_HISTORY_JS } from "./config-history-ui.ts";
 import { switchesForTask } from "../agents/config-versions.ts";
 import { CredentialWaits } from "../host/credential-waits.ts";
 import { secretsNeededBy, taskCredentialEvent, templateCredentialEvent, templateSkillNeeds, type CredentialEvent } from "./credential-routes.ts";
-import { CREDENTIALS_JS } from "./credentials-ui.ts";
-import { ORGANISATIONS_JS } from "./organisations-ui.ts";
-import { INSTALLATIONS_JS } from "./installations-ui.ts";
-import { MACHINE_JS } from "./machine-use-ui.ts";
 import { GuestDesk } from "../host/guests.ts";
 import { answerGuest, guestMessageOf } from "../host/guest-turn.ts";
 import { guestAnswerReview } from "../host/answer-review.ts";
 import { guestRoute } from "./guest-routes.ts";
-import { GUEST_JS } from "./guest-ui.ts";
 import { boxRegisterRoute } from "./box-register-routes.ts"; import { serverThisComputer } from "./this-computer-routes.ts"; import { xwatchdogEventsRoute } from "./xwatchdog-route.ts";
 import { nodeMembersRefusal, nodeOfBox, nodeRoute } from "./node-routes.ts";
-import { NODES_JS } from "./nodes-ui.ts";
 import { blockerProblem, dependencyView, notReady, parseBlockers } from "../host/task-deps.ts";
-import { TASK_DEPS_JS } from "./task-deps-ui.ts";
 import { DiskWatch, type Statfs } from "../host/disk-watch.ts";
 import { BootstrapAdmins } from "../host/bootstrap.ts";
 import { ADMINISTRATION_LEDGER, adminActor, administrationLedger, auditLedgerAt, auditStatus, recorded, type AdminAct } from "../host/admin-ledger.ts";
@@ -319,7 +287,6 @@ import { redeemInvite } from "../host/invite-redeem.ts";
 import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts";
 import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts";
 import { operatorKey } from "../host/person.ts";
-import { INSTALLATION_JS } from "./installation-ui.ts";
 import { Principals, principalsPath, roleAtLeast, soleAdmin, type Principal, type Role } from "../host/principals.ts";
 import type { MandateWorld } from "../host/mandate.ts";
 import { blockedAnnouncement, boardView } from "../channels/board-view.ts";
@@ -969,13 +936,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const diskWatch = new DiskWatch(agentboxHome(), { statfs: options.diskStatfs, log }).start(); // INV-2338: an Admin is told before the volume fills
   const auditStream = organisationAuditStream(agentboxHome(), registry, () => vault.heldValues()); // the organisation's audit package (INV-2314)
   const auditTimeline = organisationAuditTimeline(agentboxHome(), registry, principals, () => vault.heldValues()); // Settings → Audit's timeline (INV-2315)
+  const boxDriver = options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log });
+  // The private sites the sandbox's browser may open (INV-2368): sent with every browser action, and on a cluster put into its network rules.
+  const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.list());
+  void boxDriver.allowBrowserSites?.(browserSiteList.list()).catch((error: unknown) => log(`private sites not carried to the cluster's network rules: ${String(error)}`));
   const personalBoxes = new PersonalBoxes({
     home: join(agentboxHome(), "personal-boxes"), entries: () => registry.listBoxes(),
     quota: personalQuota, authorize: mayProvision, checkResidents: residentRules.check,
     removeResidents: id => { for (const agent of registry.agentsIn(id)) registry.remove(agent.id, { archive: false }); },
     attach: entry => { if (registry.boxById(entry.id)) registry.updateBox(entry.id, { endpoint: entry.endpoint, members: entry.members }); else registry.attachBox(entry); openDesktops.recheck(); },
     detach: id => { orchestrator.detachBox(id); openDesktops.recheck(); }, residents: id => registry.agentsIn(id).length,
-    driver: options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log }),
+    driver: boxDriver,
   }); void personalBoxes.recover(line => log(line)); // a server's pods come back after it restarts (INV-1692)
   const unavailableHere = () => { const boxes = personalBoxes.unavailable(), own = hiddenBox(); if (own !== undefined) boxes.add(own); return boxes; };
   /** The language a person is written to before they have opened anything: their door's. */
@@ -3606,7 +3577,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
         // Settings → Supervision (INV-1528): its own script and routes, like the decision model's below.
-        if (route === "GET /app/supervision.js") { res.writeHead(200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" }); res.end(localizeScript(WORK_CONTROL_JS + ROW_ORDER_JS + BOARD_ORDER_JS + UI_STYLE_JS + INLINE_ASK_JS + AGENT_PAUSE_JS + EXCEPTIONS_JS + SUPERVISION_JS + SUPERVISION_WIZARD_JS + BOX_UPDATE_JS + DIAGNOSTICS_JS + CLAIM_ACCOUNT_JS + PUSH_BUDGET_JS + SPEND_LIMIT_JS + PROVIDER_REST_JS + TEAM_MEMORY_REVIEW_JS + OUTBOX_JS + ORG_KNOWLEDGE_JS + ORG_CORRECTION_JS + PROVIDER_FALLBACK_JS + PERSON_JS + ROUTINE_RUNS_JS + DELIVERABLES_JS + TOOL_PERMS_JS + CONFIG_HISTORY_JS + CREDENTIALS_JS + DIVISION_JS + TASK_GATE_JS + INSTALLATION_JS + MACHINE_JS + ORGANISATIONS_JS + GUEST_JS + INSTALLATIONS_JS + NODES_JS + TASK_DEPS_JS, localeOf(req, url))); return; } // + Apply update (INV-1538), askInline (INV-1540)
+        if (route === "GET /app/supervision.js") { res.writeHead(200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" }); res.end(localizeScript(SUPERVISION_SCRIPTS, localeOf(req, url))); return; } // + Apply update (INV-1538), askInline (INV-1540)
         const supervised = await supervisionRoute(route, { record: adminAct, home: agentboxHome(), configPath: configPath(), agents: () => registry.list().map(agent => agent.profile.name), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: role => refusedRole(role), logFile: defaultSupervisionLog() }); const calibrated = await calibrationRoute(route, { home: agentboxHome(), registry, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), mayReadAgent, labeller: () => (caller.userId === undefined ? "operator" : principals.resolve(caller.userId).name) }); if (calibrated !== undefined) { if (calibrated.status !== 0) send(res, calibrated.status, calibrated.body); return; } const searched = historySearchRoute(route, url, { registry, mayReadAgent: id => registry.has(id) && mayReadAgent(id), held: installationHeld }); if (searched !== undefined) { send(res, searched.status, searched.body); return; } // every conversation (INV-1751)
         if (supervised !== undefined) { if (supervised.status !== 0) send(res, supervised.status, supervised.body); return; }
         // Settings → Model → Decision model (INV-1412): its own script, its own two routes.
@@ -5657,6 +5628,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         const person = await personRoute(route, orchestrator.people, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, caller: () => (caller.userId === undefined ? undefined : { id: caller.userId, name: principals.resolve(caller.userId).name ?? caller.userId }) }); if (person !== undefined) { send(res, person.status, person.body); return; } /* INV-1653 */ const factsRoute = await agentFactsRoute(route, orchestrator.agentFacts.state, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), hasAgent: id => registry.has(id) }); if (factsRoute !== undefined) { if (factsRoute.status !== 0) send(res, factsRoute.status, factsRoute.body); return; } /* INV-1625 */ const pauseRoute = await agentPauseRoute(route, agentPauses, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), caller: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (pauseRoute !== undefined) { if (pauseRoute.status !== 0) send(res, pauseRoute.status, pauseRoute.body); return; } const byName = () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"); const issues = await exceptionRoute(route, { ledger: orchestrator.exceptions, readJson: () => readJson(req) as Promise<Record<string, unknown>>, mayRead: id => id === undefined || mayReadAgent(id), refused: id => (id === undefined ? refusedRole("admin") : refused(id)), by: byName, titleOf: id => orchestrator.tasks?.get(id)?.title, retry: exceptionRetryDeps({ ledger: orchestrator.exceptions, prompt: (id, text, conversation) => orchestrator.prompt(id, text, undefined, { conversation, lane: "user", origin: "host:retry", steerable: false }), boxFor: id => orchestrator.boxFor(id), ownerOf: id => registry.boxOwnerTokenFor(id), watch: job => orchestrator.jobWatch.watch(job), by: byName, redeliver: async chatKey => { const door = channels.adapterFor(chatKey); if (door?.sendToChat === undefined) throw new Error(`no door can send to ${chatKey}`); return outboxSender.retry(chatKey, { sendToChat: (key, text) => door.sendToChat!(key, text) }); }, runRoutine: slug => orchestrator.scheduler.runNow(slug), reconnectBox: () => keeper.tick().then(state => { box = state; return state; }), notReady: id => { const task = orchestrator.tasks?.get(id); return task === undefined || orchestrator.tasks === undefined ? undefined : notReady(task, orchestrator.tasks); } }) }); if (issues !== undefined) { if (issues.status !== 0) send(res, issues.status, issues.body); return; } /* the Issues view (INV-1741) */ const spendRoute = await spendLimitRoute(route, spendLimits, { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }); if (spendRoute !== undefined) { if (spendRoute.status !== 0) send(res, spendRoute.status, spendRoute.body); return; } const permRoute = await toolPermissionRoute(route, url, { refused: id => refused(id), agent: id => { const record = registry.tryGet(id); return record === undefined ? undefined : { id, name: record.profile.name, ...(record.profile.toolPermissions !== undefined ? { toolPermissions: record.profile.toolPermissions } : {}) }; }, allTools: ALL_TOOLS, floorContext: () => orchestrator.policy.floorContext() }); if (permRoute !== undefined) { if (permRoute.status !== 0) send(res, permRoute.status, permRoute.body); return; } const versionRoute = await configVersionRoute(route, url, { registry, refused: id => refused(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log }); if (versionRoute !== undefined) { if (versionRoute.status !== 0) send(res, versionRoute.status, versionRoute.body); return; } const guestsRoute = await guestRoute(route, guestDesk, { record: adminAct, query: () => url.searchParams, send: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "a guest answer an Admin approved" }), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), installationMode: () => principals.installation().mode, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (guestsRoute !== undefined) { if (guestsRoute.status !== 0) send(res, guestsRoute.status, guestsRoute.body); return; } /* INV-1708 */ const installed = installationRoute(route, { principals }); if (installed !== undefined) { send(res, installed.status, installed.body); return; } const merging = await mergeRoute(route, { record: adminAct, paths: mergePaths, desktop: options.desktop === true, doorType: door => channelRecords.find(record => record.id === door)?.type, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name : "the operator"), log }); if (merging !== undefined) { if (merging.status !== 0) send(res, merging.status, merging.body); return; } // "these are all me" (INV-1698) // INV-1554, INV-1615, INV-1664, INV-1669
         const stranded = await strandedAgentsRoute(route, { record: adminAct, hidden: hiddenBox, registry, busy: () => orchestrator.bus.activeAgentIds(), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           refusedAdmin: () => refusedRole("admin"), log }); if (stranded !== undefined) { if (stranded.status !== 0) send(res, stranded.status, stranded.body); return; } // INV-2310
+        const sited = await browserSitesRoute(route, { store: browserSiteList, record: adminAct, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
+          backend: () => (kubernetes ? "kubernetes" : "docker"), changed: sites => boxDriver.allowBrowserSites?.(sites) ?? Promise.resolve(), log });
+        if (sited !== undefined) { if (sited.status !== 0) send(res, sited.status, sited.body); return; } // INV-2368
         const diagnostics = await diagnosticsRoute(route, { record: adminAct, refusedAdmin: () => refusedRole("admin"), agents: () => registry.list().map(agent => ({ id: agent.id, name: agent.profile.name })), activeTurns: id => orchestrator.bus.activeTurnsOf(id), queued: id => orchestrator.bus.pendingCount(id), watchedJobs: id => orchestrator.jobWatch.countFor(id), eventSubscribers: () => events.size, box: () => orchestrator.boxClient(), home: agentboxHome() }); if (diagnostics !== undefined) { if (diagnostics.status !== 0) send(res, diagnostics.status, diagnostics.body); return; } // INV-1559
         const rest = await providerRestRoute(route, { refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, rests: providerRests, quotaLine: locale => quotaStatusLine(Date.now(), locale), locale: localeOf(req, url) }); if (rest !== undefined) { if (rest.status !== 0) send(res, rest.status, rest.body); return; } // INV-1577
         const fallbacks = await fallbackRoute(route, { record: adminAct,
