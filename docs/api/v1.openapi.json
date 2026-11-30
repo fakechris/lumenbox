@@ -8957,8 +8957,7 @@
           },
           "text": {
             "type": "string",
-            "description": "The words.",
-            "minLength": 1,
+            "description": "The words: empty only when `attachmentIds` names a file — a message of files alone.",
             "maxLength": 20000
           },
           "attachmentIds": {

@@ -3387,6 +3387,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       const adminActRefused = (...acts: AdminAct[]): boolean => { const refusal = unrecorded(adminAct, ...acts); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
+      const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
       const refused = (agentId?: string): boolean => {
         // Whoever the session says this is, their authority is the roster's answer —
         // unless a gateway asserted it, in which case the gateway's word is the roster.
@@ -4256,6 +4257,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const body = await readJson(req);
+          const handed = body.attachments === undefined ? undefined : promptWithFiles(v1.files.uploads, { ...body, text: body.note }, board.get(String(body.id ?? ""))?.assigneeId ?? "", personOf()); // a reply with files (INV-2492)
+          if (handed === "upload-unknown" || handed === "attachments-too-many") { send(res, 400, apiError(handed)); return; } else if (handed !== undefined) body.note = handed;
           const status = String(body.status ?? "");
           const blockedBy = parseBlockers(body.blockedBy); const blockerRefusal = blockedBy === undefined ? undefined : blockerProblem(board, String(body.id ?? ""), blockedBy); // what it waits on, set by a person (INV-1740)
           if (blockerRefusal !== undefined) { send(res, 400, apiError(blockerRefusal.code, blockerRefusal.vars)); return; }
@@ -5014,8 +5017,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             : { work: workDir(entry), client: orchestrator.boxClientById(entry.id) };
         } })) return;
 
-        if (await uploadRoute(route, req, url, res, { send, readJson: () => readJson(req), refused, has: id => registry.has(id), files: v1.files, // the composer's files (INV-2492)
-          personId: caller.userId === undefined ? undefined : principals.resolve(caller.userId).id, ownWork: () => ({ work: workRootOf(registry.defaultBox()), client: orchestrator.boxClient() }) })) return;
+        if (await uploadRoute(route, req, url, res, { send, readJson: () => readJson(req), refused, has: id => registry.has(id), files: v1.files, home: agentboxHome(), log, // the composer's files (INV-2492)
+          personId: personOf(), ownWork: () => ({ work: workRootOf(registry.defaultBox()), client: orchestrator.boxClient() }) })) return;
 
         if (route === "GET /api/catalog") {
           send(res, 200, {
@@ -6595,7 +6598,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
           const messageId = typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
-          const text = promptWithFiles(v1.files.uploads, body, agentId, caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // with its files (INV-2492)
+          const text = promptWithFiles(v1.files.uploads, body, agentId, personOf()); // with its files (INV-2492)
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
           const sent = await sendMessage(sendDeps, { agentId, text, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
             ...(caller.userId !== undefined ? { userId: caller.userId } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation });

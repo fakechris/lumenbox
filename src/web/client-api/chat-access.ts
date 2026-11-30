@@ -17,6 +17,7 @@ import type { BoxEntry } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
 import { chatFilesRoot } from "../../host/prompt.ts";
 import type { Messages } from "../../channels/messages.ts";
+import type { FileSource } from "../box-write.ts";
 import type { SendMessage, SendResult } from "../send-message.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { ChangeLedger, ChangeLine } from "./change-ledger.ts";
@@ -37,7 +38,7 @@ export interface ChatWorld {
   chatKeyFor(conversation: string): string | undefined;
   /** The box an agent's chat files are on, and a chat's way of putting files there (chat-files.ts). */
   boxOf(agentId: string): { client: BoxClient | undefined; box: BoxEntry };
-  receiveFiles(chatKey: string, files: { name: string; base64: string }[], agent?: string, identity?: string): Promise<string[] | undefined>;
+  receiveFiles(chatKey: string, files: ({ name: string } & FileSource)[], agent?: string, identity?: string): Promise<string[] | undefined>;
   /** The record of a message a person sent through the client API (`messages.jsonl`): with the device or token it came from. */
   record(entry: SentRecord): void;
 }

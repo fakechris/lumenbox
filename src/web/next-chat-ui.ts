@@ -135,7 +135,7 @@ function messageTools(entry) {
 }
 
 function bubble(entry, bare) {
-  if (entry.aside) return el("div", "aside", entry.text);
+  if (entry.aside && !entry.live) return el("div", "aside", entry.text);
   var node = el("div", entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg");
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
   if (entry.role === "user") node.textContent = entry.text;
@@ -168,7 +168,7 @@ function bubble(entry, bare) {
 function unreadBubbles(thread, agent) {
   chat.unread.forEach(function (entry) {
     var said = bubble(entry);
-    said.appendChild(el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet")));
+    if (entry.unread) said.appendChild(el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet")));
     thread.appendChild(said);
   });
 }
@@ -270,7 +270,7 @@ function drawEntries(target, entries, between, conversation) {
       return;
     }
     if (entry.kind === "text" && entry.role === "user") lastAsk = null; // answered by what was said next
-    if (entry.kind === "text" && entry.aside) return; // commentary beside steps: the fold's, not the thread's
+    if (entry.kind === "text" && entry.aside && !entry.live) return; // commentary nobody was shown: the fold's, not the thread's
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
     if (entry.kind === "text") { var said = bubble(entry); said.dataset.entry = index; target.appendChild(said); }
@@ -337,7 +337,6 @@ function renderThread(view) {
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
-    if (own) (chat.live.kept || []).forEach(function (text) { thread.appendChild(bubble({ role: "assistant", text: text }, true)); });
     if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
     unreadBubbles(thread, agent);
     // Stop is the composer's button (next-stop-ui.ts); this line says what it is doing, and once pressed, what it waits on.
@@ -443,7 +442,8 @@ function loadThread() {
     if (chat.agentId !== id || request !== chat.request) return; // a newer read is on its way
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: doingNow(next.agents[id]) } : null; }
     var merged = withSent(entries, chat.sent, id, chat.conversation, next.agents[id] && next.agents[id].running); chat.sent = merged.sent; // INV-2367
-    chat.entries = merged.entries.filter(function (entry) { return !entry.unread; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread; });
+    // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
+    chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
     chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
@@ -524,7 +524,7 @@ async function sendMessage() {
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;
     try {
-      var reply = !to && !files && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
+      var reply = !to && sendReply(text, files && files.ids), messageId = newMessageId(), said = to ? to.text : text; // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
       await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
@@ -564,8 +564,8 @@ function chatEvent(event) {
   else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [] }]); render(); }
   else if (event.type === "tool_start") {
     chat.live = chat.live || { text: "", doing: "" };
-    // What it said before the step stays on screen until the record says what it was (INV-2380): it used to vanish here.
-    if (chat.live.text.trim()) chat.live.kept = (chat.live.kept || []).concat([chat.live.text]);
+    // What it said before the step stays where it was said (INV-2380): the record already holds it there, as it is drawn (INV-2495).
+    if (chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text.trim(), aside: true, live: true }]);
     chat.live.text = ""; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render();
   }
   else if (event.type === "retrying" && chat.live) {

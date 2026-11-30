@@ -17,6 +17,7 @@ export const WORDS = {
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
     deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
+    streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
   },
   en: {
@@ -28,6 +29,7 @@ export const WORDS = {
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
     deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
+    streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
   },
 };
@@ -44,6 +46,7 @@ export const SAYS = {
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
     fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
+    streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
   },
   en: {
     reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.",
@@ -56,6 +59,7 @@ export const SAYS = {
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
     fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
+    streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
   },
 };
 
@@ -88,6 +92,9 @@ export function reply(lang, said, turn) {
   // One long step: what the person sends meanwhile waits for its end, the next boundary, and is "not read yet" until then.
   if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone)];
   if (has(w.queued1) || has(w.queued2)) return [text(s.queuedDone)];
+  // Words shown as they stream, then a step that takes a while: what the person says meanwhile is below those words (INV-2495).
+  if (has(w.midway)) return [text(s.midwayDone)];
+  if (has(w.streamed)) return rounds < 2 ? [text(rounds < 1 ? s.streamA : s.streamB), call("bash", { command: `grep -c denied auth-${rounds + 1}.log` }, "grep", { wait: 4000 })] : [text(s.ok)];
   if (has(w.report)) return rounds < 3 ? [call("bash", { command: `python report.py --step ${rounds + 1}` })] : [text(s.reportDone)];
   if (has(w.essay)) return [text(s.essay, { wait: 60000 })];
   if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);

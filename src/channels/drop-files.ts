@@ -34,6 +34,14 @@ export function handedFilesIn(text: string): { text: string; files: { path: stri
   return { text: text.slice(0, note.index).trimEnd(), files };
 }
 
+/** The words clipped to `limit`, every file of the note after them kept whole: a list of files is never cut mid-path (INV-2492). */
+export function clipKeepingFiles(text: string, limit: number): string {
+  const { text: words, files } = handedFilesIn(text);
+  const clipped = words.length > limit ? `${words.slice(0, limit)}…` : words;
+  if (files.length === 0) return clipped;
+  return handedFilesNote(clipped, files.map(file => (file.mimeType !== undefined && file.sizeBytes !== undefined ? { path: file.path, mimeType: file.mimeType, sizeBytes: file.sizeBytes } : file.path))).trim();
+}
+
 /** A file dropped with no words: where it was stored, for which agent, and its bytes. */
 export type Drop = { path: string; agent: string | undefined; file: { name: string; base64: string } };
 

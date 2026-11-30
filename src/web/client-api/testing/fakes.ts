@@ -4,12 +4,14 @@
  */
 
 import type { TestContext } from "node:test";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { BOXD_PROTOCOL } from "../../../protocol/index.ts";
 
 /** A box daemon: health, uploads kept by path, listings of what was uploaded, desktop sockets held open, and an empty answer for anything else. */
 export async function fakeBox(t: TestContext) {
   const uploads = new Map<string, Buffer>();
+  const parts = new Map<string, { size: number; sha256: string; largest: number }>(), writing = new Map<string, { size: number; hash: ReturnType<typeof createHash>; largest: number }>();
   const daemon = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -17,9 +19,19 @@ export async function fakeBox(t: TestContext) {
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
     if (req.url === "/fs/upload") { uploads.set(body.path!, Buffer.from(body.base64!, "base64")); res.end(JSON.stringify({ path: body.path, bytes: uploads.get(body.path!)!.length })); return; }
+    // A file in parts (boxd upload-part.ts), kept as its size, its digest and its largest part, never whole: a test sends 150 MB.
+    if (req.url === "/fs/upload-part") {
+      const part = Buffer.from(String(body.base64 ?? ""), "base64"), key = `${body.path}\n${body.id}`, open = writing.get(key) ?? { size: 0, hash: createHash("sha256"), largest: 0 };
+      if ((body as { abort?: boolean }).abort === true) { writing.delete(key); res.end(JSON.stringify({ path: body.path, size: 0 })); return; }
+      if (Number(body.offset) !== open.size) { res.statusCode = 400; res.end(JSON.stringify({ error: `part at ${body.offset} refused` })); return; }
+      open.hash.update(part); open.size += part.length; open.largest = Math.max(open.largest, part.length); writing.set(key, open);
+      if ((body as { done?: boolean }).done === true) { writing.delete(key); parts.set(body.path!, { size: open.size, sha256: open.hash.digest("hex"), largest: open.largest }); }
+      res.end(JSON.stringify({ path: body.path, size: open.size }));
+      return;
+    }
     if (req.url === "/fs/list") {
       const prefix = `${body.path}/`;
-      res.end(JSON.stringify({ entries: [...uploads.keys()].filter(path => path.startsWith(prefix)).map(path => ({ name: path.slice(prefix.length), type: "file", size: 1 })) }));
+      res.end(JSON.stringify({ entries: [...uploads.keys(), ...parts.keys()].filter(path => path.startsWith(prefix)).map(path => ({ name: path.slice(prefix.length), type: "file", size: 1 })) }));
       return;
     }
     res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
@@ -33,7 +45,7 @@ export async function fakeBox(t: TestContext) {
   });
   await new Promise<void>(resolve => daemon.listen(0, "127.0.0.1", resolve));
   t.after(() => { for (const held of sockets) held.socket.destroy(); daemon.closeAllConnections(); daemon.close(); });
-  return { uploads, sockets, port: (daemon.address() as { port: number }).port };
+  return { uploads, parts, sockets, port: (daemon.address() as { port: number }).port };
 }
 
 /** The card the scripted model draws, and its one action. */

@@ -128,6 +128,8 @@ export type DisplayEntry = (
        * live stream draws when a `tool_start` follows an open message.
        */
       aside?: true;
+      /** Commentary said before a step of a turn: on the page as it streamed and left where it was said (INV-2380), so drawn there after it too (INV-2495). */
+      live?: true;
       /** Said to the person while the tools ran: the turn's opening line, a message in its own right. */
       opening?: true;
       /** The person's words on a card, which answered or sent back this piece of work (person-word.ts, INV-2379). */
@@ -286,7 +288,7 @@ export function toDisplayEntries(
       // not commentary: measured on 2026-11-13, 29 of 246 chat requests had their longest answer drawn as nothing.
       const told = saidHere(entry.turnId, "opening", text) ?? (entry.told === true || (owedOpening && calls.length > 0 && entry.silent === undefined));
       if (text && told) owedOpening = false;
-      if (text) push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const }), ...stamp(raw) });
+      if (text) push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...stamp(raw) });
 
       const tools: DisplayTool[] = calls.map(block => ({
         ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),

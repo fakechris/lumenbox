@@ -324,7 +324,7 @@ const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
 const seen = (card: Fake): Fake[] => [...card.kids, ...(card.more?.kids ?? [])];
 const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
 
-test("the working line says what the tool is doing in the reader's language, never the phrase object", () => {
+test("the working line says what the tool is doing in the reader's language, never the phrase object", async () => {
   const f = chatComposerTest();
   f.context.render = () => {};
   f.context.ownTurn = () => true;
@@ -341,7 +341,17 @@ test("the working line says what the tool is doing in the reader's language, nev
   // INV-2380: what it said before a step stayed on screen only until the step began, then came back when the turn ended.
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "text", delta: "能建。我先看一下任务板。" });
   say({ type: "tool_start", tool: "Tasks" });
-  assert.deepEqual([...(f.chat.live as { kept: string[] }).kept], ["能建。我先看一下任务板。"], "kept for the turn, until the record says what it was");
+  // INV-2495: it was kept beside the record and drawn after all of it, so a message sent below it stood above it once the record
+  // was read again. It is now an entry where it was said, as the record has it (transcript.ts `live`), and drawn as said.
+  const said = (f.chat.entries as Array<Record<string, unknown>>).at(-1);
+  assert.deepEqual(said && [said.text, said.aside, said.live], ["能建。我先看一下任务板。", true, true], "in the thread where it was said, as the record holds it");
+  const { toDisplayEntries } = await import("./transcript.ts");
+  const recorded = toDisplayEntries([{ role: "user", text: "你可以创建agent吗", fromPerson: true, at: "t" }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "先看参数。" }, { type: "tool_use", id: "1", name: "Tasks", input: {} }] },
+    { role: "user", kind: "results", at: "t", blocks: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "能建。我先看一下任务板。" }, { type: "tool_use", id: "2", name: "Tasks", input: {} }] }] as never, []);
+  assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
+  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) as (target: Fake, entries: unknown[]) => unknown;
+  drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
+  assert.deepEqual(thread.kids.map(node => node.text), ["能建。我先看一下任务板。"], "drawn as said; commentary nobody was shown stays out");
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
   assert.equal(f.chat.live, null, "and the record's copy replaces it when the turn ends");
 });
@@ -387,7 +397,7 @@ function chatComposerTest() {
     window: {}, next, navigator, $: (id: keyof typeof nodes) => nodes[id],
     need, watchOnly: () => false, composerCanSend: async () => true, rereadRole: () => {},
     waitsOnPerson: () => true, pendingCards: () => [],
-    sayNeed: (row: { id: string }, text: string) => postJson("/api/tasks/update", { id: row.id, note: text }),
+    sayNeed: (row: { id: string }, text: string, attachments?: string[]) => postJson("/api/tasks/update", { id: row.id, note: text, ...(attachments ? { attachments } : {}) }),
     postJson, render: () => {}, failed: () => {},
     el: (tag: string, cls?: string, text?: string) => fakeEl(tag, cls, text ?? ""), document: { createTextNode: (text: string) => ({ text }), querySelector: () => main },
     XMLHttpRequest, boxById: () => ({ id: "own", ...sandbox }), boxes: { own: "own", starting: false }, canOperateInstallation: () => true, startBox: () => {},
@@ -457,9 +467,15 @@ test("what would be refused is said on the chip before anything is sent; a stopp
   const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
   const add = (...files: Array<{ name: string; type: string; size: number }>) => run("attachFiles")(files);
   const chip = (index: number) => f.attachRow.kids[index]!.kids.find(kid => kid.cls === "sz")!.text;
-  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "clip.mp4", type: "video/mp4", size: 10 }, { name: "big.zip", type: "application/zip", size: 21 * 1024 * 1024 });
-  assert.deepEqual([chip(0), chip(1), chip(2), f.uploads.length], ["ui.attach.tooLarge", "ui.attach.type", "ui.attach.tooLarge", 0], "said before upload, in plain words");
-  run("attach.items = []");
+  // Any type goes (a Linux binary has none); only size is said before upload: a picture 10 MB, anything else 200 MB.
+  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "aimdr_linux_amd64", type: "", size: 80 * 1024 * 1024 },
+    { name: "clip.mp4", type: "video/mp4", size: 10 }, { name: "disk.img", type: "application/octet-stream", size: 201 * 1024 * 1024 });
+  assert.deepEqual([chip(0), chip(1), chip(2), chip(3)], ["ui.attach.tooLarge", "ui.attach.uploading", "ui.attach.uploading", "ui.attach.tooLarge"], "said before upload, in plain words");
+  assert.deepEqual(f.uploads.map(up => up.headers["content-type"]), ["application/octet-stream", "video/mp4"], "an 80 MB binary and a video go up");
+  // Every byte sent: the chip says the file is going into the sandbox, not a stuck 100%.
+  (f.uploads[0]!.upload as { onload?: () => void }).onload!();
+  assert.equal(chip(1), "ui.attach.placing");
+  run("attach.items = []"); f.uploads.length = 0;
   add(...Array.from({ length: 11 }, (_, n) => ({ name: `f${n}.txt`, type: "text/plain", size: 1 })));
   assert.deepEqual([f.attachRow.kids.length, f.attachNote.kids[0]!.text], [10, "ui.attach.tooMany"], "ten with one message, and the rest are said not added");
   run("attach.items = []"); f.uploads.length = 0;
@@ -511,11 +527,30 @@ test("files go with the next message, with words or without; while one uploads o
   const bare = f.press(); await f.settle();
   assert.deepEqual(JSON.parse(JSON.stringify([(f.posts[1]!.body as { text: string }).text, (f.posts[1]!.body as { attachments: string[] }).attachments])), ["", ["up_2"]]);
   f.posts[1]!.accept(); await bare;
+  // After Reply on a card, the files go with the reply, by the same path a typed reply takes (INV-2492).
+  f.withCard("card-1"); f.need.replying = "card-1";
+  run("attachFiles")([{ name: "aimdr", type: "", size: 80 * 1024 * 1024 }]);
+  Object.assign(f.uploads[2]!, { status: 200, responseText: JSON.stringify({ ...done, id: "up_3", name: "aimdr" }) }); f.uploads[2]!.onload!();
+  const replied = f.press(); await f.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify([f.posts[2]!.path, f.posts[2]!.body])), ["/api/tasks/update", { id: "card-1", note: "", attachments: ["up_3"] }]);
+  f.posts[2]!.accept(); await replied;
+  assert.equal(f.attachRow.kids.length, 0, "sent with the reply: the chips go");
+  const sayNeed = pageFunction("sayNeed", { agentName: () => "Ada", chat: { conversation: "main" }, Object, postJson: (path: string, body: unknown) => { f.posts.push({ path, body } as never); return new Promise(() => {}); } });
+  void sayNeed({ id: "card-1", assigneeId: "ada" }, "", ["up_3"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.posts.at(-1)!.body)), { id: "card-1", note: "", attachments: ["up_3"], conversation: "main" }, "the page's reply names the conversation its files were uploaded to");
+  f.posts.pop(); f.need.replying = "";
   // A failed file holds the message until it is retried or removed.
   run("attachFiles")([{ name: "c.txt", type: "text/plain", size: 1 }]);
-  Object.assign(f.uploads[2]!, { status: 500, responseText: "{}" }); f.uploads[2]!.onload!();
+  Object.assign(f.uploads[3]!, { status: 500, responseText: "{}" }); f.uploads[3]!.onload!();
   f.input.value = "and this"; await f.press();
-  assert.deepEqual([f.posts.length, f.status.textContent], [2, "ui.attach.fixFailed"]);
+  assert.deepEqual([f.posts.length, f.status.textContent], [3, "ui.attach.fixFailed"]);
+});
+
+test("a reply of files alone is heard when the record holds those files, not because an earlier answer on the work was (INV-2492)", () => {
+  const earlier = { kind: "text", role: "user", text: "first answer", answers: { task: "t1" } };
+  const heard = (entries: unknown[]) => pageFunction("receiptHeard", { chat: { entries } })({ id: "t1", receipt: { text: "", handed: [{ path: "/w/inbox/aimdr" }] } });
+  assert.equal(heard([earlier]), false, "still drawn as the person's bubble until the record has it");
+  assert.equal(heard([earlier, { ...earlier, text: "", handed: [{ path: "/w/inbox/aimdr" }] }]), true);
 });
 
 test("a person's bubble draws what it carried: a picture as a thumbnail, a file as a card, each opening through the sandbox's file route (INV-2492)", () => {
@@ -643,6 +678,8 @@ test("a sent message shows until the record holds it, by id, only in its own con
   const ownTurn = (entries: unknown[]) => pageFunction("ownTurn", { chat: { entries } })() as boolean;
   assert.equal(ownTurn(older), false, "the bug: with the person's message missing, the newest entry is older work");
   assert.equal(ownTurn(before.entries), true, "with it shown, what runs now is the person's turn");
+  // INV-2495: it waits at the end, below what the agent is saying now, not among the record's entries; it still makes the turn theirs.
+  assert.equal((pageFunction("ownTurn", { chat: { entries: older, unread: before.entries.slice(2) } }) as () => boolean)(), true, "drawn below the live words, still the person's turn");
 
   const f = chatComposerTest();
   f.input.value = "我设置了新的模型，测试一下";

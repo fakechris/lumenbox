@@ -2,8 +2,9 @@
  * The page's two ways of putting a file in a sandbox:
  *
  * - `POST /api/upload?agent=&conversation=&name=` (INV-2492): a file given to an agent in its conversation from the composer —
- *   "+" → Upload a file…, a drop on the conversation, a paste. The body is the bytes, `Content-Type` their type. It goes where a
- *   phone's upload goes, by the same function (conversation-uploads.ts): the client names the file, never where it lands. Who
+ *   "+" → Upload a file…, a drop on the conversation, a paste. The body is the bytes, `Content-Type` their type, any type, up to
+ *   200 MB, streamed to disk and on into the sandbox (upload-spool.ts). It goes where a phone's upload goes, by the same
+ *   function (conversation-uploads.ts): the client names the file, never where it lands. Who
  *   may upload is who may message that agent (the page's `refused`, which asks whether the person may enter its sandbox), and
  *   the store asks again. The answer's `id` is sent with the message (`POST /api/prompt` `attachments`).
  * - `POST /api/file` (the screen panel's Files tab): a file put at a path in the installation's own work folder, by someone who
@@ -11,16 +12,29 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { isForkChild } from "../host/pending-work.ts";
 import { apiError } from "./api-error.ts";
 import type { ChatAccess } from "./client-api/conversations.ts";
 import { conversationIdOf } from "./client-api/conversations.ts";
-import { UPLOAD_MAX_BYTES, acceptUpload, attachedUploads, withAttachments } from "./conversation-uploads.ts";
+import { PAGE_FILE_MAX_BYTES, UPLOAD_SPOOL_BUDGET, acceptUpload, attachedUploads, withAttachments } from "./conversation-uploads.ts";
+import { UploadSpool } from "./upload-spool.ts";
 import { withinWork } from "./work-file-routes.ts";
 
-const STATUS = { "upload-type-refused": 415, "upload-too-large": 413, "box-not-running": 503, "box-not-yours": 403 } as const;
+const STATUS = {
+  "upload-type-refused": 415, "upload-too-large": 413, "box-not-running": 503, "box-not-yours": 403, "box-needs-update": 409, "uploads-busy": 503, "upload-cancelled": 400,
+} as const;
+
+/** One spool per installation's home, made the first time a file is sent (upload-spool.ts). */
+const spools = new Map<string, UploadSpool>();
+function spoolOf(home: string, log: (line: string) => void): UploadSpool {
+  const dir = join(home, "uploads");
+  let spool = spools.get(dir);
+  if (spool === undefined) { spool = new UploadSpool(dir, UPLOAD_SPOOL_BUDGET, log); spools.set(dir, spool); }
+  return spool;
+}
 
 export interface UploadRouteDeps {
   send: (res: ServerResponse, status: number, body: unknown) => void;
@@ -31,21 +45,11 @@ export interface UploadRouteDeps {
   /** Who is asking, as the roster names them; undefined for the installation's own credential. */
   personId: string | undefined;
   files: Pick<ChatAccess, "store" | "uploads">;
+  /** This installation's home: the spool lives under it. */
+  home: string;
+  log: (line: string) => void;
   /** The installation's own work folder and the client that reaches it (`POST /api/file`). */
   ownWork: () => { work: string; client: Pick<BoxClient, "uploadFile"> | undefined };
-}
-
-/** A body of bytes, at most `UPLOAD_MAX_BYTES`; undefined when it is more. */
-async function readBytes(req: IncomingMessage): Promise<Buffer | undefined> {
-  if (Number(req.headers["content-length"] ?? "0") > UPLOAD_MAX_BYTES) return undefined;
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    total += (chunk as Buffer).length;
-    if (total > UPLOAD_MAX_BYTES) return undefined;
-    chunks.push(chunk as Buffer);
-  }
-  return Buffer.concat(chunks);
 }
 
 export async function uploadRoute(route: string, req: IncomingMessage, url: URL, res: ServerResponse, deps: UploadRouteDeps): Promise<boolean> {
@@ -55,12 +59,23 @@ export async function uploadRoute(route: string, req: IncomingMessage, url: URL,
     if (!deps.has(agentId)) { send(res, 404, apiError("agent-unknown", { agent: agentId })); return true; }
     if (deps.refused(agentId)) return true;
     if (isForkChild(conversation)) { send(res, 409, apiError("fork-read-only")); return true; }
-    const bytes = await readBytes(req);
-    if (bytes === undefined) { req.resume(); send(res, 413, apiError("upload-too-large")); return true; }
+    // Streamed to this installation's disk, cut at the cap, then into the sandbox in parts: never whole in memory (INV-2492).
+    const spooled = await spoolOf(deps.home, deps.log).receive(req, PAGE_FILE_MAX_BYTES);
+    if ("refused" in spooled) {
+      // Cut mid-body: the rest is never read, so this connection ends with the answer rather than carrying another request.
+      if (!req.complete) res.setHeader("connection", "close");
+      if (!res.destroyed) send(res, STATUS[spooled.refused], apiError(spooled.refused));
+      return true;
+    }
     const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() || "application/octet-stream";
-    const record = await acceptUpload(deps.files, {
-      agentId, conversation, conversationId: conversationIdOf(agentId, conversation), personId: deps.personId, name: url.searchParams.get("name") ?? "", type, bytes,
-    });
+    let record: Awaited<ReturnType<typeof acceptUpload>>;
+    try {
+      record = await acceptUpload(deps.files, {
+        agentId, conversation, conversationId: conversationIdOf(agentId, conversation), personId: deps.personId, name: url.searchParams.get("name") ?? "", type, spooled,
+      });
+    } finally {
+      spooled.release(); // in the sandbox now, or not going there: either way the host's copy goes
+    }
     if ("refused" in record) { send(res, STATUS[record.refused], apiError(record.refused)); return true; }
     send(res, 200, { id: record.id, name: record.name, path: record.path, mimeType: record.mimeType, kind: record.kind, sizeBytes: record.sizeBytes });
     return true;
