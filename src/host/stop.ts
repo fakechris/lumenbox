@@ -1,0 +1,35 @@
+import type { AgentBus } from "../agents/bus.ts";
+import type { PolicyGate } from "./policy.ts";
+
+/**
+ * A person's Stop, from any door (INV-2421): the page, a chat's /stop, the phone. What is next is refused (the
+ * policy flag, cleared when the next turn starts) and what runs now ends now: the bus aborts the turn's signal, so
+ * the model stream is cut and a wait gives up, instead of the turn running on to its next step — which was up to a
+ * minute in which the button seemed to do nothing.
+ */
+export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user"): void {
+  policy.stop(agentId, by);
+  bus.interruptAgents([agentId], "stopped");
+}
+
+/**
+ * A wait a person's Stop ends at once (INV-2421).
+ *
+ * Pressing Stop aborts the turn's signal, but a tool awaited in full held the turn until it returned: a shell
+ * command up to its foreground window, a wait on a job up to its timeout — a minute of nothing on the page. This
+ * resolves `undefined` the moment the signal aborts *because a person stopped the agent*; any other abort (a
+ * priority message, a box going away) keeps the old behaviour of waiting for the result. The work itself is not
+ * cancelled here: the caller decides what becomes of it.
+ */
+export function unlessStopped<T>(work: Promise<T>, signal: AbortSignal | undefined, stopped: () => boolean): Promise<T | undefined> {
+  if (signal === undefined) return work;
+  if (signal.aborted && stopped()) return Promise.resolve(undefined);
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = () => { if (stopped()) resolve(undefined); };
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}

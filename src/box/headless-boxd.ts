@@ -7,17 +7,35 @@
 
 import { join, resolve } from "node:path";
 import type { Repository } from "../host/bundles.ts";
+import { minimalEnv } from "../host/minimal-env.ts";
+import { loginPath } from "../host/agent-shell.ts";
+
+/**
+ * What the daemon reads of the environment it is started from besides `minimalEnv` (INV-2408): its own
+ * settings (`BOXD_*` limits and paths, its crash log), the relay its commands' connections go through, the
+ * installation's home, and the person's ssh-agent socket, which it reads only to hide from every command.
+ * Nothing else: on macOS a command an agent runs can read the environment the daemon started with
+ * (docs/06), so a model key or the app's own token in the caller's environment is not handed on.
+ */
+const DAEMON_VARIABLES = ["BOX_CRASH_LOG", "AGENTBOX_EGRESS_RELAY", "AGENTBOX_EGRESS_TOKEN", "AGENTBOX_NETWORK_EVENTS", "AGENTBOX_HOME", "SSH_AUTH_SOCK"];
+
+/** How one headless daemon is started: where it listens, its token, its work directory and roots. */
+export interface HeadlessBoxd { bind: string; port: number; token: string; workDir: string; repositories: readonly Repository[]; repositoriesFile?: string; screen?: boolean; path?: string }
 
 /**
  * The daemon's environment: headless, bound to `bind` only, files and commands limited to the roots.
+ * Built, not inherited (INV-2408): `minimalEnv` of `base`, the daemon's own variables of it, and what is
+ * set here. `PATH` is the one its commands run with: the login shell's, read once (agent-shell.ts), unless `path` names it.
  * `screen` opens the machine's own screen to the computer tool (INV-1707): an organisation node's
  * choice only (`node run --screen`); `host up` never passes it, and a value inherited from the
  * caller's environment is dropped, so nothing opens a screen by accident.
  */
-export function headlessBoxdEnv(base: NodeJS.ProcessEnv, input: { bind: string; port: number; token: string; workDir: string; repositories: readonly Repository[]; repositoriesFile?: string; screen?: boolean }): NodeJS.ProcessEnv {
-  const { BOXD_NATIVE_SCREEN: _inherited, BOXD_REPOSITORIES_FILE: _file, ...rest } = base;
+export async function headlessBoxdEnv(base: NodeJS.ProcessEnv, input: HeadlessBoxd): Promise<NodeJS.ProcessEnv> {
+  const own = Object.entries(base).filter(([name, value]) => value !== undefined && ((name.startsWith("BOXD_") && name !== "BOXD_NATIVE_SCREEN" && name !== "BOXD_REPOSITORIES_FILE") || DAEMON_VARIABLES.includes(name)));
   return {
-    ...rest,
+    ...minimalEnv(base),
+    ...Object.fromEntries(own),
+    PATH: input.path ?? (await loginPath(base)),
     ...(input.screen === true ? { BOXD_NATIVE_SCREEN: "1" } : {}),
     BOXD_HEADLESS: "1",
     BOXD_BIND: input.bind,

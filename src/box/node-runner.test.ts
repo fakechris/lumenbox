@@ -99,12 +99,21 @@ test("box connect refuses an organisation from a machine with an installation of
   assert.equal(existsSync(join(personal, "runner")), false);
 });
 
+test("the daemon starts from minimalEnv and its own variables: a key or the app's token in the caller's environment is not handed on (INV-2408)", async () => {
+  const { headlessBoxdEnv } = await import("./headless-boxd.ts");
+  const caller = { PATH: "/usr/bin:/bin", HOME: "/h", FAKE_SECRET: "fake-value-123", ANTHROPIC_API_KEY: "fake-key", AGENTBOX_UI_TOKEN: "fake-ui-token", NODE_OPTIONS: "--require /x.js", BOXD_JOB_MEMORY_MB: "512", AGENTBOX_EGRESS_RELAY: "http://relay", SSH_AUTH_SOCK: "/tmp/agent.sock" };
+  const env = await headlessBoxdEnv(caller, { bind: "127.0.0.1", port: 1, token: "t", workDir: "/w", repositories: [], path: "/login/bin:/usr/bin" });
+  for (const name of ["FAKE_SECRET", "ANTHROPIC_API_KEY", "AGENTBOX_UI_TOKEN", "NODE_OPTIONS"]) assert.equal(env[name], undefined, `${name} is not the daemon's`);
+  assert.deepEqual([env.HOME, env.BOXD_JOB_MEMORY_MB, env.AGENTBOX_EGRESS_RELAY, env.SSH_AUTH_SOCK, env.BOXD_TOKEN], ["/h", "512", "http://relay", "/tmp/agent.sock", "t"], "what it reads of its own is kept");
+  assert.equal(env.PATH, "/login/bin:/usr/bin", "its commands' PATH is the login shell's");
+});
+
 test("the machine's screen opens only where the node was started with --screen, and the registration says so (INV-1707)", async t => {
   const { headlessBoxdEnv } = await import("./headless-boxd.ts");
   const { nativeBox } = await import("./node-cli.ts");
   const input = { bind: "127.0.0.1", port: 1, token: "t", workDir: "/w", repositories: [] };
-  assert.equal(headlessBoxdEnv({ BOXD_NATIVE_SCREEN: "1" }, input).BOXD_NATIVE_SCREEN, undefined, "an inherited value opens nothing: host up never opens a screen");
-  assert.equal(headlessBoxdEnv({}, { ...input, screen: true }).BOXD_NATIVE_SCREEN, "1");
+  assert.equal((await headlessBoxdEnv({ BOXD_NATIVE_SCREEN: "1" }, input)).BOXD_NATIVE_SCREEN, undefined, "an inherited value opens nothing: host up never opens a screen");
+  assert.equal((await headlessBoxdEnv({}, { ...input, screen: true })).BOXD_NATIVE_SCREEN, "1");
 
   const home = scratch(t);
   const bundle = join(home, "boxd.cjs");

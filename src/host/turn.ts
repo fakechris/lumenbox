@@ -33,7 +33,7 @@ import type { BoxClient } from "../box/client.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
-import type { PolicyGate } from "./policy.ts";
+import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
 import type { FileVersions } from "./files.ts";
 import type { StepLedger, TurnLedger, ResumeMarker } from "./resume.ts";
@@ -1490,6 +1490,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
   const workId = deps.resumeOf?.workId ?? goal?.workId ?? work?.id ?? (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ?? randomUUID();
   const executionId = randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
+  // A person's Stop aborts the signal right after it sets the flag (orchestrator.stopAgent): noted at that instant,
+  // because a stop pressed while the turn was opening is cleared from the flag by resume() below (INV-2421).
+  let personStopped = false;
+  signal.addEventListener("abort", () => { personStopped ||= deps.policy?.isStopped(agent.id) === true; }, { once: true });
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
     throw new Error("The admitted task binding is no longer valid; no task tool was dispatched.");
   const progressAccess = { agent: (id: string) => registry.has(id) && registry.boxOf(id).id === registry.boxOf(agent.id).id, box: (id: string) => id === registry.boxOf(agent.id).id };
@@ -1578,7 +1582,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       const unfinished = registry.readDurableState(agent.id, conversation).todos?.some(item => item.status !== "done") || !answering && taskHoldsAttention(deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
       const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
       const pendingPeers = (deps.policy?.pending().filter(item=>item.returnTo?.work.id===work.id).length??0) + (bus.workAttention.byId(work.id)?.awaiting.length ?? 0) + bus.relatedPending(agent.id, work) + (deps.pendingWork?.open().filter(item => item.workId === workId && item.kind !== "reminder" && item.kind !== "command").length ?? 0);
-      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
+      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : stoppedBy === "person" ? "done" : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
       bus.workAttention.settle(work, wait === undefined ? "answered" : "waiting", reason, wait);
       // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
       // ending, which the chat door applied and the web door never reached. A turn that put up a card
@@ -2238,11 +2242,17 @@ ${outcome.text}`;
     const openWrite = writePaths.incomplete(writePathKey(agent.id, conversation)); if (openWrite !== undefined) emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite }); // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
+    // Said where the person pressed it, as the refused model call says it: the page draws "Stopped · you · when".
+    if (error instanceof TurnAborted && personStopped) {
+      stoppedBy = "person";
+      const at = new Date().toISOString();
+      registry.appendTranscript(agent.id, { role: "assistant", text: STOPPED_REASON, at, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+    }
     // An end either way. A turn that failed or was aborted is over, and leaving it open would have
     // the next startup try to resume something that already reported itself.
     finish(
       error instanceof TurnAborted ? "aborted" : "failed",
-      error instanceof TurnAborted ? undefined : noteFailureClass(error)
+      error instanceof TurnAborted ? (personStopped ? "person" : undefined) : noteFailureClass(error)
     );
     throw error;
   } finally {

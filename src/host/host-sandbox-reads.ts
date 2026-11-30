@@ -20,11 +20,10 @@
  * The matrix is in docs/solutions/native-box-shell-needs-the-os-sandbox.md. An entry that does not exist
  * on a machine is dropped, so the profile names only what is there.
  *
- * Deliberately not readable: the shell startup files of shells the box does not start (zsh's), npm's,
- * yarn's and pip's user configuration (a registry token lives there, so a private registry is not seen
- * from the box), and everything else in the home directory. bash's startup files are readable because
- * every command is `bash -lc` and bash prints an error for each one it cannot open; what they export is
- * what the daemon's own environment already carries when the person started it from a terminal.
+ * Deliberately not readable: the shell startup files (a command is a non-login `bash -c` that reads none,
+ * INV-2408, agent-shell.ts, so what a profile exports is not readable either), npm's, yarn's and pip's user
+ * configuration (a registry token lives there, so a private registry is not seen from the box), and
+ * everything else in the home directory.
  */
 
 /**
@@ -66,11 +65,6 @@ export const SYSTEM_READS_LINUX = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/
  * the measuring machine and are each toolchain's documented home, allowed by the same reasoning.
  */
 export const TOOL_READS_UNDER_HOME = [
-  // needed: every command is `bash -lc`, and bash prints an error for each startup file it cannot open.
-  ".bash_profile",
-  ".bash_login",
-  ".profile",
-  ".bashrc",
   // needed: git exits 128 on a ~/.gitconfig it cannot read. ~/.config/git is not read: $XDG_CONFIG_HOME is the agent's own.
   ".gitconfig",
   ".gitignore_global",

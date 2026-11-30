@@ -94,7 +94,7 @@ export const SERVER_ERRORS = {
   "err.shared-box-kubernetes": ["这里不能启动团队沙盒。请创建你的沙盒，或请管理员连接一个组织节点。", "A team sandbox cannot be started here. Create your sandbox, or ask an Admin to attach an organisation node."],
   "err.box-unregistered": ["没有登记过的沙盒{box}。", "No registered sandbox {box}."],
   "err.box-named-unknown": ["没有叫{name}的沙盒。", "No sandbox named {name}."],
-  "err.box-id-unknown": ["没有 id 为{box}的沙盒。", "No sandbox with id {box}."],
+  "err.box-cannot-take-agent": ["{box}没有在运行，不能在里面新建智能体。请先启动它，或者建在你的沙盒。", "{box} is not running, so no agent can be made in it. Start it first, or make the agent in your sandbox."],
   "err.box-missing": ["没有沙盒{box}", "No sandbox {box}"],
   "err.desktop-path-unknown": ["不是桌面地址：{path}", "Not a desktop path: {path}"],
   "err.desktop-not-yours": ["你无权使用这个桌面。", "This desktop is not available to this caller."],

@@ -101,6 +101,7 @@ import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } fr
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
 import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
+import { stopAgent } from "./stop.ts";
 import { runTurn, TurnAborted, type TurnDeps, type TurnEvent } from "./turn.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { JobWatch } from "./job-watch.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
@@ -2358,6 +2359,8 @@ export class Orchestrator {
     }).review({ ...input, agentName: agent.profile.name });
   }
 
+  /** A person's Stop, from any door: refused from here on, and ended now (stop.ts, INV-2421). */
+  stopAgent(agentId: string, by = "user"): void { stopAgent(this.policy, this.bus, agentId, by); }
 
   async prompt(
     agentIdOrName: string,

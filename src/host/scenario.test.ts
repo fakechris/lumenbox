@@ -6448,3 +6448,64 @@ test("an agent uses a folder on this computer: reads inside, is refused outside,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// INV-2421: Stop set a flag the turn read at its next step, so a press mid-stream waited for the whole answer (38 s in
+// the walk), one mid-command for the foreground window (8 s) and one mid-wait for the wait's timeout (58 s), with
+// nothing on the page meanwhile. A person's Stop now ends the turn where it is; what it leaves behind is said.
+test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait, and what they sent meanwhile is read next (INV-2421)", async () => {
+  const { stopAgent } = await import("./stop.ts");
+  const { STOPPED_REASON } = await import("./policy.ts");
+  const { JobWatch } = await import("./job-watch.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-stop-"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  let busy: () => void = () => {};
+  const killed: string[] = [], took: Record<string, number> = {}, heard: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], policy,
+    jobWatch: ({ box }) => new JobWatch({ box: () => box, wake: async () => {}, log: () => {} }),
+    // A long command past its foreground window: the box hands it back as a job a moment after the press.
+    shell: (async () => { busy(); await new Promise(resolve => setTimeout(resolve, 200)); return { stdout: "", stderr: "", exit_code: -1, timed_out: false, still_running: { job_id: "job-fg", pid: 1, log_path: "/tmp/job-fg.log" } }; }) as never,
+    box: {
+      // A delegated engine's job, waited on: the wait would hold for its whole timeout.
+      waitForJob: (() => { busy(); return new Promise(() => {}); }) as never,
+      killJob: (async (id: string) => { killed.push(id); return { job_id: id, running: false, command: "", log_path: "", log_bytes: 0 }; }) as never,
+    },
+    script: ({ messages }) => {
+      const last = messages.at(-1)!, said = typeof last.content === "string" ? last.content : JSON.stringify(last.content);
+      if (said.includes("tool_result")) return { say: "done" };
+      heard.push(said);
+      if (said.includes("June")) return { say: "June is fine." };
+      if (said.includes("write")) { busy(); return new Promise(() => {}); } // a stream that is still coming
+      if (said.includes("wait")) return { call: "Jobs", input: { action: "wait", job_id: "job-deleg", timeout_ms: 60_000 } };
+      return { call: "bash", input: { command: "sleep 60" } };
+    },
+    drive: async ({ bus, frontId }) => {
+      for (const ask of ["write the essay", "run the build", "wait for the engine", "run the build again"]) {
+        const started = new Promise<void>(resolve => { busy = resolve; });
+        bus.sendFromUser(frontId, ask);
+        const running = bus.wake(frontId);
+        await started;
+        if (ask.endsWith("again")) bus.sendFromUser(frontId, "and check June"); // sent while it works: queued, "not read yet"
+        const pressed = Date.now();
+        stopAgent(policy, bus, frontId);
+        await running;
+        took[ask] = Date.now() - pressed;
+      }
+      await bus.idle();
+      await new Promise(resolve => setTimeout(resolve, 300)); // the command's hand-off, after the press
+    },
+  });
+  try {
+    for (const [ask, ms] of Object.entries(took)) assert.ok(ms < 1_000, `"${ask}" ended ${ms} ms after Stop (bound 1000 ms)`);
+    assert.deepEqual(killed, ["job-fg", "job-fg"], "the stopped command is ended when it would have run on as a job; the delegated job is not touched");
+    const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id) as TranscriptEntry[];
+    const texts = transcript.map(entry => ("text" in entry ? String(entry.text) : ""));
+    assert.equal(texts.filter(text => text === STOPPED_REASON).length, 4, "each stop leaves the line the page draws as Stopped · you · when");
+    assert.ok(heard.some(text => text.includes("June")), "the message sent before the press is read by the next turn, not lost");
+    assert.equal(texts.at(-1), "June is fine.");
+    assert.equal(policy.isStopped(episode.registry.resolve("Ada").id), false, "the next turn cleared the stop");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

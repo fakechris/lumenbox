@@ -1,0 +1,78 @@
+/**
+ * Where a new agent is made (INV-2420), through the routes that make one. 2026-11-30: on a personal install with
+ * an attached sandbox "grok" that was stopped, the page sent grok's id because one of grok's agents was open, and
+ * the server made the agent there, with no environment to run in. And the sidebar called the owner's only sandbox
+ * a team sandbox.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { AgentRegistry } from "../agents/registry.ts";
+import { Principals } from "../host/principals.ts";
+import { CATALOG_CREWS } from "../host/catalog.ts";
+import { agentTarget } from "./agent-target.ts";
+import { startWebServer } from "./server.ts";
+
+test("nobody named a sandbox: the person's own, else the installation's, else the first that runs — never one that does not", () => {
+  const { defaultTargetOf, targetRefusalOf } = agentTarget;
+  const grok = { id: "grok", connected: false }, lab = { id: "lab", connected: true };
+  assert.equal(defaultTargetOf([grok, lab, { id: "mine", connected: false, yours: true }], "own"), "mine", "their own, even stopped: it is started from where it is");
+  assert.equal(defaultTargetOf([grok, { id: "own", connected: true }, lab], "own"), "own");
+  assert.equal(defaultTargetOf([grok, lab], "own"), "lab");
+  assert.equal(defaultTargetOf([grok], "own"), "");
+  assert.deepEqual([grok, lab, { id: "own" }, { id: "mine", yours: true }].map(box => targetRefusalOf(box, "own")), ["stopped", "", "", ""]);
+});
+
+test("the routes that make an agent use the page's rule: their own sandbox by default, a stopped one refused in words, a team template too", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agent-target-"));
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  let stop: (() => void) | undefined;
+  try {
+    new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }]);
+    const roster = join(home, "principals.json");
+    writeFileSync(roster, JSON.stringify({ ...JSON.parse(readFileSync(roster, "utf8")), installation: { mode: "single-machine", ownerId: "chris" } }));
+    const registry = new AgentRegistry(join(home, "agents"));
+    const grok = registry.attachBox({ id: "grok", name: "grok", kind: "attached", members: "everyone", displayFloor: 1, workDir: "/work", createdAt: "2026-11-30" });
+    registry.create({ name: "Bot Boss", boxId: grok.id });
+    let base = "";
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "target-fixture", useBox: false, onLog: () => {}, onReady: url => { base = url; } });
+    const call = async (path: string, body?: unknown, lang = "en") => {
+      const response = await fetch(`${base}${path}?lang=${lang}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: "Bearer target-fixture", "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: response.status, data: await response.json() as Record<string, unknown> };
+    };
+    const boxOf = (id: unknown) => new AgentRegistry(join(home, "agents")).boxOf(String(id)).id;
+
+    const made = await call("/api/agents", { name: "Newbie" });
+    assert.equal(made.status, 200);
+    assert.equal(boxOf(made.data.id), registry.box.id, "no sandbox named: the person's own");
+    const before = new AgentRegistry(join(home, "agents")).list().length;
+    const refused = await call("/api/agents", { name: "Stray", boxId: grok.id });
+    assert.deepEqual([refused.status, refused.data.code, refused.data.error], [409, "box-cannot-take-agent", "grok is not running, so no agent can be made in it. Start it first, or make the agent in your sandbox."]);
+    assert.equal((await call("/api/agents", { name: "Stray", boxId: grok.id }, "zh")).data.error, "grok 没有在运行，不能在里面新建智能体。请先启动它，或者建在你的沙盒。");
+    const crew = CATALOG_CREWS[0]!;
+    assert.equal((await call("/api/templates/stamp", { catalogSlug: crew.slug, boxId: grok.id })).status, 409, "a team template is refused whole");
+    assert.equal(new AgentRegistry(join(home, "agents")).list().length, before, "and nothing was made in a sandbox that does not run");
+    const team = await call("/api/templates/stamp", { catalogSlug: crew.slug });
+    assert.equal(team.status, 200);
+    const created = team.data.created as { id: string }[];
+    assert.equal(created.length, crew.members.length);
+    assert.deepEqual([...new Set(created.map(row => boxOf(row.id)))], [registry.box.id], "every member of the team in the person's own sandbox");
+
+    // "Team sandbox" is said only when more than one person can enter: the owner alone is not a team.
+    const shared = async () => ((await call("/api/boxes")).data.boxes as { id: string; shared?: boolean }[]).map(box => box.shared === true);
+    assert.deepEqual(await shared(), [false, false]);
+    const { installation: _personal, ...organisation } = JSON.parse(readFileSync(roster, "utf8")); // a personal install has one person; an organisation may have two
+    writeFileSync(roster, JSON.stringify(organisation));
+    new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }, { id: "dana", name: "Dana", role: "driver", identities: ["web:dana"] }]);
+    await call("/api/boxes/update", { name: "grok", members: ["chris"] });
+    assert.deepEqual(await shared(), [true, false], "a second person enters the open one; the one only Chris is in stays his");
+  } finally {
+    stop?.();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+});

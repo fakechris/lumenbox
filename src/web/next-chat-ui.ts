@@ -56,8 +56,8 @@ function agentRow(agent) {
 
 /**
  * The sidebar (docs/112 §4): a heading per sandbox this person may use — "Your sandbox · Ready" for theirs — with the agents
- * in it under it, and why one is not ready with the button that works (first-screen-ui.ts). The one pressed is where a new
- * agent goes and what the team chips narrow.
+ * in it under it, and why one is not ready with the button that works (first-screen-ui.ts). The one pressed is what the team
+ * chips narrow; a new agent goes in the person's own sandbox unless they choose another (memberTarget, INV-2420).
  */
 function renderSide() {
   var known = boxesKnown(), sandboxes = mySandboxes(known), list = $("agents");
@@ -85,7 +85,7 @@ function renderSide() {
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; }
+  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; if (typeof clearChatJump === "function") clearChatJump(); }
   chat.agentId = agentId;
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
@@ -305,7 +305,7 @@ function renderThread(view) {
   if (chat.find) {
     var found = conversationEntries().filter(function (entry) { return threadFinds(entry, chat.find); });
     found.forEach(function (entry) { thread.appendChild(bubble(entry)); });
-    renderThreadTools(found.length); view.appendChild(thread);
+    renderThreadTools(found.length); view.appendChild(thread); if (typeof renderChatJump === "function") renderChatJump(view);
     return;
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
@@ -339,11 +339,12 @@ function renderThread(view) {
     if (own) (chat.live.kept || []).forEach(function (text) { thread.appendChild(bubble({ role: "assistant", text: text }, true)); });
     if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
     unreadBubbles(thread, agent);
-    var bar = el("div", "livebar"), stop = el("button", "act", t("ui.next.chat.stop"));
+    // Stop is the composer's button (next-stop-ui.ts); this line says what it is doing, and once pressed, what it waits on.
+    var bar = el("div", "livebar"), name = agent ? agent.name : "";
     bar.appendChild(el("span", "dot"));
-    bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: agent ? agent.name : "" }) : t("ui.next.chat.busyElsewhere", { name: agent ? agent.name : "" })));
-    stop.addEventListener("click", function () { postJson("/api/stop", { agent: chat.agentId }).catch(failed); });
-    bar.appendChild(stop); thread.appendChild(bar);
+    if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
+    else bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
+    thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
@@ -351,6 +352,7 @@ function renderThread(view) {
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
   if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
   chat.jump = false;
+  if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
 }
 
 function renderChat(view) {
@@ -498,6 +500,7 @@ function renderChatSend() {
   status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || "";
   status.hidden = !status.textContent;
   $("composer-send").disabled = watchOnly() || pending;
+  renderStopSend();
 }
 
 async function sendMessage() {
@@ -528,6 +531,7 @@ async function sendMessage() {
       setChatDraft(key, "");
       if (stillHere() && to) openChat(agent);
     }
+    if (typeof clearChatJump === "function") clearChatJump();
     if (!reply && stillHere()) { chat.jump = true; loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
@@ -560,6 +564,7 @@ function chatEvent(event) {
   }
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); render(); }
   else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); render(); }
+  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) render(); // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") { chat.live = null; chat.liveSurfaces = {}; loadThread(); }
   else if (event.type === "question_expired") { chat.expired[event.question] = true; render(); }
   else if (event.type === "prompt" || event.type === "reset") loadThread();
@@ -570,9 +575,10 @@ function chatStart() {
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
   input.addEventListener("keydown", function (event) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); }
-    else if (event.key === "Escape" && stopReplying()) event.preventDefault(); // Esc leaves a reply to a card, as × does
+    else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // a reply to a card first, then Stop (next-stop-ui.ts)
   });
-  input.addEventListener("input", function () { sizeChatComposer(input); });
+  input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });
+  stopStart();
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { next.view = "chat"; delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");

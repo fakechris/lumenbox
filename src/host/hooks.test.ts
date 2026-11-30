@@ -80,6 +80,20 @@ test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches 
   }
 });
 
+test("a hook runs with minimalEnv of the server's, its passEnv names and CLAUDE_PROJECT_DIR: a key it did not name is not in what reaches the model (INV-2408)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-"));
+  try {
+    const command = 'echo "secret=${FAKE_SECRET:-absent} named=${FAKE_NAMED:-absent} dir=$CLAUDE_PROJECT_DIR" >&2; exit 2';
+    const config = parseHooksConfig({ PreToolUse: [{ hooks: [{ type: "command", command, passEnv: ["FAKE_NAMED", "not a name", 7] }] }] });
+    assert.deepEqual(config.PreToolUse?.[0]?.hooks[0]?.passEnv, ["FAKE_NAMED"], "only variable names are kept");
+    const environment = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, FAKE_SECRET: "fake-value-123", FAKE_NAMED: "fake-named-456" };
+    const outcome = await new HookRunner({ path: null, config, cwd: root, environment }).run("PreToolUse", { tool_name: "bash", tool_input: {} });
+    assert.deepEqual(outcome, { blocked: true, reason: `secret=absent named=fake-named-456 dir=${root}`, ran: 1 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a hook that cannot run or times out is a log line, never a block", async () => {
   const lines: string[] = [];
   const runner = new HookRunner({

@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -143,28 +143,31 @@ test("where the sandbox is unavailable nothing runs — not a command, not a job
   }
 });
 
-test("on the person's machine a command, a job and an engine get only the minimal environment, the request's variables and the state directory — not the daemon's keys (INV-2404)", async () => {
+test("on the person's machine a command, a job and an engine get only the minimal environment, the request's variables and the state directory — not the daemon's keys (INV-2404), and no profile runs (INV-2408)", async () => {
   const m = machine();
   // The daemon's environment, faked: what started it may have held model keys and the page token. A
   // fake home, so the login shell reads no profile of the real one.
   const fake = { FAKE_MODEL_KEY: "sk-fake-model-key", AGENTBOX_UI_TOKEN: "fake-ui-token", SSH_AUTH_SOCK: join(m.root, "agent.sock"), LANG: "en_US.UTF-8", HOME: m.dirs.home };
+  // And a profile that exports a fake key and prints noise (INV-2408): on the person's machine no command runs it.
+  writeFileSync(join(m.dirs.home, ".bash_profile"), 'echo profile-noise\necho "profile-noise: No such file or directory" >&2\nexport FAKE_PROFILE_KEY=fake-value-123\n');
   const saved = Object.fromEntries(Object.keys(fake).map(name => [name, process.env[name]]));
   Object.assign(process.env, fake);
   // A confinement that runs the command as given: what is under test is the environment, not the sandbox.
   const confine = { wrap: (command: string, args: readonly string[]) => ({ command, args: [...args], wrapped: { command, args: [...args], env: {}, mechanism: "bwrap" as const, rules: [] }, env: { CODEX_HOME: join(m.dirs.work, ".state", "codex") } }), violations: () => undefined, bridge: () => undefined, describe: () => "", state: () => ({ active: true }) };
-  const probe = 'printf "%s %s %s %s %s %s " "${FAKE_MODEL_KEY:-absent}" "${AGENTBOX_UI_TOKEN:-absent}" "${SSH_AUTH_SOCK:-absent}" "${LANG:-absent}" "${GRANTED:-absent}" "${CODEX_HOME:-absent}"; command -v ls >/dev/null && printf found';
-  const expected = `absent absent absent en_US.UTF-8 granted-by-name ${join(m.dirs.work, ".state", "codex")} found`;
+  const probe = 'printf "%s %s %s %s %s %s %s " "${FAKE_PROFILE_KEY:-absent}" "${FAKE_MODEL_KEY:-absent}" "${AGENTBOX_UI_TOKEN:-absent}" "${SSH_AUTH_SOCK:-absent}" "${LANG:-absent}" "${GRANTED:-absent}" "${CODEX_HOME:-absent}"; command -v ls >/dev/null && printf found';
+  const expected = `absent absent absent absent en_US.UTF-8 granted-by-name ${join(m.dirs.work, ".state", "codex")} found`;
   try {
     const shell = await runShell({ command: probe, cwd: m.dirs.work, actor: "agent:a1", env: { GRANTED: "granted-by-name" } }, {}, undefined, confine);
-    assert.equal(shell.stdout.trim().split("\n").at(-1), expected, "a command: no daemon key, the request's variable and the state directory, and ls still resolves");
+    assert.equal(shell.stdout.trim(), expected, "a command: no daemon key, no profile's key or noise, the request's variable and the state directory, and ls still resolves");
+    assert.doesNotMatch(shell.stderr, /profile-noise/, "the profile did not run");
     const jobs = new JobService(join(m.dirs.work, ".jobs"));
     const job = jobs.start({ command: probe, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, actor: "agent:a1", confine });
     const ended = await jobs.wait({ job_id: job.job_id, timeout_ms: 20_000 });
-    assert.equal(ended?.tail.trim().split("\n").at(-1), expected, "a job: the same");
+    assert.equal(ended?.tail.trim(), expected, "a job: the same");
     const engines = new AcpService(join(m.dirs.work, ".acp"));
     const seen = join(m.dirs.work, "engine-env.txt");
     await assert.rejects(engines.open({ session_id: "job-0123abce", command: `{ ${probe}; } > ${JSON.stringify(seen)}`, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, confine }), "not an engine, so the open fails once it has written");
-    assert.equal(readFileSync(seen, "utf8").trim().split("\n").at(-1), expected, "an engine: the same");
+    assert.equal(readFileSync(seen, "utf8").trim(), expected, "an engine: the same");
     // A Docker box is unconfined and keeps the container's environment less the box's own token.
     const docker = await runShell({ command: 'printf "%s" "${FAKE_MODEL_KEY:-absent}"' });
     assert.equal(docker.stdout.trim().split("\n").at(-1), "sk-fake-model-key", "in a container the container's environment is the agent's");
@@ -299,6 +302,29 @@ int main(int argc, char **argv) {
   return 0;
 }
 `;
+
+test("under the real sandbox: another process's environment is not read through ps or /proc, while unconfined it is (INV-2408)", { skip: realSkip }, async () => {
+  const m = machine();
+  // A decoy of the same user holding a fake key, as the server or the daemon holds a real one: node, like them, not a platform binary.
+  const decoy = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { env: { FAKE_SECRET: "fake-value-123" }, stdio: "ignore" });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const look = process.platform === "linux" ? `tr '\\0' '\\n' < /proc/${decoy.pid}/environ; ps eww -p ${decoy.pid}` : `/bin/ps eww -p ${decoy.pid}`;
+    const bare = spawnSync("/bin/sh", ["-c", look], { encoding: "utf8" });
+    assert.match(bare.stdout, /FAKE_SECRET=fake-value-123/, "the control: unconfined, the same user reads it");
+    const confine = confinementFor({ headless: true, roots: () => m.roots, workDir: m.dirs.work, egressPort: () => undefined, log: () => undefined, systemTmp: m.dirs.tmp, sandbox: new HostSandbox({ home: m.dirs.home, tmp: m.dirs.tmp, systemTmp: m.dirs.tmp }) })!;
+    const confined = await runShell({ command: look, cwd: m.dirs.work, actor: "agent:a1", env: { HOME: m.dirs.home } }, {}, undefined, confine);
+    assert.doesNotMatch(confined.stdout + confined.stderr, /fake-value-123/, "a box command does not");
+    // A RunOnHost command's rules (reads open) are the same here: Linux's pid namespace, macOS's refusal to start the setuid ps.
+    const wrapped = new HostSandbox({ home: m.dirs.home, tmp: m.dirs.tmp }).wrap("/bin/sh", ["-c", look], { cwd: m.dirs.work });
+    const host = spawnSync(wrapped.command, wrapped.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: m.dirs.home, ...wrapped.env } });
+    assert.doesNotMatch(host.stdout + host.stderr, /fake-value-123/, "nor a host command");
+    // Not asserted, because it holds on macOS (docs/06): a program of the command's own calling sysctl(KERN_PROCARGS2) reads it there.
+  } finally {
+    decoy.kill();
+    m.dispose();
+  }
+});
 
 test("under the real sandbox on macOS: no Keychain item can be read, through the security tool or through Security.framework (INV-1711)", { skip: unavailable ?? (process.platform === "darwin" ? undefined : "the Keychain is macOS") }, async () => {
   const m = machine();
