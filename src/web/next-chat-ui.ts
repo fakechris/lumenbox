@@ -168,8 +168,26 @@ function bubble(entry, bare) {
 function unreadBubbles(thread, agent) {
   chat.unread.forEach(function (entry) {
     var said = bubble(entry);
-    if (entry.unread) said.appendChild(el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet")));
+    if (entry.unread) {
+      var mark = el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
+      if (entry.canSendNow && !watchOnly()) {
+        var send = el("button", "send-now", t("ui.next.chat.sendNow"));
+        send.type = "button"; send.disabled = !chat.live || chat.live.stopping || chat.live.interrupting;
+        send.addEventListener("click", function () { sendQueuedNow(entry.causedBy[0]); });
+        mark.appendChild(send);
+      }
+      said.appendChild(mark);
+    }
     thread.appendChild(said);
+  });
+}
+function sendQueuedNow(messageId) {
+  var live = chat.live;
+  if (!live || live.stopping || live.interrupting || watchOnly()) return;
+  live.interrupting = true; render();
+  postJson("/api/send-now", { agent: chat.agentId, conversation: chat.conversation, messageId: messageId }).catch(function (error) {
+    if (chat.live === live) { live.interrupting = false; render(); loadThread(); }
+    if (error.status !== 404) failed(error);
   });
 }
 function fold(summary, lines) {
@@ -343,6 +361,8 @@ function renderThread(view) {
     var bar = el("div", "livebar"), name = agent ? agent.name : "";
     bar.appendChild(el("span", "dot"));
     if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
+    else if (chat.live.interrupting) bar.appendChild(el("span", "", chat.live.doing
+      ? t("ui.next.chat.interruptingStep", { step: chat.live.doing }) : t("ui.next.chat.interrupting")));
     else bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
     thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
@@ -508,7 +528,7 @@ function renderChatSend() {
   renderAttach(); renderStopSend();
 }
 
-async function sendMessage() {
+async function sendMessage(now) {
   var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), files = attachCount() ? attachReady() : null;
   if ((!text && !files) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
   // Files go with the message once each is up; until then, or while one failed, the message waits and says why (INV-2492).
@@ -526,6 +546,7 @@ async function sendMessage() {
     try {
       var reply = !to && sendReply(text, files && files.ids), messageId = newMessageId(), said = to ? to.text : text; // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
+      if (now && chat.live && text && !to) body.sendNow = true;
       await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
       if (files) attachSent(files.ids);
@@ -554,7 +575,13 @@ function chatEvent(event) {
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
-  else if (event.type === "steered") loadThread(); // taken into the running turn: read now, and in the record (INV-2386)
+  else if (event.type === "steered") {
+    if (chat.live && chat.live.interrupting) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
+    loadThread();
+  }
+  else if (event.type === "step_interrupted" && chat.live) {
+    chat.live.interrupting = true; chat.live.text = ""; render();
+  }
   else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text += event.delta; render(); }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.
   else if (event.type === "interim" && typeof event.text === "string" && ownTurn()) {
@@ -584,7 +611,7 @@ function chatStart() {
   var input = $("composer-text");
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
   input.addEventListener("keydown", function (event) {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); }
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(event.metaKey || event.ctrlKey); }
     else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // the skill menu, a reply to a card, then Stop (next-stop-ui.ts)
   });
   input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });

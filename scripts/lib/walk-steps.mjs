@@ -238,6 +238,30 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "Send now waits for the named step, then clears both marks in place",
+    act: async c => {
+      await c.send(c.w.sendNowBusy);
+      await until(c.page, async () => (await c.seen()).live.some(line => inc(line, "annual.txt")), 10000, 50);
+      await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
+      const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendNow") });
+      await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
+      await actions.last().click();
+      c.sendNowWaiting = (await c.seen()).live.find(line => inc(line, c.t("ui.next.chat.interruptingStep", { step: "" }).split(/[「]/)[0]) && inc(line, "annual.txt"));
+      await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
+      await c.idle();
+    },
+    expect: async (c, seen) => {
+      const bubbles = seen.bubbles.map(bubble => bubble.text);
+      const first = bubbles.indexOf(c.w.sendNowFirst), second = bubbles.indexOf(c.w.sendNowSecond);
+      return [
+        ...want(!!c.sendNowWaiting, "the press did not immediately name the step it is waiting for"),
+        ...want(seen.unread === 0 && !(await c.page.locator(".send-now").count()), "the actions or unread marks stayed after delivery"),
+        ...want(first >= 0 && second === first + 1, "the queued messages did not stay together in their original order"),
+      ];
+    },
+    needs: 0,
+  },
+  {
     // INV-2495: the agent's words were on screen above the person's message when it was sent; once the turn took it in, the
     // message stood above them. Read at each moment it could move: sent, taken in, the turn ended, and after a reload.
     name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",

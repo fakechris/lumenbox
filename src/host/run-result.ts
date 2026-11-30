@@ -9,6 +9,7 @@
  * failed.
  */
 
+import { SEND_NOW } from "../agents/step-interrupt.ts";
 import { NEEDS_THIS_COMPUTER, takeRoutineRefusal } from "./local-routine.ts";
 
 export type RunResult = "done" | "partial" | "failed";
@@ -42,6 +43,7 @@ export function routineResult(ends: readonly { how: string; category?: string }[
 export function routineReason(ends: readonly { how: string; category?: string }[]): string | undefined {
   const end = ends.find(e => e.how === "failed" || e.how === "aborted") ?? ends.find(e => e.how === "incomplete");
   if (end === undefined) return undefined;
+  if (end.category === SEND_NOW) return "its turn yielded to a person's Send now";
   const what = end.how === "failed" ? "its turn failed" : end.how === "aborted" ? "its turn was stopped" : "its turn stopped itself before finishing";
   return end.category !== undefined ? `${what} (${end.category})` : what;
 }

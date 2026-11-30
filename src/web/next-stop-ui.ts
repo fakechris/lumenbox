@@ -19,7 +19,8 @@ function renderStopSend() {
   button.replaceChildren();
   if (stop && !pressed) button.appendChild(el("span", "square"));
   button.appendChild(document.createTextNode(t(!stop ? "ui.next.act.send" : pressed ? "ui.next.chat.stopping" : "ui.next.chat.stop")));
-  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : "";
+  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && $("composer-text").value.trim() && !watchOnly()
+    ? t("ui.next.chat.sendNowHint", { shortcut: /Mac/i.test(navigator.platform || "") ? "⌘+Enter" : "Ctrl+Enter" }) : "";
   if (pressed) button.disabled = true;
 }
 

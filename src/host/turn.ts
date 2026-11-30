@@ -22,6 +22,8 @@ import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { watchModelStream, waitForRetry } from "./model-stream.ts";
+import { SEND_NOW, stepInterrupt } from "../agents/step-interrupt.ts";
+import { runToolBatch } from "./tool-batch.ts";
 import { hostBoxWrite } from "./host-box.ts"; import { workDir } from "./box-paths.ts";
 import { randomUUID } from "node:crypto";
 import { buildInfo } from "./build-info.ts";
@@ -1431,6 +1433,7 @@ export async function runTurn(
 }
 
 async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessage[], signal: AbortSignal, deps: TurnDeps): Promise<void> {
+  const step = stepInterrupt(signal);
   if (inbound.length === 0) return;
 
   const { bus, box } = deps; let { client } = deps; // reassigned when a fallback provider takes a round (INV-1578)
@@ -2326,6 +2329,9 @@ ${outcome.text}`;
       emit({ type: "aborted", agentId: agent.id });
       throw new TurnAborted();
     }
+    if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
+    const sendingNow = step.pending === "steer";
+    if (sendingNow) { finishing = false; step.clear(); }
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
@@ -2367,10 +2373,10 @@ ${outcome.text}`;
     const steered = finishing ? [] : deps.bus.takeSteering(agent.id, conversation, messages => {
       // The transcript takes custody before inbox.start. Startup reconciles causedBy
       // against this open turn, including a crash between the two writes.
-      registry.appendTranscript(agent.id, {
-        role: "user", text: buildTurnPrompt(messages), at: new Date().toISOString(),
-        causedBy: messages.map(message => message.id),
-        ...(messages.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(messages),
+      for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
+        role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
+        causedBy: batch.map(message => message.id),
+        ...(batch.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     });
@@ -2514,7 +2520,8 @@ ${outcome.text}`;
       { traceId: turnId }
     );
     roundStartedAt = new Date().toISOString();
-    const deadline = watchModelStream(attemptControl, signal);
+    const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
+    const deadline = watchModelStream(attemptControl, stepSignal);
     let response: Anthropic.Message;
     try {
     const stream = client.messages.stream(
@@ -2565,6 +2572,7 @@ ${outcome.text}`;
         emit({ type: "aborted", agentId: agent.id });
         throw new TurnAborted();
       }
+      if (step.pending) { round -= 1; continue; }
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
       // The request did not fit. This is recoverable and must be recovered from: the alternative is
       // a turn that dies mid-task, which is the worst moment to find out. Shed what can be shed and
@@ -2626,7 +2634,7 @@ ${outcome.text}`;
           discardPartial: outputProduced,
           detail,
         });
-        await waitForRetry(retry.delayMs, signal);
+        await waitForRetry(retry.delayMs, stepSignal);
         if (signal.aborted) {
           emit({ type: "aborted", agentId: agent.id });
           throw new TurnAborted();
@@ -3298,6 +3306,7 @@ ${outcome.text}`;
       }
 
       if (signal.aborted || work && !bus.workAttention!.valid(work, agent.id)) throw new TurnAborted();
+      if (step.pending) return skippedTool(toolUse);
       let outcome: ToolOutcome;
       if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
@@ -3341,7 +3350,7 @@ ${outcome.text}`;
             agent,
             registry,
             bus,
-            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal,
+            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal: stepSignal,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
@@ -3491,38 +3500,14 @@ ${outcome.text}`;
       };
     };
 
-    // Reads run side by side, everything else alone, all in the model's order (docs/31
-    // layer 1c). Three searches asked for together used to cost three round-trips of wall
-    // time; the results still land in the order the calls were made, so nothing downstream
-    // can tell the difference except the clock.
-    const done: (Awaited<ReturnType<typeof runOne>> | undefined)[] = toolUses.map(() => undefined);
-    let at = 0;
-    while (at < toolUses.length) {
-      const first = toolUses[at]!;
-      if (!PARALLEL_SAFE_TOOLS.has(first.name)) {
-        done[at] = await runOne(first);
-        at += 1;
-        continue;
-      }
-      let until = at;
-      while (
-        until < toolUses.length &&
-        until - at < PARALLEL_TOOL_LIMIT &&
-        PARALLEL_SAFE_TOOLS.has(toolUses[until]!.name)
-      ) {
-        until += 1;
-      }
-      const batch = await Promise.all(toolUses.slice(at, until).map(use => runOne(use)));
-      batch.forEach((entry, offset) => {
-        done[at + offset] = entry;
-      });
-      at = until;
+    function skippedTool(use: Anthropic.ToolUseBlock) {
+      return { block: toolResultBlock(use.id, { text: "Not run: a person chose Send now.", isError: true }) };
     }
+    const done = await runToolBatch(toolUses, PARALLEL_SAFE_TOOLS, PARALLEL_TOOL_LIMIT, runOne, (use): Awaited<ReturnType<typeof runOne>> => skippedTool(use), () => !!step.pending);
     // Which call was which, so a kept result says what produced it. The block carries the
     // id and not the name; the name is only here, in the calls that were made.
     const toolNames = new Map(toolUses.map(use => [use.id, use.name] as const));
     for (const entry of done) {
-      if (entry === undefined) continue;
       results.push(redactResult(entry.block, redactHost));
     }
     // The 80% warning rides on the last result of the round, once (INV-1354).
@@ -3532,7 +3517,6 @@ ${outcome.text}`;
       if (Array.isArray(last.content)) last.content.push({ type: "text", text: lines.join("\n") });
     }
     for (const entry of done) {
-      if (entry === undefined) continue;
       if (entry.recordAs !== undefined) withheld.set(entry.block.tool_use_id, entry.recordAs);
     }
 
@@ -3599,6 +3583,7 @@ ${outcome.text}`;
       }
     }
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
+    if (step.pending) continue;
 
     // What this round did, reduced to what decides whether anything is happening. Recorded after the
     // tools ran, so a todo ticked off during the round counts as the change it is.

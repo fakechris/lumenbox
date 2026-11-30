@@ -146,6 +146,7 @@ const kept: Record<string, unknown> = {
   },
   listDir: async (dir: string) => ({ path: dir, entries: [...files.keys()].filter(path => path.startsWith(`${dir}/`)).map(path => ({ name: path.slice(dir.length + 1), type: "file", size: 1 })) }),
   readFile: async (path: string) => {
+    if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
   },

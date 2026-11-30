@@ -153,6 +153,7 @@ h2.group:first-child { margin-top: 0; }
 .msg-me { align-self: flex-end; background: var(--text); color: var(--bg); border-color: var(--text); white-space: pre-wrap; }
 .msg-me.unread { position: relative; opacity: .6; margin-bottom: 6px; } /* room for its mark: two in a row never touch (INV-2398) */
 .unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
+.send-now { margin-inline-start: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 .msg p { margin: 0 0 8px; } .msg p:last-child { margin-bottom: 0; }
 .msg pre { background: var(--bg); padding: 8px 10px; border-radius: 8px; overflow: auto; font-size: 12.5px; }
 .msg code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12.5px; }

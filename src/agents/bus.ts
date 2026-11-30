@@ -22,6 +22,9 @@ import { randomUUID } from "node:crypto";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
 import { readPause } from "./pause.ts";
+import { SEND_NOW, TurnInterrupt } from "./step-interrupt.ts";
+import type { BusEvent, PausedChain } from "./bus-event.ts";
+export type { BusEvent, PausedChain } from "./bus-event.ts";
 import {
   AgentNotFoundError,
   clampMessage,
@@ -43,16 +46,6 @@ export const DUPLICATE_SEND_WINDOW_MS = 10 * 60_000;
 export function teammateHopBudget(): number {
   const raw = Number(process.env.AGENTBOX_TEAMMATE_HOPS ?? 3);
   return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 3;
-}
-
-/** A chain the bus stopped: who was about to message whom, how deep, and when. */
-export interface PausedChain {
-  fromId: string;
-  fromName: string;
-  toId: string;
-  toName: string;
-  hops: number;
-  at: string;
 }
 
 /** Prefix that marks a turn as woken by a teammate rather than the user. */
@@ -97,7 +90,7 @@ export type TurnRunner = (
 interface ActiveTurn {
   workId?: string;
   principalId?: string;
-  controller: AbortController;
+  controller: TurnInterrupt;
   /** True while the running turn was started by the user, not by a wake. */
   userDriven: boolean;
   /** A person's work is moving in this turn — their message, or the host continuing it: side work yields (INV-1824). */
@@ -376,7 +369,7 @@ export class AgentBus {
   }
 
   /** Queues an inbound message and interrupts the recipient if it is priority. */
-  private enqueue(agentId: string, message: InboundMessage): number | undefined {
+  private enqueue(agentId: string, message: InboundMessage, onQueued?: (id: string) => void): number | undefined {
     // Recorded before it is queued, and before the sender is told anything. The other order would
     // acknowledge work that is not yet written down, which is the whole failure being fixed.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
@@ -398,6 +391,7 @@ export class AgentBus {
       }
     }
 
+    if (onQueued) { onQueued(message.id); return admission; }
     if (!message.priority && !personMessage(message)) return admission;
     if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return admission;
 
@@ -483,6 +477,7 @@ export class AgentBus {
       goal?: GoalMarker;
       taskBinding?: TaskBinding;
       principalId?: string;
+      onQueued?: (id: string) => void;
       resumeOf?: ResumeMarker;
       work?: WorkStamp; workRelation?: "new" | "continue";
       audit?: import("../host/audit-context.ts").AuditContext;
@@ -507,7 +502,7 @@ export class AgentBus {
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
-    });
+    }, options.onQueued);
   }
 
   /**
@@ -750,6 +745,22 @@ export class AgentBus {
     }
     return [...stopped];
   }
+
+  sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined): boolean {
+    const message = this.pending.get(agentId)?.find(row => row.id === messageId &&
+      row.principalId === principalId && personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation);
+    if (!message) return false;
+    const running = this.active.get(workerKey(agentId, conversation));
+    if (running && !running.controller.signal.aborted) {
+      const steer = isSteering(message) && message.principalId === running.principalId &&
+        (!this.userWork || message.work?.id === running.workId);
+      if (steer || this.workAttention?.eligible(agentId, conversation, message) !== false) {
+        running.controller.abort(steer ? "steer" : "yield");
+        this.onEvent({ type: "step_interrupted", agentId, conversation, reason: SEND_NOW });
+      }
+    }
+    return true;
+  }
   workQueue(workId: string): {id:string;agentId:string}[] {
     return [...this.pending.entries()].flatMap(([agentId,rows])=>rows.filter(message=>messageWorkId(message)===workId).map(message=>({id:message.id,agentId})));
   }
@@ -801,7 +812,7 @@ export class AgentBus {
       await previous;
       if (this.pauseOf(agentId) !== undefined) return; // paused: its messages stay queued until a person resumes it (INV-1554)
 
-      const controller = new AbortController();
+      const controller = new TurnInterrupt();
       this.active.set(key, {
         controller,
         userDriven: options.userDriven ?? false,
@@ -967,33 +978,3 @@ export class AgentBus {
     return total;
   }
 }
-
-export type BusEvent =
-  | {
-      type: "message_sent";
-      fromId: string;
-      fromName: string;
-      toId: string;
-      toName: string;
-      priority: boolean;
-      text: string;
-    }
-  | { type: "turn_started"; agentId: string; conversation?: string; inboundCount: number }
-  | { type: "turn_finished"; agentId: string; conversation?: string }
-  | { type: "steered"; agentId: string; conversation: string; messageIds: string[] }
-  | {
-      type: "turn_failed";
-      agentId: string;
-      error: string;
-      /**
-       * Messages still queued for this agent, which the failure did not consume.
-       *
-       * Reported because they are kept rather than discarded, and a queue nobody mentions is
-       * indistinguishable from work that was silently thrown away.
-       */
-      waiting: number;
-    }
-  | { type: "turn_interrupted"; agentId: string; reason: string }
-  | { type: "boundary_probe"; agentId: string; kind: string; detail: string }
-  /** The teammate chain budget stopped a send (INV-1277); the attention panel shows the pair. */
-  | ({ type: "chain_paused" } & PausedChain);

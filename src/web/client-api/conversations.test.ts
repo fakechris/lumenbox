@@ -80,10 +80,11 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   };
   const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
   let from = 0;
-  const call = (operationId: string, init: { token: string; id?: string; query?: string; body?: unknown; bytes?: Buffer; type?: string; headers?: Record<string, string> }) => {
+  const call = (operationId: string, init: { token: string; id?: string; messageId?: string; query?: string; body?: unknown; bytes?: Buffer; type?: string; headers?: Record<string, string> }) => {
     const operation = op(operationId);
     from += 1;
-    return fetch(`${base}/api/v1${operation.path.replace("{id}", encodeURIComponent(init.id ?? ""))}${init.query ?? ""}`, {
+    const path = operation.path.replace("{id}", encodeURIComponent(init.id ?? "")).replace("{messageId}", encodeURIComponent(init.messageId ?? ""));
+    return fetch(`${base}/api/v1${path}${init.query ?? ""}`, {
       method: operation.method,
       headers: { authorization: `Bearer ${init.token}`, "x-forwarded-for": `198.51.100.${from % 250}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.type !== undefined ? { "content-type": init.type } : {}), ...init.headers },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : init.bytes !== undefined ? { body: new Uint8Array(init.bytes) } : {}),
@@ -356,6 +357,10 @@ test("the live stream says a message was taken, and ends when the device does; w
   // The agent is paused, so the message waits in its queue: the conversation says it has not been read (INV-2386).
   const listed = await box.read<{ items: { id: string; unreadSentIds?: string[] }[] }>("listConversations", { token: tokens.accessToken });
   assert.deepEqual(listed.items.find(item => item.id === main)?.unreadSentIds, [sent.messageId], "not read yet, by the id the message will be answered under");
+  const own = { token: tokens.accessToken, id: main, messageId: sent.messageId };
+  assert.deepEqual(await box.read("sendNow", own), { messageId: sent.messageId, conversationId: main });
+  const pat = await box.mint({ principalId: "pat", scopes: SCOPE_NAMES });
+  assert.equal((await box.call("sendNow", { ...own, token: pat })).status, 404, "someone else's queued message is not actionable");
 
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const changes = await box.read<{ items: { type: string; id: string }[] }>("getChanges", { token: dee, query: "?since=0" });

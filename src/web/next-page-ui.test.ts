@@ -733,6 +733,34 @@ test("a message the agent has not taken in says so until the queue lets it go, e
   assert.deepEqual(f.loaded, ["ada", "ada"], "a turn opening on what was marked clears it");
 });
 
+test("only my queued message has Send now; it immediately waits on the current step, then clears without Stop (INV-2497)", async () => {
+  const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
+  f.chat.live = { text: "unfinished", doing: "Reading annual.txt" };
+  const unread = [{ text: "mine", canSendNow: true, causedBy: ["m1"], unread: true }, { text: "theirs", unread: true }];
+  Object.assign(f.context, { unreadThread: fakeEl("div"), unreadAgent: { name: "Ada", running: true }, bubble: () => fakeEl("div") });
+  Object.assign(f.chat, { unread });
+  run("unreadBubbles(unreadThread, unreadAgent)");
+  const [mine, theirs] = (f.context.unreadThread as Fake).kids;
+  assert.equal(theirs?.kids[0]?.kids.length, 0);
+  const press = mine?.kids[0]?.kids[0];
+  assert.equal(press?.text, "ui.next.chat.sendNow");
+  press!.press!();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0]!.body)), { agent: "ada", conversation: "main", messageId: "m1" });
+  assert.equal(run("chat.live.interrupting"), true, "before the server answers");
+  run('chatEvent({ type: "step_interrupted", agentId: "ada" })');
+  assert.deepEqual([run("chat.live.text"), run("chat.live.doing")], ["", "Reading annual.txt"], "partial text goes; the current step remains");
+  run('chatEvent({ type: "steered", agentId: "ada" })');
+  assert.equal(run("chat.live.interrupting"), false);
+  assert.deepEqual(f.loaded, ["ada"], "re-read the queue");
+  f.posts[0]!.accept();
+  f.input.value = "and return the total";
+  const sent = run("sendMessage(true)") as Promise<void>;
+  await f.settle();
+  assert.equal((f.posts[1]!.body as { sendNow: boolean }).sendNow, true);
+  f.posts[1]!.accept();
+  await sent;
+});
+
 // INV-2369: Ada's row said one unread and her conversation had nothing new. A read was a look only on a fresh read
 // while on screen; clicking the already-loaded conversation and the window coming back sent nothing.
 test("a look clears the count: a fresh read on screen, a click on the loaded conversation, the window coming back — never while hidden", async () => {

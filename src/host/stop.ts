@@ -1,4 +1,5 @@
 import type { AgentBus } from "../agents/bus.ts";
+import { SEND_NOW } from "../agents/step-interrupt.ts";
 import type { PolicyGate } from "./policy.ts";
 
 /**
@@ -7,9 +8,11 @@ import type { PolicyGate } from "./policy.ts";
  * the model stream is cut and a wait gives up, instead of the turn running on to its next step — which was up to a
  * minute in which the button seemed to do nothing.
  */
-export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user"): void {
+export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user", sendNow?: { conversation: string; messageId: string; principalId: string | undefined }): boolean {
+  if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId);
   policy.stop(agentId, by);
   bus.interruptAgents([agentId], "stopped");
+  return true;
 }
 
 /**
@@ -23,9 +26,10 @@ export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by
  */
 export function unlessStopped<T>(work: Promise<T>, signal: AbortSignal | undefined, stopped: () => boolean): Promise<T | undefined> {
   if (signal === undefined) return work;
-  if (signal.aborted && stopped()) return Promise.resolve(undefined);
+  const interrupted = () => signal.reason === SEND_NOW || stopped();
+  if (signal.aborted && interrupted()) return Promise.resolve(undefined);
   return new Promise<T | undefined>((resolve, reject) => {
-    const onAbort = () => { if (stopped()) resolve(undefined); };
+    const onAbort = () => { if (interrupted()) resolve(undefined); };
     signal.addEventListener("abort", onAbort, { once: true });
     work.then(
       value => { signal.removeEventListener("abort", onAbort); resolve(value); },
@@ -33,3 +37,13 @@ export function unlessStopped<T>(work: Promise<T>, signal: AbortSignal | undefin
     );
   });
 }
+
+function reason(signal?: AbortSignal): string {
+  return signal?.reason === SEND_NOW ? "a person chose Send now" : "a person pressed Stop";
+}
+
+export const interruptedCommand = (signal?: AbortSignal) =>
+  `Not finished: ${reason(signal)} while this command ran. It is being ended; its output was not kept.`;
+
+export const interruptedWait = (jobId: string, signal?: AbortSignal) =>
+  `Stopped waiting: ${reason(signal)}. ${jobId} keeps running.`;

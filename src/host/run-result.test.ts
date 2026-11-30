@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeRunResult, planResult, routineResult } from "./run-result.ts";
+import { describeRunResult, planResult, routineReason, routineResult } from "./run-result.ts";
 
 test("a plan is done, partial or failed by its items, with the counts (INV-1404)", () => {
   const items = (statuses: string[]) => statuses.map(status => ({ status }));
@@ -20,5 +20,8 @@ test("a routine's result is read off how its turns ended: a stop of its own is p
   assert.equal(routineResult([{ how: "done" }, { how: "incomplete", category: "rounds" }]), "partial", "a continuation the loop detector stopped");
   assert.equal(routineResult([{ how: "incomplete" }, { how: "failed", category: "provider" }]), "failed", "a failure outranks a partial");
   assert.equal(routineResult([{ how: "aborted" }]), "failed");
+  const yielded = [{ how: "incomplete", category: "send_now" }];
+  assert.equal(routineResult(yielded), "partial");
+  assert.equal(routineReason(yielded), "its turn yielded to a person's Send now");
   assert.equal(routineResult([]), "done", "no turn recorded: nothing is known to have gone wrong");
 });

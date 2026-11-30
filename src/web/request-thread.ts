@@ -55,13 +55,14 @@ export function spanOf(display: readonly DisplayEntry[], first: number, last: nu
  * `unread=1` the newest part ends with what the person sent that the agent has not taken in yet (INV-2386,
  * agents/not-read-yet.ts): their words, marked `unread`, the message's id in `causedBy` so the page knows its own copy.
  */
-export type UnreadEntry = { kind: "text"; role: "user"; text: string; at: string; causedBy: string[]; unread: true };
+export type UnreadEntry = { kind: "text"; role: "user"; text: string; at: string; causedBy: string[]; unread: true; canSendNow?: true };
 export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchParams, beside: (asked: readonly DisplayEntry[]) => DisplayEntry[], unread: () => readonly NotReadYet[] = () => []) {
   const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
   if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
   const newest: (DisplayEntry | UnreadEntry)[] = params.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000));
-  const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(row => ({ kind: "text", role: "user", text: row.text, at: row.at, causedBy: [row.messageId], unread: true })));
+  const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(({ messageId, ...row }) =>
+    ({ ...row, kind: "text", role: "user", causedBy: [messageId], unread: true })));
   return all.map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));
 }
 

@@ -50,6 +50,7 @@ export interface ChatAccess {
   record(entry: import("./chat-access.ts").SentRecord): void;
   /** The page's Stop, recorded with who. */
   stop(agentId: string, by: string): void;
+  sendNow(agentId: string, conversation: string, messageId: string, personId: string): boolean;
   /** Into the conversation's inbox in the agent's sandbox, as a chat's file goes: where it landed, or why not. */
   store(agentId: string, conversation: string, file: { name: string } & FileSource, personId: string | undefined): Promise<{ name: string; path: string } | "no-box" | "refused">;
   uploads: { put(record: UploadRecord): void; get(id: string): UploadRecord | undefined };

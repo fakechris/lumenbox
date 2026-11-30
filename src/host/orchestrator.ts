@@ -2360,7 +2360,7 @@ export class Orchestrator {
   }
 
   /** A person's Stop, from any door: refused from here on, and ended now (stop.ts, INV-2421). */
-  stopAgent(agentId: string, by = "user"): void { stopAgent(this.policy, this.bus, agentId, by); }
+  stopAgent(agentId: string, by = "user", sendNow?: Parameters<typeof stopAgent>[4]): boolean { return stopAgent(this.policy, this.bus, agentId, by, sendNow); }
 
   async prompt(
     agentIdOrName: string,
@@ -2380,6 +2380,7 @@ export class Orchestrator {
       ...(options.steerable === false ? { steerable: false } : {}),
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
       ...(options.messageId !== undefined ? { messageId: options.messageId } : {}),
+      ...(options.sendNow ? { onQueued: (messageId: string) => this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId }) } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
     });

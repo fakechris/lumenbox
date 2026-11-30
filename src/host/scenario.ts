@@ -166,11 +166,11 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
       wrote?.(path, content); // after the write has landed: throwing here is an acknowledgement that never arrived
       return { path, bytes: content.length };
     },
-    readFile: async (path: string) => {
+    readFile: overrides.readFile ?? (async (path: string) => {
       const content = files.get(path);
       if (content === undefined) throw new Error(`${path} does not exist`);
       return { path, content, total_lines: content.split("\n").length, truncated: false };
-    },
+    }),
     // What delivery reads: the file exactly, so the delivery gate checks what a person would get.
     downloadFile: async (path: string) => {
       const content = files.get(path);

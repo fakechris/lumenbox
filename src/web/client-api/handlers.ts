@@ -6,7 +6,7 @@
 
 import { getAgent, listAgents } from "./agents.ts";
 import { deleteDevice, exchangeOAuthCode, listAuthProviders, listDevices, pairDevice, refreshDeviceToken, signOutDevice, startOAuth } from "./auth.ts";
-import { sendCardAction, sendMessage, stopTurn, streamConversation, uploadFile } from "./chat.ts";
+import { sendCardAction, sendMessage, sendNow, stopTurn, streamConversation, uploadFile } from "./chat.ts";
 import { listConversations, listMessages } from "./conversations.ts";
 import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { issueDesktopTicket } from "./desktops.ts";
@@ -22,7 +22,7 @@ export const HANDLERS: Handlers = {
   listAgents, getAgent, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
   listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush,
   listInbox, decideApproval, answerInboxItem, decideWork, getNotification,
-  listConversations, listMessages, sendMessage, sendCardAction, stopTurn, streamConversation, uploadFile,
+  listConversations, listMessages, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   getDeliverable, downloadDeliverable, issueDesktopTicket,
 
   getMeta: ({ deps }) => ({

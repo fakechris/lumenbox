@@ -79,6 +79,7 @@ test("every error the document lists for an operation is provoked on it, and an 
       "upload-unknown": () => box.call(box.op("sendMessage"), { token: dee, body: { ...WELL_FORMED.sendMessage, clientMessageId: "contract-file-0001", attachmentIds: ["up_nope"] } }),
     },
     sendCardAction: { "api-role-needed": () => box.call(box.op("sendCardAction"), { token: viewer, body: WELL_FORMED.sendCardAction }) },
+    sendNow: { "api-role-needed": () => box.call(box.op("sendNow"), { token: viewer }) },
     stopTurn: { "api-role-needed": () => box.call(box.op("stopTurn"), { token: viewer }) },
     streamConversation: { "api-param-invalid": () => box.call(box.op("streamConversation"), { token: dee, id: "x".repeat(401) }) },
     uploadFile: {

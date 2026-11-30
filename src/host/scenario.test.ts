@@ -6531,6 +6531,74 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
   }
 });
 
+test("Send now cuts short only the current step, keeping the turn and queued messages in order (INV-2497)", async () => {
+  const { stopAgent } = await import("./stop.ts");
+  const { STOPPED_REASON } = await import("./policy.ts");
+  const { JobWatch } = await import("./job-watch.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-send-now-"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  let busy = () => {}, unread = () => {}, finishRead = () => {};
+  const killed: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], policy,
+    jobWatch: ({ box }) => new JobWatch({ box: () => box, wake: async () => {}, log: () => {} }),
+    shell: (async () => { busy(); await new Promise(resolve => setTimeout(resolve, 200)); return { stdout: "", stderr: "", exit_code: -1, timed_out: false, still_running: { job_id: "fg", pid: 1, log_path: "/tmp/fg.log" } }; }) as never,
+    box: {
+      readFile: (async (path: string) => {
+        if (path === "/slow.txt") { const work = new Promise<void>(resolve => { finishRead = resolve; }); busy(); await work; }
+        return { path, content: "read finished", total_lines: 1, truncated: false };
+      }) as never,
+      waitForJob: (() => { busy(); return new Promise(() => {}); }) as never,
+      killJob: (async (id: string) => { killed.push(id); return { job_id: id, running: false, command: "", log_path: "", log_bytes: 0 }; }) as never,
+    },
+    script: ({ messages }) => {
+      const text = JSON.stringify(messages.at(-1)?.content);
+      if (text.includes("second correction")) {
+        assert.ok(text.indexOf("first correction") >= 0 && text.indexOf("first correction") < text.indexOf("second correction"), text);
+        unread();
+        return { say: "Both noted; continuing." };
+      }
+      if (text.includes("stream now")) { busy(); return new Promise(() => {}); }
+      if (text.includes("command now")) return { call: "bash", input: { command: "sleep 60" } };
+      if (text.includes("delegation now")) return { call: "Jobs", input: { action: "wait", job_id: "delegated", timeout_ms: 60_000 } };
+      if (text.includes("read now")) return { call: "read_file", input: { path: "/slow.txt" } };
+      throw new Error(`Unexpected model input: ${text}`);
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      for (const kind of ["stream", "command", "delegation", "read"]) {
+        const started = new Promise<void>(resolve => { busy = resolve; });
+        const delivered = new Promise<void>(resolve => { unread = resolve; });
+        bus.sendFromUser(frontId, kind + " now", { principalId: "sender" });
+        const running = bus.wake(frontId);
+        await started;
+        bus.sendFromUser(frontId, "first correction", { messageId: kind + "-1", principalId: "sender" });
+        bus.sendFromUser(frontId, "second correction", { messageId: kind + "-2", principalId: "sender" });
+        const action = { conversation: "main", messageId: kind + "-2", principalId: "sender" };
+        assert.equal(stopAgent(policy, bus, frontId, "user", { ...action, principalId: "somebody-else" }), false);
+        const pressed = Date.now();
+        assert.equal(stopAgent(policy, bus, frontId, "user", action), true);
+        if (kind === "read") {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          assert.equal(bus.pendingCount(frontId), 2, "the current read must settle first");
+          finishRead();
+        }
+        await delivered;
+        assert.ok(Date.now() - pressed < 1_000, `${kind} did not deliver within a second`);
+        await running;
+        const transcript = registry.readTranscript(frontId) as TranscriptEntry[];
+        const taken = transcript.find(entry => "causedBy" in entry && entry.causedBy?.includes(kind + "-2"));
+        const original = transcript.filter(entry => entry.role === "user" && "text" in entry && entry.text.includes(kind + " now")).at(-1);
+        assert.ok(taken && original && "turnId" in taken && "turnId" in original && !!original.turnId && taken.turnId === original.turnId, "the same turn continued");
+        assert.ok(!transcript.some(entry => "text" in entry && entry.text === STOPPED_REASON));
+        assert.equal(policy.isStopped(frontId), false);
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    },
+  });
+  try { assert.deepEqual(killed, ["fg"], "the foreground job is terminated; delegated work is not"); }
+  finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 // INV-2496: Security operations installed `aimdr` in its sandbox and needed an address and a key. AskSecret took one
 // value, the address had to be typed into the chat, the key went to the host vault where no sandbox command could reach
 // it, and the agent then asked the person to type the key into a terminal on its desktop. Now one card asks for both; the
