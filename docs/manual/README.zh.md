@@ -54,6 +54,7 @@
 | 记录 | 工作面板的诊断标签页 | — | `agentbox usage`, `audit export`, `scan-records` | 只追加 | [任务与记录](tasks-and-records.zh.md) |
 | 确认 | 聊天里的确认卡片；设置 → 我的 | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | 等待中 · 已允许 · 已拒绝 · 已过期 | [确认](approvals.zh.md) |
 | 连接的文件夹（本机） | 设置 → 本机，只在那台Mac上的应用里 | — | `agentbox host up --repo`（单独的原生环境） | 只读 · 可修改；在线 · 不在线 | [本机](this-computer.zh.md) |
+| 要的密钥 / 设置 | 输入框上方智能体的那张卡片；设置 → 团队 → 密钥 | 一条指向应用的消息 | — | 只在本机上 · 也在它的沙盒里 · 先不给 | [密钥](secrets.zh.md) |
 | 凭据检查 | “开始前需要”卡片 | `… 开始前需要：` | — | 缺失 · 即将过期 · 已就位 | [确认](approvals.zh.md) |
 | 例行任务 | 自动化；设置 → 团队 → 例行任务 | `定时` | `agentbox routines runs <slug>` | 关闭 · 观察 · 自动；已暂停 | [自动化](automations.zh.md) |
 | 目标 | 设置 → 监督 | `/goal <text>` | MCP `goal_start` | 进行中 · 验证中 · 已暂停 · 已完成 · 已清除 | [监督](supervision.zh.md) |
@@ -108,7 +109,7 @@
 
 概念：[沙盒](box.zh.md) · [智能体](agent.zh.md) · [渠道](channels.zh.md) ·
 [模板](templates.zh.md) · [skill](skills.zh.md) · [记忆](memory.zh.md) ·
-[任务与记录](tasks-and-records.zh.md) · [确认](approvals.zh.md) ·
+[任务与记录](tasks-and-records.zh.md) · [确认](approvals.zh.md) · [密钥](secrets.zh.md) ·
 [自动化](automations.zh.md) · [监督](supervision.zh.md)。
 
 团队：[ship](teams/ship.zh.md) · [media desk](teams/media-desk.zh.md) · [入门团队](teams/starter.zh.md)。

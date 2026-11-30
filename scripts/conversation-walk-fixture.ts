@@ -154,9 +154,11 @@ const kept: Record<string, unknown> = {
 const fakeBox = new Proxy({} as Record<string, unknown>, {
   get: (_t, name) => name === "then" ? undefined
     : typeof name === "string" && name in kept ? kept[name]
-    : name === "exec" ? async (command: string) => {
+    : name === "exec" ? async (command: string, options: { env?: Record<string, string> } = {}) => {
       await new Promise(r => setTimeout(r, command.includes("--all") ? 7000 : command.includes("report.py") ? 1800 : 10));
-      return { exit_code: 0, stdout: `(ran) ${command}`, stderr: "" };
+      // What it was given, printed back as a careless CLI would (INV-2496): the host must turn it into the secret's name.
+      const given = Object.entries(options.env ?? {}).map(([name, value]) => `\n${name}=${value}`).join("");
+      return { exit_code: 0, stdout: `(ran) ${command}${given}`, stderr: "" };
     }
     : async () => ({}),
 });
@@ -167,5 +169,6 @@ const stop = await startWebServer({
   onLog: (line: string) => process.stderr.write(line + "\n"), onReady: (url: string) => { base = url; },
 });
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach }) + "\n");
+const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

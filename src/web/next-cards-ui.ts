@@ -1,13 +1,13 @@
 /**
  * What an agent puts in front of a person inside their conversation (INV-1825): a consent it needs,
- * a secret, its desktop handed over, credentials a job is missing, and the cards it draws itself.
+ * the secrets and settings it asked for (next-ask-ui.ts), its desktop handed over, credentials a job is missing, and the cards it draws itself.
  *
  * Each is something only the person can settle, shown where they are already talking to the agent
  * that asked. The state is read from the same endpoints the classic page polls, because two of
  * these — an approval answered in a chat, one that expired — end without any event.
  */
 export const NEXT_CARDS_JS = `
-var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, secretNodes: {}, vendor: "idle", waiting: [] };
+var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [] };
 
 function loadCards() {
   var none = function () { return {}; };
@@ -68,29 +68,6 @@ function approvalCard(approval, agent) {
   return box;
 }
 
-/** Made once per request and kept: a redraw of the thread must not empty a field somebody is typing a secret into. */
-function secretCard(request, agent) {
-  if (cards.secretNodes[request.id]) return cards.secretNodes[request.id];
-  var box = cards.secretNodes[request.id] = cardBox("need", t("ui.next.card.secret", { name: agent.name, id: request.id })), acts = el("div", "acts"), input = el("input");
-  input.type = "password"; input.autocomplete = "off";
-  box.dataset.held = "secret-" + request.id;
-  box.appendChild(kept(el("div", "", request.description)));
-  box.appendChild(input);
-  var more = cardMore(box); // before the buttons: what the entry folds stands above them
-  var save = el("button", "act-primary", t("ui.next.card.secretSave")), dismiss = el("button", "act", t("ui.next.card.dismiss"));
-  save.addEventListener("click", function () {
-    if (!input.value) { input.focus(); return; }
-    var value = input.value;
-    input.value = ""; // never left on the page once it is on its way
-    postJson("/api/secrets/requests/answer", { id: request.id, value: value }).then(function () { toast(t("ui.next.card.secretSaved")); loadCards(); }, failed);
-  });
-  dismiss.addEventListener("click", function () { postJson("/api/secrets/requests/dismiss", { id: request.id }).then(loadCards, failed); });
-  acts.appendChild(save); acts.appendChild(dismiss);
-  box.appendChild(acts);
-  more.appendChild(el("div", "why", t("ui.next.card.secretNote", { name: agent.name })));
-  return box;
-}
-
 function handoverCard(handover, agent) {
   var box = cardBox("need", t("ui.next.card.handover", { name: agent.name, reason: handover.reason || "" })), acts = el("div", "acts");
   box.appendChild(kept(el("div", "", handover.instruction)));
@@ -120,7 +97,7 @@ function credentialsCard(need, agent) {
 function pendingCards(agent) {
   var mine = function (row) { return row.agentId === agent.id; }, out = [];
   cards.approvals.filter(mine).forEach(function (row) { out.push(approvalCard(row, agent)); });
-  cards.secrets.filter(mine).forEach(function (row) { out.push(secretCard(row, agent)); });
+  secretAskCards(agent).forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
   cards.handovers.filter(mine).forEach(function (row) { out.push(handoverCard(row, agent)); });
   Object.keys(cards.credentials).forEach(function (key) { if (mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent)); });
   return out;

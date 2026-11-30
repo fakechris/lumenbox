@@ -53,6 +53,7 @@ import { NEXT_ATTACH_CSS, NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_MEMBER_JS } from "./next-member-ui.ts";
 import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
+import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
@@ -418,7 +419,7 @@ export const NEXT_HTML = `<!doctype html>
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
-${NEXT_DOCK_CSS}${NEXT_ATTACH_CSS}</style>
+${NEXT_DOCK_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
 </head>
 <body>
 <script>
@@ -596,6 +597,7 @@ ${NEXT_COMPOSER_JS}
 ${NEXT_MEMBER_JS}
 ${PERSONAL_BOX_DIALOG_JS}${NEXT_BOXES_JS}
 ${NEXT_CARDS_JS}
+${NEXT_ASK_JS}
 ${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
 ${NEXT_DOCK_JS}

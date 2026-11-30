@@ -1,0 +1,36 @@
+/**
+ * One card for what an agent needs from the person (INV-2496, INV-2103): secrets and settings, where each secret may be
+ * used, "not now", and the Secrets list's scope and last use in Settings → Team.
+ */
+export const UI_NEXT_ASK: Record<string, readonly [string, string]> = {
+  "ui.next.ask.head": ["{name}需要你提供这些才能继续", "{name} needs these from you to go on"],
+  "ui.next.ask.secret": ["密钥", "secret"],
+  "ui.next.ask.value": ["设置", "setting"],
+  "ui.next.ask.example": ["例如 {example}", "e.g. {example}"],
+  "ui.next.ask.scope": ["能在哪里用", "Where it can be used"],
+  "ui.next.ask.scope.host": ["只在本机上的命令里", "Commands on this computer only"],
+  "ui.next.ask.scope.sandbox": ["也在它的沙盒里的命令里", "Also commands in its sandbox"],
+  "ui.next.ask.means.host": ["它看不到这个值，它的沙盒里也没有；只有本机上的命令能用。", "The agent never sees the value and its sandbox never holds it; only commands on this computer can use it."],
+  "ui.next.ask.means.sandbox": ["它看不到这个值；那条命令运行期间，它沙盒里的程序能读到它。", "The agent never sees the value; a program running in its sandbox can read it while that command runs."],
+  "ui.next.ask.unusable.host": ["{name}在本机上没有能运行命令的工具，选这一项它就用不上。", "{name} has no command on this computer, so it could not use this there."],
+  "ui.next.ask.unusable.sandbox": ["{name}没有沙盒，选这一项它就用不上。", "{name} has no sandbox, so it could not use this there."],
+  "ui.next.ask.notNow": ["这项先不给", "Not this one"],
+  "ui.next.ask.give": ["要给", "Give it"],
+  "ui.next.ask.skipped": ["这一项先不给", "Not giving this now"],
+  "ui.next.ask.save": ["保存", "Save"],
+  "ui.next.ask.notNowAll": ["先不给", "Not now"],
+  "ui.next.ask.saved": ["已保存；密钥进了这台机器的保险库", "Saved; secrets are in this machine's vault"],
+  "ui.next.ask.putOff": ["已告诉它先不给", "Told it not now"],
+  "ui.next.ask.empty": ["填上这一项，或者选“这项先不给”", "Fill this in, or choose Not this one"],
+  "ui.next.ask.steps": ["怎么拿到 {id}", "How to get {id}"],
+  "ui.next.ask.open": ["打开 {host}", "Open {host}"],
+  "ui.next.ask.settingNote": ["设置会按你写的原样告诉它。", "A setting is passed to the agent as you write it."],
+  "ui.next.ask.vaultNote": ["密钥存在这台机器的保险库里，只授权给{name}。允许它的沙盒时：同一个沙盒里其他智能体运行的程序，在那条命令运行期间也可能读到它；命令自己把值写进配置文件，那是那个命令的行为。以后可以在 设置 → 团队 → 密钥 里改范围或收回。", "Secrets are kept in this machine's vault and granted to {name} only. With its sandbox allowed, a program another agent in the same sandbox runs at that moment could read it too, and what a command does with the value — writing its own configuration file, say — is that command's doing. Change where one can be used, or take it back, in Settings → Team → Secrets."],
+  "ui.next.team.grantHost": ["{who}：只在本机上", "{who}: this computer only"],
+  "ui.next.team.grantSandbox": ["{who}：本机和它的沙盒", "{who}: this computer and its sandbox"],
+  "ui.next.team.allowSandbox": ["也允许{who}的沙盒", "Also allow {who}'s sandbox"],
+  "ui.next.team.hostOnly": ["改为{who}只在本机上用", "This computer only for {who}"],
+  "ui.next.team.lastUsed": ["最近一次：{who}，{where}，{when}", "last used by {who}, {where}, {when}"],
+  "ui.next.team.where.host": ["在本机上", "on this computer"],
+  "ui.next.team.where.sandbox": ["在沙盒里", "in its sandbox"],
+};

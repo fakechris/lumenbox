@@ -293,7 +293,13 @@ function scopesBlock() {
   return box;
 }
 
-/** Secrets lent to agents. What is listed is that one exists, who holds it and where it may be sent — never its value. */
+/** A grant's holder as a person reads it: an agent by its name, anything else as written. */
+function secretHolder(holder) {
+  var agent = holder.indexOf("agent:") === 0 && next.agents ? next.agents[holder.slice(6)] : null;
+  return agent ? agent.name : holder;
+}
+
+/** Secrets lent to agents. What is listed is that one exists, who holds it, where each may use it and its last use — never its value. */
 function secretsBlock() {
   if (!team.vault) return null;
   var box = el("section", "setting"), needed = team.vault.neededBy || {};
@@ -301,9 +307,22 @@ function secretsBlock() {
   box.appendChild(el("h2", "group", t("ui.next.team.secrets")));
   box.appendChild(el("p", "why", t("ui.next.team.secretsNote")));
   (team.vault.secrets || []).forEach(function (secret) {
-    var line = el("div", "fact"), holders = (secret.grants || []).map(function (grant) { return grant.holder; }).join(", "), remove = el("button", "act", t("ui.next.doors.remove"));
-    var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", (secret.domains || []).join(", "), (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
+    var line = el("div", "fact"), remove = el("button", "act", t("ui.next.doors.remove")), used = (team.vault.lastUsed || {})[secret.id];
+    // Who holds it and where each may use it (INV-2496): this computer only, or its sandbox too, changed in place.
+    var holders = (secret.grants || []).map(function (grant) { return t(grant.sandbox ? "ui.next.team.grantSandbox" : "ui.next.team.grantHost", { who: secretHolder(grant.holder) }); }).join(", ");
+    var last = used ? t("ui.next.team.lastUsed", { who: used.agentName || secretHolder("agent:" + used.agentId), where: t("ui.next.team.where." + used.where),
+      when: new Date(used.at).toLocaleString() }) : "";
+    var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", last, (secret.domains || []).join(", "),
+      (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
     var text = el("span", ""); text.appendChild(el("b", "", secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
+    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
+      var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
+      flip.addEventListener("click", function () {
+        var grants = secret.grants.map(function (other) { if (other !== grant) return other; var next = Object.assign({}, other); if (grant.sandbox) delete next.sandbox; else next.sandbox = true; return next; });
+        put({ id: secret.id, grants: grants }, function () { toast(t("ui.next.settings.saved2")); });
+      });
+      text.appendChild(flip);
+    });
     remove.addEventListener("click", function () {
       var sure = el("button", "act-danger", t((needed[secret.id] || []).length ? "ui.next.team.removeNeeded" : "ui.next.doors.removeSure"));
       sure.addEventListener("click", function () { postJson("/api/vault/remove", { id: secret.id }).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); render(); }, failed); });
