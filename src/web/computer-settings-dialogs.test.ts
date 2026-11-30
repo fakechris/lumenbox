@@ -235,11 +235,15 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   assert.deepEqual(writes.at(-1), { text: "touch paste", paste: true });
   copyButton!.onclick();
   await idle();
-  assert.equal(copied.at(-1), "copied just before switching back", "the Copy button does not echo an unchanged paste");
+  assert.equal(copied.at(-1), "touch paste", "the Copy button exports even the last synchronized value");
   held = "copied by touch";
   copyButton!.onclick();
   await idle();
   assert.equal(copied.at(-1), held);
+  held = "";
+  copyButton!.onclick();
+  await idle();
+  assert.equal(copied.at(-1), "copied by touch", "an empty sandbox clipboard does not clear the local clipboard");
   paste("older box");
   await idle();
   assert.equal(status().hidden, false);

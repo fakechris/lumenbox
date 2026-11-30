@@ -94,18 +94,19 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       });
     }
     var seeded = request({}).then(function (got) { if (last === undefined) last = got.text; }, function () {});
-    function changed(text, attempt) {
+    function shouldCopy(text, attempt, force) {
       if (attempt !== revision) return false;
+      if (force) return !!text;
       if (last === undefined) { last = text; return false; }
       return !!text && text !== last;
     }
-    function copy(clipboard, gesture) {
+    function copy(clipboard, force) {
       if (!clipboard) return;
       var attempt = ++revision;
       var reading = seeded.then(function () { return request({}); });
-      if (gesture && clipboard.write && typeof ClipboardItem === "function") {
+      if (force && clipboard.write && typeof ClipboardItem === "function") {
         var content = reading.then(function (got) {
-          if (!changed(got.text, attempt)) throw new Error("No new text");
+          if (!shouldCopy(got.text, attempt, force)) throw new Error("No text");
           return new Blob([got.text], {type:"text/plain"});
         });
         clipboard.write([new ClipboardItem({"text/plain":content})]).then(function () {
@@ -114,7 +115,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
         return;
       }
       reading.then(function (got) {
-        if (!changed(got.text, attempt)) return;
+        if (!shouldCopy(got.text, attempt, force)) return;
         return clipboard.writeText(got.text).then(function () { if (attempt === revision) last = got.text; });
       }).catch(function () {});
     }
