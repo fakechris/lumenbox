@@ -1,3 +1,4 @@
+import { withHandedFiles } from "./request-thread.ts";
 import {workRootSummary} from "../host/work-root-store.ts";
 import { summarizeTaskProgress, type ProgressSourceAccess } from "../host/task-progress.ts";
 /** Board previews contain no full history, fork ledger or configuration history. Open the task for those. */
@@ -34,7 +35,8 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
     ...(task.closeProposal ? { closeProposal: { by: task.closeProposal.by, at: task.closeProposal.at, decideBy: task.closeProposal.decideBy, reason: preview(task.closeProposal.reason, 160) } } : {}),
     ...(report ? { report } : {}), ...(ask ? { ask } : {}),
     // How the newest wait on the person ended, when it has: the one line its card collapsed to (person-word.ts).
-    ...(receipt ? { receipt } : {}),
+    // Files handed with the person's word are drawn as files, not as the note the agent reads (INV-2492).
+    ...(receipt ? { receipt: receipt.text === undefined ? receipt : withHandedFiles({ ...receipt, text: receipt.text }) } : {}),
     // What was handed over, by name: the card lists the files and opens them where it stands (INV-1923).
     ...(task.deliverables?.length ? { deliverables: task.deliverables.map(file => ({ id: file.id, name: file.name, note: file.note, size: file.size })) } : {}),
     history: last ? [{ at: last.at, by: last.by, status: last.status, note: preview(last.note, 160), ...(last.options?.length ? { options: last.options } : {}) }] : [],

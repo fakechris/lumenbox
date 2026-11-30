@@ -1,0 +1,18 @@
+/**
+ * What the page is sent of a piece of work (task-board-record.ts). INV-2492: a reply with files and no words settled the
+ * request, and its line in the conversation read as the note the agent is told — "[随这条消息收到的文件: /home/box/…]".
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { handedFilesNote } from "../channels/drop-files.ts";
+import { TaskStore } from "../host/tasks.ts";
+import { taskBoardRecord } from "./task-board-record.ts";
+
+test("a request answered with files and no words is drawn as the files, not as the note the agent reads", () => {
+  const board = new TaskStore(null), task = board.create({ title: "Binary", requester: "chris", assigneeId: "mia" })!;
+  board.update(task.id, { status: "blocked", note: "Please do: send me the aimdr binary" }, "mia");
+  const path = "/home/box/work/chats/main/inbox/aimdr_0.2.0_linux_amd64";
+  board.update(task.id, { note: handedFilesNote("", [{ path, mimeType: "application/octet-stream", sizeBytes: 83886080 }]).trim(), heard: true }, "chris");
+  const receipt = taskBoardRecord(board.get(task.id)!, undefined, id => id === "mia").receipt as { what: string; text: string; handed?: unknown[] };
+  assert.deepEqual([receipt.what, receipt.text, receipt.handed], ["answered", "", [{ path, name: "aimdr_0.2.0_linux_amd64", mimeType: "application/octet-stream", sizeBytes: 83886080 }]]);
+});

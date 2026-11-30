@@ -268,7 +268,7 @@ function receiptWho(receipt) {
 }
 
 /** Whether a settled card carries the person's own words: an answer or a reason for sending it back. */
-function receiptSaid(receipt) { return !!receipt.text && (receipt.what === "answered" || receipt.what === "returned"); }
+function receiptSaid(receipt) { return !!(receipt.text || (receipt.handed && receipt.handed.length)) && (receipt.what === "answered" || receipt.what === "returned"); }
 
 /**
  * A settled card: one line saying what was decided, by whom and when. Pressed, it opens the work with everything the card said.
@@ -277,9 +277,11 @@ function receiptSaid(receipt) { return !!receipt.text && (receipt.what === "answ
  */
 function receiptLine(row) {
   var receipt = row.receipt, line = el("button", "receipt"), said = receiptSaid(receipt);
+  // What it quotes: the words typed, or the names of the files handed with none (INV-2492).
+  var words = receipt.text || (receipt.handed || []).map(function (file) { return file.name; }).join(", ");
   line.dataset.receipt = row.id;
   line.appendChild(el("span", "mark", receipt.what === "returned" || receipt.what === "dropped" ? "↩" : "✓"));
-  line.appendChild(el("span", said ? "what-said" : "what", said ? t("ui.next.receipt." + receipt.what + "Said", { text: clip(receipt.text, 300) }) : t("ui.next.receipt." + receipt.what, { title: receipt.title })));
+  line.appendChild(el("span", said ? "what-said" : "what", said ? t("ui.next.receipt." + receipt.what + "Said", { text: clip(words, 300) }) : t("ui.next.receipt." + receipt.what, { title: receipt.title })));
   line.appendChild(el("span", "why", receiptWho(receipt) + " · " + agoText(receipt.at)));
   line.addEventListener("click", function () { openPanel(row.id); });
   return line;
@@ -320,7 +322,7 @@ function consentMeta(entry, allowed) {
 
 /** The person's words on a card as the message they are, quoting the work they answer: until the record holds them (INV-2379). */
 function receiptBubble(row) {
-  var node = bubble({ kind: "text", role: "user", text: row.receipt.text, answers: { task: row.id, title: row.title, what: row.receipt.what } }, true);
+  var node = bubble({ kind: "text", role: "user", text: row.receipt.text || "", handed: row.receipt.handed, answers: { task: row.id, title: row.title, what: row.receipt.what } }, true);
   node.dataset.receipt = row.id;
   return node;
 }
