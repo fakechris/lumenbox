@@ -1,6 +1,6 @@
 /**
  * Stop, where people look for it (INV-2421). While the agent works, the composer's send button is a stop button
- * — a square and "Stop" — as long as the box is empty; with words in it, it sends them (queued, INV-2386). Esc in
+ * — a square and "Stop" — as long as the box is empty and no file is chosen; with words in it, it sends them (queued, INV-2386). Esc in
  * an empty box is the same press, after the skill menu and a "Replying to" mark have had theirs. The press changes
  * the button and the working line in the same task, before the server answers, and the working line then names the
  * step it is waiting for: the model stream and a wait end at once, a step that cannot be cut short ends on its own.
@@ -8,9 +8,9 @@
  * The state rides on the live turn (chat.live.stopping): a new turn starts unstopped, and an ended one takes it away.
  */
 export const NEXT_STOP_JS = `
-/** Whether the send button is Stop now: the agent is working here and there is nothing to send. */
+/** Whether the send button is Stop now: the agent is working here and there is nothing to send — no words, no files (INV-2492). */
 function stopShown() {
-  return !!chat.live && !!chat.agentId && !watchOnly() && !$("composer-text").value.trim();
+  return !!chat.live && !!chat.agentId && !watchOnly() && !$("composer-text").value.trim() && !attachCount();
 }
 
 function renderStopSend() {

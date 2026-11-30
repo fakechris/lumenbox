@@ -20,9 +20,11 @@ export function read(page) {
     const textOf = node => (node ? node.innerText || "" : "").replace(/\s+/g, " ").trim();
     const rect = id => { const node = document.getElementById(id); if (!shown(node)) return null; const b = node.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
     // A person's bubble, as its own words: without the work it quotes and without the "not read yet" mark beside it.
-    const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, button")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
+    const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, button, .handed")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
     const thread = document.querySelector(".thread");
-    const bubbles = [...(thread ? thread.querySelectorAll(".msg-me") : [])].map(node => ({ text: own(node), quote: textOf(node.querySelector(".quote")), unread: node.classList.contains("unread") }));
+    const bubbles = [...(thread ? thread.querySelectorAll(".msg-me") : [])].map(node => ({
+      text: own(node), quote: textOf(node.querySelector(".quote")), unread: node.classList.contains("unread"), files: [...node.querySelectorAll(".handed a")].map(textOf), // what it carried (INV-2492)
+    }));
     const needs = document.getElementById("needs");
     const dock = document.querySelector("#dock .needdock");
     // The visible words with what is shown as code taken out: the exact text of a consent is JSON on purpose.

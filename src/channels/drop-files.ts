@@ -8,9 +8,30 @@
  * the turn rather than named at a path its box does not have.
  */
 
-/** What a turn is told it was handed with a message: the words, then where each file is. The chat's and a phone's message alike (INV-2214). */
-export function handedFilesNote(text: string, paths: readonly string[]): string {
-  return paths.length > 0 ? `${text}\n\n[随这条消息收到的文件: ${paths.join(", ")}]` : text;
+/** A file handed with a message: where it is, and — when the door knows them — its type and size (the page and a phone, INV-2492). */
+export type HandedFile = string | { path: string; mimeType: string; sizeBytes: number };
+
+const NOTE = /\n*\[随这条消息收到的文件: (.+)\]\s*$/s;
+const META = / \(([a-z0-9.+-]+\/[a-z0-9.+-]+), (\d+) bytes\)$/i;
+
+/** What a turn is told it was handed with a message: the words, then where each file is. The chat's, a phone's and the page's message alike (INV-2214). */
+export function handedFilesNote(text: string, files: readonly HandedFile[]): string {
+  const named = files.map(file => (typeof file === "string" ? file : `${file.path} (${file.mimeType}, ${file.sizeBytes} bytes)`));
+  return named.length > 0 ? `${text}\n\n[随这条消息收到的文件: ${named.join(", ")}]` : text;
+}
+
+/**
+ * The note read back, for the page to draw the files in the person's bubble rather than the words the agent is told (INV-2492):
+ * the words before it, and each file. A path never holds "/" in its name (chat-files.ts), so ", " before "/" or "inbox/" parts two.
+ */
+export function handedFilesIn(text: string): { text: string; files: { path: string; name: string; mimeType?: string; sizeBytes?: number }[] } {
+  const note = NOTE.exec(text);
+  if (note === null) return { text, files: [] };
+  const files = note[1]!.split(/, (?=\/|inbox\/)/).map(part => {
+    const meta = META.exec(part), path = meta === null ? part : part.slice(0, meta.index);
+    return { path, name: path.split("/").pop() || path, ...(meta !== null ? { mimeType: meta[1]!, sizeBytes: Number(meta[2]) } : {}) };
+  });
+  return { text: text.slice(0, note.index).trimEnd(), files };
 }
 
 /** A file dropped with no words: where it was stored, for which agent, and its bytes. */

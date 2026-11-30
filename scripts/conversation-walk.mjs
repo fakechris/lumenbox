@@ -42,7 +42,7 @@ async function messages() {
   return { zh: { ...mine.zh, ...theirs?.zh }, en: { ...mine.en, ...theirs?.en } };
 }
 const fill = (text, vars = {}) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
-const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox"];
+const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt"];
 
 async function walk(lang, browser, words) {
   const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts") });

@@ -12,31 +12,19 @@
  *
  * Files go where a chat's files go: the conversation's `inbox` in the agent's sandbox (chat-files.ts), never into a box the
  * person may not enter. An upload is named by an id for 24 hours, in memory; a message names it and the agent is told where
- * it is, in the words a chat's files are named in (drop-files.ts).
+ * it is, in the words a chat's files are named in (drop-files.ts). One home with the page's composer: conversation-uploads.ts.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import { handedFilesNote } from "../../channels/drop-files.ts";
 import { activityPhrases } from "../../host/activity-phrase.ts";
 import { actionText } from "../../host/show-ui-catalog.ts";
 import { type Call, Refused, refuse, stream } from "./frame.ts";
-import { type LiveEvent, type UploadRecord, conversationFor } from "./conversations.ts";
+import { acceptUpload, attachedUploads, withAttachments } from "../conversation-uploads.ts";
+import { type LiveEvent, conversationFor } from "./conversations.ts";
 import type { ApiErrorCode } from "./schema.ts";
 import { apiTime } from "./times.ts";
 import { sightOf } from "./visibility.ts";
-
-const UPLOAD_TTL_MS = 24 * 60 * 60_000;
-const IMAGE_MAX = 10 * 1024 * 1024;
-/** The images taken, and the bytes each begins with: an image is what it says it is, or it is refused. */
-const IMAGES: Record<string, (bytes: Buffer) => boolean> = {
-  "image/png": bytes => bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  "image/jpeg": bytes => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
-  "image/gif": bytes => bytes.subarray(0, 6).toString("latin1") === "GIF87a" || bytes.subarray(0, 6).toString("latin1") === "GIF89a",
-  "image/webp": bytes => bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP",
-  "image/heic": bytes => bytes.subarray(4, 8).toString("latin1") === "ftyp",
-  "image/heif": bytes => bytes.subarray(4, 8).toString("latin1") === "ftyp",
-};
 
 /** Who did it, as the gate records it (inbox.ts): the person, and the device or token. */
 const deciderOf = (call: Call): string => `user:${call.caller!.person.id} ${call.caller!.credential.kind === "device" ? "device" : "token"}:${call.caller!.credential.id}`;
@@ -100,13 +88,12 @@ async function sendThrough(call: Call, found: { id: string; agent: { id: string 
 
 export async function sendMessage(call: Call) {
   const found = writable(call, String(call.params.id));
-  const ids = call.body.attachmentIds === undefined ? [] : call.body.attachmentIds as unknown[];
-  if (ids.length > 10 || ids.some(id => typeof id !== "string")) return refuse("api-param-invalid", { name: "attachmentIds", why: "at most 10 upload ids" });
-  const now = Date.now(), person = call.caller!.person.id;
-  const files = (ids as string[]).map(id => call.deps.chat.uploads.get(id));
-  if (files.some(file => file === undefined || file.personId !== person || file.conversationId !== found.id || file.expiresAt < now)) return refuse("upload-unknown");
-  const text = handedFilesNote(String(call.body.text), files.map(file => file!.path));
-  return once(call, found.id, "message", { text: call.body.text, attachmentIds: ids }, messageId => sendThrough(call, found, text, messageId));
+  const ids = call.body.attachmentIds;
+  const files = attachedUploads(call.deps.chat.uploads, ids, call.caller!.person.id, found.id);
+  if (files === "too-many") return refuse("api-param-invalid", { name: "attachmentIds", why: "at most 10 upload ids" });
+  if (files === "unknown") return refuse("upload-unknown");
+  const text = withAttachments(String(call.body.text), files);
+  return once(call, found.id, "message", { text: call.body.text, attachmentIds: ids ?? [] }, messageId => sendThrough(call, found, text, messageId));
 }
 
 export async function sendCardAction(call: Call) {
@@ -128,28 +115,14 @@ export function stopTurn(call: Call) {
   return { conversationId: found.id, stopped: running, at: apiTime(new Date().toISOString()) };
 }
 
-/** What an upload is, by its `Content-Type`; undefined for what is not taken. */
-function kindOf(type: string): UploadRecord["kind"] | undefined {
-  if (type.startsWith("image/")) return IMAGES[type] !== undefined ? "image" : undefined;
-  if (type.startsWith("audio/")) return "voice";
-  return type.startsWith("application/") || type.startsWith("text/") ? "file" : undefined;
-}
-
 export async function uploadFile(call: Call) {
   const found = writable(call, String(call.params.conversationId));
   const { bytes, type } = call.upload!;
-  const kind = kindOf(type);
-  if (kind === undefined || (kind === "image" && !IMAGES[type]!(bytes))) return refuse("upload-type-refused");
-  if (kind === "image" && bytes.length > IMAGE_MAX) return refuse("upload-too-large");
-  const stored = await call.deps.chat.store(found.agent.id, found.conversation, { name: String(call.params.name), base64: bytes.toString("base64") }, call.caller!.person.id);
-  if (stored === "no-box") return refuse("box-not-running");
-  if (stored === "refused") return refuse("api-not-found");
-  const record: UploadRecord = {
-    id: `up_${randomBytes(16).toString("hex")}`, personId: call.caller!.person.id, conversationId: found.id, name: stored.name, path: stored.path,
-    mimeType: type, kind, sizeBytes: bytes.length, expiresAt: Date.now() + UPLOAD_TTL_MS,
-  };
-  call.deps.chat.uploads.put(record);
-  return { id: record.id, conversationId: found.id, name: record.name, mimeType: type, kind, sizeBytes: record.sizeBytes, expiresAt: apiTime(new Date(record.expiresAt).toISOString()) };
+  const record = await acceptUpload(call.deps.chat, {
+    agentId: found.agent.id, conversation: found.conversation, conversationId: found.id, personId: call.caller!.person.id, name: String(call.params.name), type, bytes,
+  });
+  if ("refused" in record) return refuse(record.refused === "box-not-yours" ? "api-not-found" : record.refused);
+  return { id: record.id, conversationId: found.id, name: record.name, mimeType: type, kind: record.kind, sizeBytes: record.sizeBytes, expiresAt: apiTime(new Date(record.expiresAt).toISOString()) };
 }
 
 const PING_MS = 20_000;

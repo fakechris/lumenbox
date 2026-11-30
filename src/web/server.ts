@@ -23,7 +23,8 @@ import { taskProgressSurface } from "../host/task-progress-surface.ts";
 import { lastReport, taskBoardRecord } from "./task-board-record.ts";
 import { taskCostRoute } from "./task-cost-routes.ts";
 import { taskListRoute, TaskListPages } from "./task-list-routes.ts";
-import { withinWork, workFileRoute } from "./work-file-routes.ts";
+import { workFileRoute } from "./work-file-routes.ts";
+import { promptWithFiles, uploadRoute } from "./upload-routes.ts";
 import { SseReplay } from "./sse-replay.ts";
 import { taskRecord } from "./mcp-record.ts";
 import { TaskExecutions } from "./task-execution.ts";
@@ -195,7 +196,7 @@ import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
-import { threadAnswer } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
+import { threadAnswer, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
@@ -3105,7 +3106,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
     pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.prompt(...args),
     transcriptLength: (id, conversation) => registry.readTranscript(id, conversation).length, replySince: (id, from, conversation) => orchestrator.replySince(id, from, conversation),
-    admitted: event => { questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, soleAdmin(principals.list())); broadcast({ type: "prompt", ...event }); },
+    admitted: event => { questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, soleAdmin(principals.list())); broadcast({ type: "prompt", ...withHandedFiles(event) }); },
     failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
   const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending,
@@ -5027,28 +5028,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             : { work: workDir(entry), client: orchestrator.boxClientById(entry.id) };
         } })) return;
 
-        if (route === "POST /api/file") {
-          // The other direction: a person hands the agent a document. Driving is required — a viewer
-          // may read what the agents made and may not add to it.
-          if (refused()) return;
-          const body = await readJson(req);
-          const path = String(body.path ?? ""), work = workRootOf(registry.defaultBox());
-          if (!withinWork(path, work)) {
-            send(res, 403, apiError("upload-outside-work", { dir: work }));
-            return;
-          }
-          const client = orchestrator.boxClient();
-          if (!client) {
-            send(res, 503, apiError("box-not-running"));
-            return;
-          }
-          try {
-            send(res, 200, await client.uploadFile(path, String(body.base64 ?? "")));
-          } catch (error) {
-            send(res, 400, { error: error instanceof Error ? error.message : String(error) });
-          }
-          return;
-        }
+        if (await uploadRoute(route, req, url, res, { send, readJson: () => readJson(req), refused, has: id => registry.has(id), files: v1.files, // the composer's files (INV-2492)
+          personId: caller.userId === undefined ? undefined : principals.resolve(caller.userId).id, ownWork: () => ({ work: workRootOf(registry.defaultBox()), client: orchestrator.boxClient() }) })) return;
 
         if (route === "GET /api/catalog") {
           send(res, 200, {
@@ -6628,7 +6609,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
           const messageId = typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
-          const sent = await sendMessage(sendDeps, { agentId, text: String(body.text ?? ""), conversation: typeof body.conversation === "string" ? body.conversation : undefined,
+          const text = promptWithFiles(v1.files.uploads, body, agentId, caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // with its files (INV-2492)
+          if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
+          const sent = await sendMessage(sendDeps, { agentId, text, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
             ...(caller.userId !== undefined ? { userId: caller.userId } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation });
           if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars)); else if ("failed" in sent) send(res, 500, { error: sent.failed }); else send(res, 202, { accepted: true });
           return;

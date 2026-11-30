@@ -291,6 +291,8 @@ export function mountClientApi(server: {
     ...api,
     /** Everything the page is sent, as it happens: a conversation's live stream, and what its change records are written from. */
     live: chat.live,
+    /** A conversation's files, the page's way in (conversation-uploads.ts, INV-2492): the same store and the same uploads a phone's go to. */
+    files: { store: chat.access.store, uploads: chat.access.uploads },
     /** A credential was ended outside this module (a token revoked on the page): what it had open lets go now. */
     ended: () => ended(),
     /** A desktop socket that came with a client's ticket, or through the relay: what it is let into, or why not; undefined for the page's own. */

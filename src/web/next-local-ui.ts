@@ -90,6 +90,8 @@ var localUi = { open: "", more: false, confirm: "", plus: false, always: "" };
 var FOLDER_ICON = '<svg class="ico" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.6h5.6c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></svg>';
 
 function folderIcon() { var span = el("span", ""); span.innerHTML = FOLDER_ICON; return span.firstChild; }
+var FILE_ICON = '<svg class="ico" viewBox="0 0 16 16"><path d="M4 1.8h5.2l3 3v9.4H4zM9.2 1.8v3h3"/></svg>';
+function fileIcon() { var span = el("span", ""); span.innerHTML = FILE_ICON; return span.firstChild; }
 
 /** Whether this installation has this computer at all: a personal one, read by an Admin (an organisation's server has none). */
 function localAvailable() { return canOperateInstallation() && !isOrganisation(); }
@@ -197,12 +199,22 @@ function renderLocalBand(agent) {
   if (open) band.appendChild(localPopover(open, agent));
 }
 
-/** The + beside the message box: connect a folder here, or say where it can be done (prototype A1, F3, J1, J2). */
+/**
+ * The + beside the message box: give the agent a file (INV-2492, next-attach-ui.ts), and where this computer is known, connect a
+ * folder here or say where it can be done (prototype A1, F3, J1, J2).
+ */
 function renderPlusMenu(agent) {
   var menu = $("plus-menu"), view = localView(), shell = tcShell();
-  menu.hidden = !localUi.plus || !agent || !view;
+  menu.hidden = !localUi.plus || !agent;
   menu.replaceChildren();
   if (menu.hidden) return;
+  var upload = el("button", ""), what = el("span", "", t("ui.attach.upload"));
+  what.appendChild(el("span", "sub", t("ui.attach.uploadSub", { agent: agent.name })));
+  upload.type = "button"; upload.appendChild(fileIcon()); upload.appendChild(what);
+  upload.addEventListener("click", function () { localUi.plus = false; renderPlusMenu(agent); $("attach-input").click(); });
+  menu.appendChild(upload);
+  if (!view) return;
+  menu.appendChild(el("div", "hr"));
   var name = tcName(view), connected = localGrants(agent.id), first = !(view.grants || []).length && !localStorage.getItem("lb.local.explained");
   var label = el("span", "", t("ui.local.connect"));
   if (!shell || !view.enabled) {
