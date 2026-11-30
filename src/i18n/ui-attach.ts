@@ -7,7 +7,7 @@ export const UI_ATTACH: Record<string, readonly [string, string]> = {
   "ui.attach.remove": ["移除{name}", "Remove {name}"],
   "ui.attach.cancel": ["取消上传{name}", "Cancel uploading {name}"],
   "ui.attach.retry": ["重试", "Retry"],
-  "ui.attach.uploading": ["上传中 {n}%", "Uploading {n}%"],
+  "ui.attach.uploading": ["上传中{n}%", "Uploading {n}%"],
   "ui.attach.tooLarge": ["太大了：图片最多10 MB，其他文件最多20 MB", "Too large: images up to 10 MB, other files up to 20 MB"],
   "ui.attach.type": ["这种文件不能发送", "This kind of file can't be sent"],
   "ui.attach.tooMany": ["一条消息最多带{n}个文件，多出的没有加上。", "A message can carry {n} files; the rest were not added."],

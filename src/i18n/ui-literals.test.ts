@@ -19,6 +19,8 @@ const KEPT_AS_WRITTEN: Record<string, string[]> = {
   "src/web/app-html.ts": ['[Action "', '" on card', "kept open from the board", "dismissed: not worth doing now", "Authorization: Bearer", "curl -X POST", "agentbox box up", "agentbox agent new"],
   // Class names in a class list built by concatenation.
   "src/web/tool-permissions-ui.ts": ["ask", "floor", "denied"],
+  // The type a drag carrying files has in the HTML drag-and-drop standard (DataTransfer.types): read, never shown.
+  "src/web/next-attach-ui.ts": ["Files"],
 };
 
 test("no word in the web UI is written outside the bundle", () => {

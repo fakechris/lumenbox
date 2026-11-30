@@ -143,7 +143,7 @@ function renderAttach() {
       start.type = "button"; start.disabled = boxes.starting; start.addEventListener("click", startBox); note.appendChild(start);
     } else note.appendChild(el("span", "", t("ui.attach.stoppedAsk")));
   } else if (attach.note) note.appendChild(el("span", "", attach.note));
-  note.hidden = !note.childNodes.length;
+  note.hidden = !stopped && !attach.note;
 }
 
 /** A person's message with what it carried (request-thread.ts withHandedFiles): pictures as thumbnails, files as cards. */
