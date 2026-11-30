@@ -23,7 +23,8 @@ test("the tool page lists exactly what buildTools offers with everything switche
   process.env[key] = "offered-for-the-reference";
   let offered;
   try {
-    offered = buildTools(true, true, undefined, true, true, true, true, false, ["github", "feishu", "dingtalk"]).map(tool => tool.name);
+    // The host runner's door and a connected folder's tools are offered apart (INV-2394): the page lists both.
+    offered = [true, { legacy: false, folders: [{ path: "/srv/folder", mode: "rw" }] }].flatMap((host, index) => buildTools(true, true, undefined, host, true, true, true, false, ["github", "feishu", "dingtalk"]).map(tool => tool.name).filter(name => index === 0 || name.startsWith("local_")));
   } finally {
     delete process.env[key];
   }

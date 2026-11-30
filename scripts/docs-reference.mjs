@@ -87,19 +87,24 @@ function table(columns, rows) {
 
 /**
  * `buildTools` with every optional tool switched on: a box, vision, a host runner, the desktop,
- * the doc reader, template staging, every connector and a search key. The key is set for the
- * call only; nothing is searched.
+ * the doc reader, template staging, every connector and a search key, and the tools a folder
+ * connected on this computer brings (offered instead of the host runner's, so asked for apart).
+ * The key is set for the call only; nothing is searched.
  */
 export async function allOnTools(overrides = {}) {
   const { buildTools } = await import(src("host/tools.ts"));
   const { SEARCH_PROVIDERS } = await import(src("host/web.ts"));
-  const on = { hasBox: true, vision: true, hasHostRunner: true, canUseDesktop: true, hasDocReader: true, canPackTemplate: true, fork: false, connectors: CONNECTORS, search: true, ...overrides };
+  const on = { hasBox: true, vision: true, hasHostRunner: true, canUseDesktop: true, hasDocReader: true, canPackTemplate: true, fork: false, connectors: CONNECTORS, search: true, localFolder: true, ...overrides };
   const key = SEARCH_PROVIDERS[0].keyEnv;
   const before = process.env[key];
   if (on.search) process.env[key] = "rendering-the-reference";
   else delete process.env[key];
   try {
-    return buildTools(on.hasBox, on.vision, undefined, on.hasHostRunner, on.canUseDesktop, on.hasDocReader, on.canPackTemplate, on.fork, on.connectors);
+    const all = buildTools(on.hasBox, on.vision, undefined, on.hasHostRunner, on.canUseDesktop, on.hasDocReader, on.canPackTemplate, on.fork, on.connectors);
+    if (!on.localFolder) return all;
+    const folder = { legacy: false, folders: [{ path: "/srv/folder", mode: "rw" }] };
+    const local = buildTools(on.hasBox, on.vision, undefined, folder, on.canUseDesktop, on.hasDocReader, on.canPackTemplate, on.fork, on.connectors).filter(tool => tool.name.startsWith("local_"));
+    return [...all, ...local];
   } finally {
     if (before === undefined) delete process.env[key];
     else process.env[key] = before;
@@ -112,6 +117,7 @@ async function conditions(names) {
     ["a box", { hasBox: false }],
     ["vision", { vision: false }],
     ["a host runner", { hasHostRunner: false }],
+    ["a folder connected on this computer", { localFolder: false }],
     ["the desktop", { canUseDesktop: false }],
     ["the Feishu doc reader", { hasDocReader: false }],
     ["template staging", { canPackTemplate: false }],
