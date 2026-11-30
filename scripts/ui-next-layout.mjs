@@ -7,12 +7,17 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { hermeticEnv } from "./test-env.mjs";
 
-const home = mkdtempSync(join(tmpdir(), "lumen-next-layout-"));
-const child = spawn(process.execPath, ["--experimental-transform-types", "scripts/ui-layout-fixture.ts"], {
-  env: { ...hermeticEnv(), AGENTBOX_HOME: home, AGENTBOX_TRUST_GATEWAY_IDENTITY: "1" }, stdio: ["ignore", "pipe", "pipe"],
-});
-let browser, cases = 0;
-try {
+/** The fixture server in a fresh home; `stop` ends it and removes the home. */
+async function startFixture(args = []) {
+  const home = mkdtempSync(join(tmpdir(), "lumen-next-layout-"));
+  const child = spawn(process.execPath, ["--experimental-transform-types", "scripts/ui-layout-fixture.ts", ...args], {
+    env: { ...hermeticEnv(), AGENTBOX_HOME: home, AGENTBOX_TRUST_GATEWAY_IDENTITY: "1" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const stop = async () => {
+    child.kill("SIGTERM");
+    if (child.exitCode === null) await new Promise(resolveExit => child.once("exit", resolveExit));
+    rmSync(home, { recursive: true, force: true });
+  };
   const meta = await new Promise((resolveReady, reject) => {
     let text = "", diagnostics = "";
     const timer = setTimeout(() => reject(new Error("layout server did not start: " + diagnostics)), 30000);
@@ -23,7 +28,13 @@ try {
       const line = text.split("\n").find(line => line.startsWith('{"base"'));
       if (line) { clearTimeout(timer); resolveReady(JSON.parse(line)); }
     });
-  });
+  }).catch(async error => { await stop(); throw error; });
+  return { meta, stop };
+}
+
+const fixture = await startFixture(), meta = fixture.meta;
+let browser, waiting, cases = 0;
+try {
   browser = await chromium.launch({ headless: true, ...(process.env.UI_LAYOUT_BROWSER ? { executablePath: process.env.UI_LAYOUT_BROWSER } : {}) });
   for (const lang of ["en", "zh"]) for (const width of [1440, 480]) {
     const where = `${lang} ${width}`;
@@ -55,7 +66,7 @@ try {
     assert.ok(composer.y + composer.height <= 900 + 1, `${where}: the composer is below the fold`);
     // Its buttons: side by side or wrapped, never on top of each other.
     const buttons = await page.locator("[data-result] .acts button").evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, cut: node.scrollWidth > node.clientWidth + 1 }; }));
-    assert.equal(buttons.length, 4, `${where}: the card offers accept, changes, open and later`);
+    assert.equal(buttons.length, 3, `${where}: the card offers confirm, send back and remind me later`);
     for (const [index, a] of buttons.entries()) {
       assert.equal(a.cut, false, `${where}: a card button's words are cut off`);
       for (const b of buttons.slice(index + 1)) assert.ok(a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1, `${where}: two card buttons overlap`);
@@ -63,8 +74,9 @@ try {
     // Wide, the agent list stays beside the conversation; narrow, the conversation has the screen and a way back.
     if (width >= 1000) { const side = await box("#agents"); assert.ok(side.x + side.width <= view.x + 1, `${where}: the agent list covers the conversation`); }
     else assert.equal(await page.locator("#back").isVisible(), true, `${where}: no way back to the agent list`);
-    // The work panel opens over it and stays on screen.
-    await page.locator("[data-result] .acts button").nth(2).click();
+    // The work panel opens over it and stays on screen: the work's name, one "Show more" away, opens it (INV-2422).
+    await page.locator("#dock .more-toggle").click();
+    await page.locator("[data-result] .elsewhere").click();
     await page.waitForSelector("#panel-inner h3"); await page.waitForTimeout(350);
     inside(await box("#panel"), { x: 0, width }, "the work panel"); await fits("the work panel");
     await page.locator("#panel-close").click();
@@ -287,6 +299,70 @@ try {
     await jumpPage.close(); cases++;
   }
 
+  // What waits on the person (INV-2422): the entry above the box you type in took two thirds of the conversation with a card
+  // that repeated the agent's message. Folded, every kind of card is its title, what it must show and one row of buttons,
+  // about a quarter of the window; opened, it scrolls inside half of it with its buttons in view; the thread keeps half.
+  waiting = await startFixture(["--needs"]);
+  const agentId = waiting.meta.agent, pending = [
+    { id: "ap1", agentId, description: 'Nova: CreateAgent — {"name":"OpsOne"}', action: "create a new agent", phrase: { en: "Create the agent OpsOne", zh: "新建智能体 OpsOne" }, why: "The team needs an ops agent for the weekly checklist." },
+    { id: "ap2", agentId, description: "Nova: local_run — npm run build (in /Users/c/site)", why: "Building and publishing the site.", local: { kind: "run", folder: "/Users/c/site", cwd: "/Users/c/site", reads: ["/Users/c/site"], writes: ["/Users/c/site"], hosts: ["registry.npmjs.org", "example.com"], prefix: ["npm", "run"],
+      command: "npm run build && rsync -av --delete dist/ deploy@example.com:/var/www/site/ && curl -fsS https://example.com/healthz && echo published >> deploy.log" } },
+  ];
+  for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 900], [800, 600]]) {
+    const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
+    const page = await context.newPage(), errors = [], folded = Math.min(200, Math.max(height / 4, 160)), seen = new Set();
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/policy", route => route.fulfill({ json: { pending } }));
+    await page.goto(`${waiting.meta.base}/?ui=next&lang=${lang}&agent=${agentId}`);
+    await page.locator("#dock .needdock").waitFor(); await page.waitForTimeout(300);
+    const geometry = () => page.evaluate(() => {
+      const entry = document.querySelector("#dock .needdock"), card = entry.querySelector(":scope > [class^=card]"), head = card.querySelector(".card-head"), style = getComputedStyle(head);
+      const acts = [...card.querySelectorAll(":scope > .acts > *")].map(node => node.getBoundingClientRect()).filter(r => r.width > 0), box = entry.getBoundingClientRect(), wrap = card.getBoundingClientRect();
+      return { entry: box.height, view: document.getElementById("view").getBoundingClientRect().height, head: head.getBoundingClientRect().height, line: parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5,
+        rows: new Set(acts.map(r => Math.round(r.top))).size, actsTop: Math.min(...acts.map(r => r.top)), actsBottom: Math.max(...acts.map(r => r.bottom)), cardTop: wrap.top, cardBottom: Math.min(wrap.bottom, box.bottom),
+        overlap: acts.some((a, i) => acts.slice(i + 1).some(b => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)), scrolls: card.scrollHeight > card.clientHeight + 1 };
+    });
+    for (let turn = 0; turn < 8; turn++) {
+      const id = await page.locator("#dock .needdock").getAttribute("data-dock"), where = `waiting ${lang} ${width}×${height} ${id}`;
+      if (seen.has(id)) break;
+      seen.add(id);
+      const shot = async state => { if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `waiting-${lang}-${width}x${height}-${turn}-${state}.png`) }); };
+      const whole = (g, state) => {
+        assert.ok(g.view >= height / 2 - 1, `${where} ${state}: the conversation keeps ${Math.round(g.view)}px, under half the window`);
+        assert.ok(!g.overlap, `${where} ${state}: two buttons overlap`);
+        assert.ok(g.actsTop >= g.cardTop - 1 && g.actsBottom <= g.cardBottom + 1, `${where} ${state}: the buttons are not all in view`);
+      };
+      let g = await geometry();
+      await shot("folded");
+      whole(g, "folded");
+      assert.ok(g.entry <= folded + 1, `${where}: folded, the entry is ${Math.round(g.entry)}px, over ${folded}`);
+      assert.ok(g.head <= 2 * g.line + 1, `${where}: the title runs past two lines`);
+      if (width === 1440) assert.equal(g.rows, 1, `${where}: the buttons are not one row`);
+      if (await page.locator("#dock .more-toggle").count() === 0) continue;
+      await page.locator("#dock .more-toggle").click();
+      g = await geometry();
+      await shot("open");
+      whole(g, "open");
+      assert.ok(g.entry <= height / 2 + 1, `${where}: opened, the entry is ${Math.round(g.entry)}px, over half the window`);
+      if (id === "ap2") {
+        // "Always allow…" offers its two kinds inside the opened entry, under the same cap.
+        await page.locator("#dock .acts button").nth(2).click();
+        await page.locator("#dock .kinds").waitFor();
+        g = await geometry();
+        whole(g, "always");
+        assert.ok(g.entry <= height / 2 + 1, `${where}: the two kinds of always take the entry over half the window`);
+        await page.locator("#dock .acts button").nth(2).click();
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator("#dock .needdock[data-open]").count(), 0, `${where}: Esc does not fold it again`);
+      if (await page.locator("#dock .pager").count() === 0) break;
+      await page.locator("#dock .pager .act").nth(1).click();
+    }
+    assert.equal(seen.size, 6, `waiting ${lang} ${width}×${height}: a result, three requests, a consent and a command, one at a time`);
+    assert.deepEqual(errors, [], `waiting ${lang} ${width}×${height}: the page reported errors`);
+    await context.close(); cases++;
+  }
+
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
   await deepLink.getByRole("heading", { name: "Other settings", exact: true }).waitFor();
@@ -309,7 +385,6 @@ try {
   console.log(`next layout: ${cases} real browser cases passed`);
 } finally {
   await browser?.close();
-  child.kill("SIGTERM");
-  if (child.exitCode === null) await new Promise(resolveExit => child.once("exit", resolveExit));
-  rmSync(home, { recursive: true, force: true });
+  await waiting?.stop();
+  await fixture.stop();
 }

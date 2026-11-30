@@ -32,7 +32,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-11-30 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-08-28 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-29 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-30 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-11-29 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-29 |
@@ -61,7 +61,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [manual/reference-tools](manual/reference-tools.md) | Reference: the built-in tools | current | generated |
 | [manual/skills](manual/skills.md) | Skills | current | 2026-11-28 |
 | [manual/supervision](manual/supervision.md) | Supervision | current | 2026-11-06 |
-| [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-29 |
+| [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-30 |
 | [manual/teams/media-desk](manual/teams/media-desk.md) | Media desk: one source, three forms | current | 2026-11-06 |
 | [manual/teams/ship](manual/teams/ship.md) | Ship: a product, an engineer and a reviewer | current | 2026-11-06 |
 | [manual/teams/starter](manual/teams/starter.md) | The starter team: a coordinator on call, with a researcher, an operator and a reviewer | current | 2026-11-06 |

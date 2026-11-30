@@ -45,11 +45,12 @@ test("every name can be read back as it is asked for, the prompt asks for all of
   }
   assert.match(PERSON_ASK_RULE, /keep doing whatever else does not need them/, "waiting on a person is not stopping");
   // What a person reads first, on the card and in a chat alike: the action, the sentences as one running paragraph without
-  // the names they were written under, and apart from it what stays theirs to check. The names are the member's format.
+  // the names they were written under, and apart from it what was not verified, under a plain name the person is shown
+  // instead of the one it was written under (INV-2422). The names are the member's format.
   assert.deepEqual(askLines(splitAsk(ASK).ask!), [
     "请你做：登录供应商后台，下载十月发票",
     "对账到第 3 步，后台要短信验证码。验证码只发到你的手机。打开 https://vendor.example/login ，登录后把 PDF 放进 inbox/。我同时在做：九月和八月的对账，不受影响。",
-    "仍归你检查：发票抬头是否是新公司名。",
+    "没有核实的：发票抬头是否是新公司名。",
   ]);
   const open = splitAsk("Please do: Rotate the key\nWhat happened: The key expired\nHow: Open the vault; rotate it:\nMeanwhile: reviewing the logs").ask!;
   assert.deepEqual(askProse(open), { text: "The key expired. Open the vault; rotate it: Meanwhile: reviewing the logs." }, "a sentence left open is closed, so two do not run into one; nothing to check is no line");
