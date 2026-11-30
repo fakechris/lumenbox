@@ -6,13 +6,25 @@
  * button in the conversation's header, and the same desktop and file endpoints the classic page uses.
  */
 export const NEXT_SCREEN_JS = `
-var screen2 = { open: false, tab: "desktop", dir: "", root: "", entries: [], error: "", mine: {}, recording: {}, pinned: {}, preview: "", text: null };
+var screen2 = { open: false, tab: "desktop", box: "", dir: "", root: "", entries: [], error: "", mine: {}, recording: {}, pinned: {}, preview: "", text: null };
+
+/** The sandbox the open agent lives in: the one its Desktop tab shows, so both tabs ask the server about the same one (INV-2493). */
+function screenBox() { var agent = next.agents[chat.agentId]; return (agent && agent.boxId) || boxes.own || ""; }
+function fileHref(path) { return "/api/file?boxId=" + encodeURIComponent(screen2.box) + "&path=" + encodeURIComponent(path); }
 
 function loadFiles(dir) {
-  getJson("/api/files" + (dir ? "?dir=" + encodeURIComponent(dir) : "")).then(function (got) {
-    screen2.dir = got.path || dir || got.root; screen2.root = got.root; screen2.entries = got.entries || []; screen2.error = "";
+  var box = screenBox();
+  if (box !== screen2.box) { screen2.box = box; screen2.root = ""; screen2.preview = ""; screen2.text = null; dir = ""; }
+  screen2.dir = dir; screen2.entries = []; screen2.error = ""; screen2.loading = true;
+  var known = boxById(box);
+  if (known && known.connected === false) screen2.loading = false;
+  renderScreen();
+  if (!screen2.loading) return;
+  getJson("/api/files?boxId=" + encodeURIComponent(box) + (dir ? "&dir=" + encodeURIComponent(dir) : "")).then(function (got) {
+    if (screen2.box !== box) return;
+    screen2.dir = got.path || dir || got.root; screen2.root = got.root; screen2.entries = got.entries || []; screen2.loading = false;
     renderScreen();
-  }, function (error) { screen2.entries = []; screen2.error = error.message; renderScreen(); });
+  }, function (error) { if (screen2.box !== box) return; screen2.loading = false; screen2.error = error.message; renderScreen(); });
 }
 
 /** A file from the person's machine into the folder being looked at; the agent finds it there. */
@@ -36,10 +48,10 @@ function previewKind(name) {
 
 /** One file, looked at in place: what it holds when that can be shown, and always the way to open or keep it. */
 function previewBlock() {
-  var box = el("div", "files"), path = screen2.preview, name = path.split("/").pop(), href = "/api/file?path=" + encodeURIComponent(path), kind = previewKind(name);
+  var box = el("div", "files"), path = screen2.preview, name = path.split("/").pop(), href = fileHref(path), kind = previewKind(name);
   var back = el("button", "file", "‹ " + name), open = el("a", "act", t("ui.next.screen.openFile")), keep = el("a", "act", t("ui.next.template.download")), acts = el("div", "acts");
   back.addEventListener("click", function () { screen2.preview = ""; screen2.text = null; renderScreen(); });
-  open.href = href; open.target = "_blank"; open.rel = "noopener"; keep.href = href + "&download=1";
+  open.href = href + "&download=0"; open.target = "_blank"; open.rel = "noopener"; keep.href = href + "&download=1";
   acts.appendChild(open); acts.appendChild(keep); box.appendChild(back); box.appendChild(acts);
   if (kind === "image") { var picture = el("img"); picture.src = href; picture.alt = name; box.appendChild(picture); }
   else if (kind === "text") {
@@ -54,14 +66,20 @@ function previewBlock() {
 }
 
 function filesBlock() {
-  var box = el("div", "files");
+  var box = el("div", "files"), sandbox = boxById(screen2.box);
+  if (sandbox && sandbox.connected === false) return offlineScreen(sandbox, true);
   if (screen2.preview) return previewBlock();
+  box.appendChild(el("p", "why", t("ui.next.screen.filesNote")));
   if (screen2.error) { box.appendChild(el("p", "why", screen2.error)); return box; }
-  var pick = el("button", "act", t("ui.next.screen.upload")), input = el("input");
-  input.type = "file"; input.multiple = true; input.hidden = true;
-  input.addEventListener("change", function () { Array.prototype.forEach.call(input.files, uploadFile); });
-  pick.addEventListener("click", function () { input.click(); });
-  box.appendChild(pick); box.appendChild(input);
+  if (screen2.loading) { box.appendChild(el("p", "why", t("ui.next.auto.reading"))); return box; }
+  // A file sent from here lands in the installation's own sandbox (POST /api/file): offered only beside that one's files.
+  if (screen2.box === boxes.own) {
+    var pick = el("button", "act", t("ui.next.screen.upload")), input = el("input");
+    input.type = "file"; input.multiple = true; input.hidden = true;
+    input.addEventListener("change", function () { Array.prototype.forEach.call(input.files, uploadFile); });
+    pick.addEventListener("click", function () { input.click(); });
+    box.appendChild(pick); box.appendChild(input);
+  }
   if (screen2.dir && screen2.root && screen2.dir !== screen2.root) {
     var up = el("button", "file", "‹ " + screen2.dir.slice(screen2.root.length) );
     up.addEventListener("click", function () { loadFiles(screen2.dir.replace(/\\/[^\\/]+\\/?$/, "") || screen2.root); });
@@ -84,10 +102,10 @@ function filesBlock() {
   return box;
 }
 
-function offlineScreen(box) {
+function offlineScreen(box, files) {
   var state = el("section", "screen-offline"), actions = el("div", "acts");
   state.appendChild(el("h2", "group", t("ui.next.screen.offline")));
-  state.appendChild(el("p", "", t("ui.next.screen.offlineNote", { name: box.name })));
+  state.appendChild(el("p", "", t(files ? "ui.next.screen.offlineFiles" : "ui.next.screen.offlineNote", { name: box.name })));
   if (box.id === boxes.own && canOperateInstallation() && !(boxes.state && boxes.state.backend === "kubernetes")) {
     var start = el("button", "act-primary", t(boxes.starting ? "ui.next.box.starting" : "ui.next.box.start"));
     start.disabled = boxes.starting;
@@ -109,7 +127,10 @@ function renderScreen() {
   $("screen-toggle").setAttribute("aria-pressed", String(shown));
   if (!shown) { body.replaceChildren(); return; }
   document.querySelectorAll("[data-screen]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab)); });
-  if (screen2.tab === "files") { body.replaceChildren(filesBlock()); return; }
+  if (screen2.tab === "files") {
+    if (screen2.box !== screenBox()) loadFiles("");
+    body.replaceChildren(filesBlock()); return;
+  }
   var box = boxById(agent.boxId);
   if (box && box.connected === false) { body.replaceChildren(offlineScreen(box)); return; }
   // The frame is kept while it shows the same desktop: setting it again restarts the connection.

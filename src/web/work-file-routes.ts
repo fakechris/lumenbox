@@ -50,7 +50,7 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       const filename = posix.basename(file.path) || "file";
       const fallback = filename.replace(/[^\x20-\x7E]|["\\]/g, "_");
       const encoded = encodeURIComponent(filename).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16));
-      const attachment = boxId !== null || url.searchParams.get("download") === "1";
+      const asked = url.searchParams.get("download"), attachment = asked === "1" || (boxId !== null && asked !== "0"); // download=0: opened in a tab
       res.writeHead(200, {
         "content-type": file.media_type,
         "content-length": bytes.length,

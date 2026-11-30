@@ -9,6 +9,8 @@
 
 import type { BoxEntry } from "../box/boxes.ts";
 import { mayEnterBox } from "../box/membership.ts";
+import type { Installation } from "../host/installation.ts";
+import type { Principals } from "../host/principals.ts";
 
 export interface Reach {
   box(boxId: string): boolean;
@@ -29,12 +31,14 @@ export interface ReachWorld {
  * undefined for the installation's own credential (the operator): every box this installation shows.
  * `known`: the person is on the roster, which a box that is not everyone's requires.
  */
-export function reachOf(who: () => { personId: string; known: boolean } | undefined, world: ReachWorld): Reach {
+export interface Reader { personId: string; known: boolean; /** The Owner of a single-machine installation (`readerOf`). */ owner?: true }
+
+export function reachOf(who: () => Reader | undefined, world: ReachWorld): Reach {
   const box = (boxId: string): boolean => {
     const entry = world.boxById(boxId);
     if (entry === undefined || world.unavailable().has(boxId)) return false;
     const person = who();
-    return person === undefined || ((entry.members === "everyone" || person.known) && mayEnterBox(entry, person.personId));
+    return person === undefined || person.owner === true || ((entry.members === "everyone" || person.known) && mayEnterBox(entry, person.personId));
   };
   const agent = (agentId: string): boolean => {
     const boxId = world.boxIdOf(agentId);
@@ -45,4 +49,21 @@ export function reachOf(who: () => { personId: string; known: boolean } | undefi
     return person === undefined || (row.assigneeId ? agent(row.assigneeId) : row.requester === person.personId);
   };
   return { box, agent, task };
+}
+
+/**
+ * Who a signed-in identity reads as. The Owner of a single-machine installation is the only person it admits, so they
+ * enter every sandbox it shows, as its own credential does: a members list there names nobody else and can only be
+ * stale — an id from before people were merged, a box closed in an organisation's settings before the installation
+ * was read as personal (INV-2493). An organisation is unchanged: there the box is the boundary for Admins too.
+ */
+export function readerOf(people: Pick<Principals, "resolve" | "isKnown" | "installation">, identity: string | undefined): Reader | undefined {
+  if (identity === undefined) return undefined;
+  const personId = people.resolve(identity).id, installation = people.installation();
+  return { personId, known: people.isKnown(identity), ...(people.isKnown(identity) ? ownerMark(installation, personId) : {}) };
+}
+
+/** `owner` on a reader when the person is the Owner of a single-machine installation: the one place that rule is written. */
+export function ownerMark(installation: Pick<Installation, "mode" | "ownerId">, personId: string): { owner?: true } {
+  return installation.mode === "single-machine" && installation.ownerId === personId ? { owner: true } : {};
 }
