@@ -319,7 +319,8 @@ test("a 150 MB file of no type goes from the page into the sandbox in parts, thr
   // Over the cap: refused before a byte is read when the length says so, and cut while streaming when it does not.
   const declared = await send(1024, { declare: 200 * 1024 * 1024 + 1 });
   assert.equal(declared.status, 413);
-  const undeclared = await send(201 * 1024 * 1024, { stopAt: 202 * 1024 * 1024 }).catch(() => ({ status: 0 }));
+  // Sent whole, with no length: the server cuts it at 200 MB, so the sender sees a 413 or its connection closed, never a success.
+  const undeclared = await send(201 * 1024 * 1024).catch(() => ({ status: 0 }));
   assert.ok(undeclared.status === 413 || undeclared.status === 0, `cut at the cap: ${undeclared.status}`);
   // Cancelled halfway: the partial copy goes.
   await send(64 * 1024 * 1024, { declare: 64 * 1024 * 1024, stopAt: 20 * 1024 * 1024 });
