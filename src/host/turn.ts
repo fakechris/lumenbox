@@ -3354,7 +3354,7 @@ ${outcome.text}`;
             agent,
             registry,
             bus,
-            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal: stepSignal,
+            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),

@@ -6531,6 +6531,48 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
   }
 });
 
+test("a person's message preempts a Goal's running host command without waiting for its timeout (INV-2497)", { timeout: 3000 }, async () => {
+  let began!: (signal: AbortSignal | undefined) => void, release!: () => void;
+  const started = new Promise<AbortSignal | undefined>(resolve => { began = resolve; });
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [],
+    hostRunner: {
+      enabled: true,
+      unavailableReason: () => undefined,
+      async run(_command: string, _env: unknown, _call: unknown, binding?: { signal?: AbortSignal }) {
+        const signal = binding?.signal;
+        await new Promise<void>(resolve => {
+          release = resolve;
+          if (signal?.aborted) resolve();
+          else signal?.addEventListener("abort", () => resolve(), { once: true });
+          began(signal);
+        });
+        return { stdout: "", stderr: "", code: null, timedOut: false, truncatedBytes: 0 };
+      },
+    } as never,
+    script: ({ messages, offered }) => {
+      if (JSON.stringify(messages.at(-1)?.content).includes("Monthly report")) {
+        assert.ok(offered.includes("RunOnHost"));
+        return { call: "RunOnHost", input: { command: "sleep 60" } };
+      }
+      return { say: "October has 31 days." };
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      bus.sendFromUser(frontId, "Monthly report", { synthetic: true, steerable: false, lane: "background", goal: { taskId: "t1", workId: "goal", seq: 1, personSeq: 0 } });
+      const running = bus.wake(frontId);
+      const signal = await Promise.race([started, running.then(() => undefined)]);
+      try {
+        assert.ok(signal, "the Goal command runs with a work-bound signal");
+        bus.sendFromUser(frontId, "How many days are in October?");
+        assert.equal(signal.aborted, true, "the person preempts the running command");
+      } finally { release?.(); await running; }
+      const transcript = registry.readTranscript(frontId) as TranscriptEntry[];
+      assert.ok(transcript.some(entry => entry.role === "assistant" && "text" in entry && entry.text === "October has 31 days."));
+    },
+  });
+  result.cleanup();
+});
+
 test("Send now cuts short only the current step, keeping the turn and queued messages in order (INV-2497)", async () => {
   const { stopAgent } = await import("./stop.ts");
   const { STOPPED_REASON } = await import("./policy.ts");
