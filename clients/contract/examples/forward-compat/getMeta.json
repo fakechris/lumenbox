@@ -1,6 +1,6 @@
 {
-  "api": "1.7",
-  "server": "0.4.13",
+  "api": "1.8",
+  "server": "0.4.18",
   "installation": {
     "mode": "added-later",
     "fieldAddedLater": {
@@ -36,6 +36,7 @@
     "listConversations",
     "listMessages",
     "sendMessage",
+    "sendNow",
     "sendCardAction",
     "stopTurn",
     "streamConversation",

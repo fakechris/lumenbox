@@ -75,6 +75,7 @@ export async function scriptedModel(t: TestContext) {
     requests.push({ tools: body.tools?.length ?? 0, last });
     const drawn = /tool_result/.test(last) && /"tu-card"/.test(last);
     if (drawn) await held;
+    if (last.includes("Hold the draft.")) await new Promise(resolve => setTimeout(resolve, 1500));
     const content = /Draw a card/.test(last) && !drawn
       ? [{ type: "tool_use", id: "tu-card", name: "ShowUI", input: { surface: "pick", title: "Pick a cover", components: CARD } }]
       : /Ask me/.test(last) && !/tool_result/.test(last) ? [{ type: "tool_use", id: "tu-ask", name: "AskUser", input: { question: "Which font, serif or sans?" } }]
@@ -103,4 +104,3 @@ export async function scriptedModel(t: TestContext) {
   t.after(() => { release(); model.closeAllConnections(); model.close(); });
   return { url: `http://127.0.0.1:${(model.address() as { port: number }).port}`, requests, release: () => release() };
 }
-

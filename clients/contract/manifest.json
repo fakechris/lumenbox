@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.8.3",
+  "version": "1.8.5",
   "api": "1.8",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "39ab245e7e01d89d5d230a533015102b5260db1ef706de2e6b8826c460a51524",
-      "bytes": 331778
+      "sha256": "e3377746a65ae034dd1831867b08c0d513a0bbdb5349175c763e968e04ab5459",
+      "bytes": 340249
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -214,8 +214,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "9f1a7c78ecfc37a67f5a93afa4d2892b63479015d319380ff2e0c765a226a25a",
-      "bytes": 844
+      "sha256": "f287eb08e7090ebbf3e8cc767e213de04aca00fcde261ceeafca344a60fcd175",
+      "bytes": 859
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -223,8 +223,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "4c035188483e45a7db530d2b767fabee68e6d0bf05fabd0f48d43c8c7372d7a3",
-      "bytes": 1037
+      "sha256": "33cd5babd9cddc23334435dde18862d8ca3695af0443aba44fe4435d59822f84",
+      "bytes": 1052
     },
     {
       "path": "examples/responses/getNotification.json",
@@ -497,12 +497,30 @@
       "bytes": 323
     },
     {
+      "path": "examples/responses/sendNow.json",
+      "role": "response",
+      "operationId": "sendNow",
+      "schema": "SendNow",
+      "source": "contract test",
+      "sha256": "a78f1fc0ea100f82e6ef871af61e1bcc2317ab3649bcc943c3c79b28aefc0c31",
+      "bytes": 146
+    },
+    {
+      "path": "examples/forward-compat/sendNow.json",
+      "role": "forward-compat",
+      "operationId": "sendNow",
+      "schema": "SendNow",
+      "source": "examples/responses/sendNow.json, as a newer server",
+      "sha256": "852a5618742c722238c3dfe5683194851302619b41933b12f8832a5b32572de3",
+      "bytes": 240
+    },
+    {
       "path": "examples/responses/setDevicePush.json",
       "role": "response",
       "operationId": "setDevicePush",
       "schema": "DevicePush",
       "source": "contract test",
-      "sha256": "756cb15cf3691f34b7e28b75c5f2e32843dddcf8d332a9008ba10ea0615e00cf",
+      "sha256": "7bf83652da7e3d6ec1c2aacca8d16b2c4eaa22aef6b118533c01f5863666c163",
       "bytes": 229
     },
     {
@@ -511,7 +529,7 @@
       "operationId": "setDevicePush",
       "schema": "DevicePush",
       "source": "examples/responses/setDevicePush.json, as a newer server",
-      "sha256": "af60b0cd2560a6612690b720fa0405138c5c797070c5a46f014a85f1e20301ea",
+      "sha256": "81615e8b729b3f9bdef7ad1783e88eb161ac87d4d6c6946ebcf5607b304bb1df",
       "bytes": 309
     },
     {
@@ -520,7 +538,7 @@
       "operationId": "signOutDevice",
       "schema": "DeviceEnded",
       "source": "contract test",
-      "sha256": "9f4855e3498e8294c435db795d5d5036d8af32f52d1133eef82b0fe9c0d552af",
+      "sha256": "4fff7607cdb0e5785088bda7ccb65482ed5c945d6754751855e5e85b0522feb9",
       "bytes": 72
     },
     {
@@ -529,7 +547,7 @@
       "operationId": "signOutDevice",
       "schema": "DeviceEnded",
       "source": "examples/responses/signOutDevice.json, as a newer server",
-      "sha256": "4c3d8b6a9af443816b59d626a7a352c470acf2c01c4e97ee3f17213dc03bbf8d",
+      "sha256": "e2be2d1474ddceb83f5dfa9f29b8cd0a9e082d7199f4b2ce1cf468857a164106",
       "bytes": 166
     },
     {
@@ -538,7 +556,7 @@
       "operationId": "startOAuth",
       "schema": "OAuthStarted",
       "source": "contract test",
-      "sha256": "acb6a487a66307106e4b7f49481857cd198954decb2103563b2b2cdd221e53cf",
+      "sha256": "08dd1a2bb8807b93249dcd93e6d76ce042b66a2d65d337b8da812160f9431e6a",
       "bytes": 158
     },
     {
@@ -547,7 +565,7 @@
       "operationId": "startOAuth",
       "schema": "OAuthStarted",
       "source": "examples/responses/startOAuth.json, as a newer server",
-      "sha256": "4d6f84074e2982fff569f82dd3a8cd2c0bbe29690ce221cdbcaf0d1c67ab8b47",
+      "sha256": "fb7704e466da59e15e2c5ca0f8573592c39e3456ede30fb9f3f6f2f1ca8d144e",
       "bytes": 252
     },
     {
@@ -574,7 +592,7 @@
       "operationId": "uploadFile",
       "schema": "Upload",
       "source": "contract test",
-      "sha256": "4f5934d66c6eea27a0ecff3945dc9a098fb635e05b00a06adeaa3a311dbf9daa",
+      "sha256": "00930a4dedebfeeed55330d9330b95c387d080782c26c3352a652b70ee15e63c",
       "bytes": 258
     },
     {
@@ -583,7 +601,7 @@
       "operationId": "uploadFile",
       "schema": "Upload",
       "source": "examples/responses/uploadFile.json, as a newer server",
-      "sha256": "ef7f89ee71c360cd8e03910c16d5e772d347eeafccf2e7dca5377e69877ef7f0",
+      "sha256": "4306e190b39f808b325fb9104175a13bd386f32f608c3e7afb394dc7cee6c63e",
       "bytes": 372
     },
     {
@@ -1005,8 +1023,8 @@
       "status": 413,
       "schema": "Error",
       "source": "contract test",
-      "sha256": "a48e7cde68ea9618d49b67100e68994409c5f9068bf666f21b6490323772ab74",
-      "bytes": 173
+      "sha256": "0995f888da9fd3fb697c46bb4cd11e357ff84ba3d7510fdda52cc66d9fbc947c",
+      "bytes": 215
     },
     {
       "path": "examples/errors/upload-type-refused.json",

@@ -166,11 +166,11 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
       wrote?.(path, content); // after the write has landed: throwing here is an acknowledgement that never arrived
       return { path, bytes: content.length };
     },
-    readFile: async (path: string) => {
+    readFile: overrides.readFile ?? (async (path: string) => {
       const content = files.get(path);
       if (content === undefined) throw new Error(`${path} does not exist`);
       return { path, content, total_lines: content.split("\n").length, truncated: false };
-    },
+    }),
     // What delivery reads: the file exactly, so the delivery gate checks what a person would get.
     downloadFile: async (path: string) => {
       const content = files.get(path);
@@ -339,6 +339,7 @@ export interface EpisodeOptions {
   policy?: PolicyGate;
   /** This computer's folders and a daemon (INV-2394), or one made for the front agent once it exists; absent: nothing on this computer is reachable. */
   local?: import("./local-reach.ts").LocalReach | ((frontId: string) => import("./local-reach.ts").LocalReach);
+  hostRunner?: import("./host-runner.ts").HostRunner;
   claims?: import("./claims.ts").Claims;
   /** The kind of box the team lives in; `host` is the person's own machine (INV-438, INV-1700). */
   boxKind?: "docker" | "attached" | "host";
@@ -540,6 +541,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
+      hostRunner: options.hostRunner,
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
       ...(options.turns !== undefined ? { turns: options.turns } : {}),
       ...(options.usage !== undefined ? { usage: options.usage } : {}),

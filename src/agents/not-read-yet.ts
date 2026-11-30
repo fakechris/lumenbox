@@ -17,15 +17,17 @@ export interface NotReadYet {
   messageId: string;
   text: string;
   at: string;
+  canSendNow?: true;
 }
 
 /** What one of an agent's conversations has not read yet, from the bus that holds the queue. */
-export const unreadIn = (bus: { snapshot(): { queued: { agentId: string; message: InboundMessage }[] } }, agentId: string, conversation: string): NotReadYet[] =>
-  notReadYet(bus.snapshot().queued, agentId, conversation);
+export const unreadIn = (bus: { snapshot(): { queued: { agentId: string; message: InboundMessage }[] } }, agentId: string, conversation: string, sender?: { id: string | undefined }): NotReadYet[] =>
+  notReadYet(bus.snapshot().queued, agentId, conversation, sender);
 
 /** The person's messages queued for one of an agent's conversations, oldest first. */
-export function notReadYet(queued: readonly { agentId: string; message: InboundMessage }[], agentId: string, conversation: string): NotReadYet[] {
+export function notReadYet(queued: readonly { agentId: string; message: InboundMessage }[], agentId: string, conversation: string, sender?: { id: string | undefined }): NotReadYet[] {
   return queued
     .filter(row => row.agentId === agentId && (row.message.conversation ?? MAIN_CONVERSATION) === conversation && personMessage(row.message))
-    .map(row => ({ messageId: row.message.id, text: row.message.text, at: row.message.receivedAt }));
+    .map(row => ({ messageId: row.message.id, text: row.message.text, at: row.message.receivedAt,
+      ...(sender && sender.id === row.message.principalId ? { canSendNow: true as const } : {}) }));
 }

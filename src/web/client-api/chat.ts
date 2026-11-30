@@ -116,6 +116,12 @@ export function stopTurn(call: Call) {
   return { conversationId: found.id, stopped: running, at: apiTime(new Date().toISOString()) };
 }
 
+export function sendNow(call: Call) {
+  const found = writable(call, String(call.params.id)), messageId = String(call.params.messageId);
+  if (!call.deps.chat.sendNow(found.agent.id, found.conversation, messageId, call.caller!.person.id)) return refuse("api-not-found");
+  return { messageId, conversationId: found.id };
+}
+
 export async function uploadFile(call: Call) {
   const found = writable(call, String(call.params.conversationId));
   const { bytes, type } = call.upload!;

@@ -28,6 +28,7 @@ export interface ChatWorld {
   send(input: SendMessage): Promise<SendResult>;
   /** The page's Stop for an agent's turn, recorded with who. */
   stop(agentId: string, by: string): void;
+  sendNow(agentId: string, conversation: string, messageId: string, personId: string): boolean;
   /** Whether the agent is in a turn in this conversation now. */
   active(agentId: string, conversation: string): boolean;
   /** What a person sent that the agent has not taken in yet (agents/not-read-yet.ts). */
@@ -140,6 +141,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     send: input => world.send(input),
     record: entry => world.record(entry),
     stop: (agentId, by) => world.stop(agentId, by),
+    sendNow: (agentId, conversation, messageId, personId) => world.sendNow(agentId, conversation, messageId, personId),
     store: async (agentId, conversation, file, personId) => {
       const { client, box } = world.boxOf(agentId);
       if (client === undefined) return "no-box";

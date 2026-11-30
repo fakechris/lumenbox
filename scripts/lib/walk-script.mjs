@@ -17,6 +17,7 @@ export const WORDS = {
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
     deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
+    sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
     setup: "把 aimdr 配好",
@@ -30,6 +31,7 @@ export const WORDS = {
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
     deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
+    sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
     setup: "Set up aimdr",
@@ -115,6 +117,8 @@ export function reply(lang, said, turn) {
   // One long step: what the person sends meanwhile waits for its end, the next boundary, and is "not read yet" until then.
   if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone)];
   if (has(w.queued1) || has(w.queued2)) return [text(s.queuedDone)];
+  if (has(w.sendNowFirst) && has(w.sendNowSecond)) return [text(s.ok)];
+  if (has(w.sendNowBusy)) return rounds < 1 ? [call("read_file", { path: "/work/annual.txt" })] : [text(s.ok)];
   // Words shown as they stream, then a step that takes a while: what the person says meanwhile is below those words (INV-2495).
   if (has(w.midway)) return [text(s.midwayDone)];
   if (has(w.streamed)) return rounds < 2 ? [text(rounds < 1 ? s.streamA : s.streamB), call("bash", { command: `grep -c denied auth-${rounds + 1}.log` }, "grep", { wait: 4000 })] : [text(s.ok)];

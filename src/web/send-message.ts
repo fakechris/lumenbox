@@ -48,6 +48,7 @@ export interface SendMessage {
   /** A press on a card the agent drew (show-ui.ts): `{ surface, name }`. */
   surfaceAction?: unknown;
   workRelation?: unknown;
+  sendNow?: boolean;
 }
 
 export type SendResult =
@@ -83,7 +84,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       deps.admitted({ agentId, messageId: input.messageId, text, conversation, ...(input.userId !== undefined ? { userId: input.userId } : {}) });
       resolve({ admitted: true, messageId: input.messageId, conversation });
     };
-    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work, onAdmitted })
+    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work, onAdmitted, sendNow: input.sendNow === true })
       // The reply belongs to the same room the interjection went to: read back from the transcript, as the channel path does.
       .then(() => { if (chatKey !== undefined) { const said = deps.replySince(agentId, before, conversation); if (said !== "") deps.pushToChat(chatKey, said, "console reply"); } })
       .then(() => deps.settle())

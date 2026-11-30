@@ -5,6 +5,7 @@
  */
 
 import type { ErrorCode } from "../../i18n/server-errors.ts";
+import type { Operation } from "./schema.ts";
 
 /** Every code `/api/v1` answers with, and its status. The words are `err.<code>` in `src/i18n/server-errors.ts`. */
 export const ERRORS = {
@@ -52,3 +53,16 @@ export const ERRORS = {
   "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
+
+/** The codes every operation may answer, by what it needs: what the frame itself refuses with. */
+export function commonErrors(operation: Operation): ApiErrorCode[] {
+  const codes: ApiErrorCode[] = [];
+  if (operation.auth === "credential") codes.push("api-credential-needed", "api-credential-invalid", "api-credential-expired", "access-removed", "sign-in-limited");
+  if (operation.scope !== undefined) codes.push("api-scope-needed");
+  // Every POST reads a body, and a body that is not a JSON object (or not JSON) is refused with this code.
+  if ((operation.query ?? []).length > 0 || (operation.pathParams ?? []).length > 0 || operation.method === "POST" || operation.requestBody !== undefined) codes.push("api-param-invalid");
+  codes.push("api-param-unknown", "api-rate-limited", "api-internal");
+  // A conflict is the same key on another body: an operation that takes no body cannot have one.
+  if (operation.method === "POST") codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));
+  return [...codes, ...(operation.errors ?? [])];
+}

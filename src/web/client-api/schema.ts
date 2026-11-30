@@ -539,6 +539,10 @@ export const SCHEMAS = {
     stopped: flag("Whether a turn was running in it to stop."),
     at: time("When."),
   }, ["conversationId", "stopped", "at"]),
+  SendNow: object("The sender asked that the agent read a queued message now.", {
+    messageId: text("The id from MessageSent.messageId."),
+    conversationId: text("The conversation."),
+  }, ["messageId", "conversationId"]),
   Upload: object("A file put in the conversation's sandbox, to send with a message by `id` within 24 hours.", {
     id: text("What `SendMessage.attachmentIds` names."),
     conversationId: text("The conversation it was uploaded to: only a message there sends it."),
@@ -920,6 +924,13 @@ export const OPERATIONS = [
     ].join(" "),
   },
   {
+    operationId: "sendNow", method: "POST", path: "/conversations/{id}/messages/{messageId}/send-now",
+    auth: "credential", scope: "chat:write", tier: "stable", response: "SendNow",
+    pathParams: [conversationParam, { ...idParam("queued message"), name: "messageId" }], errors: ["api-not-found", "api-role-needed", "api-idempotency-conflict"],
+    summary: "Ask the agent to read the sender's queued message now",
+    description: "Interrupts only the current step if possible, or waits for that step. Messages are read in order. Only the sender can do this, while the message is still queued.",
+  },
+  {
     operationId: "sendCardAction", method: "POST", path: "/conversations/{id}/card-actions", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "CardAction",
     pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed", "model-not-configured", "surface-work-unavailable"],
     summary: "Press a card's action",
@@ -985,15 +996,4 @@ export const OPERATIONS = [
 ] as const satisfies readonly Operation[];
 export type OperationId = (typeof OPERATIONS)[number]["operationId"];
 
-/** The codes every operation may answer, by what it needs: what the frame itself refuses with. */
-export function commonErrors(operation: Operation): ApiErrorCode[] {
-  const codes: ApiErrorCode[] = [];
-  if (operation.auth === "credential") codes.push("api-credential-needed", "api-credential-invalid", "api-credential-expired", "access-removed", "sign-in-limited");
-  if (operation.scope !== undefined) codes.push("api-scope-needed");
-  // Every POST reads a body, and a body that is not a JSON object (or not JSON) is refused with this code.
-  if ((operation.query ?? []).length > 0 || (operation.pathParams ?? []).length > 0 || operation.method === "POST" || operation.requestBody !== undefined) codes.push("api-param-invalid");
-  codes.push("api-param-unknown", "api-rate-limited", "api-internal");
-  // A conflict is the same key on another body: an operation that takes no body cannot have one.
-  if (operation.method === "POST") codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));
-  return [...codes, ...(operation.errors ?? [])];
-}
+export { commonErrors } from "./errors.ts";

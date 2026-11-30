@@ -3116,6 +3116,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
       drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, answered: (draft, how) => broadcast({ type: "approval_settled", id: draft.approvalId, agentId: draft.agentId, how }) } },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
+      sendNow: (id, conversation, messageId, principalId) => orchestrator.stopAgent(id, "user", {
+        conversation, messageId, principalId, principalOf: identity => principals.personOf(identity)?.id ?? identity,
+      }),
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
@@ -5345,6 +5348,16 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
+        if (route === "POST /api/send-now") {
+          const body = await readJson(req), agentId = String(body.agent ?? "");
+          if (refused(agentId)) return;
+          const accepted = orchestrator.stopAgent(agentId, "user", {
+            conversation: String(body.conversation ?? MAIN_CONVERSATION), messageId: String(body.messageId ?? ""), principalId: caller.userId,
+          });
+          send(res, accepted ? 202 : 404, accepted ? { accepted } : apiError("api-not-found"));
+          return;
+        }
+
         if (route === "POST /api/approve" || route === "POST /api/deny") {
           // Answering an approval is driving: it is the moment a person authorises an action.
           if (refused()) return;
@@ -5838,7 +5851,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          const shown = displayOf(id, conversation); send(res, 200, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)), () => unreadIn(orchestrator.bus, id, conversation))); // newest part (INV-1624); what the chat was sent (INV-1841), consents answered (INV-2385), not read yet (INV-2386)
+          const shown = displayOf(id, conversation), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
+          send(res, 200, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)),
+            () => unreadIn(orchestrator.bus, id, conversation, owner)));
           return;
         }
 
@@ -6601,7 +6616,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const text = promptWithFiles(v1.files.uploads, body, agentId, personOf()); // with its files (INV-2492)
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
           const sent = await sendMessage(sendDeps, { agentId, text, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
-            ...(caller.userId !== undefined ? { userId: caller.userId } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation });
+            ...(caller.userId !== undefined ? { userId: caller.userId } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation,
+            sendNow: body.sendNow === true });
           if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars)); else if ("failed" in sent) send(res, 500, { error: sent.failed }); else send(res, 202, { accepted: true });
           return;
         }
