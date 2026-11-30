@@ -744,7 +744,7 @@ export class PolicyGate {
    * agent, continues once it is answered (`harnessResumes`). Asking twice for the same text
    * returns the one already waiting.
    */
-  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5 }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
+  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
     const fingerprint = fingerprintOf(this.subjectOf(input.agentId), `extension-confirmation\0${input.description}${input.returnTo ? "\0" + JSON.stringify(input.returnTo) : ""}`);
@@ -858,7 +858,7 @@ export class PolicyGate {
    * Returns false for an unknown or already-answered id rather than throwing: the usual cause is a
    * second click or a stale page, and neither deserves an error.
    */
-  grant(id: string, by = "user", scope: "once" | "session" | "always" = "once", as: { prefix?: boolean } = {}): boolean {
+  grant(id: string, by = "user", scope: "once" | "session" | "always" = "once", as: { prefix?: boolean; note?: string } = {}): boolean {
     const found = [...this.awaiting.values()].find(approval => approval.id === id);
     if (found === undefined) return false;
     // "Always" by pattern (INV-2394): the words the card offered, never wider; the person chose it on the card.
@@ -908,7 +908,7 @@ export class PolicyGate {
     }
 
     this.granted.set(found.fingerprint, found);
-    this.append({ at, kind: "approval-granted", id, by });
+    this.append({ at, kind: "approval-granted", id, by, ...(as.note !== undefined ? { note: as.note } : {}) });
     this.log(`${by} approved: ${found.description}`);
     this.settled(found, "allowed");
     return true;

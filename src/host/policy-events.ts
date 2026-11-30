@@ -37,7 +37,7 @@ export type PolicyEvent =
       at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
       runLater?: RunLaterFinding; harnessResumes?: boolean; tier?: SideEffectTier;
     } & Card) // the card survives a restart (INV-1651)
-  | { at: string; kind: "approval-granted"; id: string; by: string }
+  | { at: string; kind: "approval-granted"; id: string; by: string; note?: string } // note: what came of it, for its line (a folder's name, INV-2394)
   | { at: string; kind: "approval-granted-session"; id: string; by: string }
   | {
       at: string;

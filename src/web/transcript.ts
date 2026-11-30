@@ -114,7 +114,7 @@ export type DisplayEntry = (
   /** Something a chat door sent that the transcript does not hold: a notice, a card, a file (sent-in-thread.ts). */
   | { kind: "sent"; what: "text" | "image" | "file" | "card"; door: string; at: string; card?: string; text?: string; name?: string }
   /** A consent card answered or ended, at the time it was (consent-in-thread.ts, INV-2385): the exact text it covered is `detail`. */
-  | { kind: "consent"; id: string; at: string; decision: ConsentDecision; detail: string; action?: string; phrase?: Phrase; by: ConsentBy; reason?: string }
+  | { kind: "consent"; id: string; at: string; decision: ConsentDecision; detail: string; action?: string; phrase?: Phrase; by: ConsentBy; reason?: string; local?: { kind: string }; note?: string }
   | {
       kind: "text";
       role: "user" | "assistant"; provenance?: "unknown";

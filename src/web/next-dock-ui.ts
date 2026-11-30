@@ -129,8 +129,12 @@ function consentLine(entry) {
   var box = el("div", "consent"), line = el("button", "receipt"), allowed = ["once", "session", "always"].indexOf(entry.decision) >= 0, exact = null;
   box.dataset.consent = entry.id; line.title = entry.detail;
   line.appendChild(el("span", allowed ? "mark" : "mark-off", allowed ? "✓" : "↩"));
-  line.appendChild(el("span", "what", t("ui.next.consent." + (allowed ? "allowed" : entry.decision), { what: consentWords(entry) })));
-  line.appendChild(el("span", "why", consentMeta(entry, allowed)));
+  // A folder the agent asked for (INV-2394, B3/B4): what came of it, "Connected “Contracts” (read-only)" or "No folder connected".
+  var folder = entry.local && entry.local.kind === "folder";
+  var what = folder ? (allowed ? (entry.note ? t("ui.local.connectedLine", { name: entry.note }) : t("ui.local.connectedSome")) : t("ui.local.notNowLine"))
+    : t("ui.next.consent." + (allowed ? "allowed" : entry.decision), { what: consentWords(entry) });
+  line.appendChild(el("span", "what", what));
+  line.appendChild(el("span", "why", consentMeta(entry, allowed && !folder)));
   line.addEventListener("click", function () {
     if (exact) { exact.remove(); exact = null; return; }
     exact = el("code", "card-code", entry.detail); box.appendChild(exact);

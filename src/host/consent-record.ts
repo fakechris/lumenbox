@@ -37,6 +37,9 @@ export interface ConsentDecided {
   at: string;
   /** What the person said when refusing. Never the host's own reason, which is written for the model. */
   reason?: string;
+  /** A card about this computer (INV-2394): its kind, so the line can say what came of it; and what did (a folder's name). */
+  local?: { kind: string };
+  note?: string;
 }
 
 type Asked = Extract<PolicyEvent, { kind: "approval-requested" }>;
@@ -83,9 +86,10 @@ export class ConsentRecord {
     // A standing grant compaction wrote back is the same answer again; one whose request left the live file cannot be described.
     if (asked === undefined || event.by === "compaction" || this.decided.has(event.id)) return;
     const reason = "reason" in event && decision === "refused" ? event.reason?.trim() : undefined;
+    const note = event.kind === "approval-granted" ? event.note : undefined, local = asked.local !== undefined ? { local: { kind: asked.local.kind } } : {};
     this.decided.set(event.id, {
       id: event.id, agentId: asked.agentId, description: asked.description, ...(asked.action !== undefined ? { action: asked.action } : {}), ...(asked.phrase !== undefined ? { phrase: asked.phrase } : {}), askedAt: asked.at,
-      ...(asked.returnTo !== undefined ? { conversation: asked.returnTo.conversation } : {}), call: false, decision, by: event.by, at: event.at, ...(reason ? { reason } : {}),
+      ...(asked.returnTo !== undefined ? { conversation: asked.returnTo.conversation } : {}), call: false, decision, by: event.by, at: event.at, ...(reason ? { reason } : {}), ...local, ...(note !== undefined ? { note } : {}),
     });
   }
 }

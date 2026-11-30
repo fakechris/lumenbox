@@ -361,7 +361,7 @@ import { explainIdlePause } from "../host/routine-idle.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
-import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFromChat, expireApproval } from "./approval-answer.ts";
+import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import { type SecretAnswerDeps, type SecretRequest, answerSecret, dismissSecret } from "./secret-requests.ts";
 import { personActions } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
@@ -6019,7 +6019,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         }
 
         const local = await thisComputer.route(route, { header: name => req.headers[name] as string | undefined, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), record: adminAct,
-          by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), installationMode: () => principals.installation().mode });
+          by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), installationMode: () => principals.installation().mode,
+          decider: () => deciderOf(caller), answerFolder: input => answerFolderRequest(approvalAnswers, input) }); // a folder's request settles where approvals do
         if (local !== undefined) { if (local.status !== 0) send(res, local.status, local.body); return; } // 本机 (INV-2393)
         const nodes = await nodeRoute(route, { recordMint, recordToken, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), person: () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id), installationMode: () => principals.installation().mode, connectCodes, box: id => registry.boxById(id), connected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), revokeBox: id => { connectCodes.revoke(id, caller.userId ?? "operator"); orchestrator.revokeBox(id); }, log }); if (nodes !== undefined) { if (nodes.status !== 0) send(res, nodes.status, nodes.body); return; } // an organisation's nodes (INV-1697)
         if (route === "GET /api/boxes") {

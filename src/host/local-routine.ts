@@ -3,8 +3,8 @@
  *
  * A scheduled routine does not run commands on this computer: nobody is there to see the card.
  * `local_run` refuses it (local-access.ts, `routine`) and notes here which command the turn wanted,
- * so the routine's run record says so in plain words — not "done" because the agent wrapped up
- * politely — and the person can run it now in the conversation (I2). Held in memory until the run's
+ * so the routine's run record says so — not "done" because the agent wrapped up politely — and the
+ * person can run it now in the conversation (I2). Held in memory until the run's
  * record is written, a few at most.
  */
 
@@ -28,7 +28,8 @@ export function takeRoutineRefusal(turnIds: Iterable<string>): string | undefine
   return undefined;
 }
 
-/** The run record's line: what it needed, why it could not, what the person can do. */
-export function routineRefusalReason(command: string): string {
-  return `needs a command on this computer: \`${command.slice(0, 200)}\`. Routines do not run commands on this computer: nobody is there to confirm them. Run it now in the conversation, or have the routine do it in the sandbox.`;
-}
+/**
+ * The run record's machine word for it; the record's \`reason\` is then the command, and the page says the rest in the
+ * reader's language with a way to run it now in the conversation (next-auto-ui.ts, prototype I1, I2).
+ */
+export const NEEDS_THIS_COMPUTER = "needs-this-computer";

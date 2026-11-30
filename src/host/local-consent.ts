@@ -24,8 +24,9 @@ import { prefixCovers } from "./command-prefix.ts";
 
 /** What a card about this computer shows beside the exact text. Carried by the approval and its record, never in the fingerprint. */
 export interface LocalAsk {
-  kind: "run" | "write" | "overwrite";
-  /** The connected folder it happens in, as the grant names it. */
+  /** `folder`: the agent asks the person to connect one (`target`: where it says it is); only the picker answers it. */
+  kind: "run" | "write" | "overwrite" | "folder";
+  /** The connected folder it happens in, as the grant names it; empty for `folder`. */
   folder: string;
   /** The system's name for this computer, when known: the card says 本机 at that Mac and this name elsewhere. */
   computer?: string;
@@ -40,6 +41,8 @@ export interface LocalAsk {
   /** For a write: the file on this computer it would create or replace, and for a replacement what changes. */
   target?: string;
   diff?: string;
+  /** For `folder`: the conversation the agent asked in, where it hears the answer. */
+  conversation?: string;
 }
 
 /** A standing rule about this computer that is not one exact text. */
@@ -50,15 +53,22 @@ export interface LocalRule {
   words?: string[];
 }
 
+/** What an agent is told when the person answers its request for a folder: what the list shows, never what a page claims. */
+export function folderAnswerNote(connected: { name: string; path: string } | undefined): string {
+  return connected !== undefined
+    ? `[The person connected "${connected.name}" for you, read-only: ${connected.path}. It is in local_files now.]`
+    : "[The person did not connect a folder now. Do not ask again in this conversation; do without it, or say what cannot be done.]";
+}
+
 /** Read from a record: a `LocalAsk` with only the fields it may have, or undefined. */
 export function localAskOf(raw: unknown): LocalAsk | undefined {
   const value = raw as Partial<LocalAsk> | null | undefined;
   if (value === null || typeof value !== "object" || typeof value.folder !== "string") return undefined;
-  if (value.kind !== "run" && value.kind !== "write" && value.kind !== "overwrite") return undefined;
+  if (value.kind !== "run" && value.kind !== "write" && value.kind !== "overwrite" && value.kind !== "folder") return undefined;
   const strings = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : undefined);
   const text = (field: unknown) => (typeof field === "string" ? field : undefined);
   const out: LocalAsk = { kind: value.kind, folder: value.folder };
-  for (const key of ["computer", "command", "cwd", "target", "diff"] as const) { const found = text(value[key]); if (found !== undefined) out[key] = found; }
+  for (const key of ["computer", "command", "cwd", "target", "diff", "conversation"] as const) { const found = text(value[key]); if (found !== undefined) out[key] = found; }
   for (const key of ["reads", "writes", "hosts", "prefix"] as const) { const found = strings(value[key]); if (found !== undefined) out[key] = found; }
   return out;
 }

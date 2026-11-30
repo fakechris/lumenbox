@@ -359,6 +359,7 @@ function renderChat(view) {
   $("view-title").textContent = agent ? agent.name : t("ui.next.nav.chat"); $("view-title").title = agent ? t("ui.next.thread.agent") : "";
   $("view-hint").textContent = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
+  $("composer-plus").hidden = !agent || !localView(); renderLocalBand(agent); renderPlusMenu(agent); // this computer's folders (INV-2394)
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
   $("composer-text").placeholder = agent ? t("ui.next.chat.placeholder", { name: agent.name }) : "";

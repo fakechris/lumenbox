@@ -209,8 +209,7 @@ test("a command: asks with where, what and which sites; runs in that agent's fol
     const routine = await w.call("ada", "local_run", { command: "npm test" }, { unattended: true, turnId: "routine-turn" });
     assert.match(routine.text, /A scheduled routine does not run commands on this computer/);
     const record = ownRun({ turnsOf: () => ({ ids: new Set(["routine-turn"]), ends: [{ how: "done" }] }) }, { spentByTurns: () => 0 }, "m1");
-    assert.equal(record.result, "partial");
-    assert.match(record.reason ?? "", /needs a command on this computer: `npm test`/);
+    assert.deepEqual({ result: record.result, code: record.code, reason: record.reason }, { result: "partial", code: "needs-this-computer", reason: "npm test" }, "the record names the command; the page says why");
   } finally {
     rmSync(w.home, { recursive: true, force: true });
   }

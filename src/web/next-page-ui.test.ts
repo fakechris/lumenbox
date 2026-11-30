@@ -809,7 +809,7 @@ test("a member's checklist is their own sandbox and their agent; a viewer gets n
   const order: string[] = [];
   const renderChat = pageFunction("renderChat", { next: { agents: {} }, chat: { agentId: "" }, rememberPlace() {}, t: String, roleOf: () => "",
     $: () => ({ textContent: "", title: "", hidden: false, placeholder: "" }), renderWatchOnly() {}, syncChatComposer() {}, loadThread() {},
-    renderThread: () => order.push("thread"), renderModelNotice: () => order.push("footer") });
+    renderThread: () => order.push("thread"), renderModelNotice: () => order.push("footer"), renderLocalBand() {}, renderPlusMenu() {}, localView: () => null });
   renderChat({});
   assert.deepEqual(order, ["thread", "footer"]);
 });
@@ -1606,6 +1606,16 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const box = line("session", { door: "web", name: "Chris" });
   assert.equal(box.kids[0]!.kids.length, 3); box.kids[0]!.press!();
   assert.deepEqual([box.kids.at(-1)!.cls, box.kids.at(-1)!.text], ["card-code", "Ada: bash — rm build/a.txt"], "the exact text, on demand");
+  // INV-2394: a folder the agent asked for leaves what came of it, in the reader's words (prototype B3, B4); a copy and a command say theirs.
+  const zh = (key: string, values?: Record<string, unknown>) => String(MESSAGES.zh[key] ?? key).replace(/\{(\w+)\}/g, (_all, name: string) => String(values?.[name] ?? ""));
+  const zhLine = pageFunction("consentLine", { el: fakeEl, t: zh, clip: (text: string) => text, consentMeta: pageFunction("consentMeta", { t: zh, MSG: MESSAGES.zh, agoText: () => "10:42" }), consentWords }) as (entry: unknown) => Fake;
+  const folderLine = (decision: string, note?: string) => words(zhLine({ kind: "consent", id: "f1", at: "2026-11-30T10:42:00.000Z", decision, detail: "Ada: connect a folder on this computer", phrase: { en: "Connect a folder on this computer", zh: "连接本机上的一个文件夹" }, by: { door: "web", name: "Chris", you: true }, local: { kind: "folder" }, ...(note ? { note } : {}) }));
+  assert.deepEqual(folderLine("once", "合同"), [["✓", "已连接「合同」（只读）", "你 · 10:42"]], "connected: the folder by name, no scope");
+  assert.deepEqual(folderLine("refused"), [["↩", "没有连接文件夹", "你 · 10:42"]], "not now: in plain words, not a refused action");
+  const { consentPhrases: phrases } = await import("../host/activity-phrase.ts");
+  assert.equal(phrases("local_run", { command: "npm test" }).zh, "在本机上运行命令：npm test");
+  assert.equal(phrases("local_copy", { direction: "out", local: "/Users/c/合同/核对结果.md", sandbox: "/home/box/work/x" }).zh, "把文件复制到本机：核对结果.md");
+  assert.equal(phrases("local_copy", { direction: "out", local: "/Users/c/项目A/src/config.ts", sandbox: "/home/box/work/x", replace: true }).zh, "覆盖本机上的文件：config.ts");
   // INV-2398: the card and its line say the action in one sentence of the reader's language; the raw call only on demand, and a
   // call with no sentence of its own (or recorded before there was one) is never a whole JSON blob.
   const { consentPhrases } = await import("../host/activity-phrase.ts");
@@ -1621,7 +1631,7 @@ test("an answered consent is one line saying what, for how long, who and when; p
   // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
   const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };
   let policy = { pending: [{ id: "a1", agentId: "ada" }] as unknown[] };
-  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), JSON,
+  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON,
     Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : {}) }) as () => void;
   loadCards(); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(reads, [], "still waiting: nothing to read again");
@@ -1781,4 +1791,55 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
+});
+
+test("this computer in the conversation: two chips then +N, a grey one offline; a command card names where, what and which sites, and \"always\" offers the exact text or the host's pattern (INV-2394)", () => {
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const grants = [1, 2, 3].map(n => ({ id: `g${n}`, agentId: "ada", name: `F${n}`, path: `/Users/c/F${n}`, display: `~/F${n}`, mode: n === 1 ? "rw" : "ro", rules: { commands: [], withoutAsking: n === 2 ? "fp" : null } }));
+  const band: Fake & { hidden?: boolean; replaceChildren?: () => void } = Object.assign(fakeEl("div"), { replaceChildren() { band.kids.length = 0; } });
+  let view = { enabled: true, online: true, grants };
+  const classes = (node: Fake & { classList?: { added: string[] } }) => [node.cls, ...(node.classList?.added ?? [])].join(" ");
+  const element = (tag: string, cls?: string, text?: string) => Object.assign(fakeEl(tag, cls, text), { classList: { added: [] as string[], add(name: string) { this.added.push(name); } }, title: "" });
+  const globals: Record<string, unknown> = {
+    $: () => band, next: { view: "chat" }, localUi: { open: "", more: false, confirm: "" }, el: element, t, folderIcon: () => fakeEl("svg"), document: { createTextNode: (text: string) => fakeEl("#text", "", text) },
+    thisComputer: { get view() { return view; } },
+  };
+  globals.localView = pageFunction("localView", globals);
+  globals.localGrants = pageFunction("localGrants", globals);
+  globals.localUp = pageFunction("localUp", globals);
+  globals.localChip = pageFunction("localChip", globals);
+  globals.localPopover = () => fakeEl("div", "lpop");
+  const renderLocalBand = pageFunction("renderLocalBand", globals) as (agent: unknown) => void;
+  renderLocalBand({ id: "ada", name: "Ada" });
+  assert.deepEqual(band.kids.map(kid => [classes(kid), kid.text + kid.kids.map(part => part.text).join("")]), [
+    ["fchip fchip-rw", "F1· ui.tc.mode.rw"], ["fchip fchip-free", "F2· ui.tc.mode.ro"], ["fchip", "ui.local.more(1)"],
+  ], "two folders, then the rest as +N; run-without-asking shows in the warning tone");
+  view = { enabled: true, online: false, grants };
+  renderLocalBand({ id: "ada", name: "Ada" });
+  assert.equal(classes(band.kids[0]!), "fchip fchip-off");
+  assert.match(band.kids[0]!.kids.map(part => part.text).join(""), /ui\.local\.offline/, "offline, every chip is grey and says so");
+
+  const posted: unknown[] = [];
+  const cardGlobals: Record<string, unknown> = {
+    ...globals, localView: () => ({ enabled: true, online: true, computerName: "Chris's Mac", grants }), tcName: (v: { computerName: string }) => v.computerName, tcShell: () => undefined,
+    cardBox: (_tone: string, head: string) => element("div", "card-need", head), localUi: { always: "" }, render: () => {}, toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
+    postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
+  };
+  cardGlobals.localShown = pageFunction("localShown", cardGlobals);
+  cardGlobals.localFact = pageFunction("localFact", cardGlobals);
+  cardGlobals.folderNames = pageFunction("folderNames", cardGlobals);
+  cardGlobals.localGrants = pageFunction("localGrants", { ...cardGlobals, thisComputer: { view: { enabled: true, online: true, grants } } });
+  const localCard = pageFunction("localCard", cardGlobals) as (approval: unknown, agent: unknown) => Fake;
+  const approval = { id: "a1", description: "Ada: local_run — npm test (in /Users/c/F1)", local: { kind: "run", folder: "/Users/c/F1", command: "npm test", cwd: "/Users/c/F1/src", reads: ["/Users/c/F1", "/Users/c/F2"], writes: ["/Users/c/F1"], hosts: ["registry.npmjs.org"], prefix: ["npm", "test"] } };
+  (cardGlobals.localUi as { always: string }).always = "a1";
+  const card = localCard(approval, { id: "ada", name: "Ada" });
+  const all = (node: Fake): string[] => [node.text, ...node.kids.flatMap(all)];
+  const words = all(card).filter(Boolean);
+  assert.ok(words.includes("npm test"), "the command, verbatim");
+  assert.ok(words.includes("~/F1/src · Chris's Mac"), "where it runs, as the folder list shows it, and on which computer");
+  assert.ok(words.includes("registry.npmjs.org"), "which sites it can reach");
+  assert.ok(words.some(word => word.startsWith("ui.local.card.alwaysPrefix(npm test)")), "the pattern is the host's words, shown as they will be covered");
+  const prefixButton = (function find(node: Fake): Fake | undefined { return node.text.startsWith("ui.local.card.alwaysPrefix") ? node : node.kids.map(find).find(Boolean); })(card)!;
+  prefixButton.press!();
+  assert.equal(JSON.stringify(posted), JSON.stringify([["/api/approve", { id: "a1", scope: "always", prefix: true }]]), "the pattern, as chosen on the card");
 });

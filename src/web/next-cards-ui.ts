@@ -19,6 +19,7 @@ function loadCards() {
     if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers]) && next.view === "chat") render();
     if (settled && next.view === "chat") loadThread();
   });
+  if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
 }
 
 /**
@@ -36,6 +37,7 @@ function cardBox(tone, heading) {
 }
 
 function approvalCard(approval, agent) {
+  if (approval.local) return localCard(approval, agent); // about this computer: where, what, which sites (INV-2394)
   var box = cardBox("need", t("ui.next.card.consent", { name: agent.name })), acts = el("div", "acts");
   // A file that is run later says so in the reader's language, and who runs it (INV-1861); any other action is the host's phrase.
   if (approval.runLater) box.appendChild(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) })));

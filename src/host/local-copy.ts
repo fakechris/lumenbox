@@ -183,7 +183,7 @@ async function copyOut(context: ToolContext, reach: LocalReach, daemon: BoxClien
     ...(replaced.length === 1 ? { diff: changeView(replaced[0]!.replaces!, replaced[0]!.bytes) } : replaced.length > 1 ? { diff: replaced.map(file => `replaces ${relative(grant.path, file.target)}`).join("\n") } : {}),
     ...(reach.computerName() !== undefined ? { computer: reach.computerName()! } : {}),
   };
-  const refused = localGate(context, LOCAL_COPY, { direction: "out", local: into, sandbox: from, sha256: digest.digest("hex") }, ask);
+  const refused = localGate(context, LOCAL_COPY, { direction: "out", local: into, sandbox: from, sha256: digest.digest("hex"), ...(replaced.length > 0 ? { replace: true } : {}) }, ask);
   if (refused !== undefined) return refused;
   try {
     for (const file of files) {

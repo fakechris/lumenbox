@@ -29,7 +29,8 @@ export function consentsIn(path: string, people: People) {
     return record.of(agentId)
       .filter(row => (row.call ? steps.has(row.id) : (row.conversation ?? MAIN_CONVERSATION) === conversation))
       .map(row => ({ kind: "consent" as const, id: row.id, at: row.at, decision: row.decision, detail: row.description, ...(row.action !== undefined ? { action: row.action } : {}),
-        ...(row.phrase !== undefined ? { phrase: row.phrase } : {}), by: whoAnswered(row, people, me), ...(row.reason !== undefined ? { reason: row.reason } : {}) }));
+        ...(row.phrase !== undefined ? { phrase: row.phrase } : {}), by: whoAnswered(row, people, me), ...(row.reason !== undefined ? { reason: row.reason } : {}),
+        ...(row.local !== undefined ? { local: row.local } : {}), ...(row.note !== undefined ? { note: row.note } : {}) }));
   };
 }
 
