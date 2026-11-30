@@ -416,6 +416,8 @@ export interface EpisodeOptions {
    * `say` is one line of `says`, with the same after-turn bookkeeping, for a drive that
    * needs to change the world between turns.
    */
+  /** Where AskSecret goes: the server's own asker over the episode's vault (INV-2496); absent, nowhere to ask. */
+  askSecret?: import("./tools.ts").ToolContext["askSecret"];
   /** Where a question goes besides the page: a scenario with chat doors passes it to them (INV-2221). */
   askUser?: (input: { agentId: string; agentName: string; question: string }) => string | undefined;
   drive?: (context: { bus: AgentBus; registry: AgentRegistry; frontId: string; files: Map<string, string>; surfaces: ReadonlyMap<string, SurfaceRecord>; say: (line: string) => Promise<void> ; goalLoop?: GoalLoop }) => Promise<void>;
@@ -555,7 +557,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       resolution: undefined,
       ...(options.selectMemory !== undefined ? { selectMemory: options.selectMemory } : {}),
       ...(options.display !== undefined ? { displayIndex: options.display } : {}),
-      ...(options.vault !== undefined ? { vault: options.vault } : {}),
+      ...(options.vault !== undefined ? { vault: options.vault } : {}), ...(options.askSecret !== undefined ? { askSecret: options.askSecret } : {}),
       ...(options.skills !== undefined ? { skills: typeof options.skills === "function" ? options.skills() : options.skills } : {}),
       conversation,
       syncStanding: (agentId: string) => mirror.sync(agentId),

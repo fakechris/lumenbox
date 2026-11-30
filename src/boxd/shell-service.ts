@@ -352,7 +352,15 @@ export const SCRUBBED_ENV = [
   "AGENTBOX_TOKEN",
 ];
 
-function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}): string {
+/** A name a shell may export: what `own` below may name in a script, and nothing that could break out of it. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * `own` is the request's per-command variables (a granted secret, INV-2394/INV-2496), by name only: their values are in
+ * the process environment, never in the script. The saved state is restored around them (so a stale export of the same
+ * name cannot replace the value) and they are unset before the save, so the session file never holds one.
+ */
+function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}, own: readonly string[] = []): string {
   const cwdFile = `/tmp/boxd-session-${key}.cwd`;
   // `.vars`, not the `.env` a daemon before INV-2404 saved (the daemon's whole environment) nor the `.exports` one
   // before INV-2408 saved (what a login shell's profile exported): restoring either would hand a key back.
@@ -366,12 +374,15 @@ function wrapForSession(command: string, key: string, explicitCwd?: string, pinn
       ? `export -p > '${envFile}' 2>/dev/null`
       : `export -p 2>/dev/null | grep -Ev '^declare -x (${pinnedNames.join("|")})=' > '${envFile}' 2>/dev/null`;
 
+  const names = own.filter(name => ENV_NAME.test(name) && !pinnedNames.includes(name));
   return [
-    `__bs_save() { pwd > '${cwdFile}' 2>/dev/null; ${save}; }`,
+    `__bs_save() { pwd > '${cwdFile}' 2>/dev/null; ${names.length > 0 ? `unset -v ${names.join(" ")}; ` : ""}${save}; }`,
     `trap __bs_save EXIT`,
+    ...names.map((name, index) => `__bs_own${index}="$${name}"`),
     // Restore the environment before the directory, so a saved PWD cannot fight
     // the cd below.
     `[ -f '${envFile}' ] && . '${envFile}' 2>/dev/null`,
+    ...names.map((name, index) => `export ${name}="$__bs_own${index}"; unset -v __bs_own${index}`),
     ...pinnedNames.map(name => `export ${name}=${shellQuote(pinned[name] ?? "")}`),
     // An explicit cwd on the request wins over the remembered one.
     explicitCwd
@@ -409,7 +420,8 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
   );
 
   const key = sessionKey(request.session);
-  const script = key ? wrapForSession(command, key, request.cwd, pinned) : command;
+  const script = key ? wrapForSession(command, key, request.cwd, pinned, Object.keys(request.env ?? {})) : command;
+  const stdinValue = request.stdin_env !== undefined ? request.env?.[request.stdin_env] : undefined;
   const startIn = key ? undefined : (request.cwd ?? process.env.HOME ?? "/home/box");
   const context = { what: "exec", ...(startIn !== undefined ? { cwd: startIn } : {}), ...(request.actor !== undefined ? { actor: request.actor } : {}), ...(Array.isArray(request.roots) ? { roots: request.roots } : {}) };
   // A login shell in a container (the image's profile); on the person's machine not (INV-2408, agent-shell.ts).
@@ -445,7 +457,8 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
         // The native box's state directory (INV-1710) wins: elsewhere the sandbox refuses the write.
         ...argv.env,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      // stdin is a pipe that ends at once, which a reader sees as /dev/null; with `stdin_env` it carries that value first.
+      stdio: ["pipe", "pipe", "pipe"],
       // New process group, so a timeout kills the whole tree rather than
       // leaving orphaned children holding the display or a port.
       detached: true,
@@ -461,6 +474,8 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
 
     child.stdout.on("data", chunk => stdout.push(chunk as Buffer));
     child.stderr.on("data", chunk => stderr.push(chunk as Buffer));
+    // The value on stdin, then end of input (INV-2496); a command that never reads it is not an error.
+    child.stdin.on("error", () => undefined); child.stdin.end(stdinValue ?? "");
 
     // How long to wait, after killing, for the pipes to close on their own.
     //

@@ -178,17 +178,11 @@ export interface ToolContext extends TellContext {
    * says so rather than pretending the question was delivered.
    */
   /**
-   * Asks the person for a secret by name. The value goes into the host vault with a grant to
-   * this agent and never into the box or the transcript; RunOnHost can name it, the relay can
-   * carry it if it is a provider key. Returns where it was asked, or undefined for nowhere.
+   * Asks the person on one card for secrets and settings (ask-secret-tool.ts, INV-2496), or takes back what is still
+   * waiting. A secret's value goes into the host vault, granted where the person chose, never into the transcript.
+   * Returns where it was asked (undefined: nowhere); for a withdrawal, the ids that were waiting, comma-separated.
    */
-  askSecret?: (input: {
-    agentId: string;
-    agentName: string;
-    id: string;
-    description: string;
-    conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp;
-  }) => string | undefined;
+  askSecret?: (input: import("./ask-secret-tool.ts").AskSecretCall) => string | undefined;
   /**
    * Hands the agent's desktop to the person with one instruction. The person sees the
    * instruction and a hand-back control; on hand-back the agent is woken with a cue to look.
@@ -478,6 +472,8 @@ export function isForkConversation(conversation: string | undefined): boolean {
 }
 
 import { readHandoff, type Handoff } from "./fork-handoff.ts";
+import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
+import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
 
 /**
@@ -849,19 +845,18 @@ export function buildTools(
       {
         name: "bash",
         description:
-          "Run a shell command inside your box. A full Debian userland: git, curl, python3, " +
-          "node, ffmpeg, the usual coreutils, and whatever you install. " +
-          "Returns stdout, stderr, and the exit code; a non-zero exit code is information, " +
-          "not necessarily a failure to report. Commands run through bash, so pipes, " +
-          "redirection, and globs work. The session is stateful across calls: your working " +
-          "directory and exported variables persist, so `cd` into a directory once and " +
-          "later commands run there, and an activated virtualenv stays active. Use this to " +
-          "modify files in place too — `sed -i`, a heredoc, or a short python script are " +
-          "often better than rewriting a whole file with write_file.",
+          "Run a shell command in your sandbox: Debian with git, curl, python3, node, ffmpeg, and whatever " +
+          "you install. Returns stdout, stderr and the exit code; a non-zero code is information, not " +
+          "necessarily a failure. Runs through bash, so pipes, redirection and globs work. The session is " +
+          "stateful: the working directory and exported variables persist, so `cd` once and an activated " +
+          "virtualenv stays active. Edit files in place with `sed -i`, a heredoc or a short script rather " +
+          "than rewriting them with write_file.",
         input_schema: {
           type: "object",
           properties: {
             command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
+            secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
+            secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
             ...(canUseDesktop ? { desktop: { type: "boolean", description: "Set true when launching a GUI application. Starts your desktop first. Ordinary shell and file work need no desktop." } } : {}),
             cwd: {
               type: "string",
@@ -869,18 +864,14 @@ export function buildTools(
             },
             timeout_ms: {
               type: "integer",
-              description:
-                "Kill the command after this long. Defaults to 120000, and the box will not " +
-                "apply more than 600000 whatever is asked for.",
+              description: "Kill the command after this long. Default 120000; never more than 600000.",
             },
             background: {
               type: "boolean",
               description:
-                "Start it and answer immediately with a job id instead of waiting. Use this " +
-                "for anything that outlives one call — a long build or test run, a server " +
-                "you need running while you do something else, a delegated engine. Its " +
-                "output goes to a file rather than into this result, so nothing is lost to " +
-                "truncation. Then use `Jobs` to wait for it, read it, or stop it.",
+                "Start it and answer at once with a job id, for anything that outlives one call: a long " +
+                "build or test run, a server you need running meanwhile, a delegated engine. Its output " +
+                "goes to a file, so nothing is lost to truncation; use `Jobs` to wait for, read or stop it.",
             }, ...onEndSchema(), // what its end is worth (INV-1613)
           },
           required: ["command"],
@@ -982,19 +973,30 @@ export function buildTools(
       {
         name: "AskSecret",
         description:
-          "Ask the person for a credential — an API key, a token, a password — by name, " +
-          "without ever seeing it. It is stored in this host's vault with a grant to you; " +
-          "RunOnHost commands may name it in `secrets`, and a provider key can carry a " +
-          "delegated engine through the relay. You get told when it is saved. Never ask for a " +
-          "value in chat, never export one, never read a file to find one. Ask once per " +
-          "secret; if the person already saved it, just use it.",
+          "Ask the person on one card for credentials (API key, token, password) and settings (a URL, an " +
+          "account), never seeing a secret's value. Use a saved secret by name in `secrets` of bash (if they " +
+          "allowed your sandbox) or of a command on their computer; a setting comes back to you. You are told " +
+          "what was saved and skipped. Never ask for a secret in chat or a terminal; if saved, use it.",
         input_schema: {
           type: "object",
           properties: {
-            id: { type: "string", description: "The secret's name, as an environment variable would be written: MINIMAX_API_KEY, GITHUB_TOKEN." },
-            description: { type: "string", description: "One line on what it is for and where it will be used, shown on the card." },
+            items: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  id: { type: "string", description: "As an environment variable: GITHUB_TOKEN." },
+                  kind: { type: "string", enum: ["secret", "value"] },
+                  description: { type: "string", description: "What it is for." },
+                  steps: { type: "array", items: { type: "string" }, description: "How to get it." },
+                  link: { type: "string", description: "https page to get it." },
+                  example: { type: "string" },
+                  use: { type: "string", enum: ["sandbox", "host"] },
+                },
+              },
+            },
+            withdraw: { type: "boolean", description: "Withdraw your unanswered request for these ids, or all." },
           },
-          required: ["id", "description"],
         },
       },
       {
@@ -2659,11 +2661,16 @@ export async function dispatchTool(
       // attached to them, and that is true whether or not a box is up.
       const guarded = guardShellCommand(command, probe => context.bus.reportProbe(context.agent.id, probe)); if (guarded.refusal !== undefined) return { text: guarded.refusal, isError: true };
       const box = requireBox(context);
+      // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
+      const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
+      if (held !== undefined && "refused" in held) return { text: held.refused, isError: true };
+      const secrets = held?.ok, stdinName = secrets?.stdin;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(command, {
           ...(input.cwd ? { cwd: String(input.cwd) } : {}),
+          ...(secrets !== undefined ? { env: secrets.env } : {}),
           ...(context.displayIndex !== undefined ? { display: context.displayIndex } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
           jobId, actor: `agent:${context.agent.id}`, // the per-agent job limit and pause-by-owner (INV-1557)
@@ -2675,7 +2682,7 @@ export async function dispatchTool(
             `Started as ${started.job_id} (pid ${started.pid}).\n` +
             `Its output is going to ${started.log_path} — read_file it any time.\n` +
             `Use Jobs to wait for it, watch for a line, or stop it. It keeps running ` +
-            `whether or not you wait.`,
+            `whether or not you wait.` + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
         };
       }
       const foregroundMs = foregroundWindowMs();
@@ -2693,8 +2700,10 @@ export async function dispatchTool(
         // For the box's record: this one is the model's own shell, not housekeeping.
         actor: `agent:${context.agent.id}`,
         ...callFor(context),
+        ...(secrets !== undefined ? { env: secrets.env, ...(stdinName !== undefined ? { stdinEnv: stdinName } : {}) } : {}),
       });
-      const result = await unlessStopped(running, context.signal, () => personStopped(context));
+      const result = await unlessStopped(running, context.signal, () => personStopped(context))
+        .then(done => (done === undefined || secrets === undefined ? done : secrets.scrub(done)));
       // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
       if (result === undefined) {
         void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
@@ -2703,7 +2712,9 @@ export async function dispatchTool(
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
       const ending = { /* the policy the agent declared, or wake_on_failure; a command that only waits is recorded and the agent pointed at Jobs wait (INV-1613) */ onEnd: isWaitOnly(command) ? "record" as const : parseOnEnd(input.on_end) ?? "wake_on_failure" as const, waitOnly: isWaitOnly(command) };
       if (result.still_running !== undefined) context.jobWatch?.watch({ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: result.still_running.job_id, command, onEnd: context.work && !ending.waitOnly && parseOnEnd(input.on_end) === undefined ? "wake" : ending.onEnd, ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}) });
-      return { text: formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
+      const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
+      return { text: said, outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {
@@ -3389,27 +3400,8 @@ export async function dispatchTool(
       };
     }
 
-    case "AskSecret": {
-      const id = String(input.id ?? "").trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-      const description = String(input.description ?? "").trim();
-      if (id === "" || description === "") return { text: "AskSecret needs an id and a description.", isError: true };
-      if (context.askSecret === undefined) {
-        return { text: "There is nowhere to ask for a secret on this run. Say what you would need and stop.", isError: true };
-      }
-      const where = context.askSecret({
-        agentId: context.agent.id, work: context.work,
-        agentName: context.agent.profile.name,
-        id,
-        description,
-        ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
-      });
-      if (where === undefined) return { text: "The request could not be shown to anyone. Say what you would need and stop.", isError: true };
-      return {
-        text:
-          `Requested ${id} from the person securely (${where}). You will never see its value. When they save it ` +
-          `you will be told; until then, continue with what does not need it, or end your turn saying what is waiting.`,
-      };
-    }
+    case "AskSecret":
+      return askSecretTool(context, input); // one card for secrets and settings (INV-2496, ask-secret-tool.ts)
 
     case "ShowUI": {
       const surface = String(input.surface ?? "").trim();
