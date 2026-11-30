@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handsBack, inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
+import { handsBack, keepsOwnWork, inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
 
 test("the inference table: tidy → L1, analyse → L2, either one that asks for a file is the work (L4), ordinary → L4, verified → L5, outward words cap at L4, no changing tool caps at L2", () => {
   const rows: [Parameters<typeof inferLevel>[0], number, RegExp][] = [
@@ -105,4 +105,18 @@ test("handing the result back is not what a level refuses: the board, the task t
   assert.equal(handsBack("Tasks", { action: "submit", id: "t1" }, undefined), false);
   for (const action of ["create", "take", "accept"]) assert.equal(handsBack("Tasks", { action, id: "t1" }, "t1"), false, action);
   for (const tool of ["bash", "write_file", "edit_file", "SendToAgent", "browser_open", "RememberFact"]) assert.equal(handsBack(tool, { id: "t1" }, "t1"), false, tool);
+});
+
+test("keeping its own notes is not what a level refuses: a file in the work folder and a file handed to the person; never the agent's skills, a hidden folder, a file that runs later, or anywhere else", () => {
+  const place = { work: "/home/box/work", apart: ["/home/box/work/skills", "/home/box/work/memory", "/home/box/work/standing", "/home/box/work/templates"], runsLater: (path: string) => path.endsWith("/package.json") };
+  const kept = (tool: string, path?: string) => keepsOwnWork(tool, path === undefined ? {} : { path }, place);
+  assert.equal(kept("write_file", "/home/box/work/research/2026-11-30-node/draft.md"), true);
+  assert.equal(kept("edit_file", "/home/box/work/report.md"), true);
+  assert.equal(kept("DeliverFile", "/home/box/work/report.md"), true);
+  for (const path of [
+    "/home/box/work/skills/morning/SKILL.md", "/home/box/work/standing/a1/AGENTS.md", "/home/box/work/memory/a1/profile.md", "/home/box/work/templates/x/recipe.md",
+    "/home/box/work/repo/.git/hooks/pre-commit", "/home/box/work/.jobs/x", "/home/box/work/app/package.json",
+    "/home/box/work/../.bashrc", "/home/box/work/notes/../../.ssh/authorized_keys", "/home/box/workshop/x.md", "/home/box/work", "/etc/hosts", "notes.md",
+  ]) assert.equal(kept("write_file", path), false, path);
+  for (const tool of ["bash", "browser_open", "SendToAgent", "FeishuWrite", "DingTalkWrite", "RememberFact"]) assert.equal(kept(tool, "/home/box/work/x.md"), false, tool);
 });
