@@ -118,14 +118,17 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   const handlers = new Map<string, Handler>(), copied: string[] = [];
   const writes: unknown[] = [], timers: (() => void)[] = [];
   let held = "already in the box", focused = true;
+  let reads = 0, gestureWrites = 0, rejectGesture = false;
   class ClipboardItem {
     constructor(readonly data: Record<string, Promise<Blob>>) {}
   }
   const navigator = { clipboard: { async writeText(text: string) {
     if (!focused) throw new Error("Document is not focused");
     copied.push(text);
-  }, async readText() { return "touch paste"; }, async write([item]: ClipboardItem[]) {
-    copied.push(await (await item!.data["text/plain"]!).text());
+  }, async readText() { return "touch paste"; }, write([item]: ClipboardItem[]) {
+    gestureWrites++;
+    if (rejectGesture) throw new Error("Clipboard.write unavailable");
+    return item!.data["text/plain"]!.then(async blob => { copied.push(await blob.text()); });
   } } };
   const body = el("body"), status = () => body.children[0]!;
   const document = { addEventListener: assertCapture, body, hasFocus: () => focused, createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
@@ -140,7 +143,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
       assert.equal(path, "/desktop/b/another/3/clipboard");
       assert.equal(req.method, "POST");
       const body = JSON.parse(req.body);
-      if (body.text === undefined) return { ok: true, json: () => ({ text: held }) };
+      if (body.text === undefined) { reads++; return { ok: true, json: () => ({ text: held }) }; }
       writes.push({ ...body });
       if (body.text === "fail") return { ok: false, status: 503 };
       held = body.text;
@@ -216,10 +219,28 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
     assert.equal(stopped, 4, "the terminal copy shortcut reaches the sandbox");
   }
   held = "new Cmd+C text";
+  const previousReads = reads;
+  key("c", { metaKey: true });
+  assert.equal(gestureWrites, 2, "the clipboard write starts inside each Cmd+C gesture, not the Linux shortcuts");
+  await idle();
+  assert.equal(reads, previousReads, "the sandbox clipboard is not read before the copy delay");
+  timers.shift()!();
+  await idle();
+  assert.equal(copied.at(-1), held);
+  rejectGesture = true;
+  held = "fallback when Clipboard.write throws";
   key("c", { metaKey: true });
   timers.shift()!();
   await idle();
   assert.equal(copied.at(-1), held);
+  rejectGesture = false;
+  context.ClipboardItem = undefined;
+  held = "fallback without ClipboardItem";
+  key("c", { metaKey: true });
+  timers.shift()!();
+  await idle();
+  assert.equal(copied.at(-1), held);
+  context.ClipboardItem = ClipboardItem;
   key("c", { ctrlKey: true });
   held = "copied just before switching back";
   focused = false;

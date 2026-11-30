@@ -100,24 +100,33 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       if (last === undefined) { last = text; return false; }
       return !!text && text !== last;
     }
-    function copy(clipboard, force) {
+    function copy(clipboard, { force = false, gesture = false, delay } = {}) {
       if (!clipboard) return;
       var attempt = ++revision;
-      var reading = seeded.then(function () { return request({}); });
-      if (force && clipboard.write && typeof ClipboardItem === "function") {
+      var reading = seeded.then(function () { return delay; }).then(function () { return request({}); });
+      function remember(got) {
+        if (attempt === revision) last = got.text;
+      }
+      function writeText() {
+        return reading.then(function (got) {
+          if (!shouldCopy(got.text, attempt, force)) return;
+          return clipboard.writeText(got.text).then(function () { remember(got); });
+        });
+      }
+      if (gesture && clipboard.write && typeof ClipboardItem === "function") {
         var content = reading.then(function (got) {
           if (!shouldCopy(got.text, attempt, force)) throw new Error("No text");
           return new Blob([got.text], {type:"text/plain"});
         });
-        clipboard.write([new ClipboardItem({"text/plain":content})]).then(function () {
-          return reading.then(function (got) { if (attempt === revision) last = got.text; });
-        }).catch(function () {});
-        return;
+        content.catch(function () {});
+        try {
+          clipboard.write([new ClipboardItem({"text/plain":content})]).then(function () {
+            return reading.then(remember);
+          }, writeText).catch(function () {});
+          return;
+        } catch (error) {}
       }
-      reading.then(function (got) {
-        if (!shouldCopy(got.text, attempt, force)) return;
-        return clipboard.writeText(got.text).then(function () { if (attempt === revision) last = got.text; });
-      }).catch(function () {});
+      writeText().catch(function () {});
     }
     function paste(text) {
       if (!text) return;
@@ -131,7 +140,9 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       if (event.altKey || (!event.ctrlKey && !event.metaKey)) return;
       var key = event.key.toLowerCase();
       if (key === "v" || (key === "c" && event.metaKey)) event.stopImmediatePropagation();
-      if (key === "c" || (key === "insert" && event.ctrlKey && !event.shiftKey && !event.metaKey)) scheduleCopy();
+      if (key === "c" && event.metaKey && navigator.clipboard?.write && typeof ClipboardItem === "function") {
+        copy(navigator.clipboard, { gesture: true, delay: new Promise(function (resolve) { setTimeout(resolve, 300); }) });
+      } else if (key === "c" || (key === "insert" && event.ctrlKey && !event.shiftKey && !event.metaKey)) scheduleCopy();
     }, true);
     document.addEventListener("paste", function (event) {
       var text = event.clipboardData && event.clipboardData.getData("text/plain");
@@ -163,7 +174,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
         panel.appendChild(control);
       }
       button(words.paste, function () { navigator.clipboard.readText().then(paste, failed); });
-      button(words.copy, function () { copy(navigator.clipboard, true); });
+      button(words.copy, function () { copy(navigator.clipboard, { force: true, gesture: true }); });
       document.body.appendChild(panel);
     }
   })(${words});</script>` + html.slice(at);
