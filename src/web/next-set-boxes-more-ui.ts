@@ -24,7 +24,22 @@ function browserSitesBlock() {
   var box = el("section", "setting"), list = el("div", "tc-sites"), entries = sites.sites || [];
   var save = function (next2) { postJson("/api/browser-sites", { sites: next2 }).then(function (got) { boxMore.sites = got; render(); }, failed); };
   box.appendChild(el("h2", "group", t("ui.bsites.title")));
-  box.appendChild(el("p", "tc-say", t("ui.bsites.about")));
+  // The rule in force, in one sentence for this edition (owner's decision 2026-11-30): open on a personal computer unless its switch is on.
+  var personal = sites.edition === "personal";
+  if (!personal) box.appendChild(el("p", "tc-say", t("ui.bsites.rule.organisation")));
+  else {
+    // The switch as Settings → 本机 draws its own: the rule in force beside a toggle.
+    var head = el("div", "tc-head"), text = el("div", "tc-text"), flip = el("button", "tc-switch");
+    text.appendChild(el("b", "", t("ui.bsites.switch")));
+    text.appendChild(el("p", "why", t(sites.onlyListed ? "ui.bsites.rule.personalListed" : "ui.bsites.rule.personalOpen")));
+    flip.setAttribute("role", "switch"); flip.setAttribute("aria-checked", String(sites.onlyListed === true)); flip.setAttribute("aria-label", t("ui.bsites.switch"));
+    flip.addEventListener("click", function () {
+      flip.disabled = true;
+      postJson("/api/browser-sites", { onlyListed: !sites.onlyListed }).then(function (got) { boxMore.sites = got; render(); }, function (error) { flip.disabled = false; failed(error); });
+    });
+    head.appendChild(text); head.appendChild(flip); box.appendChild(head);
+  }
+  box.appendChild(el("p", "tc-note", t("ui.bsites.about")));
   box.appendChild(el("p", "tc-note", t("ui.bsites.never")));
   box.appendChild(el("p", "tc-note", t(sites.backend === "kubernetes" ? "ui.bsites.kubernetes" : "ui.bsites.docker")));
   if (!entries.length) box.appendChild(el("p", "tc-say", t("ui.bsites.none")));

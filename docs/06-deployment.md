@@ -287,7 +287,14 @@ State it plainly, because a deployment decision depends on it.
   name resolves: by the relay (the stream says `Class: browser`) when one is named, in the sandbox
   when not. Refused: every address `forbiddenAddress` calls inside (this machine, private, carrier,
   link-local and metadata, unspecified, in every spelling) and the host's names on every port, with
-  no channel exception. **Private sites the browser may open** (Settings → Sandboxes, Admin only,
+  no channel exception — except private and carrier-internal addresses on a **personal**
+  installation: there the default is to open them (owner's decision, 2026-11-30), unless the Owner
+  turns on "Only open private sites I list" (`onlyListed` in `browser-sites.json`, ledger act
+  `box.browser-private`). The edition is `installation.mode` (`src/host/installation.ts`); anything
+  not positively `single-machine` is an organisation and lists. The host decides and sends the
+  result with each browser action (`0.0.0.0/0` and `::/0` ahead of the list, `privateRule` in
+  `src/host/browser-sites-store.ts`); the sandbox never decides, and the never-rules below hold in
+  both editions. **Private sites the browser may open** (Settings → Sandboxes, Admin only,
   `<home>/browser-sites.json`, `src/egress/browser-sites.ts`) is the way through, relay or not: exact
   host names, addresses and CIDRs, empty by default; each change is a `box.browser-sites` line in the
   administration ledger. A listed name admits the private addresses it resolves to on that

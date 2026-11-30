@@ -297,3 +297,47 @@ test("the installation's private sites, without a relay and through one: a liste
     server.close();
   }
 });
+
+test("the edition's default, as the host sends it: a personal installation opens an unlisted LAN address and still refuses the never-rules; with its switch on, or in an organisation, the LAN address is refused and the setting named", async () => {
+  const { BrowserSitesStore } = await import("../host/browser-sites-store.ts");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { server, port } = await site();
+  const home = mkdtempSync(join(tmpdir(), "browser-default-"));
+  const dialled: string[] = [];
+  const lookup = async (host: string) => {
+    const found = ({ "nas.home": ["192.168.1.20"], "cgnat.example": ["100.64.3.3"], "meta.example": ["169.254.169.254"] } as Record<string, string[]>)[host];
+    if (found === undefined) throw new Error(`ENOTFOUND ${host}`);
+    return found.map(address => ({ address, family: 4 }));
+  };
+  const traffic = new BrowserEgress();
+  const proxy = startEgressProxy({ token: "unused", port: 0, class: "browser", sites: () => traffic.sites, never: () => ["172.17.0.1"], refusedLocal: p => refusedLocalPort(p, [1337]), lookup,
+    dial: address => { dialled.push(address); if (!["192.168.1.20", "100.64.3.3", "10.9.9.9"].includes(address)) throw new Error(`dialled ${address}`); return connect({ host: "127.0.0.1", port }); } });
+  const proxyPort = await listening(proxy);
+  const get = (url: string) => headlessFetch(url, (target, headers) => proxiedGet(target, { host: "127.0.0.1", port: proxyPort }, headers));
+  const store = new BrowserSitesStore(home);
+  try {
+    // Personal, switch off (the default): what the host sends opens every private address and nothing the never-rules hold.
+    await traffic.browse({ browserSites: store.sent("single-machine") }, async () => ({}));
+    assert.match((await get(`http://nas.home:${port}/`)).text, /hello/, "an unlisted LAN host opens");
+    assert.match((await get(`http://10.9.9.9:${port}/`)).text, /hello/);
+    assert.match((await get(`http://cgnat.example:${port}/`)).text, /hello/, "carrier-internal too");
+    for (const [url, refused] of [["http://169.254.169.254/", /link-local/], ["http://meta.example/", /link-local/], ["http://172.17.0.1/", /gateway/], ["http://127.0.0.1:1337/", /this box's daemon/], ["http://localhost:9222/", /debugging port/], ["http://host.docker.internal/", /the machine the box runs on/]] as const) {
+      await assert.rejects(get(url), (error: Error) => refused.test(error.message) && !/an Admin can allow/.test(error.message), url);
+    }
+    // Personal, "Only open private sites I list" on: the same LAN host is refused, and the refusal names the setting.
+    store.set([], true);
+    await traffic.browse({ browserSites: store.sent("single-machine") }, async () => ({}));
+    await assert.rejects(get(`http://nas.home:${port}/`), /192\.168\.1\.20, which is a private network; an Admin can allow it in Settings → Sandboxes → Private sites the browser may open/);
+    // An organisation (and an unclear edition, which is one): refused by default.
+    store.set([], false);
+    await traffic.browse({ browserSites: store.sent("organisation") }, async () => ({}));
+    await assert.rejects(get(`http://10.9.9.9:${port}/`), /10\.9\.9\.9 is a private network; an Admin can allow it/);
+    assert.deepEqual(dialled, ["192.168.1.20", "10.9.9.9", "100.64.3.3"], "nothing refused was dialled");
+  } finally {
+    proxy.close();
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
