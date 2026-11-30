@@ -87,7 +87,8 @@ function secretAskRow(row, agent, redraw) {
   var skip = el("button", "act");
   skip.addEventListener("click", function () { secretAsks.skip[row.id] = !secretAsks.skip[row.id]; redraw(); });
   fields.appendChild(skip);
-  var means = el("div", "why ask-means");
+  var means = el("div", "why");
+  means.classList.add("ask-means");
   line.appendChild(top); line.appendChild(fields); line.appendChild(means);
   line.paint = function () {
     var said = secretAskMeans(row, agent), skipped = !!secretAsks.skip[row.id];
