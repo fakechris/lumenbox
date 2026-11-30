@@ -119,6 +119,13 @@ function backgroundRow(entry, conversation) {
 
 /** How a turn ended when the agent did not end it: stopped by the person, or out of its allowance. The host's own words are behind the line. */
 function statusRow(entry) {
+  // Stopped (INV-2421) is a settled line like a consent's: what happened · who · when. The text is the host's note to the agent.
+  if (entry.what === "stopped") {
+    var line = el("div", "receipt");
+    line.appendChild(el("span", "mark-off", "■")); line.appendChild(el("span", "what", t("ui.next.chat.ended.stopped")));
+    line.appendChild(el("span", "why", t("ui.next.consent.you") + (entry.at ? " · " + agoText(entry.at) : "")));
+    return line;
+  }
   var box = el("details", "fold");
   box.appendChild(el("summary", "", t("ui.next.chat.ended." + entry.what)));
   box.appendChild(rich(entry.text, "report"));

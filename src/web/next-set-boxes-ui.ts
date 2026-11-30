@@ -231,6 +231,6 @@ function renderBoxesPane(view) {
   if (boxSet.error) view.appendChild(el("p", "why", boxSet.error));
   var backend = boxSet.list && boxSet.list.backend;
   var blocks = backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [imageBlock(), limitsAndResetBlock(), hostBlock()] : [];
-  blocks.concat([attachBlock(), quotaBlock(), nodesBlock(), diagnosticsBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
+  blocks.concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

@@ -108,4 +108,8 @@ test("a call token rides the preamble as its own line, and a stream without one 
   const bad = decodeRequest(Buffer.from("AGENTBOX-EGRESS 1\r\nAuthorization: tok\r\nHost: example.com:443\r\nCall: !!\r\n\r\n"));
   assert.equal(bad?.request.call, undefined);
   assert.equal(bad?.request.host, "example.com");
+  // The browser's class (INV-2368) is one more line the same way; an unknown class is no class.
+  assert.equal(decodeRequest(Buffer.from(encodeRequest({ token: "tok", host: "example.com", port: 443, class: "browser" })))?.request.class, "browser");
+  assert.equal(without?.request.class, undefined);
+  assert.equal(decodeRequest(Buffer.from("AGENTBOX-EGRESS 1\r\nAuthorization: tok\r\nHost: example.com:443\r\nClass: other\r\n\r\n"))?.request.class, undefined);
 });

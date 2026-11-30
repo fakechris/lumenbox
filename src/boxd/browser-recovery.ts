@@ -21,6 +21,9 @@
  *    what it is reading and what it cannot do from there.
  */
 
+import { BROWSER_PORT } from "../egress/proxy.ts";
+import { proxiedGet } from "../egress/proxied-get.ts";
+
 export type BrowserFailure = "connection" | "transient";
 
 /** The ops that may be repeated without changing anything on the page. */
@@ -119,21 +122,36 @@ export const HEADLESS_NOTE =
   "The desktop browser is unavailable, so this page was fetched without it: no login state, no scripts ran, " +
   "and nothing on it can be clicked. Read what is here; for anything that needs the real browser, tell the person the browser on this box is down.";
 
+/** One GET, redirects not followed: the browser's proxy by default (proxied-get.ts). Tests hand in their own. */
+export type HeadlessGet = (url: URL, headers: Record<string, string>) => Promise<{ status: number; location?: string; body: string }>;
+
+const MAX_HOPS = 5;
+
 /**
  * Fetches a page with no browser at all. Only for the degrade path: it has no cookies,
  * no scripts, and it is the honest floor, not a substitute.
+ *
+ * Through the browser's proxy, so it is held to what the browser is held to (INV-2368): the
+ * address is judged where the name is resolved, and each redirect is followed here, by hand, as
+ * a new request judged again — a public page that redirects to 169.254.169.254 is refused at
+ * that hop, not followed.
  */
 export async function headlessFetch(
   url: string,
-  fetchFn: (url: string, init: { redirect: "follow"; signal: AbortSignal; headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; url: string; text(): Promise<string> }> = (u, init) => fetch(u, init)
+  get: HeadlessGet = (target, headers) => proxiedGet(target, { host: "127.0.0.1", port: BROWSER_PORT }, headers)
 ): Promise<{ url: string; title: string; text: string }> {
-  const response = await fetchFn(url, {
-    redirect: "follow",
-    signal: AbortSignal.timeout(20_000),
-    headers: { accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", "user-agent": "agentbox-headless/1" },
-  });
-  const html = await response.text();
-  if (!response.ok) throw new Error(`fetching ${url} without a browser returned HTTP ${response.status}`);
-  const { title, text } = textOfHtml(html);
-  return { url: response.url || url, title, text: text.length > 60_000 ? `${text.slice(0, 60_000)}\n… (${text.length - 60_000} more characters)` : text };
+  const headers = { accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", "user-agent": "agentbox-headless/1" };
+  let current = new URL(url);
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    if (current.protocol !== "http:" && current.protocol !== "https:") throw new Error(`fetching ${url} without a browser was redirected to ${current.protocol}, which it does not follow`);
+    const response = await get(current, headers);
+    if ([301, 302, 303, 307, 308].includes(response.status) && response.location !== undefined) {
+      current = new URL(response.location, current);
+      continue;
+    }
+    if (response.status < 200 || response.status >= 300) throw new Error(`fetching ${url} without a browser returned HTTP ${response.status}`);
+    const { title, text } = textOfHtml(response.body);
+    return { url: current.href, title, text: text.length > 60_000 ? `${text.slice(0, 60_000)}\n… (${text.length - 60_000} more characters)` : text };
+  }
+  throw new Error(`fetching ${url} without a browser was redirected more than ${MAX_HOPS} times`);
 }

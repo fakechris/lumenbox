@@ -100,6 +100,11 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
     };
   }
 
+  /** The installation's private sites for the browser, at the cluster's network (KubeBoxes `applyBrowserSites`, INV-2368). */
+  allowBrowserSites(sites: readonly string[]): Promise<void> {
+    return this.options.boxes.applyBrowserSites(sites);
+  }
+
   async start(record: PersonalBoxRecord): Promise<string> {
     const placement = this.placement(record);
     try {

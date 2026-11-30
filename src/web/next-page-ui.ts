@@ -48,6 +48,7 @@ import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-se
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_MEMBER_JS } from "./next-member-ui.ts";
 import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
@@ -192,6 +193,7 @@ header.bar { position: relative; }
 .menu { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
 .menu[hidden], .find[hidden], .picker[hidden] { display: none; }
 .composer { position: relative; }
+#composer-send.stop { display: inline-flex; align-items: center; gap: 7px; } #composer-send .square { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .picker { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 32px)); display: flex; flex-direction: column; padding: 4px; }
 .picker { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.1); max-height: 280px; overflow: auto; }
 .picker button { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 13px; }
@@ -555,6 +557,7 @@ ${NEXT_AUTO_JS}
 ${NEXT_REMINDER_JS}
 ${NEXT_THREAD_JS}
 ${NEXT_RESULT_JS}
+${NEXT_STOP_JS}
 ${NEXT_TOPICS_JS}
 ${NEXT_AGENT_CONFIG_JS}
 ${NEXT_AGENT_TOOLS_JS}

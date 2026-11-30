@@ -52,7 +52,7 @@ import type { SpendLimits } from "./spend-limits.ts"; import type { PersonRecord
 import type { TaskStore } from "./tasks.ts"; import { watchDependencies } from "./task-deps.ts";
 import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
-import { runTurn, type TurnEvent } from "./turn.ts";
+import { runTurn, TurnAborted, type TurnEvent } from "./turn.ts";
 import type { ToolPermissions } from "./tool-permissions.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import type { Vault } from "./vault.ts";
 
@@ -136,7 +136,7 @@ export interface EpisodeResult {
 }
 
 /** A box that keeps its files in a Map, so a scenario can assert on what landed. */
-function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void): BoxClient {
+function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void, shell?: BoxClient["exec"]): BoxClient {
   const box = {
     ...overrides,
     exec: async (command: string) => {
@@ -188,6 +188,7 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
         .filter(name => name.startsWith(path))
         .map(name => ({ name: name.slice(path.length).replace(/^\//, ""), type: "file", size: 0 })),
     }),
+    ...(shell !== undefined ? { exec: shell } : {}), // a shell that takes its time (INV-2421); `box.exec` stays the memory box's
   };
   return new Proxy(box, {
     get: (target, property) =>
@@ -374,6 +375,8 @@ export interface EpisodeOptions {
   goalGate?: (context: { bus: AgentBus; registry: AgentRegistry; tasks: TaskStore | undefined; files: Map<string, string> }) => GoalGate;
   /** Files the box starts with. */
   files?: Record<string, string>;
+  /** The box's shell, instead of the memory box's: a command that takes its time (INV-2421). */
+  shell?: BoxClient["exec"];
   /** Stops an episode that will not settle. Default 200. */
   maxRounds?: number;
   /**
@@ -428,7 +431,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   const home = mkdtempSync(join(tmpdir(), "agentbox-scenario-"));
   const registry = new AgentRegistry(home);
   const files = new Map<string, string>(Object.entries(options.files ?? {}));
-  const box = memoryBox(files, options.box ?? {}, options.wrote);
+  const box = memoryBox(files, options.box ?? {}, options.wrote, options.shell);
   // The real mirror over the memory box, so the standing files (INV-777) land where the tools
   // and the prompt expect them, exactly as the orchestrator syncs them.
   const mirror = new MemoryMirror({ registry, box: () => box });
@@ -580,7 +583,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       },
       continueAcrossBudget: (slice: BudgetSlice) => options.tasks !== undefined && goalLoop !== undefined && continueAcrossBudget(options.tasks, slice, longRequestLimits(options.longWork)),
       ...(goalGate !== undefined ? { goalGate } : {}),
-    } as never);
+    } as never).catch(error => { if (!(error instanceof TurnAborted)) throw error; }); // an outcome, as the orchestrator has it
   }, event => {
     options.onBusEvent?.(event);
     if (event.type === "turn_finished") goalLoop?.onTurnFinished(event.agentId);
