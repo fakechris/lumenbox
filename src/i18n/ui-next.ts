@@ -209,7 +209,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.need.check.failed": ["结果检查：没通过", "Result check: failed"],
   "ui.next.need.check.disagreement": ["结果检查：意见不一致", "Result check: the checks disagree"],
   "ui.next.need.check.incomplete": ["结果检查：还没做完", "Result check: not finished"],
-  "ui.next.chat.noReport": ["没有留下结果说明，也没有文件；过程在详情里。", "No report and no file were left; the process is in the details."],
+  "ui.next.chat.noReport": ["没有留下结果说明，也没有文件；点上面这件工作的名字看过程。", "No report and no file were left; open the work above to see the process."],
   "ui.next.chat.reviewHint": ["确认：这件事到此结束。打回：带着你的意见退回给{name}继续做。", "Confirm ends it here. Send back returns it to {name} with what you write."],
   "ui.next.sent.label": ["发到了对话里：{what} · {when}", "Sent to the chat: {what} · {when}"],
   "ui.next.sent.text": ["一条消息", "a message"],

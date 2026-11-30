@@ -965,7 +965,8 @@ test("a result waiting for the person says where it came from and what was repor
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/tasks/update", { id: "t1", status: "done" }], ["/api/tasks/update", { id: "t1", status: "doing", note: "Drop the 536-tool claim." }]]);
   const bare = resultCard({ id: "t2", title: "Nothing left behind", assigneeId: "mia", requester: "web" }) as Fake;
-  assert.ok(seen(bare).some(kid => kid.text === "ui.next.chat.noReport"), "an empty result says it is empty");
+  const said = bare.more!.kids.map(kid => kid.cls === "elsewhere" ? "work" : kid.text);
+  assert.ok(said.indexOf("work") >= 0 && said.indexOf("work") < said.indexOf("ui.next.chat.noReport"), "an empty result says it is empty, under the work's name it points to for the process");
   // INV-1923: where the agent wrote what it needs, that is the card's title; where it did not, the fixed line and why it
   // waits stand, as above. The buttons of a result to look at are the same either way, with "later" beside them.
   assert.equal(card.kids[0]!.text, "ui.next.chat.review", "nothing written: the fixed line");
