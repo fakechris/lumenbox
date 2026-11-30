@@ -147,6 +147,9 @@ Every file in `docs/` opens with a header block naming what it is:
 - **A conduct fix is not finished until the episode is a scenario.** `src/host/scenario.ts` runs
   a whole multi-agent episode on the real stack with a scripted model and scores it; add one to
   `scenario.test.ts` for every run that went wrong (docs/43).
+- **What the conversation page shows is walked, not imagined.** `npm run walk` (INV-2388, docs/27) drives a whole
+  conversation on the real page in both languages; a fix to the thread, the waiting entry or "Needs you" changes or adds
+  its step in `scripts/lib/walk-steps.mjs` instead of a one-off walk script, and a reported defect it sees is `known:`, never dropped.
 - **What is too big only shrinks.** `arch-baseline.json` (checked by `npm run arch`, part of
   `npm run check` and CI) lists every production file over 1000 lines at its current length and
   every file reading `process.env` outside `src/config.ts` / `src/cli.ts` / the daemons' `main.ts`.
