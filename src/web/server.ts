@@ -915,7 +915,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     },
     onBusEvent: event => { broadcast(event); orchestrator.agentFacts.noteTurnEvent(event); if (event.type === "boundary_probe") void probeKeeper?.report(event.agentId, { kind: event.kind as ProbeKind, detail: event.detail }).catch(error => log(`boundary probe: ${error instanceof Error ? error.message : String(error)}`)); }, // INV-1553
   });
-  const thisComputer = serverThisComputer({ home: agentboxHome(), shellToken: options.shellToken, registry, orchestrator, relay: () => hostNet.relay, ...(options.desktop === true ? { hostExec: loadConfig().hostExec ?? {} } : {}), log }); // 本机, changed by the app only (INV-2393)
+  const thisComputer = serverThisComputer({ home: agentboxHome(), shellToken: options.shellToken, registry, orchestrator, relay: () => hostNet.relay, environment: process.env, ...(options.desktop === true ? { hostExec: loadConfig().hostExec ?? {} } : {}), log }); // 本机 (INV-2393)
 
   // ── chat channels ────────────────────────────────────────────────────────────
   //

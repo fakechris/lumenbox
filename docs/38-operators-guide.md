@@ -2,7 +2,7 @@
      title: The operator's guide (what the README used to be)
      family: guide
      status: current
-     updated: 2026-11-20
+     updated: 2026-11-30
 -->
 # 38 — The operator's guide (what the README used to be)
 
@@ -170,6 +170,9 @@ while a wrong "no" only costs a feature and says so. Opt in once you have checke
 - **Hooks.** `~/.agentbox/hooks.json` in Claude Code's format (a `settings.json` or its bare
   `hooks` object) runs `PreToolUse`, `PostToolUse`, `Stop` and `PreCompact` commands with the
   same stdin payload and the same answers: exit 2 with stderr as the reason, or a decision JSON.
+  A hook gets a minimal environment (`PATH`, `HOME`, the locale, the proxy variables,
+  `CLAUDE_PROJECT_DIR`), not the server's: a variable it needs is named in the hook's
+  `"passEnv": ["NAME"]` (INV-2408), because what it prints can reach the model.
 - **Approvals say when a command only reads.** `[read-only]` appears on an approval for a shell
   command whose every segment is a known reader with no way to write.
 

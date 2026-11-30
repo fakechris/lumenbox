@@ -17,6 +17,7 @@ import { killTree } from "./process-tree.ts";
 import type { Confine } from "./confinement.ts";
 import type { WrappedCommand } from "../host/host-sandbox.ts";
 import { minimalEnv } from "../host/minimal-env.ts";
+import { agentShell } from "../host/agent-shell.ts";
 import { DURABLE_RESULT_CHARS, type ExecRequest, type ExecResult, type JobStartedResult } from "../protocol/index.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -353,9 +354,9 @@ export const SCRUBBED_ENV = [
 
 function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}): string {
   const cwdFile = `/tmp/boxd-session-${key}.cwd`;
-  // `.exports`, not the `.env` a daemon before INV-2404 saved: that one holds the daemon's whole environment
-  // (`export -p` of a shell that inherited it), and restoring it would hand a key back to every later command.
-  const envFile = `/tmp/boxd-session-${key}.exports`;
+  // `.vars`, not the `.env` a daemon before INV-2404 saved (the daemon's whole environment) nor the `.exports` one
+  // before INV-2408 saved (what a login shell's profile exported): restoring either would hand a key back.
+  const envFile = `/tmp/boxd-session-${key}.vars`;
   // Per-call variables (INV-784) are set again after the saved environment is restored,
   // and left out of the save: the session remembers `cd` and `export`, not which tool
   // call ran last, and a call token that outlived its call would be a wrong record.
@@ -411,7 +412,9 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
   const script = key ? wrapForSession(command, key, request.cwd, pinned) : command;
   const startIn = key ? undefined : (request.cwd ?? process.env.HOME ?? "/home/box");
   const context = { what: "exec", ...(startIn !== undefined ? { cwd: startIn } : {}), ...(request.actor !== undefined ? { actor: request.actor } : {}), ...(Array.isArray(request.roots) ? { roots: request.roots } : {}) };
-  let argv: { command: string; args: string[]; wrapped?: WrappedCommand; env?: Record<string, string> } = { command: "nice", args: ["-n", String(AGENT_NICE), "/bin/bash", "-lc", script] };
+  // A login shell in a container (the image's profile); on the person's machine not (INV-2408, agent-shell.ts).
+  const bash = agentShell(script, confine === undefined);
+  let argv: { command: string; args: string[]; wrapped?: WrappedCommand; env?: Record<string, string> } = { command: "nice", args: ["-n", String(AGENT_NICE), bash.command, ...bash.args] };
   try {
     if (confine !== undefined) argv = confine.wrap(argv.command, argv.args, context);
   } catch (error) {
