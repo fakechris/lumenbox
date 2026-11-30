@@ -8,17 +8,19 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdminAct } from "../host/admin-ledger.ts";
-import { BrowserSitesStore } from "../host/browser-sites-store.ts";
+import { BrowserSitesStore, privateRule } from "../host/browser-sites-store.ts";
+import { installationOf, type InstallationMode } from "../host/installation.ts";
 import { feedBrowserSites, withBrowserSites } from "../box/browser-sites-feed.ts";
 import { browserSitesRoute, type BrowserSitesDeps } from "./browser-sites-routes.ts";
 
-function fixture(admin = true, ledgerFails = false) {
+function fixture(admin = true, ledgerFails = false, mode: InstallationMode = "organisation") {
   const home = mkdtempSync(join(tmpdir(), "browser-sites-"));
   const acts: AdminAct[] = [];
   const carried: (readonly string[])[] = [];
   let body: Record<string, unknown> = {};
   const deps: BrowserSitesDeps = {
     store: new BrowserSitesStore(home),
+    mode: () => mode,
     record: act => { if (ledgerFails) throw new Error("disk full"); acts.push(act); },
     refusedAdmin: () => !admin,
     readJson: async () => body,
@@ -32,7 +34,7 @@ function fixture(admin = true, ledgerFails = false) {
 test("an Admin sets the list: checked, recorded first, kept on disk, carried to the cluster and sent with every browser action", async () => {
   const f = fixture();
   try {
-    assert.deepEqual((await browserSitesRoute("GET /api/browser-sites", f.deps))?.body, { sites: [], backend: "kubernetes", max: 64 }, "empty by default");
+    assert.deepEqual((await browserSitesRoute("GET /api/browser-sites", f.deps))?.body, { sites: [], backend: "kubernetes", max: 64, edition: "organisation", onlyListed: false, rule: "listed" }, "empty by default, and an organisation lists");
     f.send({ sites: ["Intranet.Example.com", "10.20.0.7/16", "intranet.example.com"] });
     const saved = await browserSitesRoute("POST /api/browser-sites", f.deps);
     assert.equal(saved?.status, 200);
@@ -40,7 +42,7 @@ test("an Admin sets the list: checked, recorded first, kept on disk, carried to 
     assert.deepEqual(f.acts, [{ act: "box.browser-sites", before: "", after: "intranet.example.com, 10.20.0.0/16" }]);
     assert.deepEqual(f.carried, [["intranet.example.com", "10.20.0.0/16"]]);
     assert.deepEqual(new BrowserSitesStore(f.home).list(), ["intranet.example.com", "10.20.0.0/16"], "on disk, for the next start");
-    assert.deepEqual(JSON.parse(readFileSync(join(f.home, "browser-sites.json"), "utf8")), { sites: ["intranet.example.com", "10.20.0.0/16"] });
+    assert.deepEqual(JSON.parse(readFileSync(join(f.home, "browser-sites.json"), "utf8")), { sites: ["intranet.example.com", "10.20.0.0/16"], onlyListed: false });
     feedBrowserSites(() => f.deps.store.list());
     assert.deepEqual(withBrowserSites({ op: "open" }), { op: "open", browserSites: ["intranet.example.com", "10.20.0.0/16"] });
     feedBrowserSites(undefined);
@@ -88,5 +90,42 @@ test("someone who is not an Admin can neither read nor change the list, and a li
     assert.deepEqual(full.carried, []);
   } finally {
     full.cleanup();
+  }
+});
+
+test("the edition decides what an unlisted private address does: open on a personal installation unless its Owner keeps to the list; listed in an organisation and wherever the edition is unclear", async () => {
+  // The one edition decision (installation.ts): only a well-formed single-machine roster is personal.
+  assert.equal(installationOf({ installation: { mode: "single-machine", ownerId: "local:owner" } }).mode, "single-machine");
+  for (const unclear of [{}, null, { installation: { mode: "single-machine" } }, { installation: { mode: "something" } }]) {
+    const mode = installationOf(unclear).mode;
+    assert.equal(privateRule(mode, false), "listed", JSON.stringify(unclear));
+  }
+  assert.equal(privateRule("single-machine", false), "open");
+  assert.equal(privateRule("single-machine", true), "listed");
+  assert.equal(privateRule("organisation", false), "listed");
+
+  const personal = fixture(true, false, "single-machine");
+  try {
+    assert.deepEqual(personal.deps.store.sent("single-machine"), ["0.0.0.0/0", "::/0"], "open: every private address, sent with each browser action");
+    personal.send({ onlyListed: true });
+    const switched = await browserSitesRoute("POST /api/browser-sites", personal.deps);
+    assert.deepEqual((switched!.body as { rule: string; onlyListed: boolean }).rule, "listed");
+    assert.deepEqual(personal.acts, [{ act: "box.browser-private", before: "open", after: "listed" }], "the switch is an act of its own");
+    assert.deepEqual(personal.deps.store.sent("single-machine"), [], "and keeps to the list");
+    assert.equal(new BrowserSitesStore(personal.home).onlyListed(), true, "kept on disk");
+    personal.send({ sites: ["nas.example"] });
+    await browserSitesRoute("POST /api/browser-sites", personal.deps);
+    assert.deepEqual(personal.deps.store.sent("single-machine"), ["nas.example"], "the list alone leaves the switch as it was");
+  } finally {
+    personal.cleanup();
+  }
+  const organisation = fixture();
+  try {
+    organisation.send({ onlyListed: false, sites: ["intranet.example"] });
+    await browserSitesRoute("POST /api/browser-sites", organisation.deps);
+    assert.deepEqual(organisation.deps.store.sent("organisation"), ["intranet.example"], "an organisation has no switch to turn off");
+    assert.deepEqual(organisation.acts.map(act => act.act), ["box.browser-sites"]);
+  } finally {
+    organisation.cleanup();
   }
 });

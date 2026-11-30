@@ -938,7 +938,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const auditTimeline = organisationAuditTimeline(agentboxHome(), registry, principals, () => vault.heldValues()); // Settings → Audit's timeline (INV-2315)
   const boxDriver = options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log });
   // The private sites the sandbox's browser may open (INV-2368): sent with every browser action, and on a cluster put into its network rules.
-  const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.list());
+  const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.sent(principals.installation().mode));
   void boxDriver.allowBrowserSites?.(browserSiteList.list()).catch((error: unknown) => log(`private sites not carried to the cluster's network rules: ${String(error)}`));
   const personalBoxes = new PersonalBoxes({
     home: join(agentboxHome(), "personal-boxes"), entries: () => registry.listBoxes(),
@@ -5624,7 +5624,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         const stranded = await strandedAgentsRoute(route, { record: adminAct, hidden: hiddenBox, registry, busy: () => orchestrator.bus.activeAgentIds(), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           refusedAdmin: () => refusedRole("admin"), log }); if (stranded !== undefined) { if (stranded.status !== 0) send(res, stranded.status, stranded.body); return; } // INV-2310
         const sited = await browserSitesRoute(route, { store: browserSiteList, record: adminAct, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
-          backend: () => (kubernetes ? "kubernetes" : "docker"), changed: sites => boxDriver.allowBrowserSites?.(sites) ?? Promise.resolve(), log });
+          mode: () => principals.installation().mode, backend: () => (kubernetes ? "kubernetes" : "docker"), changed: sites => boxDriver.allowBrowserSites?.(sites) ?? Promise.resolve(), log });
         if (sited !== undefined) { if (sited.status !== 0) send(res, sited.status, sited.body); return; } // INV-2368
         const diagnostics = await diagnosticsRoute(route, { record: adminAct, refusedAdmin: () => refusedRole("admin"), agents: () => registry.list().map(agent => ({ id: agent.id, name: agent.profile.name })), activeTurns: id => orchestrator.bus.activeTurnsOf(id), queued: id => orchestrator.bus.pendingCount(id), watchedJobs: id => orchestrator.jobWatch.countFor(id), eventSubscribers: () => events.size, box: () => orchestrator.boxClient(), home: agentboxHome() }); if (diagnostics !== undefined) { if (diagnostics.status !== 0) send(res, diagnostics.status, diagnostics.body); return; } // INV-1559
         const rest = await providerRestRoute(route, { refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, rests: providerRests, quotaLine: locale => quotaStatusLine(Date.now(), locale), locale: localeOf(req, url) }); if (rest !== undefined) { if (rest.status !== 0) send(res, rest.status, rest.body); return; } // INV-1577
