@@ -266,7 +266,7 @@ function renderView(view) {
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
   renderSide();
   $("work-tools").hidden = next.view !== "work";
-  $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; // the conversation puts back what waits at its end, and its folders
+  $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; if ($("jump-bar")) $("jump-bar").hidden = true; // the conversation puts back what waits at its end, and its folders
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
     button.setAttribute("aria-current", String(button.dataset.nav === next.view));

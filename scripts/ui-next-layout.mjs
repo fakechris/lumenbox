@@ -259,6 +259,32 @@ try {
     await making.close(); cases++;
   }
 
+  // Jumping to the newest message and back where you were (INV-2411): above the dock or composer, aligned with the column, never over either.
+  for (const [lang, width] of [["zh", 1440], ["en", 480]]) {
+    const where = `jump ${lang} ${width}`, jumpPage = await admin.newPage();
+    await jumpPage.setViewportSize({ width, height: 820 });
+    await jumpPage.route("**/api/transcript?*", route => route.fulfill({ json: Array.from({ length: 24 }, (_, i) => ({
+      kind: "text", role: i % 2 ? "assistant" : "user",
+      text: `Round ${i + 1}: verify experiment table ${(i % 3) + 1} and record the evaluation split boundaries in full detail.`,
+      at: new Date(1_700_000_000_000 + i * 30_000).toISOString(),
+    })) }));
+    await jumpPage.goto(`${meta.base}/?ui=next&lang=${lang}&agent=${meta.agent}`);
+    await jumpPage.waitForSelector(".msg");
+    assert.equal(await jumpPage.locator("#chat-jump").isHidden(), true, `${where}: hidden at the end initially`);
+    await jumpPage.evaluate(() => { document.getElementById("view").scrollTop = 260; });
+    await jumpPage.locator("#chat-jump").waitFor({ state: "visible" });
+    assert.equal(await jumpPage.locator("#chat-jump").textContent(), lang === "zh" ? "↓ 最新消息" : "↓ Latest");
+    const pill = await jumpPage.locator("#chat-jump").boundingBox();
+    const below = await jumpPage.locator((await jumpPage.locator("#dock").isVisible()) ? "#dock" : "#composer-form").boundingBox();
+    assert.ok(pill.x >= 0 && pill.x + pill.width <= width, `${where}: the jump pill leaves the window`);
+    assert.ok(pill.y + pill.height <= below.y + 2, `${where}: the jump pill overlaps what sits below the conversation`);
+    await jumpPage.locator("#chat-jump").click();
+    assert.equal(await jumpPage.locator("#chat-jump").textContent(), lang === "zh" ? "↑ 回到刚才位置" : "↑ Back where you were");
+    await jumpPage.locator("#chat-jump").click();
+    assert.ok(Math.abs(await jumpPage.evaluate(() => document.getElementById("view").scrollTop) - 260) <= 4, `${where}: returns where the person was reading`);
+    await jumpPage.close(); cases++;
+  }
+
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
   await deepLink.getByRole("heading", { name: "Other settings", exact: true }).waitFor();

@@ -1843,3 +1843,93 @@ test("this computer in the conversation: two chips then +N, a grey one offline; 
   prefixButton.press!();
   assert.equal(JSON.stringify(posted), JSON.stringify([["/api/approve", { id: "a1", scope: "always", prefix: true }]]), "the pattern, as chosen on the card");
 });
+
+test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end and offers ↑ Back where you were, and sending, switching agents or scrolling away retires the return spot (INV-2411)", () => {
+  const bar = { hidden: true }, btn = { textContent: "", dataset: {} as Record<string, string> };
+  const children = [
+    { dataset: { topic: "feishu:1" }, top: -320, bottom: -20, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
+    { dataset: { entry: "4" }, top: 18, bottom: 180, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
+  ];
+  const thread = { children, style: { paddingBottom: "" } };
+  const view = {
+    scrollHeight: 3000,
+    scrollTop: 2100,
+    clientHeight: 900,
+    style: { overflowAnchor: "" },
+    getBoundingClientRect: () => ({ top: 0, bottom: 900 }),
+    querySelector: (sel: string) => (sel === ".thread" ? thread : null),
+  };
+  const next = { view: "chat", scrollTop: 2100, atEnd: true };
+  const chat = { agentId: "ada", loadedFor: "ada", conversation: "main", find: "", entries: [{}, {}, {}, {}, {}] as unknown[] };
+  const chatJump = { saved: null as unknown, landed: false, count: -1, unseen: 0 };
+  const t = (key: string, vars?: Record<string, unknown>) => key + (vars ? `(${Object.values(vars).join("|")})` : "");
+  const tCount = (key: string, n: number) => `${n === 1 ? key + "One" : key}(${n})`;
+  const nodes: Record<string, unknown> = { "jump-bar": bar, "chat-jump": btn, view };
+  const globals: Record<string, unknown> = {
+    $: (id: string) => nodes[id], next, chat, chatJump, JUMP_SHOW_GAP: 200, t, tCount, Math, Array, JSON,
+    chatTarget: () => JSON.stringify([chat.agentId, chat.conversation]),
+  };
+  globals.clearChatJump = pageFunction("clearChatJump", globals);
+  globals.jumpAnchorKey = pageFunction("jumpAnchorKey", globals);
+  globals.captureJumpPlace = pageFunction("captureJumpPlace", globals);
+  globals.restoreJumpPlace = pageFunction("restoreJumpPlace", globals);
+  globals.noteChatJumpEntries = pageFunction("noteChatJumpEntries", globals);
+  globals.scrollToEnd = pageFunction("scrollToEnd", globals);
+  globals.renderChatJump = pageFunction("renderChatJump", globals);
+  const renderChatJump = globals.renderChatJump as (v?: unknown) => void;
+  const noteChatJumpEntries = globals.noteChatJumpEntries as (v?: unknown) => void;
+  const pressChatJump = pageFunction("pressChatJump", globals) as () => void;
+  const clearChatJump = globals.clearChatJump as () => void;
+
+  // 1. At the bottom with no saved place: hidden.
+  noteChatJumpEntries(view);
+  renderChatJump(view);
+  assert.equal(bar.hidden, true, "quiet at the bottom of the thread");
+
+  // 2. Scrolled slightly (< 200 px) with no new messages: still hidden.
+  view.scrollTop = 1980;
+  renderChatJump(view);
+  assert.equal(bar.hidden, true, "a tiny nudge does not flash a button");
+
+  // 3. Scrolled up into history: shows ↓ Latest.
+  view.scrollTop = 600;
+  renderChatJump(view);
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpLatest", "latest", undefined]);
+
+  // 4. While reading history, 2 new messages arrive: pill switches to ↓ 2 new with accent mark.
+  chat.entries.push({}, {});
+  noteChatJumpEntries(view);
+  renderChatJump(view);
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpNew(2)", "latest", "1"]);
+
+  // 5. Press pill: captures visible entry:4 + offset 18, jumps to the end, clears unseen, and offers ↑ Back where you were.
+  pressChatJump();
+  assert.equal(view.scrollTop, 3000, "jumped to the newest message");
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpBack", "back", undefined]);
+
+  // 6. Suppose an earlier topic expanded above entry:4 so entry:4 shifted down by +140 px; pressing Back lands on entry:4 at its exact 18 px offset!
+  // At scrollTop=3000, suppose entry:4 is currently at viewport top -2262 (meaning its document Y shifted from 618 to 758).
+  children[1]!.top = 758 - view.scrollTop;
+  children[1]!.bottom = children[1]!.top + 162;
+  pressChatJump();
+  assert.equal(view.scrollTop, 740, "restored by anchor + offset (758 - 18 = 740) despite height changes above it");
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode], [false, "ui.next.chat.jumpLatest", "latest"], "back in history, ↓ Latest is ready again");
+
+  // 7. Jump to bottom again, then scroll up manually past 200 px, then scroll back to bottom: old return spot is retired!
+  children[1]!.top = 18; children[1]!.bottom = 180;
+  pressChatJump();
+  assert.equal(btn.dataset.mode, "back");
+  view.scrollTop = 1800; // gap = 300 >= 200: user scrolled up on their own
+  renderChatJump(view);
+  assert.equal(btn.dataset.mode, "latest");
+  view.scrollTop = 2100; // back at bottom manually
+  renderChatJump(view);
+  assert.equal(bar.hidden, true, "scrolling away retired the stale return spot");
+
+  // 8. Jump to bottom again, then send a message or switch agents (clearChatJump): retired immediately.
+  view.scrollTop = 500; renderChatJump(view);
+  pressChatJump();
+  assert.equal(bar.hidden, false);
+  clearChatJump(); renderChatJump(view);
+  assert.equal(bar.hidden, true, "sending a message or switching agents clears Back where you were");
+});
