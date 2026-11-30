@@ -12,6 +12,8 @@
  *     only by its buttons; after the answer the card goes and the conversation keeps one line (INV-2385);
  *   - a command card shows the command verbatim and where it runs (C5), with the scopes the existing
  *     cards already use, "always" opening its two kinds (exact text, or the host's pattern) to choose.
+ *     Folded (INV-2422) a card keeps its title, the command or the target (two lines, all of it in "Show more")
+ *     and its buttons; "always" opens the entry to show its two kinds.
  *
  * At the Mac (the app's bridge, `tcShell()`) every control works; elsewhere the same things are shown
  * and say where they can be changed. Nothing here names a path to the server: the picker does.
@@ -259,7 +261,7 @@ function folderNames(paths) { return (paths || []).map(function (path) { return 
 /** A card about this computer (the approval's \`local\`): a command, a write, an overwrite, or a folder to connect. */
 function localCard(approval, agent) {
   var ask = approval.local, view = localView(), name = view ? tcName(view) : "", folder = (ask.folder || "").split("/").filter(Boolean).pop() || ask.folder;
-  var acts = el("div", "acts"), box;
+  var acts = el("div", "acts"), box, more;
   var answer = function (scope, prefix) {
     return postJson("/api/approve", { id: approval.id, scope: scope, prefix: prefix === true }).then(function () { toast(t("ui.next.done.approved")); loadCards(); refreshSoon(); }, failed);
   };
@@ -270,39 +272,22 @@ function localCard(approval, agent) {
   };
   var button = function (label, primary, run) { var b = el("button", primary ? "act-primary" : "act", label); b.addEventListener("click", function () { b.disabled = true; run(); }); return b; };
   if (ask.kind === "folder") {
-    box = cardBox("need", t("ui.local.card.ask", { agent: agent.name }));
-    if (approval.why) box.appendChild(el("div", "said", approval.why));
-    if (ask.target) box.appendChild(el("div", "why", t("ui.local.card.askNear", { path: ask.target })));
-    box.appendChild(el("div", "why", t("ui.local.card.askNote", { agent: agent.name })));
+    box = cardBox("need", t("ui.local.card.ask", { agent: agent.name })); box.dataset.held = approval.id; more = cardMore(box);
+    if (approval.why) more.appendChild(el("div", "said", approval.why));
+    if (ask.target) more.appendChild(el("div", "why", t("ui.local.card.askNear", { path: ask.target })));
+    more.appendChild(el("div", "why", t("ui.local.card.askNote", { agent: agent.name })));
     if (tcShell()) acts.appendChild(button(t("ui.local.card.choose"), true, function () {
       localConnect(agent, function (added) { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: added ? "connected" : "cancelled" }).then(function () { loadCards(); refreshSoon(); }, failed); });
     }));
-    else box.appendChild(el("div", "why", t("ui.local.card.askElsewhere", { name: name })));
+    else box.appendChild(kept(el("div", "why", t("ui.local.card.askElsewhere", { name: name })))); // what can be done here, always shown
     acts.appendChild(button(t("ui.local.card.notNow"), false, function () { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: "not-now" }).then(function () { loadCards(); refreshSoon(); }, failed); }));
     box.appendChild(acts);
     return box;
   }
   if (ask.kind === "run") {
-    box = cardBox("need", t("ui.local.card.run", { agent: agent.name }));
-    box.appendChild(el("code", "card-code", ask.command || approval.description));
-    var facts = el("dl", "facts");
-    localFact(facts, t("ui.local.card.runIn"), localShown(ask.cwd || ask.folder) + (name ? " · " + name : ""), true);
-    localFact(facts, t("ui.local.card.reads"), t("ui.local.card.readsWhat", { list: folderNames(ask.reads) }));
-    localFact(facts, t("ui.local.card.writes"), (ask.writes || []).length ? t("ui.local.card.writesOnly", { list: folderNames(ask.writes) }) : t("ui.local.card.writesNone"));
-    localFact(facts, t("ui.local.card.hosts"), (ask.hosts || []).length ? ask.hosts.join(", ") : t("ui.local.card.hostsNone"), (ask.hosts || []).length > 0);
-    box.appendChild(facts);
-    if (approval.why) box.appendChild(el("div", "said", t("ui.local.card.says", { agent: agent.name, why: approval.why })));
-    box.appendChild(el("div", "why", t("ui.local.card.exactNote", { agent: agent.name })));
-    acts.appendChild(button(t("ui.next.card.allow.once"), true, function () { answer("once"); }));
-    if (!approval.onceOnly) {
-      acts.appendChild(button(t("ui.next.card.allow.session"), false, function () { answer("session"); }));
-      var always = el("button", "act", t("ui.local.card.always"));
-      always.setAttribute("aria-expanded", String(localUi.always === approval.id));
-      always.addEventListener("click", function () { localUi.always = localUi.always === approval.id ? "" : approval.id; render(); });
-      acts.appendChild(always);
-    }
-    acts.appendChild(refuse());
-    box.appendChild(acts);
+    box = cardBox("need", t("ui.local.card.run", { agent: agent.name })); box.dataset.held = approval.id;
+    box.appendChild(kept(el("code", "card-code", ask.command || approval.description)));
+    more = cardMore(box);
     if (localUi.always === approval.id) {
       // The two kinds of "always", chosen here, each saying exactly what it will cover (decision 6).
       var kinds = el("div", "kinds");
@@ -311,19 +296,39 @@ function localCard(approval, agent) {
         kinds.appendChild(button(t("ui.local.card.alwaysPrefix", { words: ask.prefix.join(" ") }), false, function () { answer("always", true); }));
         kinds.appendChild(el("div", "why", t("ui.local.card.alwaysPrefixNote", { name: folder, agent: agent.name })));
       }
-      box.appendChild(kinds);
+      more.appendChild(kinds); // first in what the entry opens to, so it is in view without scrolling
     }
+    var facts = el("dl", "facts");
+    localFact(facts, t("ui.local.card.runIn"), localShown(ask.cwd || ask.folder) + (name ? " · " + name : ""), true);
+    localFact(facts, t("ui.local.card.reads"), t("ui.local.card.readsWhat", { list: folderNames(ask.reads) }));
+    localFact(facts, t("ui.local.card.writes"), (ask.writes || []).length ? t("ui.local.card.writesOnly", { list: folderNames(ask.writes) }) : t("ui.local.card.writesNone"));
+    localFact(facts, t("ui.local.card.hosts"), (ask.hosts || []).length ? ask.hosts.join(", ") : t("ui.local.card.hostsNone"), (ask.hosts || []).length > 0);
+    more.appendChild(facts);
+    if (approval.why) more.appendChild(el("div", "said", t("ui.local.card.says", { agent: agent.name, why: approval.why })));
+    more.appendChild(el("div", "why", t("ui.local.card.exactNote", { agent: agent.name })));
+    acts.appendChild(button(t("ui.next.card.allow.once"), true, function () { answer("once"); }));
+    if (!approval.onceOnly) {
+      acts.appendChild(button(t("ui.next.card.allow.session"), false, function () { answer("session"); }));
+      var always = el("button", "act", t("ui.local.card.always"));
+      always.setAttribute("aria-expanded", String(localUi.always === approval.id));
+      // The two kinds open inside the entry's "more", which opens with them, so the choice fits under its cap.
+      always.addEventListener("click", function () { localUi.always = localUi.always === approval.id ? "" : approval.id; need.open = localUi.always; render(); });
+      acts.appendChild(always);
+    }
+    acts.appendChild(refuse());
+    box.appendChild(acts);
     return box;
   }
-  box = cardBox("need", t(ask.kind === "overwrite" ? "ui.local.card.overwrite" : "ui.local.card.write", { agent: agent.name, name: folder }));
-  if (ask.target) box.appendChild(el("code", "card-code", t("ui.local.card.target", { path: localShown(ask.target) })));
-  if (approval.why) box.appendChild(el("div", "said", t("ui.local.card.says", { agent: agent.name, why: approval.why })));
+  box = cardBox("need", t(ask.kind === "overwrite" ? "ui.local.card.overwrite" : "ui.local.card.write", { agent: agent.name, name: folder })); box.dataset.held = approval.id;
+  if (ask.target) box.appendChild(kept(el("code", "card-code", t("ui.local.card.target", { path: localShown(ask.target) }))));
+  more = cardMore(box);
+  if (approval.why) more.appendChild(el("div", "said", t("ui.local.card.says", { agent: agent.name, why: approval.why })));
   var grant = localGrants(agent.id).filter(function (g) { return g.path === ask.folder; })[0];
-  if (grant && grant.mode === "ro") box.appendChild(el("div", "why", t("ui.local.card.writeRo", { name: folder })));
+  if (grant && grant.mode === "ro") more.appendChild(el("div", "why", t("ui.local.card.writeRo", { name: folder })));
   if (ask.diff) {
     var change = el("details", "exact");
     change.appendChild(el("summary", "", t("ui.local.card.diff"))); change.appendChild(el("pre", "diff", ask.diff));
-    box.appendChild(change);
+    more.appendChild(change);
   }
   acts.appendChild(button(t(ask.kind === "overwrite" ? "ui.local.card.overwriteYes" : "ui.next.card.allow.once"), true, function () { answer("once"); }));
   // Allow changes to the folder, then this write: only at the Mac, where the folder's mode is changed (decision 12 keeps "once" apart).

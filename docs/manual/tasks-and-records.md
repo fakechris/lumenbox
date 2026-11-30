@@ -4,7 +4,7 @@
      status: current
      covers: task
      audience: user
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # Tasks and records
 
@@ -51,9 +51,12 @@ nobody takes it until a person presses *Commit*.
 - **See what needs you:** the sidebar's waiting summary opens the team view, with waiting
   tasks first and other decisions in the expandable attention area. Open a proposed task to
   review it; *Commit* makes it real work and *Dismiss* declines it.
-- **Answer what an agent asks you:** what an agent waits on you for is a card at the end of its
-  conversation, just above where you type. A request to do something has *I've done it*; a
-  go-ahead has its two outcomes; any card has *Reply* to answer it in words. A request for words
+- **Answer what an agent asks you:** what an agent waits on you for is a short bar at the end of its
+  conversation, just above where you type: the agent's ask as its title and one row of buttons;
+  *Show more* (or Esc to close it again) opens the rest, which the agent has usually just said in
+  the conversation. A request to do something has *Done* and *Skip this step*; a go-ahead has its
+  two outcomes; any card has *Reply* to answer it in words and *Remind me later*, which brings it
+  back at the time you pick. Hover a button to see what it does. A request for words
   (*Please tell me: …*) says *Reply below*: your next message in that conversation is its answer.
   It is your message as always, and it also settles that request — the card becomes the line
   "Answered: …" under your message. If several requests for words wait, typing answers the newest;

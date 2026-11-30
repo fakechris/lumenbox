@@ -47,23 +47,35 @@ const NAMES: NoteNames<AskKind | AskSentence> = {
   why: { en: ["Why you", "Why it is your turn", "Why it's your turn"], zh: ["为什么是你", "为什么轮到你"] },
   how: { en: ["How", "What to do", "How to do it"], zh: ["怎么做", "具体怎么做"] },
   meanwhile: { en: ["Meanwhile", "In the meantime"], zh: ["我同时在做", "与此同时", "同时"] },
-  unverified: { en: ["Still yours to check", "Yours to check"], zh: ["仍归你检查", "仍归你的检查"] },
+  unverified: { en: ["Still yours to check", "Yours to check", "Not verified"], zh: ["仍归你检查", "仍归你的检查", "没有核实的"] },
 };
 
-/** The name a title or a sentence is shown under, in a language. */
+/** The name a title or a sentence is written under, in a language: what the prompt asks for and the reading reads first. */
 export const askLabel = (key: AskKind | AskSentence, lang: "en" | "zh"): string => NAMES[key][lang][0]!;
+
+/**
+ * Where the name an agent writes under reads wrong to a person, what the person is shown instead (INV-2422): "Still yours
+ * to check" was formal and read as a duty. The plain fact has no pronoun, so it reads right on the page, where LumenBox
+ * speaks about the agent, and in a chat, where the agent's own message carries it. The agent's names keep working.
+ */
+const SHOWN: Partial<Record<AskKind | AskSentence, Record<"en" | "zh", string>>> = { unverified: { en: "Not verified", zh: "没有核实的" } };
+
+/** The name a part is shown to a person under: the page's word tables and a chat's lines both say this. */
+export const askShown = (key: AskKind | AskSentence, lang: "en" | "zh"): string => SHOWN[key]?.[lang] ?? askLabel(key, lang);
 
 const both = (key: AskKind | AskSentence): string => `${askLabel(key, "en")} (${askLabel(key, "zh")})`;
 
 /**
  * The rule as a member is told it, once, in the prompt's paragraph about asking. Built from the names
- * above so what is asked for is what is read.
+ * above so what is asked for is what is read. "Tell me" is for whatever the person must type or paste (INV-2422: an
+ * agent that needed pasted replies wrote "Please do", and the card had nowhere to give it them); said in the bytes the
+ * rule already had, as what an agent is sent only shrinks.
  */
 export const PERSON_ASK_RULE =
   "When work waits on the person, say so on its task — Tasks update to blocked, or submit — in a note that opens with the action, labelled in their language: " +
-  `${both("act")}, ${both("approve")} or ${both("check")} — an imperative with its object; ${both("tell")} when you need their words. Then one line each: ` +
-  `${both("happened")}; ${both("why")}; ${both("how")} — the exact step, with link or location; ${both("meanwhile")} — what you keep doing; ${both("unverified")}. ` +
-  "For a go-ahead, `options` name its two buttons by what happens (\"Send it\", \"Don't send\"). While you wait, keep doing whatever else does not need them.";
+  `${both("act")}, ${both("approve")} or ${both("check")} — an imperative with its object; ${both("tell")} when you need them to type or paste. Then one line each: ` +
+  `${both("happened")}; ${both("why")}; ${both("how")} — the exact step, link or location; ${both("meanwhile")} — what you keep doing; ${both("unverified")}. ` +
+  "For a go-ahead, `options` name its two buttons by outcome (\"Send it\", \"Don't send\"). While you wait, keep doing whatever else does not need them.";
 
 const opening = opener(NAMES);
 const isKind = (key: AskKind | AskSentence): key is AskKind => (ASK_KINDS as readonly string[]).includes(key);
@@ -125,7 +137,7 @@ export function askLines(ask: PersonAsk): string[] {
   return [
     `${askLabel(ask.kind, ask.lang)}${colon}${ask.title}`,
     ...(prose.text === "" ? [] : [prose.text]),
-    ...(prose.yours === undefined ? [] : [`${askLabel("unverified", ask.lang)}${colon}${prose.yours}`]),
+    ...(prose.yours === undefined ? [] : [`${askShown("unverified", ask.lang)}${colon}${prose.yours}`]),
   ];
 }
 

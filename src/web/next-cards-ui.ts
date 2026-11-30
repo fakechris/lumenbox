@@ -39,14 +39,17 @@ function cardBox(tone, heading) {
 function approvalCard(approval, agent) {
   if (approval.local) return localCard(approval, agent); // about this computer: where, what, which sites (INV-2394)
   var box = cardBox("need", t("ui.next.card.consent", { name: agent.name })), acts = el("div", "acts");
+  box.dataset.held = approval.id;
   // A file that is run later says so in the reader's language, and who runs it (INV-1861); any other action is the host's phrase.
-  if (approval.runLater) box.appendChild(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) })));
-  else box.appendChild(el("b", "", consentWords(approval)));
-  if (approval.why) box.appendChild(el("div", "why", t("ui.next.card.says", { name: agent.name, why: approval.why })));
+  // The action in one sentence is what is decided, so it stays on the folded card (INV-2422); the rest is one "Show more" away.
+  if (approval.runLater) box.appendChild(kept(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) }))));
+  else box.appendChild(kept(el("b", "", consentWords(approval))));
+  var more = cardMore(box);
+  if (approval.why) more.appendChild(el("div", "why", t("ui.next.card.says", { name: agent.name, why: approval.why })));
   // The exact text is what is consented to, and what "always" covers: there on demand, as a message's details are.
   var exact = el("details", "exact");
   exact.appendChild(el("summary", "", t("ui.next.consent.exact"))); exact.appendChild(el("code", "card-code", approval.description));
-  box.appendChild(exact);
+  more.appendChild(exact);
   var scopes = approval.onceOnly ? ["once"] : ["once", "session", "always"];
   scopes.forEach(function (scope, index) {
     var allow = el("button", index === 0 ? "act-primary" : "act", t("ui.next.card.allow." + scope));
@@ -61,7 +64,7 @@ function approvalCard(approval, agent) {
   });
   acts.appendChild(refuse);
   box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.card.scopeNote")));
+  more.appendChild(el("div", "why", t("ui.next.card.scopeNote")));
   return box;
 }
 
@@ -70,8 +73,10 @@ function secretCard(request, agent) {
   if (cards.secretNodes[request.id]) return cards.secretNodes[request.id];
   var box = cards.secretNodes[request.id] = cardBox("need", t("ui.next.card.secret", { name: agent.name, id: request.id })), acts = el("div", "acts"), input = el("input");
   input.type = "password"; input.autocomplete = "off";
-  box.appendChild(el("div", "", request.description));
+  box.dataset.held = "secret-" + request.id;
+  box.appendChild(kept(el("div", "", request.description)));
   box.appendChild(input);
+  var more = cardMore(box); // before the buttons: what the entry folds stands above them
   var save = el("button", "act-primary", t("ui.next.card.secretSave")), dismiss = el("button", "act", t("ui.next.card.dismiss"));
   save.addEventListener("click", function () {
     if (!input.value) { input.focus(); return; }
@@ -82,19 +87,19 @@ function secretCard(request, agent) {
   dismiss.addEventListener("click", function () { postJson("/api/secrets/requests/dismiss", { id: request.id }).then(loadCards, failed); });
   acts.appendChild(save); acts.appendChild(dismiss);
   box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.card.secretNote", { name: agent.name })));
+  more.appendChild(el("div", "why", t("ui.next.card.secretNote", { name: agent.name })));
   return box;
 }
 
 function handoverCard(handover, agent) {
   var box = cardBox("need", t("ui.next.card.handover", { name: agent.name, reason: handover.reason || "" })), acts = el("div", "acts");
-  box.appendChild(el("div", "", handover.instruction));
-  var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack"));
+  box.appendChild(kept(el("div", "", handover.instruction)));
+  var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack")), more = cardMore(box);
   open.href = handover.desktopPath || agent.desktopUrl || "#"; open.target = "_blank"; open.rel = "noopener";
   back.addEventListener("click", function () { postJson("/api/handover/back", { agent: agent.id }).then(function () { loadCards(); refreshSoon(); }, failed); });
   acts.appendChild(open); acts.appendChild(back);
   box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.card.handoverNote")));
+  more.appendChild(el("div", "why", t("ui.next.card.handoverNote")));
   return box;
 }
 

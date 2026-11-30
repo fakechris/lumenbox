@@ -203,29 +203,31 @@ their reading):
 | Why you | Why it has to be this person |
 | How | The exact step, with a link or a location |
 | Meanwhile | What the agent keeps doing (§5, limit 4) |
-| Still yours to check | What was not verified; on a delivery this is the part the delivery order already requires ([delivery-report.ts](../src/host/delivery-report.ts)) |
+| Still yours to check | What was not verified; on a delivery this is the part the delivery order already requires ([delivery-report.ts](../src/host/delivery-report.ts)). A person is shown it as *Not verified* (*没有核实的*): the name the agent writes is its format, the plain fact is what is read (INV-2422) |
 
 It is written like a delivery: as labelled lines of the note on the task, read back on demand.
 Nothing is validated and nothing is refused. A note with no title line is not a request, and
 the fixed sentences of §4.1 and the plain note are shown, as before.
 
 **The names are how the agent writes, not what the person reads first.** At the default level
-(§6) the card is the action as its title, the agent's sentences as one running paragraph, what
-stays the person's to check set apart from it, and the buttons. The breakdown under the names is
-one click away, in the work's panel. A delivery that also asks is one card: the request's action
+(§6) the card is the action as its title and the buttons (INV-2422): the agent has just said the
+rest in the thread, and a card that said it again took two thirds of the conversation. One *Show
+more* away, in place, are the agent's sentences as one running paragraph and what it did not verify
+set apart from it. The breakdown under the names is in the work's panel. A delivery that also asks is one card: the request's action
 is its title and the delivery's short form says the rest, because the request's sentences and the
 delivery's parts tell the same facts; what was not done or not verified is on the card in every
 case. Files are one row of names. A chat is sent the same three things: the action, the running
 text, what stays theirs.
 
 **The buttons follow what is in the way, not the category.** Something only the person can do
-elsewhere: *I've done it / skip for now*. Words only the person can give (*Please tell me*:
-"paste the template", "which name?"): the line *Reply below* and *skip for now* — no *I've done
-it*, since asked something in a chat, you answer by replying (INV-2384, below). A go-ahead: the two outcomes in the agent's words
+elsewhere: *Done / Skip this step*. Words only the person can give (*Please tell me*:
+"paste the template", "which name?"): *Reply below* and *Skip this step* — no *Done*, since
+asked something in a chat, you answer by replying (INV-2384, below). A go-ahead: the two outcomes in the agent's words
 where it named them ("Send it" / "Don't send"), else *approve / refuse*; a refusal may carry a
 sentence of why and does not have to. A result to look at: *confirm and close / send back*, as
-§4 has it. Each can be put off to one of a few ready times, and is not asked about again until
-then. It grants nothing: what the policy gate holds is asked for by the gate, on its own card,
+§4 has it. Each can be put off (*Remind me later*) to one of a few ready times, and comes back
+then. Each button says in its title what follows; no paragraph under the buttons explains them, as a
+button that needs one is misnamed (INV-2422). It grants nothing: what the policy gate holds is asked for by the gate, on its own card,
 and no table of standing approvals is touched.
 
 **A person's word is written on the work it answers, and the agent hears it**
@@ -266,8 +268,11 @@ at the end of the conversation, directly above the box the person types in, wher
 asks stands in any chat: one card on show, "2 of 4", and the way to the next. It is redrawn in
 place as the work moves. The thread scrolls above it and ends where it begins, so it covers no
 message and is always on screen; a person reading the end stays at the end when it appears or
-grows. Its height is capped and a tall card scrolls inside it, so the box and some of the thread
-stay in view on a small screen. Keys reach the thread, then the entry, then the box. Being always
+grows. Folded (INV-2422) it is the card's title (two lines at most), what that kind must always show
+— a consent's action, a command's text in two lines, a field being typed in — and one row of
+buttons: about a quarter of the window, never over 200px. *Show more* or Esc opens and folds the
+rest, which scrolls inside the entry with the buttons kept in view; the thread keeps at least half
+the window either way. Keys reach the thread, then the entry, then the box. Being always
 on screen, it needs no pointer at the top of the conversation (INV-2383). Once answered, what
 the person wrote is their bubble in the thread at the time they wrote it, quoting the work it
 answers (read from the record where the agent heard it, `transcript.ts`); a decision with no

@@ -9,7 +9,7 @@ import { NEXT_PAGE } from "./page-locale.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
-import { ASK_SENTENCES, askLabel, askProse, splitAsk } from "../host/person-ask.ts";
+import { ASK_SENTENCES, askProse, askShown, splitAsk } from "../host/person-ask.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
@@ -305,6 +305,7 @@ test("with no choice the page is the rebuilt one; the page somebody switched to 
 /** A stand-in for a page element: what was put in it, what it was told, and what a press on it runs. */
 interface Fake {
   cls: string; text: string; kids: Fake[]; childNodes: Fake[]; dataset: Record<string, string>; attrs: Record<string, string>; value: string; placeholder?: string; href?: string; press?: () => void; swapped?: Fake;
+  title?: string; more?: Fake; // a button's title (what pressing it does); a card's folded part (next-dock-ui.ts cardMore)
   appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; setAttribute(name: string, value: string): void; replaceWith(other: Fake): void;
 }
 const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
@@ -315,6 +316,9 @@ const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
   };
   return node;
 };
+/** A card's own parts and, after them, what it folds behind "Show more" in the entry above the box (INV-2422). */
+const seen = (card: Fake): Fake[] => [...card.kids, ...(card.more?.kids ?? [])];
+const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
 
 test("the working line says what the tool is doing in the reader's language, never the phrase object", () => {
   const f = chatComposerTest();
@@ -908,7 +912,7 @@ test("a result waiting for the person says where it came from and what was repor
   const laterButton = pageFunction("laterButton", { el, t, nextLaterTimes: nextLogic.nextLaterTimes, postJson: () => Promise.resolve({}), toast: () => {}, failed: () => {} });
   const askBrief = pageFunction("askBrief", { el, t, rich, askProse });
   const resultGlobals = {
-    embedInto, laterButton, askBrief,
+    embedInto, laterButton, askBrief, cardMore,
     reportBlock, REPORT_BRIEF: DELIVERY_BRIEF, el, t, agentName, originOf, chat, signOffLines, agoText: () => "3d", rich, toast: () => {}, refreshSoon: () => {}, failed: () => {}, encodeURIComponent,
     render: () => {}, document: { querySelector: () => null },
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
@@ -916,18 +920,20 @@ test("a result waiting for the person says where it came from and what was repor
   const resultCard = pageFunction("resultCard", { ...resultGlobals, resultActs: pageFunction("resultActs", resultGlobals) });
   const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["files", "remarked"] };
   const card = resultCard(row) as Fake;
-  const chips = (from: Fake) => from.kids.find(kid => kid.cls === "embeds")!.kids[0]!.kids;
-  assert.ok(card.kids.some(kid => kid.text === "October report · ui.next.origin.feishu · 3d"), "which work, and where the request came from, in one line");
-  assert.deepEqual(card.kids.filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.files6", "ui.next.because.remarked"], "why it waits for the person (INV-1904)");
-  assert.ok(card.kids.some(kid => kid.cls === "report" && kid.text.includes("cannot be accepted")), "what was reported is on the card");
+  const chips = (from: Fake) => seen(from).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
+  // Folded above the box you type in (INV-2422), the card is what to decide and its buttons; the rest is one "Show more" away.
+  assert.deepEqual(card.kids.map(kid => kid.cls), ["card-head", "more", "acts"], "the title, what it folds, the buttons: no paragraph under them");
+  const work = seen(card).find(kid => kid.text === "October report · ui.next.origin.feishu · 3d")!;
+  assert.equal(work.cls, "elsewhere", "which work, and where the request came from, in one line that opens it");
+  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.files6", "ui.next.because.remarked"], "why it waits for the person (INV-1904)");
+  assert.ok(seen(card).some(kid => kid.cls === "report" && kid.text.includes("cannot be accepted")), "what was reported is on the card");
   assert.equal(chips(card).filter(kid => kid.cls === "chip-file").length, 4, "the files are names in one row, not a box each");
   assert.ok(chips(card).some(kid => kid.text === "ui.next.chat.moreFiles2"), "the rest are counted, not listed");
-  assert.deepEqual(card.kids.slice(-2).map(kid => kid.cls), ["acts", "why"], "the card ends at its buttons and the line that says what each leads to");
-  assert.equal(card.kids.at(-1)!.text, "ui.next.chat.reviewHint(Mia) ui.next.need.hint.later", "said on the card, not in a tooltip");
-  const [accept, changes, details] = card.kids.at(-2)!.kids;
-  accept!.press!(); details!.press!(); changes!.press!();
+  const [accept, changes, later] = card.kids.at(-1)!.kids;
+  assert.deepEqual([accept, changes, later].map(kid => kid!.title), ["ui.next.need.title.accept", "ui.next.need.title.changes(Mia)", "ui.next.need.title.later"], "each button says what follows, as its title");
+  accept!.press!(); work.press!(); changes!.press!();
   await Promise.resolve();
-  assert.deepEqual(opened, ["t1"], "Details opens the panel; Request changes does not");
+  assert.deepEqual(opened, ["t1"], "the work's name opens the panel; Send back does not");
   assert.equal(chat.changing, "t1");
   const asking = resultCard(row) as Fake, input = asking.kids.at(-2)!, [send] = asking.kids.at(-1)!.kids;
   send!.press!(); // nothing written: nothing sent
@@ -935,34 +941,34 @@ test("a result waiting for the person says where it came from and what was repor
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [["/api/tasks/update", { id: "t1", status: "done" }], ["/api/tasks/update", { id: "t1", status: "doing", note: "Drop the 536-tool claim." }]]);
   const bare = resultCard({ id: "t2", title: "Nothing left behind", assigneeId: "mia", requester: "web" }) as Fake;
-  assert.ok(bare.kids.some(kid => kid.text === "ui.next.chat.noReport"), "an empty result says it is empty");
+  assert.ok(seen(bare).some(kid => kid.text === "ui.next.chat.noReport"), "an empty result says it is empty");
   // INV-1923: where the agent wrote what it needs, that is the card's title; where it did not, the fixed line and why it
   // waits stand, as above. The buttons of a result to look at are the same either way, with "later" beside them.
   assert.equal(card.kids[0]!.text, "ui.next.chat.review", "nothing written: the fixed line");
   const wrote = { kind: "check", title: "Check the DST branch before it ships", lang: "en", said: [{ key: "how", text: "Open src/export.ts line 41" }, { key: "meanwhile", text: "Fixing the same bug on import." }, { key: "unverified", text: "The live account." }] };
   const asked = resultCard({ ...row, ask: wrote }) as Fake;
   assert.equal(asked.kids[0]!.text, "Check the DST branch before it ships", "the agent's own title");
-  assert.ok(!asked.kids.some(kid => kid.text.startsWith("ui.next.because.")), "its title says why it is here: the table's reasons are not stacked under it");
+  assert.ok(!seen(asked).some(kid => kid.text.startsWith("ui.next.because.")), "its title says why it is here: the table's reasons are not stacked under it");
   // With no delivery to read, the agent's sentences are the card: one running paragraph without the names they were written
-  // under, and what stays the person's to check set apart from it.
-  assert.equal(asked.kids.find(kid => kid.cls === "said")!.text, "Open src/export.ts line 41. Meanwhile: Fixing the same bug on import.");
-  assert.deepEqual(asked.kids.find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The live account."]);
-  assert.ok(!asked.kids.some(kid => kid.cls === "parts"), "no labelled breakdown on the card: that is in the work's panel");
-  assert.deepEqual(asked.kids.at(-2)!.kids.map(kid => kid.text), ["ui.next.act.accept", "ui.next.act.changes", "ui.next.act.details", "ui.next.act.snooze"]);
+  // under, and what it did not verify set apart from it.
+  assert.equal(seen(asked).find(kid => kid.cls === "said")!.text, "Open src/export.ts line 41. Meanwhile: Fixing the same bug on import.");
+  assert.deepEqual(seen(asked).find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The live account."]);
+  assert.ok(!seen(asked).some(kid => kid.cls === "parts"), "no labelled breakdown on the card: that is in the work's panel");
+  assert.deepEqual(asked.kids.at(-1)!.kids.map(kid => kid.text), ["ui.next.act.accept", "ui.next.act.changes", "ui.next.act.snooze"]);
   // INV-1922: a result written as a delivery is drawn by its parts. The card shows the short form; what was not
   // verified is on it without a click, and a delivery that never said is told apart from one that said "none".
   const { lastReport } = await import("./task-board-record.ts");
   const note = "The export keeps the time zone.\nMain change: src/export.ts:41, the DST branch.\nOther changes: renamed a helper.\nVerified: 12 tests on 3f2a9c1.\nNot done or limits: not run on the live account.\nNext: you confirm one export.";
   const delivered = lastReport({ createdAt: "2026-11-01T00:00:00.000Z", history: [{ at: "2026-11-02T00:00:00.000Z", by: "mia", note: `${note}${" and more".repeat(200)}` }] } as never)!;
   const parts = (block: Fake) => block.kids.map(kid => [kid.dataset.part, kid.kids.map(inner => inner.text).join(" | ")]);
-  const onCard = (resultCard({ ...row, report: delivered }) as Fake).kids.find(kid => kid.cls === "parts")!;
+  const onCard = seen(resultCard({ ...row, report: delivered }) as Fake).find(kid => kid.cls === "parts")!;
   assert.deepEqual(parts(onCard).map(([key]) => key), ["result", "main", "limits", "next"], "the card is the short form; the rest is one click away");
   assert.deepEqual(parts(onCard)[2], ["limits", "ui.next.report.limits | not run on the live account."], "read from the whole note, so a long one does not lose it to the cut");
   assert.deepEqual(parts(reportBlock(delivered, DELIVERY_SECTIONS)).map(([key]) => key), [...DELIVERY_SECTIONS], "the panel shows every part");
   // A delivery that also asks is one card: the request's sentences are not stacked on the delivery's parts, which say the same.
   const both = resultCard({ ...row, report: delivered, ask: wrote }) as Fake;
-  assert.deepEqual([both.kids[0]!.text, both.kids.filter(kid => kid.cls === "parts").length, both.kids.filter(kid => kid.cls === "said" || kid.cls === "yours").length], ["Check the DST branch before it ships", 1, 0]);
-  assert.deepEqual(parts(both.kids.find(kid => kid.cls === "parts")!)[2], ["limits", "ui.next.report.limits | not run on the live account."], "and what was not verified is still on it");
+  assert.deepEqual([both.kids[0]!.text, seen(both).filter(kid => kid.cls === "parts").length, seen(both).filter(kid => kid.cls === "said" || kid.cls === "yours").length], ["Check the DST branch before it ships", 1, 0]);
+  assert.deepEqual(parts(seen(both).find(kid => kid.cls === "parts")!)[2], ["limits", "ui.next.report.limits | not run on the live account."], "and what was not verified is still on it");
   const silent = lastReport({ createdAt: "2026-11-01T00:00:00.000Z", history: [{ at: "2026-11-02T00:00:00.000Z", by: "mia", note: "Fixed.\nMain change: src/export.ts\nNext: you confirm." }] } as never)!;
   assert.deepEqual(parts(reportBlock(silent, DELIVERY_BRIEF))[2], ["limits", "ui.next.report.limits | ui.next.report.unstated"], "left out is said, not hidden");
   assert.equal(reportBlock({ note: "Checked: fine." }, DELIVERY_BRIEF).cls, "report", "a note not written as a delivery is shown as it was written");
@@ -1395,12 +1401,12 @@ test("the box update's backup is unticked unless the server says otherwise, and 
 test("a request the agent wrote is the card: its title, its sentences, and the buttons that fit what is in the way", async () => {
   // INV-1923: "needs you" was one sentence per category and the same buttons whatever was in the way. The agent now writes
   // the card; what is in the way decides the buttons; and where it wrote nothing the note and the fixed sentence stand.
-  const el = fakeEl, posted: [string, Record<string, unknown>][] = [], need: { refusing: string; previews: Record<string, unknown>; page: Record<string, string>; replying: string } = { refusing: "", previews: {}, page: {}, replying: "" };
+  const el = fakeEl, posted: [string, Record<string, unknown>][] = [], need: { refusing: string; previews: Record<string, unknown>; page: Record<string, string>; replying: string; open: string } = { refusing: "", previews: {}, page: {}, replying: "", open: "" };
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const rich = (text: string, cls: string) => el("div", cls, text), agentName = () => "Mia", panel = { taskId: "" };
   const postJson = (path: string, body: Record<string, unknown>) => { posted.push([path, body]); return Promise.resolve({}); };
   const press = async (node: Fake) => { node.press!(); await new Promise(resolve => setImmediate(resolve)); }; // and what follows the post has run
-  const shared = { el, t, rich, need, agentName, panel, postJson, toast: () => {}, failed: () => {}, render: () => {}, refreshSoon: () => {}, loadPanel: () => {}, renderPanel: () => {}, encodeURIComponent };
+  const shared = { el, t, rich, need, agentName, panel, postJson, cardMore, toast: () => {}, failed: () => {}, render: () => {}, refreshSoon: () => {}, loadPanel: () => {}, renderPanel: () => {}, encodeURIComponent };
   const askBlock = pageFunction("askBlock", { ...shared, ASK_ORDER: ASK_SENTENCES }), askBrief = pageFunction("askBrief", { ...shared, askProse });
   const receiptSaid = pageFunction("receiptSaid", {});
   const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
@@ -1416,6 +1422,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const needCard = pageFunction("needCard", { ...shared, needInto, openPanel: () => {} }) as (row: unknown) => Fake;
   const sent = (): [string, Record<string, unknown>] => JSON.parse(JSON.stringify(posted.pop())); // the page's own objects, as plain ones
   const buttons = (card: Fake) => card.kids.find(kid => kid.cls === "acts")!.kids;
+  const words = (card: Fake) => buttons(card).map(kid => kid.text);
   const base = { assigneeId: "mia", conversation: "feishu-1", status: "blocked", updatedAt: "2026-11-19T10:00:00.000Z", reading: { phase: "needs" } };
   const note = "Please do: Sign in to the vendor portal and download the October invoice\nWhat happened: Reconciliation stopped at step 3.\nWhy you: The code goes to your phone.\nHow: Open https://vendor.example/login and drop the PDF in inbox/.\nMeanwhile: Reconciling September.\nStill yours to check: The invoice header.";
 
@@ -1424,17 +1431,20 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(nextLogic.nextNeedOf(act), "act");
   const acting = needCard(act);
   assert.equal(acting.kids[0]!.text, "Sign in to the vendor portal and download the October invoice", "the title is the action, in the agent's words");
-  assert.equal(acting.kids[1]!.text, "Reconcile October", "and which work it is about is one press away");
-  // The default level is what to know or decide: the sentences as one paragraph without the names the agent wrote them
-  // under, what stays the person's to check set apart, the files as one row of names, the buttons. Nothing under the buttons.
-  assert.equal(acting.kids.find(kid => kid.cls === "said")!.text, "Reconciliation stopped at step 3. The code goes to your phone. Open https://vendor.example/login and drop the PDF in inbox/. Meanwhile: Reconciling September.", "one running paragraph, what it keeps doing included");
-  assert.deepEqual(acting.kids.find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The invoice header."], "what stays yours to check is not folded into it");
-  assert.ok(!acting.kids.some(kid => kid.cls === "parts"), "no label over each sentence on the card");
-  const strip = acting.kids.find(kid => kid.cls === "embeds")!.kids[0]!.kids;
+  // INV-2422: the card above the box was two thirds of the conversation, its paragraph the agent's message again, and a
+  // paragraph under four buttons explained them. Folded, it is the title and one row of buttons that say what follows; the
+  // rest is one "Show more" away (next-dock-ui.ts), and nothing explains the buttons.
+  assert.deepEqual(acting.kids.map(kid => kid.cls), ["card-head", "more", "acts"], "the title, what it folds, the buttons: nothing under them");
+  assert.equal(acting.more!.kids[0]!.text, "Reconcile October", "and which work it is about is one press away, in what it folds");
+  // Opened, the sentences as one paragraph without the names the agent wrote them under, what it did not verify set
+  // apart, the files as one row of names.
+  assert.equal(seen(acting).find(kid => kid.cls === "said")!.text, "Reconciliation stopped at step 3. The code goes to your phone. Open https://vendor.example/login and drop the PDF in inbox/. Meanwhile: Reconciling September.", "one running paragraph, what it keeps doing included");
+  assert.deepEqual(seen(acting).find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The invoice header."], "what it did not verify is not folded into it");
+  assert.ok(!seen(acting).some(kid => kid.cls === "parts"), "no label over each sentence on the card");
+  const strip = seen(acting).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
   assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "download"], ["ui.next.need.check.failed", "said"]], "a picture opens where it stands, a sheet is downloaded, and the check's conclusion closes the row");
-  assert.deepEqual(acting.kids.slice(-2).map(kid => kid.cls), ["acts", "why"], "the card ends at its buttons and one line saying what each leads to");
-  assert.equal(acting.kids.at(-1)!.text, "ui.next.need.hint.act(Mia) ui.next.need.hint.later", "what pressing does is read, not hovered for");
-  assert.deepEqual(buttons(acting).map(kid => kid.text), ["ui.next.need.done", "ui.next.need.skip", "ui.next.need.reply", "ui.next.act.snooze"], "and Reply, to answer it in words");
+  assert.deepEqual(buttons(acting).map(kid => [kid.text, kid.title]), [["ui.next.need.done", "ui.next.need.title.done(Mia)"], ["ui.next.need.skip", "ui.next.need.title.skip(Mia)"],
+    ["ui.next.need.reply", "ui.next.need.title.reply"], ["ui.next.act.snooze", "ui.next.need.title.later"]], "Done, Skip this step, Reply, Remind me later: each says in its title what follows");
   await press(buttons(acting)[2]!);
   assert.equal(need.replying, "t1", "Reply is the one way the box below answers a card"); need.replying = "";
   // The work's panel is where the breakdown is: the same sentences under their names, by the same code.
@@ -1456,7 +1466,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   // A go-ahead: the two outcomes in the agent's words, and a refusal that may say why.
   const release = { ...base, id: "t2", title: "Renewal notices", ask: splitAsk("Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name.").ask, history: [{ options: ["Send it", "Don't send"] }] };
   assert.equal(nextLogic.nextNeedOf(release), "release");
-  assert.deepEqual(buttons(needCard(release)).map(kid => kid.text), ["Send it", "Don't send", "ui.next.need.reply", "ui.next.act.snooze"], "the buttons say what will happen");
+  assert.deepEqual(buttons(needCard(release)).map(kid => [kid.text, kid.title]).slice(0, 2), [["Send it", "ui.next.need.title.yes(Mia)"], ["Don't send", "ui.next.need.title.no(Mia)"]], "the buttons say what will happen");
+  assert.deepEqual(words(needCard(release)).slice(2), ["ui.next.need.reply", "ui.next.act.snooze"]);
   const listed = el("div"); needInto(listed, release, true);
   assert.ok(!listed.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.need.reply"), "Reply is the conversation's card's: the panel has no box under it");
   await press(buttons(needCard(release))[1]!);
@@ -1472,14 +1483,13 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   await press(buttons(needCard(plain))[0]!);
   assert.equal(sent()[1].note, "ui.next.act.approve");
 
-  // Words only the person can give (INV-2384): asked something in a chat, you reply. The card says so where "I've done it" was;
-  // Skip and Put off stay; the line puts the cursor in the box, and on an older request marks the box as replying to it.
+  // Words only the person can give (INV-2384): asked something in a chat, you reply. The card says so where "Done" would be;
+  // Skip and Remind me later stay; the button puts the cursor in the box, and on an older request marks the box as replying to it.
   const tell = { ...base, id: "t4", title: "New agent", ask: splitAsk("请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。").ask, history: [{ by: "mia", status: "blocked", at: "2026-11-19T10:00:00.000Z" }] as { by: string; status: string; at: string; options?: string[] }[] };
   assert.equal(nextLogic.nextNeedOf(tell), "tell");
-  const telling = needCard(tell), below = telling.kids.find(kid => kid.cls === "reply-below")!;
-  assert.deepEqual(buttons(telling).map(kid => kid.text), ["ui.next.need.skip", "ui.next.act.snooze"], "no \"I've done it\" and no Reply button: the box below is the answer");
-  assert.deepEqual([below.text, telling.kids.indexOf(below) < telling.kids.findIndex(kid => kid.cls === "acts")], ["ui.next.need.replyBelow", true], "said on the card, above its buttons");
-  assert.equal(telling.kids.at(-1)!.text, "ui.next.need.hint.tell(Mia) ui.next.need.hint.later", "and what typing does is said under them");
+  const telling = needCard(tell), below = buttons(telling)[0]!;
+  assert.deepEqual(words(telling), ["ui.next.need.replyBelow", "ui.next.need.skip", "ui.next.act.snooze"], "no \"Done\" and no Reply: Reply below leads its one row of buttons, the box below is the answer");
+  assert.deepEqual([below.cls, below.title], ["act-primary", "ui.next.need.title.replyBelow"], "said as the card's first button, with what follows as its title");
   newest = tell; need.replying = "t2";
   await press(below);
   assert.deepEqual([focused, need.replying], [1, ""], "the newest request for words: the cursor goes to the box, which is the conversation");
@@ -1487,8 +1497,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   await press(below);
   assert.equal(need.replying, "t4", "an older one: the box replies to this card, so it is the one answered"); need.replying = "";
   const tellPanel = el("div"); needInto(tellPanel, tell, true);
-  assert.ok(!tellPanel.kids.some(kid => kid.cls === "reply-below"), "the panel has no box under it to reply in");
-  await press(buttons(telling)[0]!);
+  assert.ok(!tellPanel.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.need.replyBelow"), "the panel has no box under it to reply in");
+  await press(buttons(telling)[1]!);
   assert.equal(sent()[1].note, "ui.next.need.say.skip");
 
   // Nothing written by the agent: its note, or the fixed sentence, and the answers it offered, as before.
@@ -1496,8 +1506,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(nextLogic.nextNeedOf(silent), "answer");
   const fallback = needCard(silent);
   assert.equal(fallback.kids[0]!.text, "ui.next.need.head(Mia)");
-  assert.ok(fallback.kids.some(kid => kid.text === "Which region should the bucket live in?"), "the note as it was written");
-  assert.ok(needCard({ ...silent, history: [{ options: ["eu-west-1"] }] }).kids.some(kid => kid.text === "ui.wr.reason.needs"), "and with no note, the fixed sentence");
+  assert.ok(seen(fallback).some(kid => kid.text === "Which region should the bucket live in?"), "the note as it was written");
+  assert.ok(seen(needCard({ ...silent, history: [{ options: ["eu-west-1"] }] }) as Fake).some(kid => kid.text === "ui.wr.reason.needs"), "and with no note, the fixed sentence");
   assert.deepEqual(buttons(fallback).map(kid => kid.text), ["eu-west-1", "us-east-1", "ui.next.need.reply", "ui.next.act.snooze"]);
   await press(buttons(fallback)[1]!);
   assert.equal(sent()[1].note, "us-east-1", "an answer is said as it reads");
@@ -1511,7 +1521,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const later = buttons(needCard(silent)).at(-1)!;
   await press(later);
   const times = later.swapped!.kids;
-  assert.ok(times.length >= 2 && times.every(kid => kid.text.startsWith("ui.next.later.")));
+  assert.equal(times[0]!.text, "ui.next.later.lead", "the choice says the card comes back then");
+  assert.ok(times.length >= 3 && times.every(kid => kid.text.startsWith("ui.next.later.")));
   await press(times.at(-1)!);
   const [path, body] = sent();
   assert.deepEqual([path, body.id, new Date(String(body.snoozeUntil)).getDay(), new Date(String(body.snoozeUntil)).getHours()], ["/api/tasks/update", "t3", 1, 9], "next Monday, nine in the morning");
@@ -1529,7 +1540,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const talk = { agentId: "mia", conversation: "feishu-1", find: "" }, held = [el("div", "card-need", "consent")];
   const putOff = pageFunction("putOff", {}), world = { ...shared, next: page, chat: talk, nextNeedOf: nextLogic.nextNeedOf, putOff, pendingCards: () => held };
   const waitsOnPerson = pageFunction("waitsOnPerson", world), waitsHere = pageFunction("waitsHere", { ...world, waitsOnPerson }), dockEntries = pageFunction("dockEntries", { ...world, waitsHere }), dockShown = pageFunction("dockShown", { ...world, dockEntries });
-  const needDock = pageFunction("needDock", { ...world, dockShown, needCard, resultCard: (row: { id: string }) => el("div", "card-plain", row.id) }) as (agent: unknown) => Fake | null;
+  const needDock = pageFunction("needDock", { ...world, dockShown, needCard, resultCard: (row: { id: string }) => el("div", "card-plain", row.id), $: () => ({ querySelector: () => null }) }) as (agent: unknown) => Fake | null;
   const first = needDock(page.agents.mia)!;
   assert.deepEqual([first.dataset.dock, first.kids[0]!.kids[0]!.text], ["t0", "ui.next.need.page(1|4)"], "longest-waiting first, and it says how many: the result, two requests and a consent it holds; not the one put off, the one answered, or another conversation's");
   assert.equal(first.kids.length, 2, "one card on show");
@@ -1540,11 +1551,21 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   page.rows = page.rows.filter(row => row.id !== "t0"); // the result was settled meanwhile
   assert.deepEqual([needDock(page.agents.mia)!.dataset.dock, needDock(page.agents.mia)!.kids[0]!.kids[0]!.text], ["t2", "ui.next.need.page(1|3)"], "the entry is redrawn in place: still on what the person was reading");
   page.rows = [act]; held.length = 0;
-  assert.equal(needDock(page.agents.mia)!.kids.length, 1, "one thing waiting needs no paging");
+  // INV-2422: folded by default; one control at its top right opens what the card holds beyond its title and buttons, and Esc
+  // or the same control folds it again.
+  const single = needDock(page.agents.mia)!, toggle = single.kids[0]!;
+  assert.deepEqual(single.kids.map(kid => kid.cls), ["more-toggle", "card-need"], "one thing waiting needs no paging");
+  assert.deepEqual([single.dataset.open, toggle.text, toggle.attrs["aria-expanded"]], [undefined, "ui.next.need.more", "false"]);
+  await press(toggle);
+  const unfolded = needDock(page.agents.mia)!;
+  assert.deepEqual([need.open, unfolded.dataset.open, unfolded.kids[0]!.text, unfolded.kids[0]!.attrs["aria-expanded"]], ["t1", "1", "ui.next.need.less", "true"]);
+  const foldDock = pageFunction("foldDock", { need, render: () => {}, $: () => ({ contains: () => true, querySelector: () => null }), document: { body: {} } }) as (event: unknown) => void;
+  foldDock({ key: "Escape", target: {}, preventDefault: () => {} });
+  assert.deepEqual([need.open, needDock(page.agents.mia)!.dataset.open], ["", undefined], "Esc folds it again");
   // INV-2398: at the end of the thread the browser's scroll anchoring is off, so a window resized there stays at the end;
   // read further up, it is on, so what is being read holds still.
   const pane = { scrollHeight: 2000, scrollTop: 1100, clientHeight: 900, style: { overflowAnchor: "" }, scrolled: () => {}, addEventListener(_name: string, run: () => void) { pane.scrolled = run; } };
-  pageFunction("dockStart", { $: () => pane, window: {}, next: page })();
+  pageFunction("dockStart", { $: () => pane, window: {}, next: page, document: { addEventListener: () => {} }, foldDock })();
   assert.equal(pane.style.overflowAnchor, "none");
   pane.scrollTop = 300; pane.scrolled();
   assert.equal(pane.style.overflowAnchor, "");
@@ -1583,9 +1604,9 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const drawn = (talk as unknown as { entries: { text: string }[] }).entries.flatMap(entry => [...typedAmong.before(entry).map(node => node.cls), entry.text]).concat(typedAmong.rest().map(node => node.cls));
   assert.deepEqual(drawn, ["叫它 Lumen", "receipt", "好"], "one bubble, then the line saying what it answered: not a second bubble, not a line above it");
 
-  // The page names a sentence by the word the agent is asked to write it under.
+  // The page names a sentence by the word the agent is asked to write it under, or the plain word a chat shows instead (INV-2422).
   const { MESSAGES } = await import("../i18n/messages.ts");
-  for (const key of ASK_SENTENCES) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.ask.${key}`], askLabel(key, locale), key);
+  for (const key of ASK_SENTENCES) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.ask.${key}`], askShown(key, locale), key);
 });
 
 // INV-2385: a consent card answered left a toast, and nothing in the conversation said what was allowed, for how long, by whom.
@@ -1623,9 +1644,11 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const unknown = consentPhrases("linear__create_issue", { title: "x".repeat(400) });
   assert.ok(unknown.en.startsWith("create_issue on linear {") && unknown.en.length < 120 && unknown.zh.startsWith("linear 的 create_issue"), unknown.en);
   assert.equal(consentWords({ description: `Ada: Legacy — {"a":"${"y".repeat(400)}"}` }).length, 120, "an old record without a sentence is cut short");
-  const card = pageFunction("approvalCard", { el: fakeEl, t, consentWords, cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head), postJson: () => Promise.resolve() })(
+  const card = pageFunction("approvalCard", { el: fakeEl, t, consentWords, cardMore, kept, cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head), postJson: () => Promise.resolve() })(
     { id: "a2", agentId: "ada", description: 'Ada: CreateAgent — {"name":"OpsOne"}', action: "create a new agent with its own tools", phrase: consentPhrases("CreateAgent", { name: "OpsOne" }) }, { name: "Ada" }) as Fake;
-  assert.deepEqual([card.kids[0]!.text, card.kids[1]!.cls, card.kids[1]!.kids.map(kid => kid.text)], ["Create the agent OpsOne", "exact", ["ui.next.consent.exact", 'Ada: CreateAgent — {"name":"OpsOne"}']], "one sentence; the exact text behind it");
+  const exact = card.more!.kids[0]!;
+  assert.deepEqual([card.kids[0]!.text, card.kids[0]!.dataset.keep, exact.cls, exact.kids.map(kid => kid.text)], ["Create the agent OpsOne", "1", "exact", ["ui.next.consent.exact", 'Ada: CreateAgent — {"name":"OpsOne"}']], "one sentence, on the folded card (INV-2422); the exact text behind it");
+  assert.deepEqual(card.kids.map(kid => kid.cls), ["", "more", "acts"], "folded, the action and its buttons; the rest one \"Show more\" away");
   for (const key of ["exact", "allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
 
   // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
@@ -1822,7 +1845,7 @@ test("this computer in the conversation: two chips then +N, a grey one offline; 
   const posted: unknown[] = [];
   const cardGlobals: Record<string, unknown> = {
     ...globals, localView: () => ({ enabled: true, online: true, computerName: "Chris's Mac", grants }), tcName: (v: { computerName: string }) => v.computerName, tcShell: () => undefined,
-    cardBox: (_tone: string, head: string) => element("div", "card-need", head), localUi: { always: "" }, render: () => {}, toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
+    cardBox: (_tone: string, head: string) => element("div", "card-need", head), localUi: { always: "" }, render: () => {}, toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {}, cardMore, kept, need: { open: "" },
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
   };
   cardGlobals.localShown = pageFunction("localShown", cardGlobals);
@@ -1836,6 +1859,8 @@ test("this computer in the conversation: two chips then +N, a grey one offline; 
   const all = (node: Fake): string[] => [node.text, ...node.kids.flatMap(all)];
   const words = all(card).filter(Boolean);
   assert.ok(words.includes("npm test"), "the command, verbatim");
+  assert.deepEqual(card.kids.map(kid => [kid.cls, kid.dataset.keep ? kid.text : ""]), [["card-code", "npm test"], ["more", ""], ["acts", ""]], "folded (INV-2422): the command stays, the rest is one \"Show more\" away");
+  assert.equal(card.more!.kids[0]!.cls, "kinds", "\"always\" opened: its two kinds first in what the entry opens to");
   assert.ok(words.includes("~/F1/src · Chris's Mac"), "where it runs, as the folder list shows it, and on which computer");
   assert.ok(words.includes("registry.npmjs.org"), "which sites it can reach");
   assert.ok(words.some(word => word.startsWith("ui.local.card.alwaysPrefix(npm test)")), "the pattern is the host's words, shown as they will be covered");

@@ -75,10 +75,21 @@ if (process.argv.includes("--conversation")) {
 }
 if (process.argv.includes("--needs")) {
   // What waits on the person (INV-2189): something only they can do elsewhere, and a go-ahead with the agent's two outcomes.
-  const act = tasks.create({ title: "Reconcile October · 十月对账", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
-  tasks.update(act.id, { status: "blocked", note: "Please do: Sign in to the vendor portal and download the October invoice\nWhat happened: Reconciliation stopped at step 3.\nWhy you: The code goes to your phone.\nHow: Open the vendor portal and drop the PDF in inbox/.\nMeanwhile: Reconciling September.\nStill yours to check: The invoice header." }, agent.id);
+  // The first is shaped as the owner's own (INV-2422): a title of three lines, an account of a dozen with links in it, and what
+  // the agent did not verify; then a request for words, answered by replying below.
+  const act = tasks.create({ title: "https://x.com/nickvasilescu/status/2126983150140051763 请你看一下这个推，后面评论区有很多人都跟了帖子", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
+  tasks.update(act.id, { status: "blocked", note: [
+    "请你做：① 在浏览器里登录 X，把这条推的回复区（200 条）导出/粘贴给我，或给我一个能读回复的接口凭据；② 跑一次 `agentbox box up`，让我能用 box 上的 involute MCP 凭据写 research inv 并传附件。",
+    "发生了什么：推文正文已拿到（Nick Vasilescu，Orgo 联创：AI 现在缺的是统一的 agent 前端，他日常用 Grok Bot / Hermes / OpenClaw / Muse / Devin，每个都在自己的孤岛里，并回帖推 orgo.ai）。但评论区只公开了 2 条：@daleverett 推 flashdrive.ai、作者自己推 orgo.ai，其余全部落在 X 登录墙后。已试过 x.com 原页、twitter.com、r.jina.ai 渲染、xcancel（451 服务暂停）、nitter.poast/lightbrd/nitter.space/tiekoetter/nuku.twiiit（403 或 Anubis 验证墙）、sotwe、twstalker（403），均拿不到回复列表。X 的回复列表要登录态或 API 凭据，我没有；involute.lumenopen.com 是私有工作区，写入要走 /mcp + Bearer 令牌，而我的 box 现在没启动，没有 bash/curl 也读不到 box 上的凭据。",
+    "怎么做：X 那边 —— 打开帖子，用任意 thread 导出工具或直接选中回复区复制给我（https://x.com/nickvasilescu/status/2126983150140051763）。involute 那边 —— 在终端跑 `agentbox box up`，起来后我从 box 的 MCP 配置里取令牌。",
+    "我同时在做：LumenBox 侧的对标材料已读完（README、设计四问、MCP 端点、每 agent 一个 X11 桌面、证据记录），可以先写出对比维度和模板，等名单到了逐个填。",
+    "仍归你检查：评论区里哪些算\"自荐项目\"（有些是提问或转发），以及是否要连非项目的产品账号一起收。",
+  ].join("\n") }, agent.id);
   const release = tasks.create({ title: "Renewal notices · 续费通知", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
   tasks.update(release.id, { status: "blocked", options: ["Send it", "Don't send"], note: "Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name." }, agent.id);
+  const tell = tasks.create({ title: "New agent · 新成员", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
+  tasks.update(tell.id, { status: "blocked", note: "Please tell me: What should the new agent be called?\nWhy you: The name is yours to choose." }, agent.id);
+  registry.appendTranscript(agent.id, { role: "assistant", text: "推文正文已拿到，但评论区其余回复都在 X 登录墙后。我需要你两样东西：一是这条推的回复区内容（登进去用 thread 导出，或者直接选中复制给我，贴 30 条也行）；二是跑一句 `agentbox box up`。", at: new Date().toISOString() });
 }
 let base = "";
 const stop = await startWebServer({ port: 0, host: "127.0.0.1", useBox: false, token: "layout-fixture", onLog: () => {}, onReady: url => { base = url; },
