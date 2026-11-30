@@ -38,6 +38,12 @@ export interface StreamRequest {
    * from a connection nothing vouched for; the relay records either as unattributed.
    */
   call?: string;
+  /**
+   * Whose traffic this is when that changes the rules (INV-2368): `browser` for the box's browser,
+   * which the relay holds to `browserDenied` (hard-deny.ts). An older relay ignores the line and
+   * applies its ordinary rules; an unknown value is read as no class.
+   */
+  class?: "browser";
 }
 
 export class EgressProtocolError extends Error {}
@@ -61,6 +67,7 @@ export function encodeRequest(request: StreamRequest): string {
     `Authorization: ${request.token}\r\n` +
     `Host: ${request.host}:${request.port}\r\n` +
     (request.call !== undefined ? `Call: ${request.call}\r\n` : "") +
+    (request.class !== undefined ? `Class: ${request.class}\r\n` : "") +
     "\r\n"
   );
 }
@@ -93,6 +100,7 @@ export function decodeRequest(
   let token: string | undefined;
   let target: string | undefined;
   let call: string | undefined;
+  let streamClass: StreamRequest["class"];
   for (const line of headers) {
     const at = line.indexOf(":");
     if (at <= 0) continue;
@@ -103,6 +111,7 @@ export function decodeRequest(
     // A malformed call line is not a reason to refuse the stream: attribution is a record,
     // the token and host are the access control.
     if (name === "call" && isCallToken(value)) call = value;
+    if (name === "class" && value === "browser") streamClass = "browser";
   }
 
   if (!token) throw new EgressProtocolError("No token");
@@ -120,7 +129,7 @@ export function decodeRequest(
     throw new EgressProtocolError(`Not a port: ${JSON.stringify(target.slice(split + 1))}`);
   }
 
-  return { request: { token, host, port, ...(call !== undefined ? { call } : {}) }, rest: buffer.subarray(end + 4) };
+  return { request: { token, host, port, ...(call !== undefined ? { call } : {}), ...(streamClass !== undefined ? { class: streamClass } : {}) }, rest: buffer.subarray(end + 4) };
 }
 
 export function encodeResponse(ok: boolean, detail = ""): string {

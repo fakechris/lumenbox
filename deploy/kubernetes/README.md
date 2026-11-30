@@ -214,6 +214,46 @@ Personal boxes reach the server too (their agents' MCP face and model relay): if
 cuts them off, add a second `from` selecting the box pods. It needs a CNI that enforces
 NetworkPolicy.
 
+### What a box may send (INV-2368)
+
+Every box pod gets its own NetworkPolicy (`src/control/kube-box.ts`). Ingress: only pods labelled
+`agentbox/role: control`. Egress: DNS on port 53 (kube-dns, or a node-local cache on
+169.254.20.10), pods labelled `agentbox/role: control` (the control plane's relay, the organisation
+server's MCP face and model relay), and `0.0.0.0/0` / `::/0` **except** `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, `fc00::/7` and `fe80::/10`.
+So a box reaches the internet and its orchestrator, and not the pod and Service networks, the
+nodes, the API server, another tenant, your LAN or the cloud metadata service (which hands the
+node's credentials to whoever asks). The box's browser is held to the same inside the box whatever
+the CNI does; this policy is what holds every other process in the pod.
+
+- **It needs a CNI that enforces NetworkPolicy, Egress included** (Calico, Cilium, Antrea, a
+  cloud's policy add-on). With one that does not (plain flannel, for one), the policy is
+  accepted and does nothing; check with `kubectl -n agentbox exec <box> -- curl -m 3
+  http://169.254.169.254/` — it must time out.
+- **Pod or Service CIDRs outside those ranges** (a cluster numbered from public space) are not
+  covered: add them to the excepted list in your own copy of the policy, or block them at the CNI.
+- **A box that must reach something inside** (an internal Git server, a registry mirror): policies
+  add up, so allow it with one more policy of your own, by address:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentbox-boxes-to-git
+  namespace: agentbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: agentbox
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.20.30.40/32
+      ports:
+        - port: 443
+```
+
 If you inspect the deployment from a Mac running the LumenBox desktop app, local port `7777` is
 already bound by your personal desktop installation (`127.0.0.1:7777`). Forward a distinct local
 port when testing with `kubectl port-forward` — for example `kubectl -n agentbox port-forward

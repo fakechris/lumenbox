@@ -291,6 +291,10 @@ test("what `file:` means depends on which machine is asking", async () => {
 
   // The address guard still applies to anything with a host to resolve, either way.
   await assert.rejects(guardUrl("http://169.254.169.254/latest/", true), /credentials/);
+  // A name the host cannot resolve is passed on, on purpose: only the box knows what it means there
+  // (host.docker.internal, a cluster's service names), and the box's browser proxy judges it where it
+  // resolves (INV-2368, src/egress/dial.ts). The host's check is the early, plain refusal, not the guard.
+  assert.equal((await guardUrl("http://only-the-box-knows.invalid/x", true)).hostname, "only-the-box-knows.invalid");
 });
 
 test("a page of several articles keeps all of them", () => {

@@ -72,10 +72,14 @@ if [ "$SEED" != "none" ] && [ -n "$SEED" ] && [ ! -f "$PROFILE/Default/Network/C
   [ -f "$SEED/Local State" ] && cp "$SEED/Local State" "$PROFILE/" 2>/dev/null || true
 fi
 
-# Through the egress proxy when the box has one, so the browser's traffic leaves from the
-# relay's network rather than this container's. The bypass list keeps the box's own services
-# — boxd, noVNC, anything an agent serves locally — off the proxy, which would otherwise send
-# a loopback request out to the relay and back.
+# Every byte the browser sends goes to boxd's browser proxy (INV-2368, src/boxd/browser-egress.ts),
+# relay or no relay: a navigation, each redirect hop, a subresource, a script's fetch or WebSocket
+# is one stream there, and its address is judged where the name is resolved — by the relay when one
+# is named, in the box when not — so a page cannot lead the browser to this machine, a private
+# network or the cloud metadata service. `<-loopback>` takes away Chromium's own exemption for
+# localhost and 127.0.0.0/8: the proxy opens the box's loopback itself, except the ports the box
+# runs on (boxd, these debugging ports, VNC). WebRTC may not send UDP around the proxy. A browser
+# whose proxy is not running has no network, which is the safe way round.
 # The semantic browser tools drive this through the DevTools protocol, which needs a
 # debugging port. One per desktop, matching the profile split above, so two agents
 # browsing at once cannot drive each other's windows.
@@ -95,13 +99,11 @@ DEBUG_PORT=$((9222 + ${DESKTOP:-0}))
 # running browser beside the pinned one as if they were two programs.
 CHROME_CLASS="${CHROME_CLASS:-$(basename "$CHROME_BIN")}"
 
-PROXY_ARGS=()
-if [ -n "${AGENTBOX_EGRESS_RELAY:-}" ]; then
-  PROXY_ARGS=(
-    --proxy-server="http://127.0.0.1:${AGENTBOX_EGRESS_PROXY_PORT:-8791}"
-    --proxy-bypass-list="localhost;127.0.0.1;[::1];host.docker.internal"
-  )
-fi
+PROXY_ARGS=(
+  --proxy-server="http://127.0.0.1:8792"
+  --proxy-bypass-list="<-loopback>"
+  --force-webrtc-ip-handling-policy=disable_non_proxied_udp
+)
 
 # On the accessibility bus. --force-renderer-accessibility builds the tree inside the renderer,
 # but Chromium 156 (Debian trixie) no longer registers with AT-SPI from that flag alone: the
@@ -114,7 +116,7 @@ exec "$CHROME_BIN" \
   --user-data-dir="$PROFILE" \
   --remote-debugging-port="$DEBUG_PORT" \
   --remote-allow-origins=* \
-  "${PROXY_ARGS[@]+"${PROXY_ARGS[@]}"}" \
+  "${PROXY_ARGS[@]}" \
   --no-sandbox \
   --disable-dev-shm-usage \
   --disable-gpu \

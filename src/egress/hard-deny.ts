@@ -17,7 +17,8 @@
  * (not through the proxy) is not decided here; docs/06 §9 says what each platform lets through.
  */
 
-import { classifyAddress, plainAddress } from "./address.ts";
+import { isIP } from "node:net";
+import { classifyAddress, forbiddenAddress, plainAddress } from "./address.ts";
 import { isLoopbackHost } from "./loopback.ts";
 
 const METADATA_NAMES = new Set(["metadata.google.internal", "metadata", "instance-data", "fd00:ec2::254", "[fd00:ec2::254]"]);
@@ -57,6 +58,37 @@ export function hardDeniedAddress(address: string, port: number, options: HardDe
   if (kind === "loopback" || kind === "unspecified") {
     if (options.channelPorts.includes(port)) return undefined;
     return `host port ${port} is not an explicit channel (channels: ${options.channelPorts.join(", ") || "none"})`;
+  }
+  return undefined;
+}
+
+/**
+ * The browser's class (INV-2368): what a page can make the box's browser open, which is wider than
+ * what an agent's command needs and harder to see, because a redirect, a subresource, a script's
+ * fetch or WebSocket and a link the agent clicks all arrive here as one more stream. Stricter than
+ * the two refusals above: every inside address `forbiddenAddress` names (loopback, private,
+ * link-local, carrier, unspecified, multicast, malformed), and the host's names on every port —
+ * the browser has no channel on the host to use. One exception, and only for the operator's own
+ * words: a host an allow list names explicitly (`named`, not `*` and not an empty list) may be a
+ * private or carrier address, so a deployment that lets the browser open its intranet says which.
+ * Never loopback, link-local or a metadata address, named or not.
+ *
+ * Asked of the host the page named (an IP literal is its own answer) and of every address a name
+ * resolved to, by whatever resolves it: the relay on its side, the box's browser proxy on the
+ * box's (`src/egress/dial.ts`). The caller dials the address it asked about.
+ */
+export function browserDenied(host: string, addresses: readonly string[], named: boolean): string | undefined {
+  const name = host.trim().toLowerCase().replace(/\.$/, "");
+  if (METADATA_NAMES.has(name) && isIP(plainAddress(name)) === 0) return `${host} is a cloud metadata address`;
+  if (isLoopbackHost(name, { subdomains: true }) || HOST_NAMES.has(name)) return `${host} is the machine the box runs on`;
+  const literal = isIP(plainAddress(name)) !== 0 ? plainAddress(name) : undefined;
+  for (const address of literal !== undefined ? [literal, ...addresses] : addresses) {
+    const plain = plainAddress(address);
+    const reason = METADATA_NAMES.has(plain) ? "is a cloud metadata address" : forbiddenAddress(plain);
+    if (reason === undefined) continue;
+    const kind = classifyAddress(plain);
+    if (named && !METADATA_NAMES.has(plain) && (kind === "private" || kind === "carrier")) continue;
+    return plain === literal ? `${plain} ${reason}` : `${host} resolves to ${plain}, which ${reason}`;
   }
   return undefined;
 }

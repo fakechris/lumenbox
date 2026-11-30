@@ -39,6 +39,21 @@ export const INSTANCE = "app.kubernetes.io/instance";
 /** The label a box's NetworkPolicy admits. deploy/kubernetes/control-plane.yaml carries it. */
 export const ROLE_LABEL = "agentbox/role";
 export const CONTROL_ROLE = "control";
+/**
+ * The inside ranges a box's pod may not send to (INV-2368): what `classify()` (src/egress/address.ts)
+ * calls private, carrier-internal and link-local, as CIDRs a NetworkPolicy can carry. 169.254.0.0/16
+ * is the cloud metadata service. A cluster whose pod or service network is outside these ranges
+ * needs them added by the operator (deploy/kubernetes/README.md).
+ */
+export const INSIDE_IPV4 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"];
+export const INSIDE_IPV6 = ["fc00::/7", "fe80::/10"];
+const BOX_EGRESS = [
+  // Wherever the cluster answers DNS: kube-dns is a ClusterIP, and a node-local cache is on 169.254.20.10.
+  { ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }] },
+  { to: [{ podSelector: { matchLabels: { [ROLE_LABEL]: CONTROL_ROLE } } }] },
+  { to: [{ ipBlock: { cidr: "0.0.0.0/0", except: INSIDE_IPV4 } }, { ipBlock: { cidr: "::/0", except: INSIDE_IPV6 } }] },
+];
+
 /** Where the launch-config digest lives on the pod (INV-712's drift check). */
 export const DIGEST_ANNOTATION = "agentbox/config-digest";
 
@@ -283,15 +298,19 @@ export class KubeBoxes {
       },
     };
 
-    // Ingress only from the orchestrator. Egress is left open: a box browses the web and calls
-    // its relay. Another box is a pod without the control label, so it is refused — measured on
-    // a kind cluster, where the same probe answered before the policy and timed out after.
+    // Ingress only from the orchestrator. Another box is a pod without the control label, so it is
+    // refused — measured on a kind cluster, where the same probe answered before the policy and
+    // timed out after. Egress (INV-2368): DNS, the orchestrator's pods (model relay, MCP face), and
+    // the internet without the inside — the pod and service networks, the node's network, the cloud
+    // metadata service. The box's browser is held to the same in the box (src/egress/dial.ts); this
+    // holds every other process in the pod to it, where the CNI enforces NetworkPolicy.
     const networkPolicy: KubeNetworkPolicy = {
       metadata: { name, labels },
       spec: {
         podSelector: { matchLabels: { [INSTANCE]: name } },
-        policyTypes: ["Ingress"],
+        policyTypes: ["Ingress", "Egress"],
         ingress: [{ from: [{ podSelector: { matchLabels: { [ROLE_LABEL]: CONTROL_ROLE } } }] }],
+        egress: BOX_EGRESS,
       },
     };
 
