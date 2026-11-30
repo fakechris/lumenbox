@@ -47,22 +47,25 @@ function secretAskCards(agent) {
   return order.map(function (key) { return secretAskCard(key, groups[key], agent); });
 }
 
+/** One agent's item in one ask: what is typed for one agent never fills another's card. */
+function secretAskKey(row) { return row.agentId + "/" + (row.group || "") + "/" + row.id; }
+
 /** Made once per item and kept: a redraw, or another item withdrawn, must not empty a field somebody is typing into. */
 function secretAskInput(row) {
-  var input = secretAsks.inputs[row.id];
+  var input = secretAsks.inputs[secretAskKey(row)];
   if (input) return input;
-  input = secretAsks.inputs[row.id] = el("input");
+  input = secretAsks.inputs[secretAskKey(row)] = el("input");
   input.type = row.kind === "value" ? "text" : "password"; input.autocomplete = "off"; input.spellcheck = false;
   input.setAttribute("aria-label", row.id);
   if (row.kind === "value" && row.example) input.placeholder = t("ui.next.ask.example", { example: row.example });
   return input;
 }
 
-function secretAskScope(row) { return secretAsks.scope[row.id] || (row.use === "sandbox" ? "sandbox" : "host"); }
+function secretAskScope(row) { return secretAsks.scope[secretAskKey(row)] || (row.use === "sandbox" ? "sandbox" : "host"); }
 
 /** What the chosen place means, or that the agent could not use it there; for a setting nothing. */
 function secretAskMeans(row, agent) {
-  if (secretAsks.skip[row.id]) return { text: t("ui.next.ask.skipped") };
+  if (secretAsks.skip[secretAskKey(row)]) return { text: t("ui.next.ask.skipped") };
   if (row.kind === "value") return { text: "" };
   var scope = secretAskScope(row), usable = row.usable || {};
   if (usable[scope] === false) return { text: t("ui.next.ask.unusable." + scope, { name: agent.name }), warn: true };
@@ -81,17 +84,17 @@ function secretAskRow(row, agent, redraw) {
     pick.setAttribute("aria-label", t("ui.next.ask.scope"));
     ["host", "sandbox"].forEach(function (scope) { var option = el("option", "", t("ui.next.ask.scope." + scope)); option.value = scope; pick.appendChild(option); });
     pick.value = secretAskScope(row);
-    pick.addEventListener("change", function () { secretAsks.scope[row.id] = pick.value; redraw(); });
+    pick.addEventListener("change", function () { secretAsks.scope[secretAskKey(row)] = pick.value; redraw(); });
     fields.appendChild(pick);
   }
   var skip = el("button", "act");
-  skip.addEventListener("click", function () { secretAsks.skip[row.id] = !secretAsks.skip[row.id]; redraw(); });
+  skip.addEventListener("click", function () { secretAsks.skip[secretAskKey(row)] = !secretAsks.skip[secretAskKey(row)]; redraw(); });
   fields.appendChild(skip);
   var means = el("div", "why");
   means.classList.add("ask-means");
   line.appendChild(top); line.appendChild(fields); line.appendChild(means);
   line.paint = function () {
-    var said = secretAskMeans(row, agent), skipped = !!secretAsks.skip[row.id];
+    var said = secretAskMeans(row, agent), skipped = !!secretAsks.skip[secretAskKey(row)];
     skip.textContent = t(skipped ? "ui.next.ask.give" : "ui.next.ask.notNow");
     secretAskInput(row).disabled = skipped;
     if (skipped) line.dataset.skipped = "1"; else delete line.dataset.skipped;
@@ -117,7 +120,7 @@ function secretAskHow(row) {
 }
 
 function secretAskForget(key, rows) {
-  rows.forEach(function (row) { delete secretAsks.inputs[row.id]; delete secretAsks.scope[row.id]; delete secretAsks.skip[row.id]; });
+  rows.forEach(function (row) { delete secretAsks.inputs[secretAskKey(row)]; delete secretAsks.scope[secretAskKey(row)]; delete secretAsks.skip[secretAskKey(row)]; });
   delete secretAsks.nodes[key];
 }
 
@@ -137,7 +140,7 @@ function secretAskCard(key, rows, agent) {
   save.addEventListener("click", function () {
     var answers = [], skip = [], missing = null;
     rows.forEach(function (row) {
-      if (secretAsks.skip[row.id]) { skip.push(row.id); return; }
+      if (secretAsks.skip[secretAskKey(row)]) { skip.push(row.id); return; }
       var input = secretAskInput(row);
       if (!input.value) { missing = missing || input; return; }
       var answer = { id: row.id, value: input.value };

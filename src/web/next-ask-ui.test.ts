@@ -41,7 +41,7 @@ function page(lang: Locale, rows: Record<string, unknown>[]) {
   };
   vm.createContext(globals);
   vm.runInContext(NEXT_ASK_JS, globals);
-  const draw = () => (globals.secretAskCards as (agent: unknown) => Node[])({ id: "ada", name: "Security operations" });
+  const draw = (agent: unknown = { id: "ada", name: "Security operations" }) => (globals.secretAskCards as (agent: unknown) => Node[])(agent);
   return { draw, posts, toasts, set: (next: Record<string, unknown>[]) => { (globals.cards as { secrets: unknown }).secrets = next; } };
 }
 
@@ -101,6 +101,10 @@ test("a secret saved for its sandbox carries the choice; the whole card put off;
   view.set([ROWS[1]!]); // the agent withdrew the address
   card = view.draw()[0]!;
   assert.deepEqual(all(card).filter(node => node.tag === "input").map(node => node.value), [FAKE], "the key field, with what was typed in it");
+  view.set([{ ...ROWS[1]!, agentId: "bob", agentName: "Bob", group: "ask-9" }]); // Ada's ask gone unsent, Bob asks for the same name
+  assert.deepEqual(all(view.draw({ id: "bob", name: "Bob" })[0]!).filter(node => node.tag === "input").map(node => node.value), [""], "what was typed for Ada never fills Bob's card");
+  view.set([ROWS[1]!]);
+  card = view.draw()[0]!;
   find(card, node => node.textContent === "Save").on.click!();
   assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }], skip: [] });
   view.set(ROWS.slice(0, 2));
