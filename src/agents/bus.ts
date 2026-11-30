@@ -403,7 +403,7 @@ export class AgentBus {
     const running = this.active.get(key);
     if (running && !running.userDriven) {
       this.onEvent({ type: "turn_interrupted", agentId, reason: "priority_message" });
-      running.controller.abort();
+      running.controller.preempt();
     }
     return admission;
   }
@@ -751,8 +751,8 @@ export class AgentBus {
       row.principalId === principalId && personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation);
     if (!message) return false;
     const running = this.active.get(workerKey(agentId, conversation));
-    if (running && !running.controller.signal.aborted) {
-      const steer = isSteering(message) && message.principalId === running.principalId &&
+    if (running?.controller.canSendNow) {
+      const steer = running.userDriven && isSteering(message) && message.principalId === running.principalId &&
         (!this.userWork || message.work?.id === running.workId);
       if (steer || this.workAttention?.eligible(agentId, conversation, message) !== false) {
         running.controller.abort(steer ? "steer" : "yield");

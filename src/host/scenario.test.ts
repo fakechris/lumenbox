@@ -6565,10 +6565,11 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
       throw new Error(`Unexpected model input: ${text}`);
     },
     drive: async ({ bus, frontId, registry }) => {
-      for (const kind of ["stream", "command", "delegation", "read"]) {
+      for (const kind of ["stream", "command", "delegation", "read", "routine command", "routine delegation"]) {
+        const routine = kind.startsWith("routine ");
         const started = new Promise<void>(resolve => { busy = resolve; });
         const delivered = new Promise<void>(resolve => { unread = resolve; });
-        bus.sendFromUser(frontId, kind + " now", { principalId: "sender" });
+        bus.sendFromUser(frontId, kind + " now", routine ? { synthetic: true, steerable: false, lane: "background" } : { principalId: "sender" });
         const running = bus.wake(frontId);
         await started;
         bus.sendFromUser(frontId, "first correction", { messageId: kind + "-1", principalId: "sender" });
@@ -6588,14 +6589,15 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
         const transcript = registry.readTranscript(frontId) as TranscriptEntry[];
         const taken = transcript.find(entry => "causedBy" in entry && entry.causedBy?.includes(kind + "-2"));
         const original = transcript.filter(entry => entry.role === "user" && "text" in entry && entry.text.includes(kind + " now")).at(-1);
-        assert.ok(taken && original && "turnId" in taken && "turnId" in original && !!original.turnId && taken.turnId === original.turnId, "the same turn continued");
+        assert.ok(taken && original && "turnId" in taken && "turnId" in original && !!original.turnId);
+        assert.equal(taken.turnId === original.turnId, !routine, "a routine yields; the person's own turn continues");
         assert.ok(!transcript.some(entry => "text" in entry && entry.text === STOPPED_REASON));
         assert.equal(policy.isStopped(frontId), false);
       }
       await new Promise(resolve => setTimeout(resolve, 250));
     },
   });
-  try { assert.deepEqual(killed, ["fg"], "the foreground job is terminated; delegated work is not"); }
+  try { assert.deepEqual(killed, ["fg", "fg"], "foreground jobs are terminated; delegated work is not"); }
   finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });
 

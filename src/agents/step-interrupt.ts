@@ -1,4 +1,5 @@
 export const SEND_NOW = "send_now";
+const PRIORITY_MESSAGE = "priority_message";
 
 export class TurnInterrupt {
   private readonly lifetime = new AbortController();
@@ -11,9 +12,15 @@ export class TurnInterrupt {
   }
 
   abort(sendNow?: "steer" | "yield"): void {
-    if (sendNow === undefined) this.lifetime.abort();
+    if (sendNow === undefined) { this.pending = undefined; this.lifetime.abort(); }
     else if (this.pending !== "yield") this.pending = sendNow;
     this.step.abort(sendNow === undefined ? undefined : SEND_NOW);
+  }
+
+  preempt(): void { this.lifetime.abort(PRIORITY_MESSAGE); }
+
+  get canSendNow(): boolean {
+    return !this.signal.aborted || (this.signal.reason === PRIORITY_MESSAGE && !this.step.signal.aborted);
   }
 
   get stepSignal(): AbortSignal {

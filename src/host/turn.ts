@@ -2325,11 +2325,11 @@ ${outcome.text}`;
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
+    if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
     if (signal.aborted) {
       emit({ type: "aborted", agentId: agent.id });
       throw new TurnAborted();
     }
-    if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
     const sendingNow = step.pending === "steer";
     if (sendingNow) { finishing = false; step.clear(); }
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
@@ -2521,7 +2521,8 @@ ${outcome.text}`;
     );
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
-    const deadline = watchModelStream(attemptControl, stepSignal);
+    const modelSignal = AbortSignal.any([signal, stepSignal]);
+    const deadline = watchModelStream(attemptControl, modelSignal);
     let response: Anthropic.Message;
     try {
     const stream = client.messages.stream(
@@ -2568,11 +2569,11 @@ ${outcome.text}`;
       }
       // The outer abort is the only one that means "a person stopped this"; our own deadline abort
       // must not be mistaken for it.
+      if (step.pending) { round -= 1; continue; }
       if (signal.aborted) {
         emit({ type: "aborted", agentId: agent.id });
         throw new TurnAborted();
       }
-      if (step.pending) { round -= 1; continue; }
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
       // The request did not fit. This is recoverable and must be recovered from: the alternative is
       // a turn that dies mid-task, which is the worst moment to find out. Shed what can be shed and
@@ -2634,7 +2635,8 @@ ${outcome.text}`;
           discardPartial: outputProduced,
           detail,
         });
-        await waitForRetry(retry.delayMs, stepSignal);
+        await waitForRetry(retry.delayMs, modelSignal);
+        if (step.pending) { round -= 1; continue; }
         if (signal.aborted) {
           emit({ type: "aborted", agentId: agent.id });
           throw new TurnAborted();
@@ -3305,8 +3307,8 @@ ${outcome.text}`;
         if (hook.blocked) hookBlock = hook.reason ?? "blocked by a PreToolUse hook";
       }
 
-      if (signal.aborted || work && !bus.workAttention!.valid(work, agent.id)) throw new TurnAborted();
       if (step.pending) return skippedTool(toolUse);
+      if (signal.aborted || work && !bus.workAttention!.valid(work, agent.id)) throw new TurnAborted();
       let outcome: ToolOutcome;
       if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
