@@ -16,6 +16,7 @@ import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
+import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
@@ -346,7 +347,8 @@ test("the working line says what the tool is doing in the reader's language, nev
 });
 
 function chatComposerTest() {
-  const input = { value: "", style: { height: "" }, scrollHeight: 70 };
+  const typed: Record<string, (event: unknown) => void> = {};
+  const input = { value: "", style: { height: "" }, scrollHeight: 70, focus() {}, addEventListener(name: string, run: (event: unknown) => void) { typed[name] = run; } };
   const status = { hidden: true, textContent: "" }, navigator = { onLine: true };
   // The send button, which is Stop while the agent works and the box is empty (INV-2421).
   const send = {
@@ -355,8 +357,27 @@ function chatComposerTest() {
     replaceChildren() { send.text = ""; }, appendChild(node: { text?: string }) { send.text += node.text ?? ""; },
     addEventListener(_name: string, run: (event: unknown) => void) { send.press = run; },
   };
+  // What a file chosen for the next message draws (INV-2492): its chips, the line above them, the picker behind "+".
+  const attachRow = Object.assign(fakeEl("div"), { hidden: true }), attachNote = Object.assign(fakeEl("div"), { hidden: true });
+  const empty = (node: Fake) => Object.assign(node, { replaceChildren() { node.kids.length = 0; } });
+  const picker = { files: [] as unknown[], value: "", change: undefined as undefined | (() => void), click() {}, addEventListener(_name: string, run: () => void) { picker.change = run; } };
   const menu = { hidden: false };
-  const nodes = { "composer-text": input, "composer-menu": menu, "composer-send-status": status, "composer-send": send, "reply-to": { hidden: true, replaceChildren() {} } };
+  const nodes = {
+    "composer-text": input, "composer-menu": menu, "composer-send-status": status, "composer-send": send, "reply-to": { hidden: true, replaceChildren() {} },
+    "attach-row": empty(attachRow), "attach-note": empty(attachNote), "attach-input": picker,
+  };
+  // The conversation a file may be dropped on, and the uploads the page starts (one XMLHttpRequest each).
+  const main = { on: {} as Record<string, (event: unknown) => void>, dataset: {} as Record<string, string>, classes: new Set<string>(), classList: { add: (c: string) => main.classes.add(c), remove: (c: string) => main.classes.delete(c) },
+    addEventListener(name: string, run: (event: unknown) => void) { main.on[name] = run; } };
+  const uploads: Array<{ url: string; headers: Record<string, string>; body: unknown; aborted: boolean; status: number; responseText: string; onload?: () => void; upload: { onprogress?: (e: unknown) => void } }> = [];
+  class XMLHttpRequest {
+    url = ""; headers: Record<string, string> = {}; body: unknown; aborted = false; status = 0; responseText = ""; onload?: () => void; onerror?: () => void; upload: { onprogress?: (e: unknown) => void } = {};
+    open(_method: string, url: string) { this.url = url; }
+    setRequestHeader(name: string, value: string) { this.headers[name] = value; }
+    send(body: unknown) { this.body = body; uploads.push(this); }
+    abort() { this.aborted = true; }
+  }
+  const sandbox = { connected: true as boolean };
   const posts: Array<{ path: string; body: unknown; accept: () => void; reject: (e: Error) => void }> = [];
   const postJson = (path: string, body: unknown) => new Promise<void>((accept, reject) => posts.push({ path, body, accept, reject }));
   const rows: Array<{ id: string; assigneeId: string }> = [];
@@ -368,10 +389,12 @@ function chatComposerTest() {
     waitsOnPerson: () => true, pendingCards: () => [],
     sayNeed: (row: { id: string }, text: string) => postJson("/api/tasks/update", { id: row.id, note: text }),
     postJson, render: () => {}, failed: () => {},
-    el: (_tag: string, _cls: string, text?: string) => ({ text: text ?? "" }), document: { createTextNode: (text: string) => ({ text }) },
+    el: (tag: string, cls?: string, text?: string) => fakeEl(tag, cls, text ?? ""), document: { createTextNode: (text: string) => ({ text }), querySelector: () => main },
+    XMLHttpRequest, boxById: () => ({ id: "own", ...sandbox }), boxes: { own: "own", starting: false }, canOperateInstallation: () => true, startBox: () => {},
+    bytes: (size: number) => `${size} B`,
     t: (key: string, args?: { error: string }) => args?.error && key.endsWith("sendRefused") ? key + ": " + args.error : key,
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_DOCK_JS + NEXT_STOP_JS, context);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_DOCK_JS + NEXT_STOP_JS + NEXT_ATTACH_JS, context);
   const chat = context.chat as { agentId: string; conversation: string; entries: unknown[]; live: unknown; jump: boolean };
   const go = (id: string, conversation = "main") => {
     chat.agentId = id; chat.conversation = conversation;
@@ -386,8 +409,128 @@ function chatComposerTest() {
   const withCard = (id = "card", assigneeId = "ada") => rows.push({ id, assigneeId });
   const replyTarget = () => vm.runInContext("replyTarget()", context) as { id: string } | null;
   go("ada");
-  return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context, menu };
+  return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context, menu, typed, picker, main, uploads, sandbox, attachRow, attachNote };
 }
+
+// INV-2492: an agent asked for "the file as an attachment" and the composer could not take one — no button, no drop, no paste.
+test("a file is given three ways — \"+\" → Upload a file…, a drop on the conversation, a paste — each a chip that uploads at once (INV-2492)", () => {
+  const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
+  run("attachStart()");
+  const file = (name: string, type: string, size = 5) => ({ name, type, size });
+  const chips = () => f.attachRow.kids.map(chip => chip.kids.filter(kid => kid.cls === "nm" || kid.cls === "sz").map(kid => kid.text).join(" "));
+  // "+": the picker's choice.
+  f.picker.files = [file("notes.txt", "text/plain")]; f.picker.change!();
+  assert.deepEqual(chips(), ["notes.txt ui.attach.uploading"], "a chip with its name and its progress");
+  assert.equal(f.uploads[0]!.url, "/api/upload?agent=ada&conversation=main&name=notes.txt", "to the conversation; the name is the file's and the place is the server's");
+  assert.equal(f.uploads[0]!.headers["content-type"], "text/plain");
+  // A drag that carries no file is left alone; one that does shows where it will go, and the drop adds it.
+  let prevented = 0;
+  const drag = (name: string, types: string[], files: unknown[] = []) => f.main.on[name]!({ dataTransfer: { types, files }, preventDefault: () => prevented++ });
+  drag("dragenter", ["text/plain"]);
+  assert.deepEqual([prevented, f.main.classes.has("dropping")], [0, false], "dragged words are not a drop target");
+  drag("dragenter", ["Files"]);
+  assert.deepEqual([f.main.classes.has("dropping"), f.main.dataset.drop], [true, "ui.attach.drop"], "a file over the conversation: the drop target says so");
+  drag("drop", ["Files"], [file("data.csv", "")]);
+  assert.equal(f.main.classes.has("dropping"), false, "and goes once dropped");
+  assert.equal(f.uploads[1]!.headers["content-type"], "application/octet-stream", "a file the browser cannot type is sent as bytes");
+  // A pasted screenshot is attached; words pasted with a file stay words.
+  let pasted = 0;
+  f.typed.paste!({ clipboardData: { files: [file("image.png", "image/png")], getData: () => "" }, preventDefault: () => pasted++ });
+  f.typed.paste!({ clipboardData: { files: [file("table.png", "image/png")], getData: () => "a\tb" }, preventDefault: () => pasted++ });
+  f.typed.paste!({ clipboardData: { files: [], getData: () => "just words" }, preventDefault: () => pasted++ });
+  assert.equal(pasted, 1, "only a paste with no words is taken over");
+  assert.deepEqual(chips().map(chip => chip.split(" ")[0]), ["notes.txt", "data.csv", "image.png", "table.png"]);
+  // The "+" menu offers it first, beside connecting a folder, whether or not this computer is known.
+  const menu = Object.assign(fakeEl("div"), { hidden: true, replaceChildren() { menu.kids.length = 0; } });
+  let picked = 0;
+  const renderPlusMenu = pageFunction("renderPlusMenu", {
+    $: (id: string) => (id === "plus-menu" ? menu : { click: () => picked++ }), localUi: { plus: true }, localView: () => null, tcShell: () => null,
+    el: fakeEl, t: (key: string) => key, fileIcon: () => fakeEl("svg"),
+  });
+  renderPlusMenu({ id: "ada", name: "Ada" });
+  assert.deepEqual([menu.hidden, menu.kids.length, menu.kids[0]!.kids[1]!.text], [false, 1, "ui.attach.upload"], "an organisation's member, with no computer here, still has it");
+  menu.kids[0]!.press!();
+  assert.equal(picked, 1, "it opens the file picker");
+});
+
+test("what would be refused is said on the chip before anything is sent; a stopped sandbox says so and offers Start; a failure retries; × cancels (INV-2492)", () => {
+  const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
+  const add = (...files: Array<{ name: string; type: string; size: number }>) => run("attachFiles")(files);
+  const chip = (index: number) => f.attachRow.kids[index]!.kids.find(kid => kid.cls === "sz")!.text;
+  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "clip.mp4", type: "video/mp4", size: 10 }, { name: "big.zip", type: "application/zip", size: 21 * 1024 * 1024 });
+  assert.deepEqual([chip(0), chip(1), chip(2), f.uploads.length], ["ui.attach.tooLarge", "ui.attach.type", "ui.attach.tooLarge", 0], "said before upload, in plain words");
+  run("attach.items = []");
+  add(...Array.from({ length: 11 }, (_, n) => ({ name: `f${n}.txt`, type: "text/plain", size: 1 })));
+  assert.deepEqual([f.attachRow.kids.length, f.attachNote.kids[0]!.text], [10, "ui.attach.tooMany"], "ten with one message, and the rest are said not added");
+  run("attach.items = []"); f.uploads.length = 0;
+  // The sandbox is not running: nothing is sent into nowhere, the line says so, and Start is there for who may start it.
+  f.sandbox.connected = false;
+  add({ name: "a.txt", type: "text/plain", size: 1 });
+  assert.deepEqual([f.uploads.length, chip(0), f.attachNote.kids.map(kid => kid.text)], [0, "ui.attach.stoppedChip", ["ui.attach.stopped", "ui.next.box.start"]]);
+  f.sandbox.connected = true; run("renderAttach()");
+  assert.equal(f.uploads.length, 1, "once it runs, the file goes up without being chosen again");
+  // A refusal from the server is said on its chip, with Retry.
+  const first = f.uploads[0]!;
+  Object.assign(first, { status: 503, responseText: JSON.stringify({ code: "box-not-running", error: "The sandbox is not running." }) }); first.onload!();
+  run("renderAttach()");
+  assert.equal(f.uploads.length, 2, "not running at the server either: tried again when the page sees it running");
+  Object.assign(f.uploads[1]!, { status: 415, responseText: JSON.stringify({ code: "upload-type-refused", error: "This kind of file is not taken here." }) }); f.uploads[1]!.onload!();
+  assert.equal(chip(0), "This kind of file is not taken here.");
+  const retry = f.attachRow.kids[0]!.kids.find(kid => kid.cls === "retry")!;
+  retry.press!();
+  assert.equal(f.uploads.length, 3, "Retry sends it again");
+  // × while it uploads cancels it.
+  const x = f.attachRow.kids[0]!.kids.at(-1)!;
+  assert.equal(x.attrs["aria-label"], "ui.attach.cancel");
+  x.press!();
+  assert.deepEqual([f.uploads[2]!.aborted, f.attachRow.kids.length, f.attachRow.hidden], [true, 0, true]);
+});
+
+test("files go with the next message, with words or without; while one uploads or failed it waits and says why; with files the button is Send (INV-2492)", async () => {
+  const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
+  f.context.render = () => run("syncChatComposer(chatTarget())");
+  run("stopStart()");
+  run("attachFiles")([{ name: "plan.txt", type: "text/plain", size: 5 }]);
+  vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_started" });
+  assert.deepEqual([f.send.text, f.send.type], ["ui.next.act.send", "submit"], "working, nothing typed, a file chosen: Send, not Stop");
+  await f.press();
+  assert.deepEqual([f.posts.length, f.status.textContent], [0, "ui.attach.waitUpload"], "not before it is up");
+  const done = { id: "up_1", name: "plan.txt", path: "/home/box/work/chats/main/inbox/plan.txt", mimeType: "text/plain", sizeBytes: 5 };
+  Object.assign(f.uploads[0]!, { status: 200, responseText: JSON.stringify(done) }); f.uploads[0]!.onload!();
+  f.input.value = "@Rex use this";
+  const sending = f.press(); await f.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0]!.body)), { agent: "ada", conversation: "main", text: "@Rex use this", messageId: (f.posts[0]!.body as { messageId: string }).messageId, attachments: ["up_1"] },
+    "the files are this agent's: \"@Rex\" with them stays here");
+  f.posts[0]!.accept(); await sending;
+  const sent = (f.chat as unknown as { sent: Array<{ text: string; handed: unknown[] }> }).sent;
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0]!.handed)), [{ path: done.path, name: "plan.txt", mimeType: "text/plain", sizeBytes: 5 }], "shown at once, files and all");
+  assert.equal(f.attachRow.kids.length, 0, "sent: the chips go");
+  // No words at all is a message too.
+  run("attachFiles")([{ name: "shot.png", type: "image/png", size: 9 }]);
+  Object.assign(f.uploads[1]!, { status: 200, responseText: JSON.stringify({ ...done, id: "up_2", name: "shot.png" }) }); f.uploads[1]!.onload!();
+  const bare = f.press(); await f.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify([(f.posts[1]!.body as { text: string }).text, (f.posts[1]!.body as { attachments: string[] }).attachments])), ["", ["up_2"]]);
+  f.posts[1]!.accept(); await bare;
+  // A failed file holds the message until it is retried or removed.
+  run("attachFiles")([{ name: "c.txt", type: "text/plain", size: 1 }]);
+  Object.assign(f.uploads[2]!, { status: 500, responseText: "{}" }); f.uploads[2]!.onload!();
+  f.input.value = "and this"; await f.press();
+  assert.deepEqual([f.posts.length, f.status.textContent], [2, "ui.attach.fixFailed"]);
+});
+
+test("a person's bubble draws what it carried: a picture as a thumbnail, a file as a card, each opening through the sandbox's file route (INV-2492)", () => {
+  const handedFiles = pageFunction("handedFiles", { el: fakeEl, next: { agents: { ada: { boxId: "box-2" } } }, chat: { agentId: "ada" }, t: (key: string) => key, bytes: (n: number) => `${n} B` });
+  const list = handedFiles({ handed: [
+    { path: "/home/box/work/chats/main/inbox/shot.png", name: "shot.png", mimeType: "image/png", sizeBytes: 9 },
+    { path: "/home/box/work/chats/main/inbox/plan.txt", name: "plan.txt", mimeType: "text/plain", sizeBytes: 5 },
+    { path: "inbox/from-a-chat.pdf", name: "from-a-chat.pdf" },
+  ] }) as Fake;
+  const [picture, card, chatFile] = list.kids as [Fake & { className?: string }, Fake, Fake];
+  assert.equal(picture.href, "/api/file?boxId=box-2&path=%2Fhome%2Fbox%2Fwork%2Fchats%2Fmain%2Finbox%2Fshot.png", "the agent's own sandbox, by the route that checks who may read it");
+  assert.deepEqual([picture.className, (picture.kids[0] as Fake & { src?: string }).src], ["pic", picture.href], "a thumbnail of the picture");
+  assert.deepEqual(card.kids.map(kid => kid.text), ["plan.txt", "5 B"]);
+  assert.deepEqual([chatFile.href, chatFile.kids.map(kid => kid.text)], [undefined, ["from-a-chat.pdf"]], "a path the page cannot open is named, not linked");
+});
 
 // INV-2421: the only way to stop was "Stop this turn" beside the working line, and a press changed nothing until the turn
 // ended on its own. Stop is where Send is, as in every chat product, and the press shows before the server answers.

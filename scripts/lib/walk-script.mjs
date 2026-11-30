@@ -17,7 +17,7 @@ export const WORDS = {
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
     deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
-    later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test",
+    later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
@@ -28,7 +28,7 @@ export const WORDS = {
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
     deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
-    later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer",
+    later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
   },
 };
 
@@ -43,6 +43,7 @@ export const SAYS = {
     consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
+    fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
   },
   en: {
     reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.",
@@ -54,8 +55,12 @@ export const SAYS = {
     delivered: "The release notes are with you.", queuedDone: "June checked too: the numbers match.",
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
+    fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
   },
 };
+
+/** The file the walk gives the agent in the conversation (INV-2492), and the words in it the agent's answer repeats. */
+export const FILE = { name: "walk-notes.txt", text: "WALK-42" };
 
 let ids = 0;
 /** A tool call, tagged in its id so the next request can tell which steps of the plan were already taken. */
@@ -70,6 +75,9 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
+  // A file handed with the message (the note the host adds, drop-files.ts): read it, then say what it says.
+  const handed = /\[随这条消息收到的文件: (\S+) \(/.exec(said)?.[1];
+  if (handed) return rounds < 1 ? [call("read_file", { path: handed }, "read")] : [text(String(turn.seen ?? "").includes(FILE.text) ? s.fileRead : s.fileMissing)];
   // The calls in order, each once; then the closing words.
   const plan = (steps, last) => {
     for (const [tag, make] of steps) { if (done.includes(tag)) continue; const block = make(); if (block) return [block]; }

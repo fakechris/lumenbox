@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
+import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 
 test("unconfigured send keeps the draft and shows the Model settings entry point", async () => {
   const nodes = new Map<string, any>();
@@ -21,9 +22,9 @@ test("unconfigured send keeps the draft and shows the Model settings entry point
     postJson: async () => { posts++; },
     need: {}, sendReply: () => false, render: () => {},
     canOperateInstallation: () => admin, settings: { me: null },
-    openSettingsPane: (pane: string) => { opened = pane; },
+    openSettingsPane: (pane: string) => { opened = pane; }, boxById: () => undefined, boxes: {},
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_COMPOSER_JS + NEXT_STOP_JS + '; chat.agentId = "ada"; syncChatComposer(chatTarget()); $("composer-text").value = "Hello Ada"; loadThread = function () {};', context);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_COMPOSER_JS + NEXT_STOP_JS + NEXT_ATTACH_JS + '; chat.agentId = "ada"; syncChatComposer(chatTarget()); $("composer-text").value = "Hello Ada"; loadThread = function () {};', context);
   await vm.runInContext("sendMessage()", context);
   assert.equal(posts, 0); assert.equal(nodes.get("composer-text").value, "Hello Ada");
   const notice = nodes.get("composer").children[0];

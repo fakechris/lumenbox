@@ -403,7 +403,7 @@ function nextStart() {
   threadStart();
   screenStart();
   memberStart();
-  cardsStart(); localStart();
+  cardsStart(); localStart(); attachStart();
   // Under the desktop app the header is also the window's title bar, and on a Mac its corner holds the window's buttons.
   if (navigator.userAgent.indexOf("Electron") >= 0) {
     document.body.classList.add("electron");
