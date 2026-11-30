@@ -11,6 +11,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describePreflight, isQuiet, preflight } from "./preflight.ts";
 
 /** A box that answers with whatever the test wants it to have found. */
@@ -30,12 +34,29 @@ const boxRecording = (asked: string[]) =>
     },
   }) as never;
 
-test("a box with nothing to lose is quiet, and says nothing", async () => {
+test("a box with nothing to lose is quiet, and says nothing", async t => {
   const findings = await preflight(boxWith([], ""));
   assert.equal(isQuiet(findings), true);
   // A confirmation that always appears is one that is always dismissed, so the ordinary
   // upgrade has to produce no text at all.
   assert.equal(describePreflight(findings), "");
+
+  if (process.platform === "win32") return;
+  const root = mkdtempSync(join(tmpdir(), "box-preflight-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["home/box/.config", "home/box/work", "srv", "opt", "root"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, "home/box/.config/.bash_history"), "echo one\necho two\n");
+  const box = {
+    jobs: async () => ({ jobs: [] }),
+    exec: async (command: string) => ({
+      stdout: execFileSync("sh", ["-c", command.replace(/\/(?:home\/box|etc|srv|opt|root)\b/g, path => `"$PWD"${path}`)], { cwd: root, encoding: "utf8" }),
+      stderr: "",
+      exit_code: 0,
+    }),
+  } as never;
+  assert.equal(isQuiet(await preflight(box)), true, "commands in the mounted config directory do not block recreation");
+  writeFileSync(join(root, "home/box/report.txt"), "work outside the mounts");
+  assert.deepEqual((await preflight(box)).strayFiles, [join(root, "home/box/report.txt")]);
 });
 
 test("work still running is reported with enough to identify it", async () => {

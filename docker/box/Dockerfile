@@ -339,13 +339,13 @@ RUN python3 -m venv /tmp/document-deps \
 
 RUN printf '\n%s\n' \
       'shopt -s histappend' \
+      'if [[ $HOME == /home/box ]]; then HISTFILE="$HOME/.config/.bash_history"; fi' \
       'HISTSIZE=10000' \
       'HISTFILESIZE=20000' \
       'HISTCONTROL=ignoreboth' \
       'PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" "history -a; history -n")' \
       >> /etc/bash.bashrc \
-    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc \
-    && install -m 0600 -o box -g box /dev/null /home/box/.bash_history
+    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc
 
 # ── build-context payloads ───────────────────────────────────────────────────────────
 #
