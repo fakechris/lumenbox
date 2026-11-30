@@ -12,7 +12,7 @@
  * Pure: the environment is parsed once, the checks take a path and a mode.
  */
 
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
 export interface Repository {
@@ -32,6 +32,43 @@ export function parseRepositories(raw: string | undefined): Repository[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * The roots from the environment, read again whenever they may have changed (INV-2393).
+ * `BOXD_REPOSITORIES_FILE` names a file holding the same JSON as `BOXD_REPOSITORIES`, which the
+ * desktop app rewrites when the person connects or disconnects a folder: the daemon sees it on the
+ * next call, without a restart. A file that cannot be read, or reads as no roots, falls back to the
+ * work directory alone — never to "unrestricted", which is what no roots means for a container.
+ */
+export function rootsFrom(env: { BOXD_REPOSITORIES?: string; BOXD_REPOSITORIES_FILE?: string; AGENTBOX_WORK_DIR?: string }): () => Roots {
+  const file = env.BOXD_REPOSITORIES_FILE;
+  if (file === undefined || file === "") {
+    const fixed = new Roots(parseRepositories(env.BOXD_REPOSITORIES));
+    return () => fixed;
+  }
+  const floor = (): Repository[] => [{ path: resolve(env.AGENTBOX_WORK_DIR || "/nonexistent-work-dir"), mode: "rw" }];
+  let seen = "";
+  let roots = new Roots(floor());
+  return () => {
+    let stamp = "missing";
+    try {
+      const stat = statSync(file);
+      stamp = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    } catch {
+      // Read as missing below.
+    }
+    if (stamp === seen) return roots;
+    seen = stamp;
+    let parsed: Repository[] = [];
+    try {
+      parsed = parseRepositories(readFileSync(file, "utf8"));
+    } catch {
+      parsed = [];
+    }
+    roots = new Roots(parsed.length > 0 ? parsed : floor());
+    return roots;
+  };
 }
 
 /**
@@ -67,7 +104,8 @@ export class Roots {
   }
 }
 
-function realOrResolved(path: string): string {
+/** A path as the filesystem resolves it: the real path, or for one that does not exist yet its nearest existing ancestor's plus the rest. */
+export function realOrResolved(path: string): string {
   const absolute = resolve(path);
   try {
     return realpathSync(absolute);

@@ -1677,6 +1677,7 @@ export class Orchestrator {
     // recipe — one bot, not two — or a newer one, which is the existing bot's to take up
     // on request, never a second install and never a silent overwrite.
     const targetBoxId = options.boxId ?? this.registry.box.id;
+    const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
     if (this.registry.boxById(targetBoxId) === undefined) throw new Error("No such template target box.");
     // Idempotency is local to the destination: another box's copy is not ours to read or update.
     const already = options.shareId !== undefined ? this.registry.agentsIn(targetBoxId).find(agent => agent.profile.importedFrom?.id === options.shareId) : undefined;
@@ -1685,7 +1686,7 @@ export class Orchestrator {
       const incoming = template.meta?.version;
       if (have === incoming || incoming === undefined) {
         log(`import ${id}: ${already.profile.name} already carries this template${have !== undefined ? ` (v${have})` : ""}; nothing created`);
-        return { agent: already, id, pending: pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []), settled: Promise.resolve(undefined), existing: "same-version" };
+        return { agent: already, id, pending, settled: Promise.resolve(undefined), existing: "same-version" };
       }
       if (options.update !== true) {
         throw new TemplateVersionConflict(
@@ -1693,7 +1694,6 @@ export class Orchestrator {
         );
       }
       const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
-      const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
       const settled = (async (): Promise<ReconcileResult | undefined> => {
         const box = this.boxFor(already.id);
         if (box === undefined) return undefined;
@@ -1752,7 +1752,6 @@ export class Orchestrator {
         at: new Date().toISOString(),
       },
     });
-    const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
     // The site notes come first and land host-side (INV-411 A1): the new bot's first
     // browser_open reads them with everyone else's, before it has taken a single turn.
     const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
@@ -1933,8 +1932,9 @@ export class Orchestrator {
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       ...(this.effects !== undefined ? { effects: this.effects } : {}),
       ...(this.orchestrations !== undefined ? { orchestrations: this.orchestrations } : {}),
-      mcpFace: this.mcpFace,
-      modelRelay: this.modelRelay,
+      createBeside: (template, made) => this.importTemplate(template, { ...made, boxId: agentBoxId, caller: this.callerFor(agent.id), creatorTools: agent.profile.tools, // INV-2396
+        connected: ["browser", ...this.mcp.statuses().map(server => `mcp:${server.name}`)] }),
+      mcpFace: this.mcpFace, modelRelay: this.modelRelay,
       delegateSessions: this.delegateSessions,
       acpDelegates: this.acpDelegates,
       onSummarised: (agentId, conversationId, entries) => {

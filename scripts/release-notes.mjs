@@ -50,6 +50,7 @@ export const SECTIONS = [
   "Work management",
   "Automations",
   "Approvals from a chat",
+  "This computer",
   "Organisation administration",
   "Client API",
   "Fixed",

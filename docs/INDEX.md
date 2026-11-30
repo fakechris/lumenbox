@@ -39,7 +39,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-11-28 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
 | [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-11-30 |
-| [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-29 |
+| [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-30 |
 
 ## manual
 
@@ -66,6 +66,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [manual/teams/ship](manual/teams/ship.md) | Ship: a product, an engineer and a reviewer | current | 2026-11-06 |
 | [manual/teams/starter](manual/teams/starter.md) | The starter team: a coordinator on call, with a researcher, an operator and a reviewer | current | 2026-11-06 |
 | [manual/templates](manual/templates.md) | Templates | current | 2026-11-29 |
+| [manual/this-computer](manual/this-computer.md) | This computer | current | 2026-11-30 |
 
 ## guide
 
@@ -160,7 +161,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [89-thesis.zh](89-thesis.zh.md) | LumenBox 的设计：一支 agent 团队、一台台真机器、一套记录 | current | 2026-11-01 |
 | [90-outside-supervisor](90-outside-supervisor.md) | 外部监督者：一个委托人，不是一双手 | current | 2026-11-02 |
 | [95-two-installations](95-two-installations.md) | Two installations side by side: a personal one that is its Owner's alone, an organisation that is a server | current | 2026-11-06 |
-| [96-box-hosts](96-box-hosts.md) | Where a box runs is a second axis: personal machine, personal + organisation, organisation node | current | 2026-11-06 |
+| [96-box-hosts](96-box-hosts.md) | Where a box runs is a second axis: personal machine, personal + organisation, organisation node | current | 2026-11-30 |
 | [97-guest-turns](97-guest-turns.md) | A guest turn: what an organisation's agent may do for someone who is not on the roster | current | 2026-11-27 |
 | [98-company-brain](98-company-brain.md) | The organisation's knowledge: four layers, one item shape, written by promotion | current | 2026-11-07 |
 | [proposal-directory-templates](proposal-directory-templates.md) | Directory-based template format (lumenbox-template/2) | current | 2026-11-29 |

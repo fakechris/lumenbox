@@ -61,6 +61,7 @@ chat. A dash means there is no entry there yet.
 | division of work | task detail → Division of work; forks under their thread | — | — | sent · started · fenced · reported · merged · dropped | [tasks and records](tasks-and-records.md) |
 | record | the work panel's Diagnostics tab | — | `agentbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |
 | approval | the consent card in the chat; Settings → Mine | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | waiting · allowed · refused · expired | [approvals](approvals.md) |
+| connected folder (this computer) | Settings → This computer (本机), in the app on that Mac | — | `agentbox host up --repo` (a native environment of its own) | read-only · can change; online · not online | [this computer](this-computer.md) |
 | credential check | the "Before … can start" card | `… 开始前需要：` | — | missing · expiring · in place | [approvals](approvals.md) |
 | routine | Automation; Settings → Team → Routines | `定时` | `agentbox routines runs <slug>` | off · observe · auto; paused | [automations](automations.md) |
 | goal | Settings → Supervision | `/goal <text>` | MCP `goal_start` | active · verifying · paused · complete · cleared | [supervision](supervision.md) |

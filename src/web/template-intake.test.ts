@@ -10,7 +10,8 @@ import { CATALOG_CREWS } from "../host/catalog.ts";
 import { catalogMembers } from "../host/catalog-install.ts";
 import { toZip } from "../host/template-directory.ts";
 import { parseTemplate, type BotTemplate } from "../host/template.ts";
-import { shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts";
+import { pendingOf } from "../host/template.ts";
+import { connectedFor, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts";
 
 const SKILL = "---\nname: Morning brief\ndescription: Writes the morning brief.\n---\n\nWrite the brief.\n";
 const TEMPLATE = {
@@ -67,4 +68,36 @@ test("what is not a template is refused with the reason, and nothing throws", ()
   const broken = templatePreviewOf({ raw: "{not json" });
   assert.ok("problem" in broken && broken.problem !== "", JSON.stringify(broken));
   assert.deepEqual(templatePreviewOf({ problem: "The archive is not a zip file." }), { problem: "The archive is not a zip file." });
+});
+
+// INV-2397: which routines do not run reached a person only if the new agent said so. The create now answers it.
+test("a create answers, for each agent made, the connectors that are missing and the routines that therefore do not run", () => {
+  const members = catalogMembers("sales-desk")!;
+  const made = (servers: string[]) => createdReply(members.map((member, index) => {
+    const pending = pendingOf(member.template, connectedFor(member.template.connectors, ["feishu"], servers));
+    return createdRow(member.template, { agent: { id: `a${index}`, profile: { name: member.name } }, pending });
+  }));
+  const without = made([]);
+  assert.deepEqual(without.created, members.map((member, index) => ({ id: `a${index}`, name: member.name })), "who was made, as before");
+  assert.equal(without.waiting.length, members.length, "one entry for each agent made");
+  const brief = without.waiting.find(row => row.name === "Shang")!;
+  assert.deepEqual([brief.id, brief.connectors, brief.routines], ["a0", ["mcp:crm"], ["Morning sales brief"]], "the connector by name, and the routine that waits for it by name");
+  for (const row of without.waiting) assert.ok(row.connectors.length > 0 || row.routines.length === 0, `${row.name}: no routine waits for nothing`);
+
+  for (const servers of [["mcp:crm"], ["crm"]]) {
+    const connected = made(servers);
+    assert.deepEqual(connected.waiting.map(row => [row.connectors, row.routines]), members.map(() => [[], []]), `${servers[0]} is running: nothing is missing and nothing waits`);
+  }
+  assert.deepEqual(connectedFor(["mcp:crm", "feishu"], ["feishu"], []), ["browser", "feishu"], "a connector no server answers for is not counted as here");
+});
+
+test("a team template's row names the connectors its members need, each once", () => {
+  for (const locale of ["en", "zh"] as const) {
+    const teams = shelfLists(locale).catalog.filter(row => row.kind === "crew") as { slug: string; needs: string[] }[];
+    assert.deepEqual(teams.find(row => row.slug === "sales-desk")!.needs, ["mcp:crm"], "two members need the same connector: it is said once");
+    for (const row of teams) {
+      const wanted = [...new Set(catalogMembers(row.slug)!.flatMap(member => member.template.connectors))];
+      assert.deepEqual(row.needs, wanted, `${row.slug}: what its members need, and nothing else`);
+    }
+  }
 });

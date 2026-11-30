@@ -53,9 +53,9 @@ import {
   resolveSummaryProvider,
 } from "./host/provider.ts";
 import type { TurnEvent } from "./host/turn.ts";
-import { decideUpgrade } from "./host/upgrade.ts"; import { HOST_BOX_PROMISE, recordHostBoxBundle } from "./host/host-box.ts"; import { boxdBundle, headlessBoxdEnv, missingBoxd } from "./box/headless-boxd.ts";
+import { decideUpgrade } from "./host/upgrade.ts"; import { HOST_BOX_PROMISE, hostBoxChange, recordHostBoxBundle } from "./host/host-box.ts"; import { boxdBundle, headlessBoxdEnv, missingBoxd } from "./box/headless-boxd.ts";
 import { DEFAULT_DISPLAY_INDEX } from "./protocol/index.ts";
-import { startWebServer } from "./web/server.ts";
+import { startWebServer } from "./web/server.ts"; import { shellTokenFrom } from "./web/this-computer-routes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The built box daemon this computer's native environment runs: one path from src/, dist/ and the installed app (INV-2390). */
@@ -586,18 +586,16 @@ async function cmdHostUp(argv: string[]): Promise<number> {
 
   // The record: box + bundle. Refused if the name is taken by a box that is not a host box.
   const registry = new AgentRegistry();
-  const existing = registry.boxByName(name);
-  if (existing !== undefined && existing.kind !== "host") {
-    err(`${name} is a ${existing.kind} box already. Pick another name.`);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const change = hostBoxChange(registry.boxByName(name), { name, baseUrl, tokenFile, workDir });
+  if ("refused" in change) {
+    err(change.refused);
     return 1;
   }
-  const baseUrl = `http://127.0.0.1:${port}`;
-  if (existing === undefined) {
-    registry.attachBox(attachedBox({ name, baseUrl, tokenFile, kind: "host", displayFloor: 1, workDir }));
+  if ("create" in change) {
+    registry.attachBox(change.create);
     out(`${bold(name)} registered as a host box at ${baseUrl}; the web server connects to it on its next start (or \`box attach --replace\` to a running one).`);
-  } else {
-    registry.updateBox(name, { endpoint: { baseUrl, tokenFile } });
-  }
+  } else registry.updateBox(name, change.update);
   recordHostBoxBundle(new BundleStore(), name, repos, "the person's own machine");
 
   out(`${bold("host box")} ${name}: work ${workDir}; roots ${repos.map(r => `${r.path} (${r.mode})`).join(", ")}`);
@@ -1261,6 +1259,7 @@ async function cmdWeb(argv: string[]): Promise<number> {
       token: typeof tokenFlag === "string" ? tokenFlag : undefined,
       provider,
       useBox: !flags.has("--no-box"), desktop: flags.has("--desktop"), // passed by the Electron shell only: the desktop app may create the Owner (INV-1685)
+      shellToken: shellTokenFrom(process.env), // the desktop app's, on a pipe, never in the environment (INV-2393)
       onLog: line => out(dim(line)),
       onReady: url => {
         out("");

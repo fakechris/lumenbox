@@ -1,8 +1,8 @@
 /**
  * How a machine's native environment is started as a box (INV-438, INV-1697): the same box daemon
  * the container runs, headless, with a token of its own, the work directory and the granted roots.
- * One home for the daemon's environment, so `agentbox host up` (the person's own machine) and an
- * organisation's node (`agentbox node run`) start exactly the same thing.
+ * One home for the daemon's environment, so `agentbox host up` (the person's own machine), an
+ * organisation's node (`agentbox node run`) and the desktop app (INV-2393) start exactly the same thing.
  */
 
 import { join, resolve } from "node:path";
@@ -14,8 +14,8 @@ import type { Repository } from "../host/bundles.ts";
  * choice only (`node run --screen`); `host up` never passes it, and a value inherited from the
  * caller's environment is dropped, so nothing opens a screen by accident.
  */
-export function headlessBoxdEnv(base: NodeJS.ProcessEnv, input: { bind: string; port: number; token: string; workDir: string; repositories: readonly Repository[]; screen?: boolean }): NodeJS.ProcessEnv {
-  const { BOXD_NATIVE_SCREEN: _inherited, ...rest } = base;
+export function headlessBoxdEnv(base: NodeJS.ProcessEnv, input: { bind: string; port: number; token: string; workDir: string; repositories: readonly Repository[]; repositoriesFile?: string; screen?: boolean }): NodeJS.ProcessEnv {
+  const { BOXD_NATIVE_SCREEN: _inherited, BOXD_REPOSITORIES_FILE: _file, ...rest } = base;
   return {
     ...rest,
     ...(input.screen === true ? { BOXD_NATIVE_SCREEN: "1" } : {}),
@@ -27,6 +27,8 @@ export function headlessBoxdEnv(base: NodeJS.ProcessEnv, input: { bind: string; 
     BOXD_JOBS_DIR: join(input.workDir, ".jobs"),
     BOXD_TEACH_DIR: join(input.workDir, "teach-sessions"),
     BOXD_REPOSITORIES: JSON.stringify(input.repositories),
+    // The desktop app's daemon reads its roots from a file it re-reads, so a folder connected later is seen without a restart (INV-2393).
+    ...(input.repositoriesFile !== undefined ? { BOXD_REPOSITORIES_FILE: input.repositoriesFile } : {}),
     DISPLAY: "",
   };
 }

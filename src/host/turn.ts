@@ -618,7 +618,7 @@ export interface TurnDeps {
   /** Acts on the effects a tool result asks for (INV-861). Absent means results are text only. */
   effects?: Effects;
   /** Runs fan-out plans (INV-862). */
-  orchestrations?: Orchestrations;
+  orchestrations?: Orchestrations; /** For CreateAgent. */ createBeside?: ToolContext["createBeside"];
   /** The MCP face (docs/33), for Delegate. */
   mcpFace?: McpFace;
   modelRelay?: ModelRelay;
@@ -3358,9 +3358,9 @@ ${outcome.text}`;
             ...(deps.webFetch !== undefined ? { webFetch: deps.webFetch } : {}), ...(deps.poppyManager !== undefined ? { poppyManager: deps.poppyManager } : {}),
             skillProvenance: deps.skillProvenance, jobWatch: deps.jobWatch, verifications: deps.verifications,
             workId,
-            ...(deps.pendingWork !== undefined ? { pendingWork: deps.pendingWork } : {}),
-            ...(deps.orchestrations !== undefined ? { orchestrations: deps.orchestrations } : {}),
-            ...(deps.mcpFace !== undefined ? { mcpFace: deps.mcpFace } : {}),
+            pendingWork: deps.pendingWork,
+            orchestrations: deps.orchestrations, createBeside: deps.createBeside,
+            mcpFace: deps.mcpFace,
             ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),

@@ -10,9 +10,11 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CatalogExpert, crewNamed, expertNamed, memberTemplatePath } from "./catalog.ts";
-import { type BotTemplate, catalogTemplate } from "./template.ts";
+import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
+import { type CatalogExpert, crewNamed, crewTeam, expertNamed, intersectTools, memberTemplatePath, profilesFor } from "./catalog.ts";
+import { type BotTemplate, catalogTemplate, type TemplatePending } from "./template.ts";
 import { fromDirectory } from "./template-directory.ts";
+import { routinesWaiting } from "./template-needs.ts";
 
 export interface CatalogMember {
   slug: string;
@@ -54,4 +56,107 @@ export function catalogMembers(slug: string): CatalogMember[] | undefined {
     members.push(row);
   }
   return members;
+}
+
+/**
+ * Creates an agent beside the one whose turn this is, from a template: the host's template import, into the creator's
+ * box, for the person the creator is working for, with no tool the creator does not hold. `existing` says the box
+ * already has an agent from this template, and that one is returned untouched.
+ */
+export type CreateBeside = (template: BotTemplate, options: { shareId: string; tags: readonly string[] }) => { agent: AgentRecord; pending: TemplatePending; existing?: string };
+
+export interface CatalogCreation {
+  /** The slug CreateAgent was given in `from`. */
+  from: string;
+  /** A name to use instead of the catalogue's, for a single agent; empty for none. */
+  name: string;
+  /** Teams the caller named; empty for the default. */
+  tags: string[];
+  creator: AgentRecord;
+  registry: AgentRegistry;
+  /** Sends a new agent its first message from its creator. */
+  greet: (agentId: string) => void;
+  /** Absent in a turn that has no host to import a template. */
+  createBeside?: CreateBeside;
+}
+
+/** The CreateAgent branch for `from: <slug>`: one built-in agent, or every member of a team, skipping a name that is taken. */
+export function createFromCatalog(input: CatalogCreation): { text: string; isError?: boolean } {
+  const crew = crewNamed(input.from);
+  // A member that is a whole template brings routines and connectors, which only the template import installs.
+  if (crew?.members.some(member => expertNamed(member) === undefined)) return createTeamFromTemplates(input);
+  const { from, creator, registry } = input;
+  const rows = profilesFor(from);
+  if (rows === undefined) return { text: `No catalog entry named ${from}.`, isError: true };
+  const existing = new Set(registry.list().map(agent => agent.profile.name));
+  const created: { name: string; id: string }[] = [];
+  const skipped: string[] = [];
+  for (const row of rows) {
+    const name = rows.length === 1 && input.name !== "" ? input.name : row.name;
+    if (existing.has(name)) {
+      skipped.push(name);
+      continue;
+    }
+    const record = registry.create({
+      name,
+      description: row.description,
+      title: row.title,
+      tools: [...intersectTools(row.tools, creator.profile.tools)],
+      beside: creator.id,
+      // A crew arrives as a team named after it (crewTeam); a single expert joins its creator's teams, the way any new teammate does.
+      tags: input.tags.length > 0 ? input.tags : crewTeam(from).length > 0 ? crewTeam(from) : (creator.profile.tags ?? []),
+    });
+    existing.add(name);
+    created.push({ name: record.profile.name, id: record.id });
+    input.greet(record.id);
+  }
+  if (created.length === 0) {
+    return { text: skipped.length === 0 ? `Nothing to add from ${from}.` : `${from} is already on the roster (${skipped.join(", ")}).`, isError: true };
+  }
+  const lines = created.map(
+    row => `Created agent "${row.name}" (id: ${row.id}). It exists now — on the roster, listed by Teammates, nothing to verify in the box. Message it by name with SendToAgent.`
+  );
+  if (skipped.length > 0) lines.push(`Already present, left as they were: ${skipped.join(", ")}.`);
+  return { text: lines.join("\n") };
+}
+
+/**
+ * A team whose members are whole templates: each is imported beside the creator, onto the team named after the
+ * template. A member whose name is taken in the creator's box is left as it is and named in the answer, so asking
+ * twice makes nobody twice.
+ */
+function createTeamFromTemplates(input: CatalogCreation): { text: string; isError?: boolean } {
+  const { from, creator, registry, createBeside } = input;
+  const members = catalogMembers(from);
+  if (members === undefined) return { text: `No catalog entry named ${from}.`, isError: true };
+  if (createBeside === undefined) return { text: `${from} is a team template, and this turn cannot install templates. Nothing was created.`, isError: true };
+  const taken = new Set(registry.agentsIn(registry.boxOf(creator.id).id).map(agent => agent.profile.name));
+  const lines: string[] = [];
+  const skipped: string[] = [];
+  for (const member of members) {
+    if (taken.has(member.name)) {
+      skipped.push(member.name);
+      continue;
+    }
+    try {
+      const made = createBeside(member.template, { shareId: `catalog:${member.slug}`, tags: crewTeam(from) });
+      const name = made.agent.profile.name;
+      taken.add(name);
+      if (made.existing !== undefined) {
+        skipped.push(name);
+        continue;
+      }
+      const waiting = routinesWaiting(member.template, made.pending.connectors).map(entry => `"${entry.routine}" (needs ${entry.connectors.join(", ")})`);
+      const routines = member.template.routines.length === 0 ? "" : " Its routines arrive paused: a person turns them on in Automations.";
+      const waits = waiting.length === 0 ? "" : ` Not connected here, so these wait until a person connects it in Settings → Connectors: ${waiting.join("; ")}.`;
+      lines.push(`Created agent "${name}" (id: ${made.agent.id}) on team ${from}. It is installing its own skills and routines now; nothing to verify in the box.${routines}${waits}`);
+    } catch (error) {
+      lines.push(`${member.name} was not created: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const made = lines.some(line => line.startsWith("Created agent"));
+  // Asked again with everyone already here: an answer, not a fault, and it names who is here.
+  if (lines.length === 0) return { text: `${from} is already here (${skipped.join(", ")}). Nothing was created.` };
+  if (skipped.length > 0) lines.push(`Already here, left as they were: ${skipped.join(", ")}.`);
+  return { text: lines.join("\n"), ...(made ? {} : { isError: true }) };
 }

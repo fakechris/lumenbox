@@ -32,8 +32,12 @@ three ways to make an agent: *A blank agent*, *From a template* and *Import a te
   narrow the list, or press a field of work above it. Each row says what the template brings:
   its skills, its routines and what it needs connected. Your own templates come first. Press
   *Create*.
-- **Make a team:** a row marked *Team template* lists who is on the team. Its button says how
-  many agents it makes.
+- **Make a team:** a row marked *Team template* lists who is on the team and what its members
+  need connected. Its button says how many agents it makes.
+- **When a connector is missing:** the agents are made anyway. The panel stays open and says,
+  for each new agent, which connector is missing and which routines do not run yet. Press
+  *Open Settings → Connectors* to connect it, or *Open the conversation* to go on. When nothing
+  is missing the conversation opens at once.
 - **Use one somebody sent:** press *Import a template file*. Choose a `.json` or a `.zip`
   file, or paste the template and press *Read it*. The app shows what the template holds; press
   *Import* to make the agent. Nothing is made before that.
