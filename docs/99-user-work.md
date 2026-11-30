@@ -220,9 +220,12 @@ case. Files are one row of names. A chat is sent the same three things: the acti
 text, what stays theirs.
 
 **The buttons follow what is in the way, not the category.** Something only the person can do
-elsewhere: *Done / Skip this step*. Words only the person can give (*Please tell me*:
-"paste the template", "which name?"): *Reply below* and *Skip this step* — no *Done*, since
-asked something in a chat, you answer by replying (INV-2384, below). A go-ahead: the two outcomes in the agent's words
+elsewhere: *Done*. Words only the person can give (*Please tell me*:
+"paste the template", "which name?"): *Reply below* — no *Done*, since words are answered by
+replying (below). There is no *Skip* (INV-2491): it posted a canned sentence as the person's
+message and started a turn the agent spent deciding what a sentence nobody wrote meant. To have
+the agent go on without it, the person says so in the conversation, which answers the request;
+to set it aside quietly, *Remind me later*, which says nothing and starts nothing (INV-2398). A go-ahead: the two outcomes in the agent's words
 where it named them ("Send it" / "Don't send"), else *approve / refuse*; a refusal may carry a
 sentence of why and does not have to. A result to look at: *confirm and close / send back*, as
 §4 has it. Each can be put off (*Remind me later*) to one of a few ready times, and comes back
@@ -238,29 +241,44 @@ of a person on waiting work, a reason for sending a result back included, is nev
 board for the agent to find (INV-2378). An acceptance, a drop, and what the host ends on its own
 start nothing.
 
-**The box below is the conversation** (INV-2379). What is typed there is the person's message,
-a bubble in the thread, whatever card is on show: a card is answered on the card, as a quoted
-reply is in any chat product. *Reply* marks the box "replying to: …" for one message; × or Esc
-leaves it. A request the person did not answer keeps waiting while they say something else; the
-agent settles it, or asks again. A question an agent asked with `AskUser` is settled by the
-person who was asked speaking again in that conversation, typed or written on a card of the work
-it belongs to — a reply, a reason for sending back — but not by a wordless press or by somebody
-else's words (`question-expiry.ts`, INV-2387).
+**Speaking in the conversation is the response to what the agent waits on there** (INV-2491;
+INV-2384 began it for requests for words). One rule, where there were three: a card answered only
+by its buttons or after *Reply*, a request for words answered by the next message, a question
+answered by the person speaking again. A person cannot keep three rules, and does not need to:
+in every chat product you answer by writing. On 2026-11-30 Chris answered a *Please do* request
+in his own words in the conversation and the card kept waiting, because he had not pressed
+*Reply* first.
 
-**A request for words is answered by replying in the conversation** (INV-2384). The card says
-*Reply below*, and the person's next message in that conversation is their answer. It stays what
-every message is — their bubble, delivered to the agent as their message, in the work the request
-is part of — and it is also written on the task as their word, by the same write a *Reply* on the
-card makes, so the card becomes its answered line (under the bubble) and nothing waits on them any
-more. The agent hears the words once: the write is marked `heard`, and the host does not deliver
-it again. Only the newest unanswered request for words of that agent in that conversation is
-answered this way, and only by a person it waits on — the person whose work it is, else whoever
-asked for the task; somebody else in the sandbox speaking settles nothing. A request to do
-something, a go-ahead, a result to look at, what the policy gate holds, and a request put off are
-never settled by typing. Pressing *Reply below* on an older request marks the box as replying to
-it, so that one is answered. In an outside chat a message reaches the agent as a chat task of its
-own, not as the next message in the work the request is part of, so there the request is still
-answered by the agent moving it on; the same rule there is separate work.
+- **What is typed is the person's message, always** (INV-2379): their bubble in the thread,
+  delivered to the agent as they wrote it, once — never swallowed, never rerouted.
+- **It also settles the newest unanswered request** the agent wrote in that conversation, whatever
+  it asks — *Please do*, *Please tell me*, *Please approve*, *Please check* — when it waits on the
+  person who wrote (the person whose work it is, else whoever asked for the task; somebody else in
+  the sandbox speaking settles nothing, INV-2329/2340). It is written on the task as their word by
+  the same write a press on the card makes (`answerTyped`, `src/host/person-word.ts`), marked
+  `heard`, so the host does not deliver it a second time; the card becomes its answered line under
+  the bubble and leaves "needs you"; the agent's turn starts under the work the request is part of.
+  A message sent while the agent is busy settles it when it is admitted, before the agent reads it.
+  If the words did not settle the matter, the agent asks again, on a new card. Older requests keep
+  waiting; the agent may take them up in the same turn.
+- **Reply** on a card marks the box "replying to: …" for one message (× or Esc leaves it): the way
+  to answer one particular card among several, not a condition for being heard. On a request for
+  words its place is taken by *Reply below*, the card's first button, since the reply is all that
+  request can be answered with; on another request it is the one whose answer typing would not
+  reach.
+- **Never settled by typing**, because they are not answered with words: a result delivered for
+  acceptance (accepting ends a piece of work — *confirm and close*); and what is not a request on a
+  task at all — the policy gate's consent card and the local computer's command and write cards
+  (they grant a permission, which a sentence in passing must not), a secret asked for (it goes
+  into the vault, not the conversation), and a handover of the desktop. What the person says
+  beside them still reaches the agent; the cards stay. A request put off is not on show, and is
+  not settled by typing either; a message sent to other work in the conversation settles nothing.
+- A question an agent asked with `AskUser` follows the same rule: the person who was asked
+  speaking again in that conversation, typed or written on a card of the work it belongs to,
+  settles it; a wordless press or somebody else's words do not (`question-expiry.ts`, INV-2387).
+- In an outside chat a message reaches the agent as a chat task of its own, not as the next message
+  in the work the request is part of, so there a request is still settled by the agent moving it
+  on; the same rule there is separate work (INV-2402).
 
 **What waits is one entry; what was said on it is the person's message.** Everything an agent
 waits on the person for in a conversation — results, requests, a consent it holds — is one entry

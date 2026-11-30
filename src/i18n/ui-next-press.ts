@@ -29,7 +29,6 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.need.less": ["收起", "Show less"],
   "ui.next.later.lead": ["选个时间，到时它会回来：", "Pick when it comes back:"],
   "ui.next.need.title.done": ["告诉{name}你已经做好了，它接着往下做", "Tells {name} you did it, and it carries on"],
-  "ui.next.need.title.skip": ["{name}先做不需要这一步的部分", "{name} goes on with what doesn't need this step"],
   "ui.next.need.title.reply": ["你在下面写的话就是对这件事的回答", "What you type below answers this"],
   "ui.next.need.title.replyBelow": ["你在下面发的下一条消息就是答复", "Your next message below is the answer"],
   "ui.next.need.title.later": ["选个时间，这条提示到时会回来", "Pick a time; this comes back then"],

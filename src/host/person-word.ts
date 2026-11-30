@@ -150,16 +150,21 @@ const waitsOn = (task: Task, isAgent: (id: string) => boolean): string | undefin
   task.workRoot?.state.principal ?? (isAgent(task.requester) ? undefined : task.requester);
 
 /**
- * A request for words is answered by replying in the conversation (INV-2384). The member asked "Please tell me: …" and the card
- * says to reply below, as every chat does when it is asked something: so the person's next message in that conversation is
- * their answer. It stays what it was — their bubble, delivered to the member as their message, in the work the request is
- * part of — and it is also written on the task as their word, by the one write a card's Reply makes, so the card becomes its
- * answered line and nothing waits on them any more. The write is marked `heard`, and `watchPersonWord` does not deliver it
- * again: the member reads the words once, as the person's message.
+ * Speaking in the conversation is the response to what the agent waits on there (INV-2491; INV-2384 for requests for words).
+ * A person replies to a request the way anyone answers in a chat: by writing. Remembering to press Reply first is a rule a
+ * person cannot keep (2026-11-30: Chris answered a "Please do" request in his own words and the card kept waiting). So the
+ * person's next message in that conversation settles the newest unanswered request of that member there, whatever it
+ * asked: to do something, to tell it something, a go-ahead, a check. The message stays what it was — their bubble,
+ * delivered to the member as their message, in the work the request is part of — and it is also written on the task as
+ * their word, by the one write a card's Reply makes, so the card becomes its answered line and nothing waits on them any
+ * more. The write is marked `heard`, and `watchPersonWord` does not deliver it again: the member reads the words once, as
+ * the person's message, and if they did not settle the matter it asks again.
  *
- * Only the newest unanswered request for words of that member in that conversation, waiting on the person who wrote: a
- * request to do something, a go-ahead, a result to look at and what the policy gate holds are answered on their cards, never
- * by typing; one the person put off is not on show and is left alone; a press, a chat's task message and a message
+ * Only the newest unanswered request, waiting on the person who wrote (INV-2329/2340: somebody else speaking settles
+ * nothing); an older one keeps waiting, and Reply on its card is how to answer that one. Never by typing: a result
+ * delivered for acceptance (accepting ends a piece of work), and what is not a request on a task at all — the policy
+ * gate's consent and the local computer's command and write cards (they grant a permission), a secret asked for, a
+ * handover. One the person put off is not on show and is left alone; a press, a chat's task message and a message
  * admitted to other work answer nothing here.
  */
 export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()): void {
@@ -168,7 +173,7 @@ export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents
   const conversation = message.conversation ?? "main", by = message.principalId ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
   const askedAt = (task: Task) => task.history.findLast(change => change.by === task.assigneeId && change.status === "blocked")?.at ?? "";
   const open = tasks.list().filter(task =>
-    task.status === "blocked" && task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && askOf(task)?.kind === "tell" &&
+    task.status === "blocked" && task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && askOf(task) !== undefined &&
     !(Date.parse(task.snoozeUntil ?? "") > now) && receiptOf(task, isAgent) === undefined &&
     (waitsOn(task, isAgent) ?? by) === by && (workOf(task) === undefined || workOf(task) === message.work?.id));
   const newest = open.sort((a, b) => askedAt(b).localeCompare(askedAt(a)))[0];
