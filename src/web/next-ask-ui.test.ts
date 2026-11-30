@@ -1,0 +1,152 @@
+/**
+ * One card for what an agent needs from the person (INV-2496, INV-2103), drawn by the page's own script outside a browser:
+ * one card for one AskSecret call, a field per item, where a secret may be used chosen per secret with what that means,
+ * a warning before Save when the agent could not use it there, "Not now" per item and for the card, and a withdrawn item
+ * leaving the others — and what was typed in them — as they were. In both languages. Fake values only.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { tr } from "../i18n/messages.ts";
+import type { Locale } from "../i18n/locale.ts";
+import { NEXT_ASK_JS } from "./next-ask-ui.ts";
+
+const FAKE = "FAKE-KEY-0123456789abcdef";
+
+interface Node {
+  tag: string; cls: string; textContent: string; kids: Node[]; dataset: Record<string, string>; attrs: Record<string, string>; on: Record<string, () => void>;
+  hidden: boolean; disabled: boolean; value: string; type: string; placeholder: string; title: string; href: string; target: string; rel: string; focused: boolean; more?: Node;
+  classList: { add(name: string): void }; appendChild(kid: Node): void; addEventListener(name: string, run: () => void): void; setAttribute(name: string, value: string): void; focus(): void;
+}
+const el = (tag: string, cls = "", text?: unknown): Node => {
+  const node: Node = {
+    tag, cls, textContent: text === undefined ? "" : String(text), kids: [], dataset: {}, attrs: {}, on: {}, hidden: false, disabled: false, value: "", type: "", placeholder: "", title: "", href: "", target: "", rel: "", focused: false,
+    classList: { add(name) { node.cls += ` ${name}`; } }, appendChild(kid) { node.kids.push(kid); }, addEventListener(name, run) { node.on[name] = run; },
+    setAttribute(name, value) { node.attrs[name] = value; }, focus() { node.focused = true; },
+  };
+  return node;
+};
+const all = (node: Node): Node[] => [node, ...node.kids.flatMap(all), ...(node.more ? all(node.more) : [])];
+const words = (node: Node): string => all(node).map(kid => kid.textContent).filter(Boolean).join(" | ");
+const find = (node: Node, test: (kid: Node) => boolean): Node => { const found = all(node).find(test); assert.ok(found, "drawn"); return found; };
+
+function page(lang: Locale, rows: Record<string, unknown>[]) {
+  const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
+  const globals: Record<string, unknown> = {
+    cards: { secrets: rows }, el, t: (key: string, vars?: Record<string, string>) => tr(key, lang, vars ?? {}),
+    cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
+    cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
+    toast: (text: string) => { toasts.push(text); }, loadCards: () => {}, failed: () => {}, URL,
+  };
+  vm.createContext(globals);
+  vm.runInContext(NEXT_ASK_JS, globals);
+  const draw = (agent: unknown = { id: "ada", name: "Security operations" }) => (globals.secretAskCards as (agent: unknown) => Node[])(agent);
+  return { draw, posts, toasts, set: (next: Record<string, unknown>[]) => { (globals.cards as { secrets: unknown }).secrets = next; } };
+}
+
+const ROWS = [
+  { agentId: "ada", agentName: "Security operations", id: "AIMDR_BASE_URL", kind: "value", description: "platform address", example: "https://aimdr.example.com/api", group: "ask-1" },
+  { agentId: "ada", agentName: "Security operations", id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "copilot API key", steps: ["Open the console", "Create a key"],
+    link: "https://console.aimdr.example.test/keys", use: "sandbox", usable: { host: false, sandbox: true }, group: "ask-1" },
+  { agentId: "bob", agentName: "Bob", id: "BOBS", kind: "secret", description: "not Ada's", use: "host", group: "ask-2" },
+];
+
+for (const lang of ["en", "zh"] as const) {
+  test(`${lang}: one card for one ask, a field each, the place a secret may be used chosen and said, a warning before Save, Not now per item and for the card`, async () => {
+    const view = page(lang, ROWS);
+    const drawn = view.draw();
+    assert.equal(drawn.length, 1, "one card for Ada's one call; Bob's is not hers");
+    const card = drawn[0]!, text = words(card);
+    assert.doesNotMatch(text, /ui\.next\.|«/, "every word is in the reader's language");
+    assert.match(text, /AIMDR_BASE_URL.*AIMDR_COPILOT_API_KEY/);
+    const [url, key] = all(card).filter(node => node.tag === "input");
+    assert.deepEqual([url!.type, key!.type], ["text", "password"], "a setting in clear, a secret as a password");
+    assert.match(url!.placeholder, /aimdr\.example\.com/);
+    const pick = find(card, node => node.tag === "select");
+    assert.equal(pick.value, "sandbox", "preselected from what the agent said it needs it for");
+    const means = () => all(card).filter(node => node.cls.includes("ask-means") && !node.hidden).map(node => [node.textContent, node.dataset.warn ?? ""]);
+    assert.deepEqual(means(), [[tr("ui.next.ask.means.sandbox", lang), ""]], "what the sandbox means: a program there can read it while the command runs");
+    pick.value = "host"; pick.on.change!();
+    assert.deepEqual(means(), [[tr("ui.next.ask.unusable.host", lang, { name: "Security operations" }), "1"]], "this computer only, and it has nothing there: said before Save");
+    pick.value = "sandbox"; pick.on.change!();
+    // The steps and the whole address, one "Show more" away.
+    const link = find(card.more!, node => node.tag === "a");
+    assert.equal(link.href, "https://console.aimdr.example.test/keys");
+    assert.match(link.textContent, /console\.aimdr\.example\.test.*https:\/\/console\.aimdr\.example\.test\/keys/);
+    assert.match(words(card.more!), /Create a key/);
+    // Save with a field empty asks for it; nothing is sent.
+    const save = find(card, node => node.textContent === tr("ui.next.ask.save", lang));
+    save.on.click!();
+    assert.equal(view.posts.length, 0);
+    assert.ok(url!.focused);
+    // The address given, the key put off for now: one answer for the card.
+    url!.value = "https://aimdr.example.test/api";
+    const notNow = all(card).filter(node => node.textContent === tr("ui.next.ask.notNow", lang));
+    assert.equal(notNow.length, 2, "Not now on each item");
+    key!.value = FAKE; notNow[1]!.on.click!();
+    assert.ok(key!.disabled, "a put-off item's field is set aside");
+    assert.equal(notNow[1]!.textContent, tr("ui.next.ask.give", lang), "and the same button takes it back");
+    save.on.click!();
+    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api" }], skip: ["AIMDR_COPILOT_API_KEY"] } }]);
+    assert.ok(all(card).filter(node => node.tag === "input").every(node => node.value === ""), "no value is left on the page once sent");
+  });
+}
+
+test("a secret saved for its sandbox carries the choice; the whole card put off; an item withdrawn leaves the others and what was typed in them", () => {
+  const view = page("en", ROWS.slice(0, 2));
+  let card = view.draw()[0]!;
+  const key = all(card).filter(node => node.tag === "input")[1]!;
+  key.value = FAKE;
+  view.set([ROWS[1]!]); // the agent withdrew the address
+  card = view.draw()[0]!;
+  assert.deepEqual(all(card).filter(node => node.tag === "input").map(node => node.value), [FAKE], "the key field, with what was typed in it");
+  view.set([{ ...ROWS[1]!, agentId: "bob", agentName: "Bob", group: "ask-9" }]); // Ada's ask gone unsent, Bob asks for the same name
+  assert.deepEqual(all(view.draw({ id: "bob", name: "Bob" })[0]!).filter(node => node.tag === "input").map(node => node.value), [""], "what was typed for Ada never fills Bob's card");
+  view.set([ROWS[1]!]);
+  card = view.draw()[0]!;
+  find(card, node => node.textContent === "Save").on.click!();
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }], skip: [] });
+  view.set(ROWS.slice(0, 2));
+  card = view.draw()[0]!;
+  find(card, node => node.textContent === "Not now").on.click!();
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: ["AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY"] });
+});
+
+test("Settings → Team → Secrets says who may use a secret where, and when it was last used, and changes where in place (INV-2496)", async () => {
+  const { pageFunctions, fakeEl, texts } = await import("./testing/first-screen-page.ts");
+  const posts: { path: string; body: unknown }[] = [];
+  const team = { vault: { secrets: [{ id: "AIMDR_COPILOT_API_KEY", description: "copilot key", grants: [{ holder: "agent:ada", sandbox: true }, { holder: "principal:chris" }] }], neededBy: {},
+    lastUsed: { AIMDR_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
+  // What the vault holds by the time a button is pressed: a card has since lent the key to Bob as well.
+  const now = { ...team.vault, secrets: [{ ...team.vault.secrets[0]!, grants: [...team.vault.secrets[0]!.grants, { holder: "agent:bob" }] }] };
+  const { secretHolder, secretsBlock } = pageFunctions(["secretHolder", "secretHoldersTyped", "secretsBlock"], {
+    team, next: { agents: { ada: { id: "ada", name: "Security operations" }, bob: { id: "bob", name: "Ops, night" }, ops: { id: "ops", name: "Ops" } } }, el: fakeEl, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
+    postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ secrets: [] }); }, getJson: () => Promise.resolve(now),
+    labelled: (_label: string, node: unknown) => node, listOf: (text: string) => text.split(","), toast: () => {}, failed: () => {}, render: () => {}, Date,
+  });
+  const block = secretsBlock!(), shown = texts(block).join(" | ");
+  assert.match(shown, /Security operations: this computer and its sandbox, principal:chris: this computer only/);
+  assert.match(shown, /last used by Security operations, in its sandbox/);
+  const all = (node: { kids: unknown[] }): { text: string; press?: () => void; kids: unknown[] }[] => [node as never, ...node.kids.flatMap(kid => all(kid as never))];
+  all(block).find(node => node.text === "This computer only for Security operations")!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts, [{ path: "/api/vault", body: { id: "AIMDR_COPILOT_API_KEY", grants: [{ holder: "agent:ada" }, { holder: "principal:chris" }, { holder: "agent:bob" }] } }],
+    "only that grant changes, Bob's newer one stays; the value is not sent");
+  // A new value for the same holders: who could use it in the sandbox still can.
+  const [id, value, holders, sites, save] = block.kids.slice(-5) as unknown as (Record<string, unknown> & { press?: () => void })[];
+  Object.assign(id!, { value: "AIMDR_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "Security operations,Ops, night"; sites!.value = ""; // by the names the list shows, one with a comma in it
+  save!.press!();
+  id!.value = "SOMETHING_ELSE"; // edited while the vault is read: this Save still writes what was typed when it was pressed
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((posts.at(-1)!.body as { id: string }).id, "AIMDR_COPILOT_API_KEY");
+  assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:ada", sandbox: true }, { holder: "agent:bob" }], "replacing the value takes no sandbox away");
+  const sent = posts.length;
+  Object.assign(holders!, { focus() {} }); holders!.value = "Nobody"; id!.value = "AIMDR_COPILOT_API_KEY"; save!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posts.length, sent, "a holder naming no agent is never saved as a grant");
+  assert.equal(secretHolder!("agent:zed"), "zed (an agent not listed here)");
+  holders!.value = "agent:zed"; save!.press!(); // a holder off this page's roster
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:zed" }]);
+});

@@ -363,6 +363,44 @@ try {
     await context.close(); cases++;
   }
 
+  // One card for what an agent needs (INV-2496): its fields stay visible folded, so the entry may stand taller than other cards —
+  // never over half the window — and the conversation keeps the other half; two or three items fit, more scroll inside it.
+  const agentAsk = waiting.meta.agent, askRow = (id, kind, extra = {}) => ({ agentId: agentAsk, agentName: "Nova", id, kind, description: `what ${id} is for, in one line`, group: "ask-layout", ...extra });
+  const askSets = {
+    two: [askRow("AIMDR_BASE_URL", "value", { example: "https://aimdr.example.com/api" }), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true }, steps: ["Open the console", "Create a key"], link: "https://console.example.test/keys" })],
+    three: [askRow("AIMDR_BASE_URL", "value"), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true } }), askRow("AIMDR_ACCOUNT", "value")],
+    six: ["A_URL", "B_KEY", "C_KEY", "D_NAME", "E_KEY", "F_KEY"].map((id, n) => askRow(id, n % 3 === 0 ? "value" : "secret", { use: "sandbox", usable: { host: true, sandbox: true } })),
+  };
+  for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 600]]) for (const [name, requests] of Object.entries(askSets)) {
+    const where = `ask ${name} ${lang} ${width}×${height}`;
+    const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
+    const page = await context.newPage(), errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/policy", route => route.fulfill({ json: { pending: [] } }));
+    await page.route("**/api/secrets/requests", route => route.fulfill({ json: { requests } }));
+    await page.goto(`${waiting.meta.base}/?ui=next&lang=${lang}&agent=${agentAsk}`);
+    await page.locator("#dock .needdock").waitFor(); await page.waitForTimeout(300);
+    for (let turn = 0; turn < 8 && !String(await page.locator("#dock .needdock").getAttribute("data-dock")).startsWith("ask-"); turn++) await page.locator("#dock .pager .act").nth(1).click();
+    assert.match(String(await page.locator("#dock .needdock").getAttribute("data-dock")), /^ask-/, `${where}: the card is in the entry`);
+    if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `ask-${name}-${lang}-${width}x${height}.png`) });
+    const g = await page.evaluate(() => {
+      const entry = document.querySelector("#dock .needdock"), card = entry.querySelector(".card-ask"), items = card.querySelector(".ask-items"), box = entry.getBoundingClientRect(), list = items.getBoundingClientRect();
+      const inputs = [...card.querySelectorAll(".ask-items input")].map(node => node.getBoundingClientRect());
+      const acts = [...card.querySelectorAll(":scope > .acts > *")].map(node => node.getBoundingClientRect());
+      return { entry: box.height, view: document.getElementById("view").getBoundingClientRect().height, scrolls: items.scrollHeight > items.clientHeight + 1, wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+        shown: inputs.filter(r => r.height > 0 && r.top >= list.top - 1 && r.bottom <= list.bottom + 1).length, inputs: inputs.length,
+        actsIn: acts.every(r => r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.height > 0) };
+    });
+    assert.ok(g.view >= height / 2 - 1, `${where}: the conversation keeps ${Math.round(g.view)}px, under half the window`);
+    assert.ok(g.entry <= height / 2 + 1, `${where}: the entry is ${Math.round(g.entry)}px, over half the window`);
+    assert.ok(g.actsIn, `${where}: Save and Not now are not in view`);
+    assert.ok(!g.wide, `${where}: wider than the window`);
+    if (name !== "six" && height >= 900) assert.equal(g.shown, g.inputs, `${where}: ${g.inputs - g.shown} field(s) hidden while folded`);
+    else assert.ok(g.scrolls && g.shown >= 1, `${where}: the first field is in view and the rest scroll inside the card (${g.shown} shown)`);
+    assert.deepEqual(errors, [], `${where}: the page reported errors`);
+    await context.close(); cases++;
+  }
+
   const deepLink = await admin.newPage();
   await deepLink.goto(teamUrl.replace("pane=team", "pane=constructor"));
   await deepLink.getByRole("heading", { name: "Other settings", exact: true }).waitFor();

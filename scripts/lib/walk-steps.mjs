@@ -5,7 +5,7 @@
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
 import { until } from "./walk-page.mjs";
-import { FILE } from "./walk-script.mjs";
+import { FILE, SETUP } from "./walk-script.mjs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
 const sq = text => String(text ?? "").replace(/\s+/g, "");
@@ -340,6 +340,35 @@ export const STEPS = [
     },
     needs: 0,
     reload: "after the file",
+  },
+  {
+    // INV-2496: the agent asked for one value at a time, and the key it was given never reached its sandbox.
+    name: "one card asks for an address and a key: both filled, its sandbox command uses the key, and the key is nowhere on the page",
+    when: c => c.meta.ask,
+    act: async c => {
+      await c.send(c.w.setup); await c.idle();
+      const card = c.page.locator("#dock .card-ask");
+      await card.waitFor({ timeout: 10000 });
+      c.askCard = await card.innerText();
+      c.scope = await card.locator("select").inputValue();
+      const fields = card.locator(".ask-items input");
+      await fields.nth(0).fill(SETUP.url); await fields.nth(1).fill(SETUP.key);
+      await card.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
+      await until(c.page, async () => (await c.page.locator("#dock .card-ask").count()) === 0, 10000);
+      await c.page.waitForTimeout(600); await c.idle();
+      c.html = await c.page.content();
+      c.vault = await c.get("/api/vault").catch(() => ({}));
+    },
+    expect: async (c, seen) => [
+      ...want(inc(c.askCard, "AIMDR_BASE_URL") && inc(c.askCard, "AIMDR_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
+      ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
+      ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
+      ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
+      ...want(!c.html.includes(SETUP.key), "the key is somewhere in the page"),
+      ...want((c.vault.secrets ?? []).some(one => one.id === "AIMDR_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
+    ],
+    needs: 0,
+    reload: "after the card",
   },
   {
     name: "the new-agent panel, opened beside another sandbox's agent, says it is made in your sandbox",

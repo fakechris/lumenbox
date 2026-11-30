@@ -62,6 +62,7 @@ chat. A dash means there is no entry there yet.
 | record | the work panel's Diagnostics tab | — | `agentbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |
 | approval | the consent card in the chat; Settings → Mine | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | waiting · allowed · refused · expired | [approvals](approvals.md) |
 | connected folder (this computer) | Settings → This computer (本机), in the app on that Mac | — | `agentbox host up --repo` (a native environment of its own) | read-only · can change; online · not online | [this computer](this-computer.md) |
+| secret / setting asked for | the agent's one card above the message field; Settings → Team → Secrets | a message pointing to the app | — | saved for this computer · also its sandbox · not now | [secrets](secrets.md) |
 | credential check | the "Before … can start" card | `… 开始前需要：` | — | missing · expiring · in place | [approvals](approvals.md) |
 | routine | Automation; Settings → Team → Routines | `定时` | `agentbox routines runs <slug>` | off · observe · auto; paused | [automations](automations.md) |
 | goal | Settings → Supervision | `/goal <text>` | MCP `goal_start` | active · verifying · paused · complete · cleared | [supervision](supervision.md) |
@@ -155,7 +156,7 @@ how to build the smallest version, and what to watch while it runs.
 
 Concepts: [sandbox](box.md) · [agent](agent.md) · [channels](channels.md) ·
 [templates](templates.md) · [skills](skills.md) · [memory](memory.md) ·
-[tasks and records](tasks-and-records.md) · [approvals](approvals.md) ·
+[tasks and records](tasks-and-records.md) · [approvals](approvals.md) · [secrets](secrets.md) ·
 [automations](automations.md) · [supervision](supervision.md).
 
 Teams: [ship](teams/ship.md) · [media desk](teams/media-desk.md) · [starter team](teams/starter.md).

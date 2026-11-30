@@ -19,6 +19,7 @@ export const WORDS = {
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
+    setup: "把 aimdr 配好",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
@@ -31,6 +32,7 @@ export const WORDS = {
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
+    setup: "Set up aimdr",
   },
 };
 
@@ -47,6 +49,8 @@ export const SAYS = {
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
     fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
+    setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。",
+    urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
   },
   en: {
     reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.",
@@ -60,8 +64,13 @@ export const SAYS = {
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
     fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
+    setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.",
+    urlFor: "the platform address", keyFor: "the copilot API key", keyStep: "Create a key in the console and paste it on the card",
   },
 };
+
+/** What the person fills in on the agent's one card (INV-2496): an address, and a key that must never reach the page. Fake. */
+export const SETUP = { url: "https://aimdr.example.test/api", key: "FAKE-KEY-0123456789abcdef" };
 
 /** The file the walk gives the agent in the conversation (INV-2492), and the words in it the agent's answer repeats. */
 export const FILE = { name: "walk-notes.txt", text: "WALK-42" };
@@ -82,6 +91,20 @@ export function reply(lang, said, turn) {
   // A file handed with the message (the note the host adds, drop-files.ts): read it, then say what it says.
   const handed = /\[随这条消息收到的文件: (\S+) \(/.exec(said)?.[1];
   if (handed) return rounds < 1 ? [call("read_file", { path: handed }, "read")] : [text(String(turn.seen ?? "").includes(FILE.text) ? s.fileRead : s.fileMissing)];
+  // One card for an address and a key (INV-2496); answered, the sandbox command names the key and the reply says whether the
+  // output it read held the key's name or the key itself (the walk's box echoes what it was given, as a careless CLI does).
+  if (said.includes("AIMDR_BASE_URL = ")) {
+    const url = /AIMDR_BASE_URL = (\S+)/.exec(said)?.[1] ?? "";
+    if (rounds < 1) return [call("bash", { command: `aimdr config init --base-url ${url} --copilot-api-key-stdin`, secrets: ["AIMDR_COPILOT_API_KEY"], secret_stdin: "AIMDR_COPILOT_API_KEY" }, "setup")];
+    const out = String(turn.seen ?? "");
+    return [text(out.includes("[vault:AIMDR_COPILOT_API_KEY]") && !out.includes(SETUP.key) ? s.setupDone : s.setupLeak)];
+  }
+  if (has(w.setup)) {
+    return rounds < 1 ? [call("AskSecret", { items: [
+      { id: "AIMDR_BASE_URL", kind: "value", description: s.urlFor, example: "https://aimdr.example.com/api" },
+      { id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: s.keyFor, steps: [s.keyStep], link: "https://console.aimdr.example.test/keys", use: "sandbox" },
+    ] }, "askcard")] : [text(s.setupWait)];
+  }
   // The calls in order, each once; then the closing words.
   const plan = (steps, last) => {
     for (const [tag, make] of steps) { if (done.includes(tag)) continue; const block = make(); if (block) return [block]; }
