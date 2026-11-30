@@ -40,6 +40,8 @@ test("six identities of one person: previewed, confirmed, merged at the restart 
     const preview = await call("/api/installation/merge");
     assert.equal(preview.status, 200);
     assert.equal(preview.body.offered, true);
+    assert.deepEqual(preview.body.edition, { mode: "organisation", why: "people" }, "six people are not decided at the start: People says why it stays an organisation (INV-2423)");
+    assert.ok(logs.some(line => line.startsWith("edition:") && line.includes("stays an organisation")), "and the start said so");
     assert.equal((preview.body.people as unknown[]).length, 6);
     const changes = Object.fromEntries((preview.body.changes as { store: string; records: number }[]).map(change => [change.store, change.records]));
     assert.equal(changes["mcp-tokens"], 2);
@@ -67,7 +69,7 @@ test("six identities of one person: previewed, confirmed, merged at the restart 
     const tokens = (await call("/api/mcp")).body.tokens as { principalId: string; mine: boolean }[];
     assert.deepEqual(tokens.map(token => [token.principalId, token.mine]), [[OWNER_ID, true], [OWNER_ID, true]], "the old tokens are the Owner's");
     assert.deepEqual((JSON.parse(readFileSync(boxesPath, "utf8")) as { members: unknown }[])[0]!.members, [OWNER_ID]);
-    assert.equal((await call("/api/installation/merge")).body.offered, false);
+    assert.deepEqual([(await call("/api/installation/merge")).body.offered, (await call("/api/installation/merge")).body.edition], [false, { mode: "single-machine", why: "recorded" }]);
 
     // After the merge, a new door is the Owner's own code — and a code for anyone else is refused.
     assert.equal((await call("/api/channels/invite", { role: "driver" })).status, 409);
@@ -115,7 +117,7 @@ test("\"these are not all me\" keeps six people as an organisation, unchanged, a
     assert.equal(after.installation.declined.by, "the operator");
     assert.equal(existsSync(join(home, MERGE_JOURNAL)), false, "no merge pending");
     const again = await call("/api/installation/merge");
-    assert.deepEqual([again.body.offered, again.body.reason, again.body.severalPeople], [false, "decided", true], "the notice instead of the offer");
+    assert.deepEqual([again.body.offered, again.body.reason, again.body.severalPeople, again.body.edition], [false, "decided", true, { mode: "organisation", why: "recorded" }], "the notice instead of the offer");
     assert.equal((await call("/api/channels/invite", { role: "driver" })).status, 200, "nothing restricted: an organisation still invites");
     assert.doesNotThrow(() => new Function(INSTALLATION_JS), "the People script that offers the answer and shows the notice parses");
   } finally {

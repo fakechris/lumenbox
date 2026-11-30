@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { BootstrapAdmins } from "./bootstrap.ts";
-import { ensureOwner, holdsSeveralPeople, openRoster, OWNER_ID, PersonalInstallationOnly } from "./installation.ts";
+import { editionEvidence, ensureOwner, holdsSeveralPeople, openRoster, OWNER_ID, PersonalInstallationOnly } from "./installation.ts";
 import { Principals, soleAdmin } from "./principals.ts";
 
 function fixture(): { home: string; path: string; codePath: string } {
@@ -118,4 +118,62 @@ test("several real people on a desktop only when the roster says organisation ou
   assert.equal(holdsSeveralPeople({ installation: declined, principals: two.slice(0, 1) }, true), false, "one person is not several");
   assert.equal(holdsSeveralPeople({ installation: { mode: "single-machine", ownerId: OWNER_ID, merged: { at: 1, from: ["feishu:ou_a", "feishu:ou_b"] } }, principals: [{ id: OWNER_ID, name: "Sam", role: "admin" }] }, true), false, "merged into the Owner");
   assert.equal(holdsSeveralPeople(undefined, true), false, "no roster");
+});
+
+test("a desktop roster from before editions with one Admin and no organisation trace is recorded personal, once; an organisation never is (INV-2423)", () => {
+  const { home, path, codePath } = fixture();
+  const start = (desktop: boolean) => {
+    const logs: string[] = [];
+    openRoster({ desktop, path, codePath, bootstrap: { ensure: () => false }, reload: () => logs.push("reload"), log: line => logs.push(line) });
+    return logs;
+  };
+  const chris = { id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] };
+  try {
+    writeFileSync(path, JSON.stringify({ principals: [chris] }));
+    const first = start(true);
+    const written = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(written.installation.mode, "single-machine");
+    assert.equal(written.installation.ownerId, "chris", "the one Admin is the Owner under the id they had: their tokens and records keep naming them");
+    assert.deepEqual(written.principals, [chris], "nobody else is touched");
+    assert.ok(first.includes("reload") && first.some(line => line.startsWith("upgrade:") && line.includes("recorded as personal")));
+    assert.deepEqual(editionEvidence(written, true, home), { mode: "single-machine", why: "upgraded" }, "Settings → Team says it was decided at the upgrade");
+    assert.equal(new Principals(path).installation().upgraded?.at, written.installation.upgraded.at, "the record survives a read");
+    assert.deepEqual(start(true), [], "once: a later start writes and says nothing");
+    assert.throws(() => new Principals(path).save([chris, { id: "feishu:ann", name: "Ann", role: "driver", identities: ["feishu:ann"] }]), PersonalInstallationOnly);
+
+    // Every way an organisation could be read as personal by this path, and is not: the roster stays byte for byte as it was.
+    const same = (roster: unknown, desktop: boolean, why: string, files: Record<string, string> = {}) => {
+      const dir = fixture();
+      try {
+        const text = JSON.stringify(roster);
+        writeFileSync(dir.path, text);
+        for (const [name, content] of Object.entries(files)) { mkdirSync(join(dir.home, name, ".."), { recursive: true }); writeFileSync(join(dir.home, name), content); }
+        const logs: string[] = [];
+        openRoster({ desktop, path: dir.path, codePath: dir.codePath, bootstrap: { ensure: () => false }, reload: () => logs.push("reload"), log: line => logs.push(line) });
+        assert.equal(readFileSync(dir.path, "utf8"), text, `${why}: unchanged`);
+        assert.equal(new Principals(dir.path).installation().mode, "organisation", `${why}: still an organisation`);
+        assert.ok(!logs.includes("reload"), why);
+        return { evidence: editionEvidence(roster, desktop, dir.home), logs };
+      } finally { rmSync(dir.home, { recursive: true, force: true }); }
+    };
+    assert.equal(same({ principals: [chris] }, false, "a server").evidence.why, "server");
+    for (const installation of [{ mode: "organisation" }, { mode: "organisation", declined: { at: 1, by: "Chris" } }, { mode: "organisation", ownerId: OWNER_ID, conversion: { at: 1, by: "Chris", ownerId: OWNER_ID } }, { mode: "single-machine" }]) {
+      assert.equal(same({ installation, principals: [chris] }, true, `the field ${JSON.stringify(installation)}`).evidence.why, "recorded");
+    }
+    const several = same({ principals: [chris, { id: "feishu:ann", name: "Ann", role: "driver", identities: ["feishu:ann"] }] }, true, "two people");
+    assert.equal(several.evidence.why, "people");
+    assert.ok(several.logs.some(line => line.startsWith("edition:") && line.includes("stays an organisation")), "the ambiguous start says so");
+    assert.equal(same({ principals: [{ ...chris, role: "driver" }] }, true, "one person who is not an Admin").evidence.why, "people");
+    const traces: Record<string, string> = {
+      "activations.jsonl": "{}\n", "directory.json": "[]", "guests.jsonl": "{}\n", "guest-turns.jsonl": "{}\n", "invites.json": JSON.stringify({ invites: [{ role: "driver" }] }),
+      "connect.json": JSON.stringify({ nodes: [{ id: "n1" }] }), "personal-boxes/p1.token": "x",
+    };
+    for (const [name, content] of Object.entries(traces)) {
+      const { evidence } = same({ principals: [chris] }, true, `beside ${name}`, { [name]: content });
+      assert.equal(evidence.why, "trace", name);
+    }
+    assert.equal(same({ principals: [chris] }, true, "an unreadable invites file", { "invites.json": "{" }).evidence.trace, "invites.json", "what cannot be read counts as a trace");
+    writeFileSync(join(home, "invites.json"), JSON.stringify({ invites: [{ role: "admin", principalId: "chris" }] }));
+    assert.deepEqual(editionEvidence({ principals: [chris] }, true, home), { mode: "single-machine", why: "upgraded" }, "a code for the Owner's own new device is no trace");
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
