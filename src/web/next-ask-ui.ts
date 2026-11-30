@@ -33,6 +33,8 @@ export const NEXT_ASK_CSS = `
 .needdock:has(> .card-ask) { max-height: 50vh; }
 /* Opened, the whole card scrolls with Save kept in view: the fields keep their height rather than squeezing under the details. */
 .needdock[data-open] .card-ask .ask-items { flex: none; overflow: visible; }
+/* Settings → Team → Secrets (INV-2496): who holds a secret, where, and its last use wrap inside the panel. */
+.setting .fact.secret-row > span { flex: 1; min-width: 0; } .setting .fact.secret-row .why { white-space: normal; overflow-wrap: anywhere; }
 `;
 
 export const NEXT_ASK_JS = `
