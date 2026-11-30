@@ -45,6 +45,18 @@ export function membersLabel(box: Pick<BoxEntry, "members">, nameOf: (principalI
   return tr("ui.access.someMembers", locale, { count: box.members.length, names: box.members.map(nameOf).join(locale === "zh" ? "、" : ", ") });
 }
 
+/**
+ * What `GET /api/boxes` says of who a box is for: its members, their label, and `shared` when more than one person
+ * in the roster can enter it (INV-2420). Only then is it a team sandbox to a reader: "everyone" on an installation
+ * whose one person is its owner is that person's sandbox, and the page says nothing about sharing it. Who may enter
+ * is unchanged (`mayEnterBox`); this decides only what the page calls it.
+ */
+export function membershipOf(box: Pick<BoxEntry, "members">, people: readonly { id: string; name: string }[], locale: Locale = "zh"): { members: BoxEntry["members"]; membersLabel: string; shared?: true } {
+  const nameOf = (id: string): string => people.find(person => person.id === id)?.name ?? id;
+  const shared = people.filter(person => mayEnterBox(box, person.id)).length > 1;
+  return { members: box.members, membersLabel: membersLabel(box, nameOf, locale), ...(shared ? { shared: true as const } : {}) };
+}
+
 /** What somebody who is not a member is told — by name, because a blank refusal is a support ticket. */
 export function refusalToEnter(boxName: string, principalName: string): string {
   return `${boxName} is not a sandbox ${principalName} is in. An admin can add you to it; nothing here is hidden from its members, and nothing is shown to anyone else.`;

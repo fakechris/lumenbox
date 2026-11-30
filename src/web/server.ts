@@ -94,7 +94,7 @@ import { mcpServerTools } from "./mcp-tools.ts";
 import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
-import { setupRoute, yoursOf } from "./first-screen-route.ts";
+import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
 import { describeProvider, providerForChoice, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
@@ -380,7 +380,7 @@ import { personalBoxRoute, planBoxDispositions } from "./personal-box-routes.ts"
 import { AutoPersonalBoxes, personalBoxAt } from "../host/auto-personal-box.ts";
 import { provisionedBoxDriver } from "../box/kubernetes-box.ts";
 import { personalAllocationRefusal, personalBoxesOf, personalQuotaFor } from "../host/box-quota.ts";
-import { mayEnterBox, membersLabel, refusalToEnter } from "../box/membership.ts";
+import { mayEnterBox, membershipOf, refusalToEnter } from "../box/membership.ts";
 import { policyFor } from "./policy-scope.ts";
 import { isDecision, listedItem, urgencyOf } from "../host/attention.ts";
 import { docsReaderAt, involuteStateReader, ownerAttention, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
@@ -3517,18 +3517,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           task: id => { const task = orchestrator.tasks?.get(id); return task !== undefined && (task.assigneeId ? mayReadAgent(task.assigneeId) : task.requester === principals.resolve(caller.userId!).id); } });
       };
       const connectedHere = (connectors: readonly string[]) => connectedFor(connectors, channelRecords.map(record => record.type), orchestrator.mcp.statuses().map(status => status.name));
-      const templateTarget = (requested: unknown): string | undefined => {
-        if (requested !== undefined && typeof requested !== "string") {
-          send(res, 400, apiError("box-id-invalid")); return;
-        }
-        const id = requested ?? registry.box.id;
-        if (registry.boxById(id) === undefined) {
-          send(res, 404, apiError("box-unknown")); return;
-        }
-        if (!mayReadBox(id)) {
-          send(res, 403, apiError("box-not-yours")); return;
-        }
-        return id;
+      const templateTarget = (requested: unknown): string | undefined => { // where a new agent goes, the page's rule (agent-target.ts, INV-2420)
+        const person = caller.userId !== undefined && principals.isKnown(caller.userId) ? principals.resolve(caller.userId).id : undefined;
+        const up = orchestrator.boxStatus().filter(box => box.connected).map(box => box.id), entries = registry.listBoxes();
+        const yours = yoursOf(entries, person, principals.installation().mode, registry.box.id);
+        const got = agentTargetOf(requested, { own: registry.box.id, entries, mayRead: mayReadBox, connected: id => up.includes(id), yours });
+        if ("id" in got) return got.id;
+        send(res, got.status, got.body);
       };
 
       try {
@@ -6029,17 +6024,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // is not theirs to see the name of: a list that shows it and refuses to open it
           // tells them it exists, which is the one thing a members set is for.
           // Registered boxes carry their lifecycle state and version (INV-434).
-          const nameOfPrincipal = (id: string): string => principals.list().find(person => person.id === id)?.name ?? id;
           const labels = personalBoxes.names(), yours = yoursOf(registry.listBoxes(), me, principals.installation().mode, registry.box.id);
           const boxes = orchestrator.boxStatus().filter(box => mayReadBox(box.id)).map(status => {
             const label = labels.get(status.id);
             const backendBox = { ...withBoxBackend(status), ...(yours.has(status.id) ? { yours: true } : {}) }; // the person's own: "your sandbox" (INV-2311)
             const box = label === undefined ? backendBox : { ...backendBox, name: label, personal: true };
             const entry = registry.listBoxes().find(candidate => candidate.id === box.id);
-            const membership =
-              entry === undefined
-                ? {}
-                : { members: entry.members, membersLabel: membersLabel(entry, nameOfPrincipal, localeOf(req, url)) };
+            const membership = entry === undefined ? {} : membershipOf(entry, principals.list(), localeOf(req, url));
             const registration = connectCodes.registrationOf(box.id);
             return registration === undefined
               ? { ...box, ...membership, ...(kubernetes && personalBoxes.manages(box.id) ? { kind: "kubernetes" } : {}) }
@@ -6553,16 +6544,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           const tags = Array.isArray(body.tags) ? (body.tags as string[]) : undefined;
-          const boxId = typeof body.boxId === "string" && body.boxId.trim() !== "" ? body.boxId.trim() : undefined;
-          if (boxId !== undefined && registry.boxById(boxId) === undefined) {
-            send(res, 400, apiError("box-id-unknown", { box: boxId }));
-            return;
-          }
-          if (!mayReadBox(boxId ?? registry.box.id)) { send(res, 403, apiError("box-not-yours")); return; }
+          const boxId = templateTarget(body.boxId);
+          if (boxId === undefined) return;
           const created = registry.create({
             name,
             description: String(body.description ?? ""),
-            ...(boxId !== undefined ? { boxId } : {}),
+            boxId,
             ...(typeof body.title === "string" && body.title.trim() !== ""
               ? { title: body.title.trim() }
               : {}),

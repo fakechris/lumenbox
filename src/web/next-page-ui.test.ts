@@ -16,6 +16,7 @@ import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { firstScreen } from "./first-screen.ts";
+import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
 
 /** The inline scripts of a page, in order. */
@@ -855,19 +856,42 @@ test("creating a personal box from chat clears the previous transcript before re
   assert.equal(chat.request, 3, "late progress for the previous agent is ignored");
 });
 
-test("new agent box picker shows the selected box and remembers a changed target", () => {
-  const member = { boxId: "personal" };
-  const pickBox = pageFunction("memberBoxField", {
-    member, el: fakeEl, t: String, boxesKnown: () => [{ id: "shared", name: "Shared" }, { id: "personal", name: "Personal" }],
-  }) as () => Fake;
-  const field = pickBox(), select = field.kids[0]!;
-  assert.equal(field.text, "ui.next.member.box");
-  assert.deepEqual(select.kids.map(option => option.text), ["Shared", "Personal"]);
-  assert.equal(select.value, "personal");
-  select.value = "shared";
-  select.press!();
-  assert.equal(member.boxId, "shared");
-  assert.equal(pickBox().kids[0]!.value, "shared");
+// INV-2420: with an agent of an attached, stopped sandbox open, the plus made the new agent there, and the panel never said where.
+test("a new agent goes in the person's own sandbox whatever agent is open; the panel says where, and a sandbox that cannot take it is greyed with why", () => {
+  const t = (key: string, vars?: Record<string, unknown>) => key + (vars ? ":" + Object.values(vars).join("/") : "");
+  const mine = { id: "mine", name: "agentbox-box", yours: true, state: "ready" }, grok = { id: "grok", name: "grok", yours: false, state: "stopped" };
+  let list: Record<string, unknown>[] = [mine, grok];
+  const member = { boxId: "", creating: true }, boxes = { own: "mine", starting: false }, went: unknown[] = [];
+  const targetChoices = pageFunction("targetChoices", { mySandboxes: () => list, boxesKnown: () => [], boxes, targetRefusalOf: agentTarget.targetRefusalOf,
+    sandboxTitle: (box: { yours: boolean; name: string }) => (box.yours ? "Your sandbox" : box.name) });
+  const memberTarget = pageFunction("memberTarget", { targetChoices, member, boxes, el: fakeEl, t, defaultTargetOf: agentTarget.defaultTargetOf,
+    sandboxActOf: firstScreen.sandboxActOf, goTo: (to: unknown) => went.push(to), memberTargetRedraw: () => {} }) as () => Fake;
+  const ready = pageFunction("memberTargetReady", { targetChoices, member });
+
+  const opened = { id: "", creating: false, way: "", boxId: "grok", open: "" };
+  pageFunction("openMember", { member: opened, shelf: { shared: null }, chat: { box: "grok" }, canDriveAgents: () => true, $: () => ({ hidden: true }), renderMember: () => {} })("");
+  assert.equal(opened.boxId, "", "the open agent's sandbox is not where the plus makes one");
+  let line = memberTarget();
+  assert.deepEqual([member.boxId, line.kids.map(kid => kid.text), ready()], ["mine", ["ui.next.new.inYours"], true], "one sandbox can take it: said, no select");
+
+  list = [mine, grok, { id: "lab", name: "lab", yours: false, state: "ready" }];
+  member.boxId = "grok"; // whatever asked for it, a stopped sandbox is never the target
+  line = memberTarget();
+  const select = line.kids[0]!.kids[0]!;
+  assert.equal(line.kids[0]!.text, "ui.next.new.where");
+  assert.deepEqual(select.kids.map(option => [option.text, !!(option as Fake & { disabled?: boolean }).disabled]), [["Your sandbox", false], ["ui.next.new.whereNot:grok/ui.first.state.stopped", true], ["lab", false]]);
+  assert.equal(select.value, "mine");
+  select.value = "lab"; select.press!();
+  assert.equal(member.boxId, "lab", "another one that runs may be chosen");
+
+  list = [{ ...mine, state: "stopped", act: "start" }, grok];
+  member.boxId = "";
+  line = memberTarget();
+  const why = line.kids[1]!;
+  assert.deepEqual([member.boxId, why.text, why.kids[0]!.text, ready()], ["mine", "ui.next.new.notReady:Your sandbox/ui.first.state.stopped", "ui.first.startIt", false],
+    "their own sandbox stopped: said, with the start button, and nothing is made into it");
+  why.kids[0]!.press!();
+  assert.deepEqual(went, [{ start: true }]);
 });
 
 test("\"@Bob …\" typed to Ada is said to Bob; a name mid-sentence, an unknown name and the agent's own are not", () => {
@@ -1211,12 +1235,13 @@ test("the plus opens on the three ways to make an agent; each way is its own pag
   const kept = { made: null as unknown };
   const renderMember = pageFunction("renderMember", {
     member, shelf: kept, madeNotice: () => (made.push("notice"), fakeEl("div")), next: { agents: {} }, $: (id: string) => (id === "member-inner" ? Object.assign(inner, { replaceChildren: () => { inner.kids.length = 0; } }) : title), t: (key: string) => key,
+    memberTarget: () => (made.push("where"), fakeEl("div")), // where it goes, said on every page of the panel (INV-2420)
     newAgentChoices: () => (made.push("choices"), fakeEl("div")), newAgentBack: () => (made.push("back"), fakeEl("button")),
     templateList: () => (made.push("templates"), fakeEl("div")), importBlock: () => (made.push("import"), fakeEl("div")),
     closeMember: () => {}, el: fakeEl, field: () => { throw new Error("the blank form is not drawn until it is chosen"); },
   });
   renderMember(); member.way = "template"; renderMember(); member.way = "import"; renderMember();
-  assert.deepEqual(made, ["choices", "back", "templates", "back", "import"]);
+  assert.deepEqual(made, ["where", "choices", "where", "back", "templates", "where", "back", "import"]);
   kept.made = { notes: [] }; made.length = 0; renderMember();
   assert.deepEqual(made, ["notice"], "what a create left waiting is said in the panel before anything else (INV-2397)");
 
@@ -1842,4 +1867,94 @@ test("this computer in the conversation: two chips then +N, a grey one offline; 
   const prefixButton = (function find(node: Fake): Fake | undefined { return node.text.startsWith("ui.local.card.alwaysPrefix") ? node : node.kids.map(find).find(Boolean); })(card)!;
   prefixButton.press!();
   assert.equal(JSON.stringify(posted), JSON.stringify([["/api/approve", { id: "a1", scope: "always", prefix: true }]]), "the pattern, as chosen on the card");
+});
+
+test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end and offers ↑ Back where you were, and sending, switching agents or scrolling away retires the return spot (INV-2411)", () => {
+  const bar = { hidden: true }, btn = { textContent: "", dataset: {} as Record<string, string> };
+  const children = [
+    { dataset: { topic: "feishu:1" }, top: -320, bottom: -20, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
+    { dataset: { entry: "4" }, top: 18, bottom: 180, getBoundingClientRect() { return { top: this.top, bottom: this.bottom }; } },
+  ];
+  const thread = { children, style: { paddingBottom: "" } };
+  const view = {
+    scrollHeight: 3000,
+    scrollTop: 2100,
+    clientHeight: 900,
+    style: { overflowAnchor: "" },
+    getBoundingClientRect: () => ({ top: 0, bottom: 900 }),
+    querySelector: (sel: string) => (sel === ".thread" ? thread : null),
+  };
+  const next = { view: "chat", scrollTop: 2100, atEnd: true };
+  const chat = { agentId: "ada", loadedFor: "ada", conversation: "main", find: "", entries: [{}, {}, {}, {}, {}] as unknown[] };
+  const chatJump = { saved: null as unknown, landed: false, count: -1, unseen: 0 };
+  const t = (key: string, vars?: Record<string, unknown>) => key + (vars ? `(${Object.values(vars).join("|")})` : "");
+  const tCount = (key: string, n: number) => `${n === 1 ? key + "One" : key}(${n})`;
+  const nodes: Record<string, unknown> = { "jump-bar": bar, "chat-jump": btn, view };
+  const globals: Record<string, unknown> = {
+    $: (id: string) => nodes[id], next, chat, chatJump, JUMP_SHOW_GAP: 200, t, tCount, Math, Array, JSON,
+    chatTarget: () => JSON.stringify([chat.agentId, chat.conversation]),
+  };
+  globals.clearChatJump = pageFunction("clearChatJump", globals);
+  globals.jumpAnchorKey = pageFunction("jumpAnchorKey", globals);
+  globals.captureJumpPlace = pageFunction("captureJumpPlace", globals);
+  globals.restoreJumpPlace = pageFunction("restoreJumpPlace", globals);
+  globals.noteChatJumpEntries = pageFunction("noteChatJumpEntries", globals);
+  globals.scrollToEnd = pageFunction("scrollToEnd", globals);
+  globals.renderChatJump = pageFunction("renderChatJump", globals);
+  const renderChatJump = globals.renderChatJump as (v?: unknown) => void;
+  const noteChatJumpEntries = globals.noteChatJumpEntries as (v?: unknown) => void;
+  const pressChatJump = pageFunction("pressChatJump", globals) as () => void;
+  const clearChatJump = globals.clearChatJump as () => void;
+
+  // 1. At the bottom with no saved place: hidden.
+  noteChatJumpEntries(view);
+  renderChatJump(view);
+  assert.equal(bar.hidden, true, "quiet at the bottom of the thread");
+
+  // 2. Scrolled slightly (< 200 px) with no new messages: still hidden.
+  view.scrollTop = 1980;
+  renderChatJump(view);
+  assert.equal(bar.hidden, true, "a tiny nudge does not flash a button");
+
+  // 3. Scrolled up into history: shows ↓ Latest.
+  view.scrollTop = 600;
+  renderChatJump(view);
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpLatest", "latest", undefined]);
+
+  // 4. While reading history, 2 new messages arrive: pill switches to ↓ 2 new with accent mark.
+  chat.entries.push({}, {});
+  noteChatJumpEntries(view);
+  renderChatJump(view);
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpNew(2)", "latest", "1"]);
+
+  // 5. Press pill: captures visible entry:4 + offset 18, jumps to the end, clears unseen, and offers ↑ Back where you were.
+  pressChatJump();
+  assert.equal(view.scrollTop, 3000, "jumped to the newest message");
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpBack", "back", undefined]);
+
+  // 6. Suppose an earlier topic expanded above entry:4 so entry:4 shifted down by +140 px; pressing Back lands on entry:4 at its exact 18 px offset!
+  // At scrollTop=3000, suppose entry:4 is currently at viewport top -2262 (meaning its document Y shifted from 618 to 758).
+  children[1]!.top = 758 - view.scrollTop;
+  children[1]!.bottom = children[1]!.top + 162;
+  pressChatJump();
+  assert.equal(view.scrollTop, 740, "restored by anchor + offset (758 - 18 = 740) despite height changes above it");
+  assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode], [false, "ui.next.chat.jumpLatest", "latest"], "back in history, ↓ Latest is ready again");
+
+  // 7. Jump to bottom again, then scroll up manually past 200 px, then scroll back to bottom: old return spot is retired!
+  children[1]!.top = 18; children[1]!.bottom = 180;
+  pressChatJump();
+  assert.equal(btn.dataset.mode, "back");
+  view.scrollTop = 1800; // gap = 300 >= 200: user scrolled up on their own
+  renderChatJump(view);
+  assert.equal(btn.dataset.mode, "latest");
+  view.scrollTop = 2100; // back at bottom manually
+  renderChatJump(view);
+  assert.equal(bar.hidden, true, "scrolling away retired the stale return spot");
+
+  // 8. Jump to bottom again, then send a message or switch agents (clearChatJump): retired immediately.
+  view.scrollTop = 500; renderChatJump(view);
+  pressChatJump();
+  assert.equal(bar.hidden, false);
+  clearChatJump(); renderChatJump(view);
+  assert.equal(bar.hidden, true, "sending a message or switching agents clears Back where you were");
 });
