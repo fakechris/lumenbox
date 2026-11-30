@@ -120,7 +120,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
     lastUsed: { AIMDR_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
   // What the vault holds by the time a button is pressed: a card has since lent the key to Bob as well.
   const now = { ...team.vault, secrets: [{ ...team.vault.secrets[0]!, grants: [...team.vault.secrets[0]!.grants, { holder: "agent:bob" }] }] };
-  const { secretsBlock } = pageFunctions(["secretHolder", "secretHoldersTyped", "secretsBlock"], {
+  const { secretHolder, secretsBlock } = pageFunctions(["secretHolder", "secretHoldersTyped", "secretsBlock"], {
     team, next: { agents: { ada: { id: "ada", name: "Security operations" }, bob: { id: "bob", name: "Ops, night" }, ops: { id: "ops", name: "Ops" } } }, el: fakeEl, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
     postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ secrets: [] }); }, getJson: () => Promise.resolve(now),
     labelled: (_label: string, node: unknown) => node, listOf: (text: string) => text.split(","), toast: () => {}, failed: () => {}, render: () => {}, Date,
@@ -145,7 +145,8 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   Object.assign(holders!, { focus() {} }); holders!.value = "Nobody"; id!.value = "AIMDR_COPILOT_API_KEY"; save!.press!();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(posts.length, sent, "a holder naming no agent is never saved as a grant");
-  holders!.value = "agent:zed"; save!.press!(); // a holder off this page's roster, as the list shows it
+  assert.equal(secretHolder!("agent:zed"), "zed (no longer an agent here)");
+  holders!.value = "agent:zed"; save!.press!(); // a holder off this page's roster
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:zed" }]);
 });

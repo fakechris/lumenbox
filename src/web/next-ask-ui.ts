@@ -23,7 +23,7 @@ export const NEXT_ASK_CSS = `
 .card-ask .ask-what { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-ask .ask-fields { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .card-ask .ask-fields input { flex: 1 1 200px; min-width: 0; padding-top: 3px; padding-bottom: 3px; }
-.card-ask .ask-fields select { flex: 0 1 auto; max-width: 100%; }
+.card-ask .ask-fields select { flex: none; max-width: 100%; }
 .card-ask .ask-fields .act { padding: 2px 10px; }
 .card-ask .ask-means { font-size: 12.5px; line-height: 1.35; }
 .card-ask .ask-means[data-warn] { color: var(--warn); font-weight: 600; }
@@ -34,7 +34,8 @@ export const NEXT_ASK_CSS = `
 /* Opened, the whole card scrolls with Save kept in view: the fields keep their height rather than squeezing under the details. */
 .needdock[data-open] .card-ask .ask-items { flex: none; overflow: visible; }
 /* Settings → Team → Secrets (INV-2496): who holds a secret, where, and its last use wrap inside the panel. */
-.setting .fact.secret-row > span { flex: 1; min-width: 0; } .setting .fact.secret-row .why { white-space: normal; overflow-wrap: anywhere; }
+.setting.secrets > .why { white-space: normal; } .setting .fact.secret-row { align-items: flex-start; }
+.setting .fact.secret-row > .act, .setting .fact.secret-row > .act-danger { flex: none; } .setting .fact.secret-row > span { flex: 1; min-width: 0; } .setting .fact.secret-row .why { white-space: normal; overflow-wrap: anywhere; }
 `;
 
 export const NEXT_ASK_JS = `

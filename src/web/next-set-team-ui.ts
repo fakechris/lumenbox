@@ -293,10 +293,11 @@ function scopesBlock() {
   return box;
 }
 
-/** A grant's holder as a person reads it: an agent by its name, anything else as written. */
+/** A grant's holder as a person reads it: an agent by its name, one no longer here by its id and so, anything else as written. */
 function secretHolder(holder) {
-  var agent = holder.indexOf("agent:") === 0 && next.agents ? next.agents[holder.slice(6)] : null;
-  return agent ? agent.name : holder;
+  if (holder.indexOf("agent:") !== 0 || !next.agents) return holder;
+  var agent = next.agents[holder.slice(6)];
+  return agent ? agent.name : t("ui.next.team.agentGone", { who: holder.slice(6) });
 }
 
 /**
@@ -310,6 +311,8 @@ function secretHoldersTyped(text, held) {
   ids.forEach(function (id) { var name = String(agents[id].name || ""); if (name.indexOf(",") >= 0) commaNamed[low(name)] = (commaNamed[low(name)] || []).concat([id]); });
   var one = function (said) {
     if (said === "*" || said.indexOf("agent:") === 0 || said.indexOf("principal:") === 0 || held.indexOf(said) >= 0) return said;
+    var had = held.filter(function (h) { return h === "agent:" + said || secretHolder(h).toLowerCase() === said.toLowerCase(); });
+    if (had.length === 1) return had[0];
     var found = ids.filter(function (id) { return id.toLowerCase() === said.toLowerCase() || String(agents[id].name || "").toLowerCase() === said.toLowerCase(); });
     return found.length === 1 ? "agent:" + found[0] : null;
   };
@@ -335,6 +338,7 @@ function secretsBlock() {
   // A change is made to the grants as they are now, not as this page last read them: a card may have granted since (INV-2496).
   var fresh = function (id, then) { getJson("/api/vault").then(function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
   var put = function (body, after) { postJson("/api/vault", body).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); after(); render(); }, failed); };
+  box.classList.add("secrets");
   box.appendChild(el("h2", "group", t("ui.next.team.secrets")));
   box.appendChild(el("p", "why", t("ui.next.team.secretsNote")));
   (team.vault.secrets || []).forEach(function (secret) {
@@ -346,7 +350,7 @@ function secretsBlock() {
     var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", last, (secret.domains || []).join(", "),
       (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
     var text = el("span", ""); text.appendChild(el("b", "", secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
-    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
+    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0 && next.agents && next.agents[grant.holder.slice(6)]; }).forEach(function (grant) {
       var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
       flip.addEventListener("click", function () {
         fresh(secret.id, function (now) {
