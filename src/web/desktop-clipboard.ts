@@ -1,11 +1,19 @@
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import type { BoxClient } from "../box/client.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
+import { isDisplayIndex } from "../protocol/index.ts";
 import { apiError } from "./api-error.ts";
+import { withReopenNotice, type ReopenWords } from "./desktop-streams.ts";
 
+// The clipboard, both directions. A VNC canvas is not a text field: without
+// this, anything the user wants in the box has to be retyped by hand, and
+// anything an agent leaves on the clipboard is stuck there.
 export async function desktopClipboard(client: BoxClient | undefined, display: number, body: Record<string, unknown>) {
   if (!client) return { status: 503, body: apiError("box-unavailable") };
   try {
+    // Text present means write, absent means read: one route, because the two
+    // are the same operation from the page's point of view.
     const result = typeof body.text === "string"
       ? await client.writeClipboard(body.text, display, body.paste === true ? true : undefined)
       : await client.readClipboard(display);
@@ -13,6 +21,45 @@ export async function desktopClipboard(client: BoxClient | undefined, display: n
   } catch (error) {
     return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
   }
+}
+
+export async function desktopClipboardRoute(
+  upstream: string, url: URL, client: () => BoxClient | undefined, readJson: () => Promise<Record<string, unknown>>
+) {
+  const clipboard = /^\/vnc(?:-ro)?\/(\d+)\/clipboard(?:\?|$)/.exec(upstream);
+  if (!clipboard) return;
+  // HTTP uses the page's live session and scope; a one-use ticket only opens the socket.
+  if (upstream.startsWith("/vnc-ro/") || url.searchParams.get("mode") === "view") {
+    return { status: 403, body: apiError("desktop-control-refused") };
+  }
+  const display = Number(clipboard[1]);
+  if (!isDisplayIndex(display)) return { status: 404, body: apiError("desktop-path-unknown", { path: url.pathname }) };
+  return desktopClipboard(client(), display, await readJson());
+}
+
+/** What the desktop page says when its stream ends (desktop-streams.ts), in the reader's language. */
+const desktopClosedWords = (locale: Locale): ReopenWords => ({
+  closed: tr("page.desktop.closed", locale), idle: tr("page.desktop.idle", locale), revoked: tr("page.desktop.revoked", locale),
+  reconnecting: tr("page.desktop.reconnecting", locale), still: tr("page.desktop.still-closed", locale), reopen: tr("page.desktop.reopen", locale),
+});
+
+export function sendDesktopPage(
+  response: IncomingMessage, res: ServerResponse, status: number, headers: IncomingHttpHeaders,
+  canDrive: boolean, ticketsRequired: () => boolean, localeOf: () => Locale,
+): void {
+  const chunks: Buffer[] = [];
+  response.on("data", (chunk: Buffer) => chunks.push(chunk));
+  response.on("end", () => {
+    const locale = localeOf();
+    let html = Buffer.concat(chunks).toString("utf8");
+    if (canDrive) html = withDesktopClipboard(html, locale);
+    // The notice explains when a stream ends: a spent ticket cannot reopen it (desktop-streams.ts).
+    if (ticketsRequired()) html = withReopenNotice(html, desktopClosedWords(locale));
+    const body = Buffer.from(html, "utf8");
+    const { "content-length": _length, "content-encoding": _encoding, "transfer-encoding": _transfer, ...rest } = headers;
+    res.writeHead(status, { ...rest, "content-length": body.length });
+    res.end(body);
+  });
 }
 
 export function withDesktopClipboard(html: string, locale: Locale): string {

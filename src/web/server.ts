@@ -107,11 +107,10 @@ import { originRefusal, securityHeaders } from "./browser-guard.ts";
 import { appendTokenRecord, TOKENS_LEDGER, tokenLedger, type TokenRecord } from "./token-ledger.ts";
 import { recentSignIn } from "./recent-sign-in.ts";
 import { boxTokenRoute } from "./box-token-routes.ts"; // R7, R8 (docs/106 §5)
-import { desktopClipboard, withDesktopClipboard } from "./desktop-clipboard.ts";
-import { isDisplayIndex } from "../protocol/index.ts";
+import { desktopClipboard, desktopClipboardRoute, sendDesktopPage } from "./desktop-clipboard.ts";
 import {
   DESKTOP_IDLE_MS, DESKTOP_SESSIONS_LEDGER, DesktopStreams, DesktopTickets, REVOKED_CLOSE_CODE, closeFrame, desktopSessionLedger, grantedMode, pageAddressWith, ticketIn,
-  withReopenNotice, withoutTicket, type HeldStream, type ReopenWords, type StreamEnd, type StreamOpen,
+  withoutTicket, type HeldStream, type StreamEnd, type StreamOpen,
 } from "./desktop-streams.ts";
 import { clientAddress, signInGuard, signInLedger, trustedProxies, SIGN_INS_LEDGER, type SignInDoor, type SignInGuard } from "./sign-in-limits.ts";
 import {
@@ -2762,11 +2761,23 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // boxd requires the token on everything but /health and the VNC stream.
           authorization: `Bearer ${origin.token}`,
           ...(isPage ? { "accept-encoding": "identity" } : {}),
+          // Off local the page's address holds a ticket, and a Referer would carry it into the box's logs.
           ...(ticketsRequired() ? { referer: "" } : {}),
         },
       },
       response => {
-        // An iframe whose desktop is not up gets a self-reloading page, never raw JSON.
+        // No banner on the desktop page, embedded or standalone (2026-09-02, Chris): the
+        // box-class sentence lives in the main UI as #boxnotice, and on the page it covered
+        // the desktop's top edge — and, injected into a response boxd serves without a
+        // charset, came out as mojibake. The page itself is marked no-store, so a browser
+        // that cached the bannered version does not keep showing it after the server stopped sending it.
+        //
+        // Not ready is a page too, never JSON. Before a desktop is up boxd answers the page
+        // request with a JSON error, and a browser renders JSON in its own viewer — a white
+        // box with a "Pretty-print" checkbox, which is what the pane showed on every start
+        // (2026-09-08, Chris). The iframe's src never changes afterwards, so it never
+        // recovered either. The waiting page is black like the desktop and reloads itself
+        // until noVNC answers.
         const status = response.statusCode ?? 502;
         if (isPage && status >= 400) {
           for (const agent of registry.agentsIn(boxId ?? registry.box.id)) desktopPagesReady.delete(agent.id);
@@ -2786,18 +2797,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           ? { ...response.headers, "cache-control": "no-store" }
           : response.headers;
         if (isPage && /text\/html/.test(String(response.headers["content-type"] ?? ""))) {
-          const chunks: Buffer[] = [];
-          response.on("data", (chunk: Buffer) => chunks.push(chunk));
-          response.on("end", () => {
-            const locale = requestLocaleOf(res.req);
-            let html = Buffer.concat(chunks).toString("utf8");
-            if (page[1] === "vnc") html = withDesktopClipboard(html, locale);
-            if (ticketsRequired()) html = withReopenNotice(html, desktopClosedWords(locale));
-            const body = Buffer.from(html, "utf8");
-            const { "content-length": _length, "content-encoding": _encoding, "transfer-encoding": _transfer, ...rest } = headers;
-            res.writeHead(status, { ...rest, "content-length": body.length });
-            res.end(body);
-          });
+          sendDesktopPage(response, res, status, headers, page[1] === "vnc", ticketsRequired, () => requestLocaleOf(res.req));
           return;
         }
         res.writeHead(status, headers);
@@ -2835,12 +2835,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
     req.pipe(upstream);
   }
-
-  /** What the desktop page says when its stream ends (desktop-streams.ts), in the reader's language. */
-  const desktopClosedWords = (locale: ReturnType<typeof requestLocaleOf>): ReopenWords => ({
-    closed: tr("page.desktop.closed", locale), idle: tr("page.desktop.idle", locale), revoked: tr("page.desktop.revoked", locale),
-    reconnecting: tr("page.desktop.reconnecting", locale), still: tr("page.desktop.still-closed", locale), reopen: tr("page.desktop.reopen", locale),
-  });
 
   function sendDesktopWaiting(res: ServerResponse, reason: string, loading?: boolean): void {
     const page = desktopWaitingPage(reason, requestLocaleOf(res.req), loading);
@@ -3504,8 +3498,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // noVNC, its socket and its clipboard share a desktop prefix and origin.
+        // noVNC and its assets. `path` tells noVNC to open its socket under the
+        // same prefix, so the whole desktop lives on this origin.
         if (url.pathname.startsWith("/desktop/")) {
+          // Same choice as the upgrade: the page and the socket it opens must come from the same
+          // stack, or a viewer would be served a page pointing at a stream they are refused.
+          // Off local the page's address carries a ticket for the socket (desktop-streams.ts): never passed on to the box.
           const drives = mayDriveDesktop(gatewayCaller, webIdentity === undefined ? undefined : principals.roleOf(webIdentity));
           const asked = ticketsRequired() ? grantedMode(url.searchParams.get("mode"), drives) : undefined;
           const desktop = desktopRouteOf(url.pathname, asked === undefined ? url.search : withoutTicket(url.search), asked === undefined ? drives : asked === "control");
@@ -3514,14 +3512,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           if (!mayReadBox(desktop.boxId ?? registry.box.id)) { send(res, 403, apiError("desktop-not-yours")); return; }
-          const clipboard = req.method === "POST" && /^\/vnc(?:-ro)?\/(\d+)\/clipboard(?:\?|$)/.exec(desktop.upstream);
-          if (clipboard) {
-            // HTTP uses the page's live session and scope; a one-use ticket only opens the socket.
-            if (desktop.upstream.startsWith("/vnc-ro/") || url.searchParams.get("mode") === "view") { send(res, 403, apiError("desktop-control-refused")); return; }
-            const display = Number(clipboard[1]);
-            if (!isDisplayIndex(display)) { send(res, 404, apiError("desktop-path-unknown", { path: url.pathname })); return; }
-            const answer = await desktopClipboard(orchestrator.boxClientById(desktop.boxId ?? registry.box.id), display, await readJson(req));
-            send(res, answer.status, answer.body); return;
+          if (req.method === "POST") {
+            const answer = await desktopClipboardRoute(desktop.upstream, url,
+              () => orchestrator.boxClientById(desktop.boxId ?? registry.box.id), () => readJson(req));
+            if (answer) { send(res, answer.status, answer.body); return; }
           }
           const page = /^\/(?:vnc|vnc-ro)\/(\d+)(?:\/(?:vnc\.html)?)?(?:\?|$)/.exec(desktop.upstream);
           if (page) {

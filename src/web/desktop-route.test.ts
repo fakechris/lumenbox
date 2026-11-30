@@ -122,6 +122,11 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   ]);
   const registry = new AgentRegistry();
   const worker = registry.create({ name: "Worker" });
+  const privateBox = registry.attachBox({
+    id: "ann-private", name: "Ann's box", kind: "attached", members: ["ann"],
+    displayFloor: 1, workDir: "/work", createdAt: new Date().toISOString(),
+  });
+  const privateWorker = registry.create({ name: "Private worker", boxId: privateBox.id });
   const index = registry.displayIndexFor(worker.id);
   let base = "";
   stop = await startWebServer({
@@ -163,9 +168,10 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   assert.equal(await pageFor(vic), `/vnc-ro/${index}/app/ui.js`);
   assert.equal(await pageFor(dee), `/vnc/${index}/app/ui.js`);
 
-  const clip = (body: Record<string, unknown>, headers = { authorization: "Bearer t0k" }) =>
+  const clip = (body: Record<string, unknown>, headers: Record<string, string> = { authorization: "Bearer t0k" }) =>
     post("/api/clipboard", { agent: worker.id, ...body }, headers);
   assert.equal((await post("/api/clipboard", { agent: worker.id, text: "not allowed", paste: true }, { cookie: vic })).status, 403);
+  assert.equal((await clip({ agent: privateWorker.id, text: "not allowed", paste: true }, { cookie: dee })).status, 403);
   assert.equal((await clip({ agent: "unknown", text: "no desktop", paste: true })).status, 404);
   assert.deepEqual(await (await clip({ text: "to the desktop", paste: true })).json(), { text: "to the desktop" });
   assert.deepEqual(await (await clip({ text: "" })).json(), { text: "" });
