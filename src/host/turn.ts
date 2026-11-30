@@ -1563,7 +1563,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   /** The quote gate fires at most once: it is a check, not a negotiation. */
   let quotesChecked = false;
 
-  let ended = false, endedHow: string | undefined;
+  let ended = false, endedHow: string | undefined, yieldedToPerson = false;
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
@@ -1578,6 +1578,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     if (ended) return;
     ended = true;
     endedHow = how;
+    yieldedToPerson = category === SEND_NOW;
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
       // A request the host carried across budgets is over when this turn answers (INV-1823): its own
       // pursuit, which the loop closes just after, is not something the work still waits on.
@@ -2265,6 +2266,7 @@ ${outcome.text}`;
         turnId,
         conversation,
         how: endedHow === "waiting_confirmation" && !questionDelivered ? "empty_output" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
+        ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
         worked: [...toolsUsedThisTurn].some(isWorkingTool),
         cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),

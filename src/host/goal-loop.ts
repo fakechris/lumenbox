@@ -48,6 +48,7 @@ export interface GoalTurnReport {
   how: string;
   /** A bounded execution slice ending normally, distinct from an execution failure. */
   stopReason?: "turn_budget" | "rounds" | "spend_limit" | "person";
+  yieldedToPerson?: true;
   /** Whether any tool outside the bookkeeping set ran. */
   worked: boolean;
   /** The turn's final text, when it had one. Delivered only for a finish-only turn. */
@@ -302,6 +303,13 @@ export class GoalLoop {
     const cost = accountedGoalCost(pursuit.spent.cost, report.cost ?? 0, budget);
     if (pursuit.status !== "active" || (run !== undefined && (task.assigneeId !== run.agentId || task.conversation !== run.conversation))) {
       this.deps.tasks.setPursuit(task.id, p => ({ ...p, spent: { ...p.spent, cost: Math.max(p.spent.cost, cost), activeMs: p.spent.activeMs + elapsed } }), "executor ended after Goal ownership moved; cost only");
+      return;
+    }
+
+    if (report.yieldedToPerson) {
+      this.deps.tasks.setPursuit(task.id, current => ({
+        ...current, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
+      }), "continuation yielded to a person's Send now");
       return;
     }
 

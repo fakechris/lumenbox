@@ -200,6 +200,20 @@ test("a failed continuation is retried with backoff, and after the retries the g
   } finally { h.cleanup(); }
 });
 
+test("a continuation yielding to Send now accounts for spend without increasing the failure streak", async () => {
+  const h = harness();
+  try {
+    h.tasks.setPursuit(h.task.id, p => ({ ...p, spent: { ...p.spent, errorStreak: MAX_CONTINUATION_RETRIES } }), "prior failures");
+    h.loop.onTurnFinished("nova"); h.fire();
+    const wake = h.wakes.at(-1)!;
+    h.loop.turnStarting("nova", CONV, [{ id: "g1", fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
+    await h.loop.turnEnded({ marker: wake.goal!, how: "incomplete", yieldedToPerson: true, worked: true, cost: 12 });
+    assert.equal(h.pursuit().status, "active");
+    assert.equal(h.pursuit().spent.errorStreak, MAX_CONTINUATION_RETRIES);
+    assert.equal(h.pursuit().spent.cost, 12);
+  } finally { h.cleanup(); }
+});
+
 test("a continuation a person stopped pauses the goal at once: no retry undoes the Stop (INV-2421)", async () => {
   const h = harness();
   try {
