@@ -18,6 +18,8 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.doors.copyCallback": ["复制回调地址", "Copy callback URL"],
   "ui.next.screen.offline": ["沙盒未连接", "Sandbox not connected"],
   "ui.next.screen.offlineNote": ["连接{name}后，就能在这里查看桌面。", "Connect {name} to see its desktop here."],
+  "ui.next.screen.offlineFiles": ["连接{name}后，就能在这里查看它的文件。", "Connect {name} to see its files here."],
+  "ui.next.screen.filesNote": ["这个沙盒工作目录里的文件", "Files in this sandbox's work folder"],
   "ui.next.screen.computers": ["打开沙盒列表", "Open Sandboxes"],
   "ui.next.boxset.resetNote": ["这会永久删除这个沙盒的工作目录、已安装的软件、浏览器登录状态和桌面更改。保存在沙盒外的文件不会受影响。", "This permanently deletes this sandbox’s work folder, installed software, browser sign-ins, and desktop changes. Files saved outside this sandbox are kept."],
   "ui.next.boxset.resetLabel": ["输入{name}确认", "Type {name} to confirm"],

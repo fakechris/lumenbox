@@ -16,6 +16,8 @@ import { BOXES_FILENAME } from "../box/boxes.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { Principals } from "../host/principals.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { OWNER_ID } from "../host/installation.ts";
+import { makeSession, SESSION_COOKIE, sessionKey } from "./session.ts";
 import { startWebServer } from "./server.ts";
 
 /** A port the OS hands out; one per server, so the second never races the first one's close. */
@@ -67,7 +69,9 @@ test("Files lists and downloads from the requested box for its members only", as
     } });
     const list = "/api/files?boxId=alice-box", download = "/api/file?boxId=alice-box&path=" + encodeURIComponent(work + "/alice-47.md");
     assert.doesNotMatch(await (await get("/api/boxes", "bob")).text(), /alice-box/);
-    assert.equal((await get(list, "bob")).status, 403);
+    const outsider = await fetch(`http://127.0.0.1:${port}${list}`, { headers: { authorization: "Bearer t0k", "x-agentbox-user": "web:bob", "x-agentbox-role": "viewer", "accept-language": "en" } });
+    assert.equal(outsider.status, 403);
+    assert.deepEqual(await outsider.json(), { code: "box-not-yours", error: "This sandbox is open only to its members, and you are not one. An admin can add you." });
     assert.equal((await get(download, "bob")).status, 403);
     assert.equal((await get(list + "&dir=" + encodeURIComponent(work + "/../outside"), "alice")).status, 403);
     assert.deepEqual(calls, []);
@@ -92,6 +96,52 @@ test("Files lists and downloads from the requested box for its members only", as
     boxd.close();
     if (previous.home === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous.home;
     if (previous.gateway === undefined) delete process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY; else process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = previous.gateway;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a personal installation's Owner lists every sandbox's files, signed in or not; a stopped one says so (INV-2493)", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agentbox-owner-files-")), previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  const boxd = createHttpServer(async (req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/health") { res.end(JSON.stringify({ protocol: BOXD_PROTOCOL })); return; }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const input = JSON.parse(Buffer.concat(chunks).toString()) as { path: string; work_only?: true };
+    res.end(JSON.stringify({ path: input.path, work_only: input.work_only, entries: [{ name: "report.md", type: "file", size: 6 }] }));
+  });
+  let stop: (() => void) | undefined;
+  try {
+    const boxPort = await freePort();
+    await new Promise<void>(resolve => boxd.listen(boxPort, "127.0.0.1", resolve));
+    const boxUrl = `http://127.0.0.1:${boxPort}`, tokenFile = join(home, "box.token");
+    writeFileSync(tokenFile, "fixture");
+    new Principals().save([{ id: OWNER_ID, name: "Chris", role: "admin", identities: ["web:chris"] }]);
+    const roster = join(home, "principals.json"), file = JSON.parse(readFileSync(roster, "utf8")) as Record<string, unknown>;
+    writeFileSync(roster, JSON.stringify({ ...file, installation: { mode: "single-machine", ownerId: OWNER_ID } }));
+    const registry = new AgentRegistry(join(home, "agents"));
+    // Closed to an id from before the roster's people were merged: on a personal installation that can only be stale.
+    registry.attachBox({ id: "kept", name: "kept", kind: "attached", members: ["p-before-merge"], workDir: "/home/box/work", endpoint: { baseUrl: boxUrl, tokenFile }, displayFloor: 10, createdAt: new Date().toISOString() });
+    registry.attachBox({ id: "grok", name: "grok", kind: "attached", members: "everyone", workDir: "/home/box/work", endpoint: { baseUrl: "http://127.0.0.1:9", tokenFile }, displayFloor: 20, createdAt: new Date().toISOString() });
+    const port = await freePort();
+    stop = await startWebServer({ port, host: "127.0.0.1", token: "t0k", desktop: true, onLog: () => {}, boxProvisioner: new AttachedBoxProvisioner({ baseUrl: boxUrl, token: "fixture" }) });
+    const signedIn = `${SESSION_COOKIE}=${encodeURIComponent(makeSession("web:chris", sessionKey("t0k")))}`;
+    for (const headers of [{ authorization: "Bearer t0k" }, { authorization: "Bearer t0k", cookie: signedIn }] as Record<string, string>[]) {
+      const get = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { ...headers, "accept-language": "en" } });
+      for (const path of ["/api/files", `/api/files?boxId=${registry.box.id}`, "/api/files?boxId=kept"]) {
+        const listed = await get(path);
+        assert.equal(listed.status, 200, `${path} ${headers.cookie ? "signed in" : "by the installation's credential"}`);
+        assert.deepEqual(((await listed.json()) as { entries: unknown }).entries, [{ name: "report.md", type: "file", size: 6 }]);
+      }
+      const stopped = await get("/api/files?boxId=grok");
+      assert.equal(stopped.status, 503);
+      assert.equal(((await stopped.json()) as { code: string }).code, "box-not-running");
+    }
+  } finally {
+    stop?.();
+    boxd.close();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
   }
 });

@@ -15,7 +15,7 @@ import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import { ACCESS_PREFIX, DeviceStore } from "../device-credentials.ts";
 import { DeviceSignIns, type PairingFor } from "../device-sign-in.ts";
-import { reachOf } from "../reach.ts";
+import { ownerMark, reachOf } from "../reach.ts";
 import { IdempotencyStore } from "../idempotency.ts";
 import type { McpTokenStore } from "../mcp-tokens.ts";
 import type { Attempt, SignInDoor, SignInGuard } from "../sign-in-limits.ts";
@@ -123,7 +123,7 @@ export function mountClientApi(server: {
   const agentWatch = setInterval(noteAgents, 5_000);
   agentWatch.unref();
   const world: ClientWorld = {
-    reachOf: person => reachOf(() => ({ personId: person.id, known: true }), {
+    reachOf: person => reachOf(() => ({ personId: person.id, known: true, ...ownerMark(principals.installation(), person.id) }), {
       boxById: id => registry.boxById(id), boxIdOf: id => (registry.has(id) ? registry.boxOf(id).id : undefined), unavailable: server.unavailable,
     }),
     agents: () => registry.list().map(record => {

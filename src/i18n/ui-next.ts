@@ -293,7 +293,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.screen.files": ["文件", "Files"],
   "ui.next.screen.full": ["在新窗口打开并接管", "Open in a new window and take over"],
   "ui.next.screen.none": ["这个智能体没有可显示的桌面。", "This agent has no desktop to show."],
-  "ui.next.screen.empty": ["这里还没有文件。", "No files here yet."],
+  "ui.next.screen.empty": ["这里还没有文件。智能体存进工作目录的文件会出现在这里。", "No files here yet. What the agent saves in its work folder appears here."],
   "ui.next.screen.label": ["它的沙盒", "Its sandbox"],
   "ui.next.side.settings": ["设置", "Settings"],
   "ui.next.side.auto": ["自动化", "Automation"],
