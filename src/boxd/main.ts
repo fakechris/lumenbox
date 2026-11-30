@@ -799,7 +799,7 @@ const routes: Record<string, Handler> = {
     return info;
   },
   "POST /clipboard/read": async (body: ClipboardReadRequest): Promise<ClipboardResult> => ({
-    text: await readClipboard(body.display ?? defaultDisplayIndex),
+    text: await readClipboard(body, defaultDisplayIndex),
   }),
   "POST /clipboard/write": async (body: ClipboardWriteRequest): Promise<ClipboardResult> => {
     const text = typeof body.text === "string" ? body.text : "";

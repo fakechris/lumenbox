@@ -17,6 +17,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import type { ClipboardReadRequest } from "../protocol/clipboard.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,9 +32,29 @@ function displayEnv(display: number): NodeJS.ProcessEnv {
   return { ...process.env, DISPLAY: `:${display}` };
 }
 
+const terminalClasses = new Set([
+  "xfce4-terminal", "xterm", "uxterm", "lxterminal", "gnome-terminal", "gnome-terminal-server",
+  "mate-terminal", "konsole", "qterminal", "tilix", "terminator", "alacritty", "kitty", "wezterm", "org.wezfurlong.wezterm",
+]);
+
+async function canCopyWithCtrlC(display: number): Promise<boolean> {
+  const options = { env: displayEnv(display), timeout: READ_TIMEOUT_MS };
+  try {
+    const { stdout: id } = await execFileAsync("xdotool", ["getactivewindow"], options);
+    const { stdout } = await execFileAsync("xprop", ["-id", id.trim(), "WM_CLASS"], options);
+    const classes = /^WM_CLASS\(STRING\) = "([^"]*)", "([^"]*)"/.exec(stdout);
+    return classes !== null && !classes.slice(1).some(name => terminalClasses.has(name.toLowerCase()));
+  } catch {
+    return false;
+  }
+}
+
 /** The CLIPBOARD selection — what Ctrl-V pastes — as text. Empty if nothing owns it. */
-export function readClipboard(display: number): Promise<string> {
-  return readSelection(display, "clipboard");
+export async function readClipboard({ display, after }: ClipboardReadRequest, defaultDisplay: number): Promise<string> {
+  const index = display ?? defaultDisplay;
+  // autocutsel can publish a terminal selection even though Ctrl+C interrupted a command.
+  if (after === "ctrl+c" && !(await canCopyWithCtrlC(index))) return "";
+  return readSelection(index, "clipboard");
 }
 
 type Selection = "clipboard" | "primary";

@@ -117,7 +117,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   };
   const handlers = new Map<string, Handler>(), copied: string[] = [];
   const writes: unknown[] = [], timers: (() => void)[] = [];
-  let held = "already in the box", focused = true;
+  let held = "already in the box", focused = true, terminal = false;
   let reads = 0, gestureWrites = 0, rejectGesture = false;
   class ClipboardItem {
     constructor(readonly data: Record<string, Promise<Blob>>) {}
@@ -143,7 +143,10 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
       assert.equal(path, "/desktop/b/another/3/clipboard");
       assert.equal(req.method, "POST");
       const body = JSON.parse(req.body);
-      if (body.text === undefined) { reads++; return { ok: true, json: () => ({ text: held }) }; }
+      if (body.text === undefined) {
+        reads++;
+        return { ok: true, json: () => ({ text: terminal && body.after === "ctrl+c" ? "" : held }) };
+      }
       writes.push({ ...body });
       if (body.text === "fail") return { ok: false, status: 503 };
       held = body.text;
@@ -199,7 +202,14 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   assert.equal(stopped, 3, "Ctrl+C still reaches the terminal");
   timers.shift()!();
   await idle();
-  assert.deepEqual(copied, [], "interrupting a terminal command does not export an unchanged selection");
+  assert.deepEqual(copied, [], "an unchanged clipboard is not exported");
+  terminal = true;
+  held = "selected in the terminal without copying";
+  key("c", { ctrlKey: true });
+  timers.shift()!();
+  await idle();
+  assert.deepEqual(copied, [], "a terminal interrupt does not export a changed selection");
+  terminal = false;
   key("c", { ctrlKey: true });
   held = "copied in the box";
   assert.deepEqual(copied, [], "the sandbox gets time to handle the copy shortcut");
@@ -210,6 +220,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   await idle();
   assert.equal(stopped, 4, "Cmd+C is not sent to the Linux desktop");
   assert.deepEqual(copied, [held], "Cmd+C does not export an unchanged selection either");
+  terminal = true;
   for (const [keyName, modifiers] of [["C", { ctrlKey: true, shiftKey: true }], ["Insert", { ctrlKey: true }]] as const) {
     key(keyName, modifiers);
     held = "copied in a terminal with " + keyName;
@@ -241,6 +252,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   await idle();
   assert.equal(copied.at(-1), held);
   context.ClipboardItem = ClipboardItem;
+  terminal = false;
   key("c", { ctrlKey: true });
   held = "copied just before switching back";
   focused = false;
@@ -249,6 +261,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   await idle();
   assert.equal(copied.at(-1), held, "blur finishes an explicit copy in the app if possible");
   focused = true;
+  terminal = true;
   const [pasteButton, copyButton] = body.children[1]!.children as ReturnType<typeof document.createElement>[];
   assert.deepEqual([pasteButton!.textContent, copyButton!.textContent], ["粘贴", "复制"]);
   pasteButton!.onclick();
@@ -268,6 +281,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   paste("older box");
   await idle();
   assert.equal(status().hidden, false);
+  assert.match(status().textContent, /沙盒的剪贴板.*Shift\+Insert.*粘贴/);
   assert.match(status().textContent, /更新沙盒/);
   paste("fail");
   await idle();

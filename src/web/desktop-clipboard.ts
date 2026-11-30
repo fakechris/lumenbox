@@ -16,7 +16,7 @@ export async function desktopClipboard(client: BoxClient | undefined, display: n
     // are the same operation from the page's point of view.
     const result = typeof body.text === "string"
       ? await client.writeClipboard(body.text, display, body.paste === true ? true : undefined)
-      : await client.readClipboard(display);
+      : await client.readClipboard(display, body.after === "ctrl+c" ? body.after : undefined);
     return { status: 200, body: result };
   } catch (error) {
     return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
@@ -100,10 +100,10 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       if (last === undefined) { last = text; return false; }
       return !!text && text !== last;
     }
-    function copy(clipboard, { force = false, gesture = false, delay } = {}) {
+    function copy(clipboard, { force = false, gesture = false, delay, after } = {}) {
       if (!clipboard) return;
       var attempt = ++revision;
-      var reading = seeded.then(function () { return delay; }).then(function () { return request({}); });
+      var reading = seeded.then(function () { return delay; }).then(function () { return request({after:after}); });
       function remember(got) {
         if (attempt === revision) last = got.text;
       }
@@ -142,6 +142,8 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       if (key === "v" || (key === "c" && event.metaKey)) event.stopImmediatePropagation();
       if (key === "c" && event.metaKey && navigator.clipboard?.write && typeof ClipboardItem === "function") {
         copy(navigator.clipboard, { gesture: true, delay: new Promise(function (resolve) { setTimeout(resolve, 300); }) });
+      } else if (key === "c" && event.ctrlKey && !event.shiftKey && !event.metaKey) {
+        scheduleCopy("ctrl+c");
       } else if (key === "c" || (key === "insert" && event.ctrlKey && !event.shiftKey && !event.metaKey)) scheduleCopy();
     }, true);
     document.addEventListener("paste", function (event) {
@@ -151,12 +153,12 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       paste(text);
     }, true);
     var copyTimer, blurClipboard;
-    function scheduleCopy() {
+    function scheduleCopy(after) {
       clearTimeout(copyTimer);
       blurClipboard = undefined;
       copyTimer = setTimeout(function () {
         copyTimer = undefined;
-        copy(document.hasFocus() ? navigator.clipboard : blurClipboard);
+        copy(document.hasFocus() ? navigator.clipboard : blurClipboard, { after: after });
       }, 300);
     }
     window.addEventListener("blur", function () {

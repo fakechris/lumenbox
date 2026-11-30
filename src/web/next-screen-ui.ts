@@ -202,7 +202,8 @@ function deskControls(agent) {
   hands.appendChild(hold); hands.appendChild(record); hands.appendChild(pin);
   clip2.appendChild(text); clip2.appendChild(paste); clip2.appendChild(copy);
   box.appendChild(hands); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name })));
-  box.appendChild(el("p", "why", t("ui.next.desk.clipboardHint"))); box.appendChild(clip2);
+  var clipHint = el("p", "why", t("ui.next.desk.clipboardHint"));
+  clipHint.append(el("br"), t("ui.next.desk.terminalCopyHint")); box.appendChild(clipHint); box.appendChild(clip2);
   return box;
 }
 

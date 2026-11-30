@@ -183,12 +183,14 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   assert.equal((await post("/desktop/99/clipboard", paste, { authorization: "Bearer t0k" })).status, 404);
   assert.deepEqual(await (await post(forDesktop, paste, { authorization: "Bearer t0k" })).json(), { text: paste.text, pasted: true });
   assert.deepEqual(await (await post("/desktop/2/clipboard", {}, { authorization: "Bearer t0k" })).json(), { text: "from the desktop" });
+  assert.deepEqual(await (await post(forDesktop, { after: "ctrl+c" }, { cookie: dee })).json(), { text: "from the desktop" });
   assert.deepEqual(clipboard, [
     { url: "/clipboard/write", body: { display: index, text: "to the desktop", paste: true } },
     { url: "/clipboard/write", body: { display: index, text: "" } },
     { url: "/clipboard/read", body: { display: index } },
     { url: "/clipboard/write", body: { display: index, ...paste } },
     { url: "/clipboard/read", body: { display: 2 } },
+    { url: "/clipboard/read", body: { display: index, after: "ctrl+c" } },
   ]);
   const served = async (cookie: string) => {
     const page = `${base}/desktop/${index}/vnc.html`;
