@@ -28,9 +28,10 @@ export const INHERITED_VARIABLES = [
   "TERM",
   "TMPDIR",
   "TZ",
-  // A GUI tool on a Linux host finds the person's desktop by these (the sandbox decides whether it may reach it).
+  // A GUI tool on a Linux host finds the person's desktop by these (Wayland's socket is under the runtime directory) (the sandbox decides whether it may reach it).
   "DISPLAY",
   "WAYLAND_DISPLAY",
+  "XDG_RUNTIME_DIR",
   // On a network behind a proxy nothing connects without these; under the sandbox the egress relay's own
   // replace them. A proxy URL with a password in it is the one credential this can pass: it is the network
   // the person's own terminal uses, and without it a command there reaches nothing.

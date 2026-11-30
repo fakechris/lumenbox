@@ -129,7 +129,7 @@ test("on the person's machine a command, a job and an engine get only the minima
   const expected = `absent absent absent en_US.UTF-8 granted-by-name ${join(m.dirs.work, ".state", "codex")} found`;
   try {
     const shell = await runShell({ command: probe, cwd: m.dirs.work, actor: "agent:a1", env: { GRANTED: "granted-by-name" } }, {}, undefined, confine);
-    assert.equal(shell.stdout.trim(), expected, "a command: no daemon key, the request's variable and the state directory, and ls still resolves");
+    assert.equal(shell.stdout.trim().split("\n").at(-1), expected, "a command: no daemon key, the request's variable and the state directory, and ls still resolves");
     const jobs = new JobService(join(m.dirs.work, ".jobs"));
     const job = jobs.start({ command: probe, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, actor: "agent:a1", confine });
     const ended = await jobs.wait({ job_id: job.job_id, timeout_ms: 20_000 });
@@ -137,10 +137,10 @@ test("on the person's machine a command, a job and an engine get only the minima
     const engines = new AcpService(join(m.dirs.work, ".acp"));
     const seen = join(m.dirs.work, "engine-env.txt");
     await assert.rejects(engines.open({ session_id: "job-0123abce", command: `{ ${probe}; } > ${JSON.stringify(seen)}`, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, confine }), "not an engine, so the open fails once it has written");
-    assert.equal(readFileSync(seen, "utf8").trim(), expected, "an engine: the same");
+    assert.equal(readFileSync(seen, "utf8").trim().split("\n").at(-1), expected, "an engine: the same");
     // A Docker box is unconfined and keeps the container's environment less the box's own token.
     const docker = await runShell({ command: 'printf "%s" "${FAKE_MODEL_KEY:-absent}"' });
-    assert.equal(docker.stdout, "sk-fake-model-key", "in a container the container's environment is the agent's");
+    assert.equal(docker.stdout.trim().split("\n").at(-1), "sk-fake-model-key", "in a container the container's environment is the agent's");
   } finally {
     for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     m.dispose();

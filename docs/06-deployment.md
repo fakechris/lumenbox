@@ -306,7 +306,7 @@ built in `src/host/host-sandbox.ts`:
   `env` would hand them to the model. A `RunOnHost` command, a stdio MCP server, and every
   command, job and engine of this computer's native environment get `minimalEnv`
   (`src/host/minimal-env.ts`): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`,
-  `TMPDIR`, `TZ`, `DISPLAY`/`WAYLAND_DISPLAY`, the proxy variables and the CA-bundle paths — then
+  `TMPDIR`, `TZ`, `DISPLAY`/`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR`, the proxy variables and the CA-bundle paths — then
   what the caller adds on purpose: the egress proxy and the sandbox's variables, an agent's state
   directories (native environment), the secrets the person granted for the call (`RunOnHost`'s
   `secretEnv`), a server's `env` block (MCP; a value may be `${NAME}` to pass one variable of the

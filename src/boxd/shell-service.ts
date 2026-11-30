@@ -353,7 +353,9 @@ export const SCRUBBED_ENV = [
 
 function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}): string {
   const cwdFile = `/tmp/boxd-session-${key}.cwd`;
-  const envFile = `/tmp/boxd-session-${key}.env`;
+  // `.exports`, not the `.env` a daemon before INV-2404 saved: that one holds the daemon's whole environment
+  // (`export -p` of a shell that inherited it), and restoring it would hand a key back to every later command.
+  const envFile = `/tmp/boxd-session-${key}.exports`;
   // Per-call variables (INV-784) are set again after the saved environment is restored,
   // and left out of the save: the session remembers `cd` and `export`, not which tool
   // call ran last, and a call token that outlived its call would be a wrong record.
