@@ -69,13 +69,21 @@ export class UploadSpool {
         done(null, chunk);
       },
     });
+    // The request is piped in, not part of the pipeline: a pipeline destroys every stream it holds on an error, and the
+    // request's socket is what the refusal goes back on. A request that ends before its body did is a cancel.
+    const sink = pipeline(count, createWriteStream(path, { mode: 0o600 }));
+    const cancelled = () => { if (!req.complete) count.destroy(new Error("cancelled")); };
+    req.once("close", cancelled); req.once("error", cancelled);
+    req.pipe(count);
     try {
-      await pipeline(req, count, createWriteStream(path, { mode: 0o600 }));
+      await sink;
     } catch {
+      req.unpipe(count);
       release();
       return { refused: over ? "upload-too-large" : "upload-cancelled" };
+    } finally {
+      req.off("close", cancelled); req.off("error", cancelled);
     }
-    if (req.readableAborted || (req as { aborted?: boolean }).aborted === true) { release(); return { refused: "upload-cancelled" }; }
     return { path, size, head: Buffer.concat(heads).subarray(0, 16), release };
   }
 }

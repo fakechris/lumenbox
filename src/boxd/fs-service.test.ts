@@ -205,6 +205,10 @@ test("a file written in parts arrives whole and not executable, in order only, c
   symlinkSync(join(OUTSIDE, "victim"), join(ROOT, "parts-link"));
   await assert.rejects(uploadPart({ path: join(ROOT, "parts-link"), id, offset: 0, base64: base64("x") }), /symlink/);
   await assert.rejects(uploadPart({ path: join(ROOT, "a"), id: "../x", offset: 0, base64: base64("x") }), /hex/);
+  writeFileSync(join(OUTSIDE, "kept.txt"), "outside");
+  symlinkSync(join(OUTSIDE, "kept.txt"), join(ROOT, `planted.${id}.part`));
+  await assert.rejects(uploadPart({ path: join(ROOT, "planted"), id, offset: 0, base64: base64("x") }), /symlink/, "a planted partial link is refused");
+  assert.equal(readFileSync(join(OUTSIDE, "kept.txt"), "utf8"), "outside", "and what it points at is untouched");
   await uploadPart({ path: join(ROOT, "left.bin"), id, offset: 0, base64: base64("half") });
   await uploadPart({ path: join(ROOT, "left.bin"), id, offset: 0, abort: true });
   assert.equal(readdirSync(ROOT).some(name => name.startsWith("left.bin")), false, "an abort removes what was written");

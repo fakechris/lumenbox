@@ -37,6 +37,7 @@ async function readerOf(source: FileSource): Promise<Reader> {
 export async function writeIntoBox(client: Pick<BoxClient, "uploadFile" | "uploadPart">, path: string, source: FileSource): Promise<void> {
   if ("base64" in source && Buffer.byteLength(source.base64, "base64") <= WHOLE_UPLOAD_MAX_BYTES) { await client.uploadFile(path, source.base64); return; }
   const reader = await readerOf(source), id = randomBytes(8).toString("hex");
+  let sent = false; // a part is in the sandbox: whatever fails from here, the parts go
   try {
     let offset = 0;
     do {
@@ -50,12 +51,17 @@ export async function writeIntoBox(client: Pick<BoxClient, "uploadFile" | "uploa
           await client.uploadFile(path, (await reader.read(0, reader.size)).toString("base64"));
           return;
         }
-        await client.uploadPart({ path, id, offset: 0, abort: true }).catch(() => {});
+        sent = true; // the daemon may have taken it before it failed: abort below either way
         throw error;
       }
+      sent = true;
       offset += part.length;
       if (part.length === 0) break;
     } while (offset < reader.size);
+  } catch (error) {
+    // A part failed, or reading the next one did: what reached the sandbox is removed, never left half there.
+    if (sent) await client.uploadPart({ path, id, offset: 0, abort: true }).catch(() => {});
+    throw error;
   } finally {
     await reader.close();
   }

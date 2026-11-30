@@ -329,8 +329,11 @@ function receiptBubble(row) {
 
 /** Whether the conversation's record already shows these words of the person's on that work. */
 function receiptHeard(row) {
-  var said = String(row.receipt.text || "").replace(/…$/, "");
-  return chat.entries.some(function (entry) { return entry.answers && entry.answers.task === row.id && String(entry.text).indexOf(said) === 0; });
+  // The same words and the same files (INV-2492): a reply of files alone is not "heard" because an earlier answer was.
+  var said = String(row.receipt.text || "").replace(/…$/, ""), paths = function (list) { return (list || []).map(function (file) { return file.path; }).join("|"); };
+  return chat.entries.some(function (entry) {
+    return entry.answers && entry.answers.task === row.id && String(entry.text).indexOf(said) === 0 && paths(entry.handed) === paths(row.receipt.handed);
+  });
 }
 
 /**

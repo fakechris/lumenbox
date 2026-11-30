@@ -56,10 +56,13 @@ There is no command. A script or the phone app uploads with `POST /api/v1/upload
 
 ## Limits
 
-- Any kind of file: a program, an archive, a video, a file with no type at all. From the app a file may be
-  200 MB; a picture (PNG, JPEG, GIF, WebP or HEIC) 10 MB, and something named a picture has to be one. From
-  a phone or a script, 20 MB. A message carries at most 10 files. A file over a limit is said on its chip
-  before anything is sent.
+- From the app, any kind of file: a program, an archive, a video, a file with no type at all, up to 200 MB;
+  a picture (PNG, JPEG, GIF, WebP or HEIC) up to 10 MB, and something named a picture has to be one. A file
+  over a limit is said on its chip before anything is sent.
+- From a phone or a script (`/api/v1/uploads`), the kinds stay as documented: a picture of those five types up
+  to 10 MB; a voice note (`audio/…`) or a document (`application/…`, `text/…`) up to 20 MB. Anything else,
+  a video for example, is refused there.
+- A message carries at most 10 files.
 - A file arrives as data, never as something to run: it lands in the sandbox without permission to
   execute, and the agent decides what to do with it (a program it was asked to install, it makes runnable
   itself).

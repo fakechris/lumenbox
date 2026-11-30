@@ -61,7 +61,12 @@ export async function uploadRoute(route: string, req: IncomingMessage, url: URL,
     if (isForkChild(conversation)) { send(res, 409, apiError("fork-read-only")); return true; }
     // Streamed to this installation's disk, cut at the cap, then into the sandbox in parts: never whole in memory (INV-2492).
     const spooled = await spoolOf(deps.home, deps.log).receive(req, PAGE_FILE_MAX_BYTES);
-    if ("refused" in spooled) { if (!res.destroyed) send(res, STATUS[spooled.refused], apiError(spooled.refused)); return true; }
+    if ("refused" in spooled) {
+      // Cut mid-body: the rest is never read, so this connection ends with the answer rather than carrying another request.
+      if (!req.complete) res.setHeader("connection", "close");
+      if (!res.destroyed) send(res, STATUS[spooled.refused], apiError(spooled.refused));
+      return true;
+    }
     const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() || "application/octet-stream";
     let record: Awaited<ReturnType<typeof acceptUpload>>;
     try {

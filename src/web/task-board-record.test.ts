@@ -15,4 +15,10 @@ test("a request answered with files and no words is drawn as the files, not as t
   board.update(task.id, { note: handedFilesNote("", [{ path, mimeType: "application/octet-stream", sizeBytes: 83886080 }]).trim(), heard: true }, "chris");
   const receipt = taskBoardRecord(board.get(task.id)!, undefined, id => id === "mia").receipt as { what: string; text: string; handed?: unknown[] };
   assert.deepEqual([receipt.what, receipt.text, receipt.handed], ["answered", "", [{ path, name: "aimdr_0.2.0_linux_amd64", mimeType: "application/octet-stream", sizeBytes: 83886080 }]]);
+  // Words and ten files past the receipt's 600 characters (within the board's own 1500): the list is never cut mid-path.
+  const many = Array.from({ length: 10 }, (_, n) => ({ path: `/home/box/work/chats/main/inbox/quarterly-report-${n}.pdf`, mimeType: "application/pdf", sizeBytes: 1000 + n }));
+  board.update(task.id, { status: "blocked", note: "Please do: send me the reports" }, "mia");
+  board.update(task.id, { note: handedFilesNote("These are the reports for the quarter.", many), heard: true }, "chris");
+  const long = taskBoardRecord(board.get(task.id)!, undefined, id => id === "mia").receipt as { text: string; handed?: { name: string }[] };
+  assert.deepEqual([long.text, long.handed?.length, long.handed?.at(-1)?.name], ["These are the reports for the quarter.", 10, "quarterly-report-9.pdf"]);
 });

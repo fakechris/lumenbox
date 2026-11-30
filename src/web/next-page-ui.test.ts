@@ -536,6 +536,13 @@ test("files go with the next message, with words or without; while one uploads o
   assert.deepEqual([f.posts.length, f.status.textContent], [3, "ui.attach.fixFailed"]);
 });
 
+test("a reply of files alone is heard when the record holds those files, not because an earlier answer on the work was (INV-2492)", () => {
+  const earlier = { kind: "text", role: "user", text: "first answer", answers: { task: "t1" } };
+  const heard = (entries: unknown[]) => pageFunction("receiptHeard", { chat: { entries } })({ id: "t1", receipt: { text: "", handed: [{ path: "/w/inbox/aimdr" }] } });
+  assert.equal(heard([earlier]), false, "still drawn as the person's bubble until the record has it");
+  assert.equal(heard([earlier, { ...earlier, text: "", handed: [{ path: "/w/inbox/aimdr" }] }]), true);
+});
+
 test("a person's bubble draws what it carried: a picture as a thumbnail, a file as a card, each opening through the sandbox's file route (INV-2492)", () => {
   const handedFiles = pageFunction("handedFiles", { el: fakeEl, next: { agents: { ada: { boxId: "box-2" } } }, chat: { agentId: "ada" }, t: (key: string) => key, bytes: (n: number) => `${n} B` });
   const list = handedFiles({ handed: [
