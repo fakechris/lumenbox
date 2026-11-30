@@ -133,4 +133,10 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(posts, [{ path: "/api/vault", body: { id: "AIMDR_COPILOT_API_KEY", grants: [{ holder: "agent:ada" }, { holder: "principal:chris" }, { holder: "agent:bob" }] } }],
     "only that grant changes, Bob's newer one stays; the value is not sent");
+  // A new value for the same holders: who could use it in the sandbox still can.
+  const [id, value, holders, sites, save] = block.kids.slice(-5) as unknown as (Record<string, unknown> & { press?: () => void })[];
+  Object.assign(id!, { value: "AIMDR_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "agent:ada,agent:bob"; sites!.value = "";
+  save!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:ada", sandbox: true }, { holder: "agent:bob" }], "replacing the value takes no sandbox away");
 });

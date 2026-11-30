@@ -338,11 +338,15 @@ function secretsBlock() {
   value.type = "password"; value.autocomplete = "off"; holders2.placeholder = t("ui.next.team.holdersPlaceholder"); sites.placeholder = t("ui.next.team.sitesPlaceholder");
   save.addEventListener("click", function () {
     if (!id.value.trim()) { id.focus(); return; }
-    var domains = listOf(sites.value), body = { id: id.value.trim(), grants: listOf(holders2.value).map(function (holder) { return { holder: holder }; }) };
-    // "git" among the sites means the secret is a git credential, as the classic field read it.
-    body.kind = domains.indexOf("git") >= 0 ? "git" : null; body.domains = domains.filter(function (site) { return site !== "git"; });
-    if (value.value) body.value = value.value;
-    put(body, function () { id.value = ""; value.value = ""; holders2.value = ""; sites.value = ""; toast(t("ui.next.settings.saved2")); });
+    fresh(id.value.trim(), function (now) {
+      // A holder it already had keeps where it may use it: replacing the value is not taking its sandbox away.
+      var had = {}; now.forEach(function (grant) { had[grant.holder] = grant; });
+      var domains = listOf(sites.value), body = { id: id.value.trim(), grants: listOf(holders2.value).map(function (holder) { return had[holder] ? Object.assign({}, had[holder]) : { holder: holder }; }) };
+      // "git" among the sites means the secret is a git credential, as the classic field read it.
+      body.kind = domains.indexOf("git") >= 0 ? "git" : null; body.domains = domains.filter(function (site) { return site !== "git"; });
+      if (value.value) body.value = value.value;
+      put(body, function () { id.value = ""; value.value = ""; holders2.value = ""; sites.value = ""; toast(t("ui.next.settings.saved2")); });
+    });
   });
   [labelled(t("ui.next.team.secretId"), id), labelled(t("ui.next.team.secretValue"), value), labelled(t("ui.next.team.holders"), holders2), labelled(t("ui.next.team.sites"), sites), save]
     .forEach(function (node) { box.appendChild(node); });
