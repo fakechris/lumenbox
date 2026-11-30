@@ -1312,8 +1312,8 @@ Box:
   box rotate-token <name>   Give a box a new token; the old one stops working minutes later
   host up <name> [--work D] [--repo P[:ro]]... [--port N]
                             Run this machine as a desktop-less box (docs/50 G5): boxd
-                            headless on loopback, files limited to the --repo roots,
-                            registered as box <name> with a bundle carrying the roots.
+                            headless on loopback as box <name>; commands read only the
+                            --repo roots and system/tool dirs, write only the rw ones.
                             Foreground; Ctrl-C stops it. Needs \`npm run build:boxd\`.
   host down <name>          Forget a host box (refused while agents live in it)
   node run --control URL --name N [--advertise HOST] [--repo P[:ro]]... [--no-docker] [--no-native]

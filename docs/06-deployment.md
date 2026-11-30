@@ -289,7 +289,7 @@ built in `src/host/host-sandbox.ts`:
   (`bwrap --ro-bind / /`, the writable paths bound back in, `--unshare-net --unshare-pid`),
   with `socat` bridging the allowed loopback port from a Unix socket into the namespace.
   Where neither can be applied the process is **refused with the reason**, never run bare.
-- **Rules.** Reads allowed. Writes only under the working directory (`hostExec.cwd`; an MCP
+- **Rules.** Reads allowed (for these two; the native environment box's are not, below). Writes only under the working directory (`hostExec.cwd`; an MCP
   server gets its own directory under the temp directory), the temp directory and
   `hostExec.allowWrite` / `mcpServers.<name>.allowWrite`. Never writable, even under a
   writable parent: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.kube`, `~/.netrc`,
@@ -329,6 +329,18 @@ built in `src/host/host-sandbox.ts`:
   `config.json` — the same class of decision as `hostExec.enabled`, and not one the Settings
   form offers. The form's `enabled`/`cwd` save merges into `hostExec` and no longer erases
   hand-written keys.
+- **The native environment box reads only what it was given (INV-2395).** The same sandbox runs
+  every command of a `kind: "host"` box (`agentbox host up`, `src/boxd/confinement.ts`) with
+  `confineReads`: reads only under its granted folders (ro and rw), its work, state and temp
+  directories, the system's directories and a measured list of places tools need to run
+  (`src/host/host-sandbox-reads.ts`: `~/.gitconfig`, `~/.nvm`, `~/.cargo`, bash's startup
+  files…), and never a token file there (`~/.npmrc`, `~/.cargo/credentials.toml`…) nor a
+  credential place. Seatbelt denies `file-read*` and allows those back; bubblewrap binds only
+  those into an empty read-only root instead of `--ro-bind / /`. A refused read carries the
+  `<sandbox_violations>` block naming the path and saying how the person adds the folder (Settings
+  → 本机, or `agentbox host up <name> --repo <folder>:ro`). `RunOnHost` and local MCP servers keep
+  the orchestrator's reads: each `RunOnHost` command is approved, and it is being folded into the
+  local run tool (INV-2394); an MCP server reads its own install wherever it is.
 - **Known gaps.** A hard link made outside the rules; on Linux the deny list covers only paths
   that exist when the process starts; the Seatbelt profile matches real paths, so every path is
   resolved before it is written into the profile (a `/var/folders` rule would silently miss
