@@ -169,16 +169,11 @@ export async function downloadFile(request: DownloadFileRequest): Promise<Downlo
 }
 
 /**
- * Puts a file into the work directory, verbatim.
- *
- * The other half of handing work over: a person gives the agent a document to work on. Confined the
- * same way as download, and for the same reason — this one is reachable by anyone with a UI token,
- * and an unconfined write is worse than an unconfined read.
- *
- * `realpath` on the *parent*, not the file, since the file is usually about to be created.
+ * Where an upload to `path` lands, checked (`realpath` on the *parent*, not the file, since the file is usually about to be created): inside the work tree (or a root that allows writing), and through an in-tree
+ * symlink to its target. Shared by a whole upload and a chunked one (upload-part.ts), so the two cannot confine differently.
  */
-export async function uploadFile(request: UploadFileRequest): Promise<UploadFileResult> {
-  const requested = requirePath(request.path);
+export async function uploadTarget(path: string): Promise<{ requested: string; destination: string }> {
+  const requested = requirePath(path);
   const parent = dirname(requested);
   const root = await realpath(DOWNLOAD_ROOT).catch(() => DOWNLOAD_ROOT);
   const realParent = await realpath(parent).catch(() => {
@@ -213,6 +208,24 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
     }
   }
 
+  // Through an in-tree symlink, the write goes to its *target* (validated above), the
+  // same place a direct write would have landed — renaming onto the link itself would
+  // quietly replace the link with a plain file, which is a different edit than asked for.
+  const destination = existing?.isSymbolicLink() === true ? await realpath(requested) : requested;
+  return { requested, destination };
+}
+
+/**
+ * Puts a file into the work directory, verbatim.
+ *
+ * The other half of handing work over: a person gives the agent a document to work on. Confined the
+ * same way as download, and for the same reason — this one is reachable by anyone with a UI token,
+ * and an unconfined write is worse than an unconfined read.
+ *
+ * `realpath` on the *parent*, not the file, since the file is usually about to be created.
+ */
+export async function uploadFile(request: UploadFileRequest): Promise<UploadFileResult> {
+  const { requested, destination } = await uploadTarget(request.path);
   const bytes = Buffer.from(request.base64, "base64");
   if (bytes.length > MAX_DOWNLOAD_BYTES) {
     throw new Error(`${bytes.length} bytes is over the ${MAX_DOWNLOAD_BYTES}-byte upload limit`);
@@ -221,12 +234,6 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
   // under the final name, and a torn file *looks* delivered — the reader that finds it
   // has no way to know bytes are missing. So the bytes land under a temporary name and
   // take the final name in one rename, which the filesystem makes atomic.
-  //
-  // Through an in-tree symlink, the write goes to its *target* (validated above), the
-  // same place a direct write would have landed — renaming onto the link itself would
-  // quietly replace the link with a plain file, which is a different edit than asked for.
-  const destination =
-    existing?.isSymbolicLink() === true ? await realpath(requested) : requested;
   const partial = `${destination}.${randomBytes(4).toString("hex")}.part`;
   try {
     await fsWriteFile(partial, bytes);

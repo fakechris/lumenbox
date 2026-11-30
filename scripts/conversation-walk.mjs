@@ -17,7 +17,7 @@
  *
  * Prints one line per step; on a failure, which step, what was expected and what was seen, and exits 1.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -32,8 +32,17 @@ const root = resolve(arg("--root") ?? join(here, ".."));
 const langs = arg("--lang") ? [arg("--lang")] : ["zh", "en"];
 /** --only <regex>: just the steps whose names match, for finding out why one failed. A release runs them all. */
 const only = arg("--only") ? new RegExp(arg("--only")) : undefined;
-const out = arg("--out") ?? mkdtempSync(join(tmpdir(), "lumen-walk-run-"));
-mkdirSync(out, { recursive: true });
+/**
+ * Where a failure leaves its screenshot and page text: --out, or a temporary directory made on the first failure — never before,
+ * so a walk that passes, is stopped (Ctrl-C, SIGTERM) or crashes leaves no empty directory behind, as every one of them used to.
+ */
+let made = "";
+const outDir = () => {
+  if (made === "") { made = arg("--out") ?? mkdtempSync(join(tmpdir(), "lumen-walk-run-")); mkdirSync(made, { recursive: true }); }
+  return made;
+};
+/** However the walk ends, a run directory of its own making that holds nothing goes. (Each server's home goes with its stop(), walk-server.mjs.) */
+process.once("exit", () => { try { if (made !== "" && !arg("--out") && readdirSync(made).length === 0) rmSync(made, { recursive: true, force: true }); } catch { /* gone */ } });
 
 /** The page's words, from the tree under test where it has them, else from this one. */
 async function messages() {
@@ -77,18 +86,18 @@ async function walk(lang, browser, words) {
     const problems = [...invariants(seen, { said: c.said, lang, needs: step.needs, allowEnglish: ALLOW_ENGLISH }), ...(await step.expect(c, seen)), ...errors.splice(0).map(e => `page error: ${e}`)];
     if (problems.length === 0) return true;
     const slug = `${lang}-${String(failures.length + 1).padStart(2, "0")}`;
-    await page.screenshot({ path: join(out, `${slug}.png`) }).catch(() => {});
+    await page.screenshot({ path: join(outDir(), `${slug}.png`) }).catch(() => {});
     const board = await c.get("/api/tasks").catch(() => ({}));
     const rows = (Array.isArray(board) ? board : board.tasks ?? []).map(task => JSON.stringify({ id: task.id, title: task.title, status: task.status, receipt: task.receipt, history: task.history?.slice(-3) }));
     const held = await c.get("/api/policy").then(got => (got.pending ?? []).map(one => `${one.id} ${one.description}`), () => []);
     const drawn = await page.evaluate(() => JSON.stringify({ cards: typeof cards === "object" ? cards.approvals.map(one => one.id) : null, paged: typeof need === "object" ? need.page : null })).catch(() => "");
     const parts = [`${step.name}${when}`, problems.join("\n"), `--- page text ---\n${seen.visible}`, `--- the board ---\n${rows.join("\n")}`,
       `--- held by the gate ---\n${held.join("\n")}`, `--- what the page holds ---\n${drawn}`];
-    writeFileSync(join(out, `${slug}.txt`), `${parts.join("\n\n")}\n`);
+    writeFileSync(join(outDir(), `${slug}.txt`), `${parts.join("\n\n")}\n`);
     failures.push({ step: step.name + when, problems });
     console.log(`  FAIL ${lang} ${step.name}${when}`);
     for (const problem of problems) console.log(`       ${problem}`);
-    console.log(`       (screenshot and page text: ${join(out, slug)}.png/.txt)`);
+    console.log(`       (screenshot and page text: ${join(outDir(), slug)}.png/.txt)`);
     return false;
   };
   try {
@@ -100,7 +109,7 @@ async function walk(lang, browser, words) {
       try { await step.act(c); } catch (error) {
         failures.push({ step: step.name, problems: [String(error.message ?? error).split("\n")[0]] });
         console.log(`  FAIL ${lang} ${step.name}\n       could not do it: ${String(error.message ?? error).split("\n")[0]}`);
-        await page.screenshot({ path: join(out, `${lang}-stuck.png`) }).catch(() => {});
+        await page.screenshot({ path: join(outDir(), `${lang}-stuck.png`) }).catch(() => {});
         break;
       }
       if (step.said) c.said.push(step.said(c));
@@ -112,14 +121,17 @@ async function walk(lang, browser, words) {
     }
   } finally {
     await context.close();
-    if (failures.length) writeFileSync(join(out, `${lang}-server.log`), fixture.log());
+    if (failures.length) writeFileSync(join(outDir(), `${lang}-server.log`), fixture.log());
     await fixture.stop();
   }
   console.log(`${lang}: ${failures.length ? `${failures.length} step(s) failed` : "every step as it should be"} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
   return failures;
 }
 
-process.once("SIGINT", () => process.exit(130)); // so the servers' exit handlers run (walk-server.mjs)
+// Stopped from outside (Ctrl-C, a CI cancel, `kill`): exit, so the exit handlers run — each server's and its home's
+// (walk-server.mjs), and the run directory's above. SIGTERM used to end the walk without them.
+process.once("SIGINT", () => process.exit(130));
+process.once("SIGTERM", () => process.exit(143));
 const words = await messages(), browser = await launchBrowser(), began = Date.now();
 let failed = 0;
 /** Defects this walk knows about and reports without failing, each named in the step that sees it (walk-steps.mjs `known`). */
@@ -131,6 +143,7 @@ try {
   else failed = (await Promise.all(langs.map(lang => walk(lang, browser, words)))).reduce((n, list) => n + list.length, 0);
 } finally { await browser.close(); }
 for (const line of knownSeen) console.log(`known defect, not a failure of this walk: ${line}`);
-if (!failed && !arg("--out")) rmSync(out, { recursive: true, force: true }); // nothing to look at: leave nothing behind
-console.log(`conversation walk: ${failed ? `${failed} failure(s); see ${out}` : "passed"} in ${((Date.now() - began) / 1000).toFixed(0)} s`);
+console.log(`conversation walk: ${failed ? `${failed} failure(s); see ${outDir()}` : "passed"} in ${((Date.now() - began) / 1000).toFixed(0)} s`);
+// What it leaves on disk, said: the evidence of a failure where it was asked to be or made, or nothing at all.
+console.log(made !== "" ? `conversation walk: left ${made} (what the failures looked like)` : "conversation walk: left nothing behind");
 process.exit(failed ? 1 : 0);

@@ -524,7 +524,7 @@ async function sendMessage() {
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;
     try {
-      var reply = !to && !files && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
+      var reply = !to && sendReply(text, files && files.ids), messageId = newMessageId(), said = to ? to.text : text; // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
       await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)

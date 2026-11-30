@@ -92,7 +92,8 @@ export async function sendMessage(call: Call) {
   const files = attachedUploads(call.deps.chat.uploads, ids, call.caller!.person.id, found.id);
   if (files === "too-many") return refuse("api-param-invalid", { name: "attachmentIds", why: "at most 10 upload ids" });
   if (files === "unknown") return refuse("upload-unknown");
-  const text = withAttachments(String(call.body.text), files);
+  // Words, or files with none (INV-2492): an empty message is refused below as the page refuses one (text-required).
+  const text = withAttachments(String(call.body.text ?? ""), files);
   return once(call, found.id, "message", { text: call.body.text, attachmentIds: ids ?? [] }, messageId => sendThrough(call, found, text, messageId));
 }
 
@@ -121,7 +122,11 @@ export async function uploadFile(call: Call) {
   const record = await acceptUpload(call.deps.chat, {
     agentId: found.agent.id, conversation: found.conversation, conversationId: found.id, personId: call.caller!.person.id, name: String(call.params.name), type, bytes,
   });
-  if ("refused" in record) return refuse(record.refused === "box-not-yours" ? "api-not-found" : record.refused);
+  if ("refused" in record) {
+    const { refused } = record;
+    if (refused === "box-needs-update") throw new Error("the sandbox's daemon needs an update to take a file this size");
+    return refuse(refused === "box-not-yours" ? "api-not-found" : refused);
+  }
   return { id: record.id, conversationId: found.id, name: record.name, mimeType: type, kind: record.kind, sizeBytes: record.sizeBytes, expiresAt: apiTime(new Date(record.expiresAt).toISOString()) };
 }
 

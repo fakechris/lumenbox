@@ -397,7 +397,7 @@ function chatComposerTest() {
     window: {}, next, navigator, $: (id: keyof typeof nodes) => nodes[id],
     need, watchOnly: () => false, composerCanSend: async () => true, rereadRole: () => {},
     waitsOnPerson: () => true, pendingCards: () => [],
-    sayNeed: (row: { id: string }, text: string) => postJson("/api/tasks/update", { id: row.id, note: text }),
+    sayNeed: (row: { id: string }, text: string, attachments?: string[]) => postJson("/api/tasks/update", { id: row.id, note: text, ...(attachments ? { attachments } : {}) }),
     postJson, render: () => {}, failed: () => {},
     el: (tag: string, cls?: string, text?: string) => fakeEl(tag, cls, text ?? ""), document: { createTextNode: (text: string) => ({ text }), querySelector: () => main },
     XMLHttpRequest, boxById: () => ({ id: "own", ...sandbox }), boxes: { own: "own", starting: false }, canOperateInstallation: () => true, startBox: () => {},
@@ -467,9 +467,15 @@ test("what would be refused is said on the chip before anything is sent; a stopp
   const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
   const add = (...files: Array<{ name: string; type: string; size: number }>) => run("attachFiles")(files);
   const chip = (index: number) => f.attachRow.kids[index]!.kids.find(kid => kid.cls === "sz")!.text;
-  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "clip.mp4", type: "video/mp4", size: 10 }, { name: "big.zip", type: "application/zip", size: 21 * 1024 * 1024 });
-  assert.deepEqual([chip(0), chip(1), chip(2), f.uploads.length], ["ui.attach.tooLarge", "ui.attach.type", "ui.attach.tooLarge", 0], "said before upload, in plain words");
-  run("attach.items = []");
+  // Any type goes (a Linux binary has none); only size is said before upload: a picture 10 MB, anything else 200 MB.
+  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "aimdr_linux_amd64", type: "", size: 80 * 1024 * 1024 },
+    { name: "clip.mp4", type: "video/mp4", size: 10 }, { name: "disk.img", type: "application/octet-stream", size: 201 * 1024 * 1024 });
+  assert.deepEqual([chip(0), chip(1), chip(2), chip(3)], ["ui.attach.tooLarge", "ui.attach.uploading", "ui.attach.uploading", "ui.attach.tooLarge"], "said before upload, in plain words");
+  assert.deepEqual(f.uploads.map(up => up.headers["content-type"]), ["application/octet-stream", "video/mp4"], "an 80 MB binary and a video go up");
+  // Every byte sent: the chip says the file is going into the sandbox, not a stuck 100%.
+  (f.uploads[0]!.upload as { onload?: () => void }).onload!();
+  assert.equal(chip(1), "ui.attach.placing");
+  run("attach.items = []"); f.uploads.length = 0;
   add(...Array.from({ length: 11 }, (_, n) => ({ name: `f${n}.txt`, type: "text/plain", size: 1 })));
   assert.deepEqual([f.attachRow.kids.length, f.attachNote.kids[0]!.text], [10, "ui.attach.tooMany"], "ten with one message, and the rest are said not added");
   run("attach.items = []"); f.uploads.length = 0;
@@ -521,11 +527,30 @@ test("files go with the next message, with words or without; while one uploads o
   const bare = f.press(); await f.settle();
   assert.deepEqual(JSON.parse(JSON.stringify([(f.posts[1]!.body as { text: string }).text, (f.posts[1]!.body as { attachments: string[] }).attachments])), ["", ["up_2"]]);
   f.posts[1]!.accept(); await bare;
+  // After Reply on a card, the files go with the reply, by the same path a typed reply takes (INV-2492).
+  f.withCard("card-1"); f.need.replying = "card-1";
+  run("attachFiles")([{ name: "aimdr", type: "", size: 80 * 1024 * 1024 }]);
+  Object.assign(f.uploads[2]!, { status: 200, responseText: JSON.stringify({ ...done, id: "up_3", name: "aimdr" }) }); f.uploads[2]!.onload!();
+  const replied = f.press(); await f.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify([f.posts[2]!.path, f.posts[2]!.body])), ["/api/tasks/update", { id: "card-1", note: "", attachments: ["up_3"] }]);
+  f.posts[2]!.accept(); await replied;
+  assert.equal(f.attachRow.kids.length, 0, "sent with the reply: the chips go");
+  const sayNeed = pageFunction("sayNeed", { agentName: () => "Ada", chat: { conversation: "main" }, Object, postJson: (path: string, body: unknown) => { f.posts.push({ path, body } as never); return new Promise(() => {}); } });
+  void sayNeed({ id: "card-1", assigneeId: "ada" }, "", ["up_3"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.posts.at(-1)!.body)), { id: "card-1", note: "", attachments: ["up_3"], conversation: "main" }, "the page's reply names the conversation its files were uploaded to");
+  f.posts.pop(); f.need.replying = "";
   // A failed file holds the message until it is retried or removed.
   run("attachFiles")([{ name: "c.txt", type: "text/plain", size: 1 }]);
-  Object.assign(f.uploads[2]!, { status: 500, responseText: "{}" }); f.uploads[2]!.onload!();
+  Object.assign(f.uploads[3]!, { status: 500, responseText: "{}" }); f.uploads[3]!.onload!();
   f.input.value = "and this"; await f.press();
-  assert.deepEqual([f.posts.length, f.status.textContent], [2, "ui.attach.fixFailed"]);
+  assert.deepEqual([f.posts.length, f.status.textContent], [3, "ui.attach.fixFailed"]);
+});
+
+test("a reply of files alone is heard when the record holds those files, not because an earlier answer on the work was (INV-2492)", () => {
+  const earlier = { kind: "text", role: "user", text: "first answer", answers: { task: "t1" } };
+  const heard = (entries: unknown[]) => pageFunction("receiptHeard", { chat: { entries } })({ id: "t1", receipt: { text: "", handed: [{ path: "/w/inbox/aimdr" }] } });
+  assert.equal(heard([earlier]), false, "still drawn as the person's bubble until the record has it");
+  assert.equal(heard([earlier, { ...earlier, text: "", handed: [{ path: "/w/inbox/aimdr" }] }]), true);
 });
 
 test("a person's bubble draws what it carried: a picture as a thumbnail, a file as a card, each opening through the sandbox's file route (INV-2492)", () => {

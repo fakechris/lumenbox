@@ -11,7 +11,7 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
@@ -59,7 +59,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   registry.appendTranscript(writer.id, { role: "user", kind: "results", at, blocks: [{ type: "tool_result", tool_use_id: "tu-1", content: "ok" }, { type: "tool_result", tool_use_id: "tu-2", content: "shown" }, { type: "tool_result", tool_use_id: "tu-3", content: "asked" }] });
   registry.appendTranscript(writer.id, { role: "assistant", text: "The blue cover is ready.", at });
   // The sandbox: a box daemon that keeps what is uploaded to it.
-  const { uploads, port } = await fakeBox(t);
+  const { uploads, parts, port } = await fakeBox(t);
   let base = "", stop: () => void = () => {};
   const operator = { authorization: "Bearer t0k", "content-type": "application/json" };
   t.after(async () => {
@@ -117,7 +117,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
     }
   }
   const restart = async () => { await cancelAll(); stop(); stop = await start(); await pause(); };
-  return { home, base: () => base, writer, patBot, unset, mint, call, read, uploads, phone, restart, operator };
+  return { home, base: () => base, writer, patBot, unset, mint, call, read, uploads, parts, phone, restart, operator };
 }
 
 type Page<T> = { items: T[]; nextCursor?: string };
@@ -211,6 +211,11 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   const sent = await box.read<{ messageId: string }>("sendMessage", { token: dee, id: main, body: { clientMessageId: "with-file-0001", text: "Use this one.", attachmentIds: [up.id] } });
   const board = readFileSync(join(box.home, "tasks.jsonl"), "utf8");
   assert.ok(board.includes(sent.messageId));
+  // A phone may send files alone too (INV-2492): `text` may be empty when `attachmentIds` names a file, and only then.
+  const second2 = await box.read<{ id: string }>("uploadFile", { token: dee, query: query("only.txt"), bytes: Buffer.from("only"), type: "text/plain" });
+  assert.ok((await box.read<{ messageId: string }>("sendMessage", { token: dee, id: main, body: { clientMessageId: "files-only-0001", text: "", attachmentIds: [second2.id] } })).messageId);
+  const empty = await box.call("sendMessage", { token: dee, id: main, body: { clientMessageId: "files-only-0002", text: "" } });
+  assert.deepEqual([empty.status, (await empty.json() as { code: string }).code], [400, "api-param-invalid"], "no words and no files is no message");
   const unknown = await box.call("sendMessage", { token: dee, id: main, body: { clientMessageId: "with-file-0002", text: "And this.", attachmentIds: ["up_nope"] } });
   assert.equal((await unknown.json() as { code: string }).code, "upload-unknown");
   const ann = await box.mint({ principalId: "ann", scopes: SCOPE_NAMES });
@@ -232,11 +237,12 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   const file = await given.json() as { id: string; name: string; path: string; mimeType: string; sizeBytes: number };
   assert.equal(given.status, 200, JSON.stringify(file));
   assert.deepEqual([file.name, file.mimeType, file.sizeBytes], ["_.plans.txt", "text/plain", 5], "no path, no hidden name, no invisible characters; never another folder");
-  assert.ok(file.path.endsWith("/chats/main/inbox/_.plans.txt") && box.uploads.get(file.path)?.toString() === "steps", file.path);
+  assert.ok(file.path.endsWith("/chats/main/inbox/_.plans.txt") && box.parts.get(file.path)?.size === 5, file.path);
   assert.equal((await pageUp(box.patBot.id, "a.txt", "hi")).status, 403, "never into another member's sandbox");
-  assert.equal(box.uploads.size, [...box.uploads.keys()].filter(path => !path.includes("pat")).length, "nothing landed there");
-  assert.equal((await pageUp(box.writer.id, "x.svg", "<svg/>", "image/svg+xml")).status, 415);
-  assert.equal((await pageUp(box.writer.id, "big.bin", Buffer.alloc(20 * 1024 * 1024 + 1), "application/octet-stream")).status, 413, "the server holds the limit too");
+  assert.equal([...box.uploads.keys(), ...box.parts.keys()].some(path => path.includes("pat")), false, "nothing landed there");
+  // From the page any type is a file; something that claims to be a picture still has to be one.
+  assert.deepEqual(await (await pageUp(box.writer.id, "x.svg", "<svg/>", "image/svg+xml")).json().then(up => (up as { kind: string }).kind), "file");
+  assert.equal((await pageUp(box.writer.id, "x.png", "not a picture", "image/png")).status, 415, "a picture is what it says");
   const prompt = (body: Record<string, unknown>, as?: string) => page("/api/prompt", { body: JSON.stringify({ agent: box.writer.id, conversation: "main", ...body }), type: "application/json", ...(as !== undefined ? { as } : {}) });
   assert.equal((await prompt({ text: "", attachments: [file.id] }, "ding:ann-staff")).status, 400, "an upload is its person's, on the page too");
   assert.equal((await prompt({ text: "", attachments: Array.from({ length: 11 }, () => file.id) })).status, 400, "at most ten with one message");
@@ -246,6 +252,84 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   const thread = await (await page(`/api/transcript?unread=1&agent=${box.writer.id}`)).json() as { text: string; unread?: true; causedBy?: string[]; handed?: unknown[] }[];
   const mine = thread.find(entry => entry.causedBy?.includes("page-file-0001"));
   assert.deepEqual([mine?.unread, mine?.text, mine?.handed], [true, "", [{ path: file.path, name: "_.plans.txt", mimeType: "text/plain", sizeBytes: 5 }]], "the bubble draws the file, not the note");
+  // Reply on a card, with a file (INV-2492): the reply carries it, by the path a typed reply takes; another's upload does not go.
+  const card = await (await page("/api/tasks", { body: JSON.stringify({ title: "Send the binary", assigneeId: box.writer.id }), type: "application/json" })).json() as { task?: { id: string }; id?: string };
+  const cardId = card.task?.id ?? card.id ?? "";
+  const binary = await (await pageUp(box.writer.id, "aimdr", Buffer.from("\x7fELF"), "")).json() as { id: string; path: string };
+  const reply = (body: Record<string, unknown>, as?: string) => page("/api/tasks/update", { body: JSON.stringify({ id: cardId, note: "", conversation: "main", ...body }), type: "application/json", ...(as !== undefined ? { as } : {}) });
+  assert.equal((await reply({ attachments: [binary.id] }, "ding:ann-staff")).status, 400, "an upload is its person's");
+  const answered = await reply({ attachments: [binary.id] });
+  assert.equal(answered.status, 200, await answered.text());
+  const { TaskStore } = await import("../../host/tasks.ts");
+  const noted = new TaskStore(join(box.home, "tasks.jsonl")).get(cardId)?.history.at(-1)?.note ?? "";
+  assert.match(noted, new RegExp(`\\[随这条消息收到的文件: ${binary.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(application/octet-stream, 4 bytes\\)\\]`), noted);
+});
+
+// INV-2492: the owner wanted to hand an agent a Linux binary (`aimdr_0.2.0_linux_amd64`, a Go executable, no type, 30–100 MB)
+// and the page took 20 MB at most, held whole in memory. Any type, up to 200 MB, streamed through the host's disk.
+test("a 150 MB file of no type goes from the page into the sandbox in parts, through the host's disk and never whole in memory; over the cap, cancelled or done, nothing stays on the host", async t => {
+  const box = await server(t);
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const cookie = `${SESSION_COOKIE}=${encodeURIComponent(makeSession("ding:dee-staff", sessionKey("t0k"), 0, Math.floor(Date.now() / 1000)))}`;
+  const spool = join(box.home, "uploads");
+  const { request } = await import("node:http");
+  const { createHash } = await import("node:crypto");
+  /** A body of `size` bytes made as it is sent (never held): a 1 MB pattern, numbered so the digest catches a lost or doubled part. */
+  const send = (size: number, opts: { declare?: number; stopAt?: number } = {}) => new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+    const url = new URL(`${box.base()}/api/upload?agent=${box.writer.id}&conversation=main&name=aimdr_0.2.0_linux_amd64`);
+    const req = request(url, { method: "POST", headers: { cookie, "content-type": "application/octet-stream", ...(opts.declare !== undefined ? { "content-length": String(opts.declare) } : { "transfer-encoding": "chunked" }) } }, res => {
+      let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {} }));
+    });
+    req.on("error", error => (opts.stopAt !== undefined ? resolve({ status: 0, body: {} }) : reject(error)));
+    let sent = 0;
+    const pump = () => {
+      while (sent < size) {
+        if (opts.stopAt !== undefined && sent >= opts.stopAt) { req.destroy(); resolve({ status: 0, body: {} }); return; }
+        const n = Math.min(1024 * 1024, size - sent), part = Buffer.alloc(n, sent / (1024 * 1024) % 251);
+        hash.update(part); sent += n;
+        if (!req.write(part)) { req.once("drain", pump); return; }
+      }
+      req.end();
+    };
+    const hash = createHash("sha256");
+    (send as unknown as { last: typeof hash }).last = hash;
+    pump();
+  });
+  const SIZE = 150 * 1024 * 1024;
+  // What is still held while it goes, garbage collected first, against before: the body is 150 MB, the route holds a part at a
+  // time. (Sender, server and sandbox share this process, so what one part leaves behind is counted until it is collected.)
+  const { setFlagsFromString } = await import("node:v8"), { runInNewContext } = await import("node:vm");
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  const held = () => { gc(); const use = process.memoryUsage(); return use.arrayBuffers + use.heapUsed; };
+  const before = held();
+  let peak = before;
+  const sample = setInterval(() => { peak = Math.max(peak, held()); }, 100);
+  t.after(() => clearInterval(sample)); // and if the upload throws, the sampling stops with the test
+  const up = await send(SIZE, { declare: SIZE });
+  clearInterval(sample);
+  const digest = (send as unknown as { last: ReturnType<typeof createHash> }).last.digest("hex");
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.deepEqual([up.body.name, up.body.mimeType, up.body.kind, up.body.sizeBytes], ["aimdr_0.2.0_linux_amd64", "application/octet-stream", "file", SIZE], "any type is a file");
+  const landed = box.parts.get(String(up.body.path));
+  assert.ok(String(up.body.path).endsWith("/chats/main/inbox/aimdr_0.2.0_linux_amd64"), String(up.body.path));
+  assert.deepEqual([landed?.size, landed?.sha256], [SIZE, digest], "every byte, once, in order");
+  assert.ok(landed!.largest <= 8 * 1024 * 1024, `the sandbox was sent parts of at most 8 MB, not ${landed!.largest}`);
+  assert.ok(peak - before < 100 * 1024 * 1024, `memory held grew ${Math.round((peak - before) / 1048576)} MB for a 150 MB body: the route held it whole`);
+  assert.deepEqual(readdirSync(spool), [], "the host's copy is gone once the file is in the sandbox");
+  // Over the cap: refused before a byte is read when the length says so, and cut while streaming when it does not.
+  const declared = await send(1024, { declare: 200 * 1024 * 1024 + 1 });
+  assert.equal(declared.status, 413);
+  // Sent whole, with no length (a browser always sends one for a file): the server cuts it at 200 MB. Which refusal the sender then
+  // reads — 413, or its connection closed while it was still writing — is the platform's timing; that it is refused and
+  // nothing of it is kept, below, is the rule.
+  const undeclared = await send(201 * 1024 * 1024).catch(() => ({ status: 0 }));
+  assert.ok([0, 413].includes(undeclared.status), `refused at the cap: ${undeclared.status}`);
+  // Cancelled halfway: the partial copy goes.
+  await send(64 * 1024 * 1024, { declare: 64 * 1024 * 1024, stopAt: 20 * 1024 * 1024 });
+  for (let n = 0; n < 50 && readdirSync(spool).length > 0; n++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(readdirSync(spool), [], "nothing is left on the host after a cut or a cancel");
+  assert.equal([...box.parts.keys()].length, 1, "and nothing half-written was named in the sandbox");
 });
 
 test("the live stream says a message was taken, and ends when the device does; what changed is in /changes for those who may read it", async t => {

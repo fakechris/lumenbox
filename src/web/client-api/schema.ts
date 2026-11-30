@@ -519,7 +519,7 @@ export const SCHEMAS = {
   }, ["items"]),
   SendMessage: request("A person's message to the agent. Sent twice with one `clientMessageId` (or one `Idempotency-Key`) within 24 hours, it reaches the agent once.", {
     clientMessageId: text("The client's own id for this message, kept across retries: a UUID.", { pattern: "^[A-Za-z0-9_-]{8,128}$" }),
-    text: text("The words.", { minLength: 1, maxLength: 20_000 }),
+    text: text("The words: empty only when `attachmentIds` names a file — a message of files alone.", { maxLength: 20_000 }),
     attachmentIds: list(text("An `Upload.id`."), "Files uploaded to this conversation to send with it (`POST /uploads`), at most 10."),
   }, ["clientMessageId", "text"]),
   CardAction: request("A press on a card the agent drew (ShowUI): it reaches the agent as the page's press does, and continues the work the card was drawn for.", {

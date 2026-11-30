@@ -129,9 +129,11 @@ function laterButton(taskId, done) {
  * The person's word on a piece of work, written on the work it answers: the host tells the agent in the conversation the
  * work belongs to and starts its turn, and the card is one line from then on (person-word.ts).
  */
-function sayNeed(row, text) {
-  var name = agentName(row.assigneeId);
-  return postJson("/api/tasks/update", { id: row.id, note: text }).then(function () {
+function sayNeed(row, text, attachments) {
+  var name = agentName(row.assigneeId), body = { id: row.id, note: text };
+  // Files chosen for the reply go with it: uploaded to this conversation, named by id (INV-2492).
+  if (attachments && attachments.length) Object.assign(body, { attachments: attachments, conversation: chat.conversation });
+  return postJson("/api/tasks/update", body).then(function () {
     need.refusing = "";
     toast(t("ui.next.done.sent", { name: name })); render(); if (panel.taskId === row.id) loadPanel(); refreshSoon();
   });

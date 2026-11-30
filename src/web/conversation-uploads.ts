@@ -3,8 +3,13 @@
  * whichever screen it came from — a phone (`POST /api/v1/uploads`, INV-2214) or the page's composer (`POST /api/upload`,
  * INV-2492).
  *
- * - What is taken: an image whose bytes are the type it names (at most 10 MB), a voice note or another file (at most
- *   `UPLOAD_MAX_BYTES`, 20 MB); at most `ATTACH_MAX` with one message. Checked here; the page checks the same before it sends.
+ * - What is taken: a picture whose bytes are the type it names (at most 10 MB) — anything that claims to be a PNG, JPEG, GIF,
+ *   WebP or HEIC picture and is not is refused. Otherwise, from the page, any file of any type up to `PAGE_FILE_MAX_BYTES`
+ *   (200 MB: a Linux binary is commonly 30–100 MB), streamed to the host's disk and from there into the sandbox in parts,
+ *   never whole in memory (upload-spool.ts, box-write.ts); from a phone, a voice note or an `application/`/`text/` file up to
+ *   `UPLOAD_MAX_BYTES` (20 MB), as its contract says. At most `ATTACH_MAX` with one message. Checked here; the page checks the
+ *   same before it sends. No type is refused for what it is: nothing the host receives is run, and a file lands in the sandbox
+ *   not executable — the agent decides what to do with it there.
  * - Where it lands: the conversation's `inbox` in the agent's sandbox, under a name the sender's name is made safe into and
  *   that never overwrites (chat-files.ts) — never a place the client names, never a sandbox the person may not enter.
  * - What the agent is told: each file's path, type and size, after the words, in the note a chat's files are named in
@@ -15,14 +20,20 @@
 
 import { randomBytes } from "node:crypto";
 import { handedFilesNote } from "../channels/drop-files.ts";
+import { SandboxNeedsUpdate } from "./box-write.ts";
 import type { ChatAccess, UploadRecord } from "./client-api/conversations.ts";
 import { UPLOAD_MAX_BYTES } from "./client-api/schema.ts";
+import type { Spooled } from "./upload-spool.ts";
 
 export const UPLOAD_TTL_MS = 24 * 60 * 60_000;
 export const IMAGE_MAX = 10 * 1024 * 1024;
 /** Files one message may carry. */
 export const ATTACH_MAX = 10;
 export { UPLOAD_MAX_BYTES };
+/** The one place the page's file cap is set: any file a person gives an agent from the page, a picture excepted. */
+export const PAGE_FILE_MAX_BYTES = 200 * 1024 * 1024;
+/** What the uploads in flight may hold on this installation's disk at once (upload-spool.ts). */
+export const UPLOAD_SPOOL_BUDGET = 1024 * 1024 * 1024;
 
 /** The images taken, and the bytes each begins with: an image is what it says it is, or it is refused. */
 const IMAGES: Record<string, (bytes: Buffer) => boolean> = {
@@ -41,21 +52,40 @@ export function uploadKindOf(type: string): UploadRecord["kind"] | undefined {
   return type.startsWith("application/") || type.startsWith("text/") ? "file" : undefined;
 }
 
-export type UploadRefusal = "upload-type-refused" | "upload-too-large" | "box-not-running" | "box-not-yours";
+export type UploadRefusal = "upload-type-refused" | "upload-too-large" | "box-not-running" | "box-not-yours" | "box-needs-update";
 
-/** One file into a conversation: checked, stored where the conversation's files go, and recorded for the message that sends it. */
+/** What a page's upload is: a picture by its bytes, a voice note, or a file — any other type is a file too. */
+function pageKindOf(type: string): UploadRecord["kind"] {
+  if (IMAGES[type] !== undefined) return "image";
+  return type.startsWith("audio/") ? "voice" : "file";
+}
+
+/**
+ * One file into a conversation: checked, stored where the conversation's files go, and recorded for the message that sends
+ * it. A phone's bytes are in memory (`bytes`, its 20 MB contract); the page's are spooled on disk (`spooled`), and its
+ * spool file is the caller's to release.
+ */
 export async function acceptUpload(chat: Pick<ChatAccess, "store" | "uploads">, input: {
-  agentId: string; conversation: string; conversationId: string; personId: string | undefined; name: string; type: string; bytes: Buffer;
-}): Promise<UploadRecord | { refused: UploadRefusal }> {
-  const { bytes, type } = input, kind = uploadKindOf(type);
-  if (kind === undefined || (kind === "image" && !IMAGES[type]!(bytes))) return { refused: "upload-type-refused" };
-  if (bytes.length > (kind === "image" ? IMAGE_MAX : UPLOAD_MAX_BYTES)) return { refused: "upload-too-large" };
-  const stored = await chat.store(input.agentId, input.conversation, { name: input.name, base64: bytes.toString("base64") }, input.personId);
+  agentId: string; conversation: string; conversationId: string; personId: string | undefined; name: string; type: string;
+} & ({ bytes: Buffer } | { spooled: Spooled })): Promise<UploadRecord | { refused: UploadRefusal }> {
+  const { type } = input, page = "spooled" in input;
+  const size = page ? input.spooled.size : input.bytes.length, head = page ? input.spooled.head : input.bytes;
+  const kind = page ? pageKindOf(type) : uploadKindOf(type);
+  if (kind === undefined || (kind === "image" && !IMAGES[type]!(head))) return { refused: "upload-type-refused" };
+  if (size > (kind === "image" ? IMAGE_MAX : page ? PAGE_FILE_MAX_BYTES : UPLOAD_MAX_BYTES)) return { refused: "upload-too-large" };
+  const source = page ? { spooled: { path: input.spooled.path, size } } : { base64: input.bytes.toString("base64") };
+  let stored: Awaited<ReturnType<ChatAccess["store"]>>;
+  try {
+    stored = await chat.store(input.agentId, input.conversation, { name: input.name, ...source }, input.personId);
+  } catch (error) {
+    if (error instanceof SandboxNeedsUpdate) return { refused: "box-needs-update" };
+    throw error;
+  }
   if (stored === "no-box") return { refused: "box-not-running" };
   if (stored === "refused") return { refused: "box-not-yours" };
   const record: UploadRecord = {
     id: `up_${randomBytes(16).toString("hex")}`, personId: input.personId ?? "", conversationId: input.conversationId, name: stored.name, path: stored.path,
-    mimeType: type, kind, sizeBytes: bytes.length, expiresAt: Date.now() + UPLOAD_TTL_MS,
+    mimeType: type, kind, sizeBytes: size, expiresAt: Date.now() + UPLOAD_TTL_MS,
   };
   chat.uploads.put(record);
   return record;

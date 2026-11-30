@@ -135,6 +135,15 @@ const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", mo
 const files = new Map<string, string>();
 const kept: Record<string, unknown> = {
   uploadFile: async (path: string, base64: string) => { files.set(path, base64); return { path, size: base64.length }; },
+  // In parts, as the page's files go (boxd upload-part.ts): appended in order, named on the last.
+  uploadPart: async (part: { path: string; id: string; offset: number; base64?: string; done?: boolean; abort?: boolean }) => {
+    const key = `${part.path}.${part.id}.part`, had = Buffer.from(files.get(key) ?? "", "base64");
+    if (part.abort === true) { files.delete(key); return { path: part.path, size: 0 }; }
+    if (part.offset !== had.length) throw new Error(`part at ${part.offset} refused`);
+    const now = Buffer.concat([had, Buffer.from(part.base64 ?? "", "base64")]).toString("base64");
+    if (part.done === true) { files.delete(key); files.set(part.path, now); } else files.set(key, now);
+    return { path: part.path, size: Buffer.from(now, "base64").length };
+  },
   listDir: async (dir: string) => ({ path: dir, entries: [...files.keys()].filter(path => path.startsWith(`${dir}/`)).map(path => ({ name: path.slice(dir.length + 1), type: "file", size: 1 })) }),
   readFile: async (path: string) => {
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");

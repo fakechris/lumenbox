@@ -18,6 +18,7 @@
  * A word is what a person writes: not the assignee, not another agent, not the host keeping its books.
  * It grants nothing — the policy gate asks for what it holds on its own card.
  */
+import { clipKeepingFiles } from "../channels/drop-files.ts";
 import { BOOKKEEPERS } from "./review-settle.ts";
 import { askOf, splitAsk } from "./person-ask.ts";
 import type { Task, TaskChange, TaskStore } from "./tasks.ts";
@@ -29,8 +30,6 @@ export type ReceiptKind = "accepted" | "returned" | "answered" | "dropped" | "cl
 
 /** One settled wait: what was asked, how it ended, who ended it, when, what they said, and whether they said it in the conversation (INV-2384). */
 export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string; heard?: true }
-
-const clip = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
 /** Where the member last put the work in front of the person: its newest move to blocked or to review. */
 function askedAt(task: Pick<Task, "history" | "assigneeId">): number {
@@ -65,7 +64,7 @@ function settlement(task: Pick<Task, "history" | "assigneeId" | "title">, isAgen
     const change = task.history[index]!, what = answerIn(change, asked.status, task, isAgent);
     if (what === undefined) continue;
     const said = what === "closed" || what === "lapsed" ? "" : (change.note ?? "").trim();
-    return { index, receipt: { what, title: splitAsk(asked.note).ask?.title ?? task.title, by: change.by, at: change.at, ...(said !== "" ? { text: clip(said, 600) } : {}), ...(change.heard ? { heard: true as const } : {}) } };
+    return { index, receipt: { what, title: splitAsk(asked.note).ask?.title ?? task.title, by: change.by, at: change.at, ...(said !== "" ? { text: clipKeepingFiles(said, 600) } : {}), ...(change.heard ? { heard: true as const } : {}) } };
   }
   return undefined;
 }
