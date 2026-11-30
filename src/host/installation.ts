@@ -20,9 +20,9 @@
  *   organisation and stays one; `openRoster` says so in one `upgrade:` line.
  */
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tr } from "../i18n/messages.ts";
 import { withRosterLock } from "./roster-lock.ts";
 
@@ -39,6 +39,8 @@ export interface Installation {
   merged?: { at: number; from: string[] };
   /** The person answered "these are not all me" to the merge preview (INV-1706, self-merge.ts): an organisation said out loud, with when and who said it. */
   declined?: { at: number; by: string };
+  /** A roster from before editions, recorded as personal by the desktop app's first start after the upgrade (INV-2423, `settleEdition`): when. */
+  upgraded?: { at: number };
 }
 
 /** The Owner's principal id. Fixed, so an MCP token or a watchdog issued to the Owner keeps its owner across renames. */
@@ -61,7 +63,8 @@ export function installationOf(file: unknown): Installation {
   const raw = (file as { installation?: Partial<Installation> } | null)?.installation;
   if (raw === null || typeof raw !== "object") return { mode: "organisation" };
   if (raw.mode === "single-machine" && typeof raw.ownerId === "string" && raw.ownerId !== "") {
-    return { mode: "single-machine", ownerId: raw.ownerId, ...(typeof raw.createdAt === "number" ? { createdAt: raw.createdAt } : {}), ...(raw.merged !== undefined && typeof raw.merged === "object" && raw.merged !== null ? { merged: raw.merged } : {}) };
+    const kept = { ...(raw.merged !== undefined && typeof raw.merged === "object" && raw.merged !== null ? { merged: raw.merged } : {}), ...(typeof raw.upgraded?.at === "number" ? { upgraded: { at: raw.upgraded.at } } : {}) };
+    return { mode: "single-machine", ownerId: raw.ownerId, ...(typeof raw.createdAt === "number" ? { createdAt: raw.createdAt } : {}), ...kept };
   }
   return { ...(raw as Installation), mode: "organisation" };
 }
@@ -149,10 +152,103 @@ export function ensureOwner(path: string, codePath: string, options: { desktop: 
   });
 }
 
+/** Why an installation is the edition it is (INV-2423): said in the log at start and in one line on Settings → Team. */
+export type EditionWhy =
+  /** The roster's `installation` field says so. */
+  | "recorded"
+  /** A roster from before editions, recorded as personal at the desktop app's first start after the upgrade. */
+  | "upgraded"
+  /** No field, started as a server rather than by the desktop app: an organisation, as every server is. */
+  | "server"
+  /** No field on the desktop app, and the roster is not one Admin — nobody, several people, or one who is not an Admin. */
+  | "people"
+  /** No field on the desktop app and one Admin, but the home holds something only an organisation writes. */
+  | "trace";
+
+export interface Edition { mode: InstallationMode; why: EditionWhy; /** The file, for `trace`. */ trace?: string }
+
+function hasContent(path: string): boolean {
+  try { return statSync(path).size > 0; } catch { return false; }
+}
+
+/** Whether a JSON file's list under `key` has an entry `counts`; an unreadable file counts, as it could hold one. */
+function listHolds(path: string, key: string, counts: (entry: Record<string, unknown> | null) => boolean = () => true): boolean {
+  if (!existsSync(path)) return false;
+  try {
+    const list = (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null)?.[key];
+    return Array.isArray(list) && list.some(entry => counts(entry as Record<string, unknown> | null));
+  } catch { return true; }
+}
+
+/**
+ * What a home holds that only an organisation writes: a member activated from a directory, a
+ * directory synced, an invite for somebody new (one for the Owner's own new device names them), a
+ * member's own sandbox, an organisation node, the guest desk. Each is the trace of an act only an
+ * organisation's routes take, so a desktop roster beside one is not taken to be one person's.
+ */
+export function organisationTrace(home: string): string | undefined {
+  for (const name of ["activations.jsonl", "directory.json", "guests.jsonl", "guest-turns.jsonl"]) if (hasContent(join(home, name))) return name;
+  if (listHolds(join(home, "invites.json"), "invites", invite => typeof invite?.principalId !== "string")) return "invites.json";
+  if (listHolds(join(home, "connect.json"), "nodes")) return "connect.json";
+  try { if (readdirSync(join(home, "personal-boxes")).some(name => name.endsWith(".token"))) return "personal-boxes"; } catch { /* none */ }
+  return undefined;
+}
+
+/**
+ * The edition of a roster, and why (INV-2423). A roster with an `installation` field is what it
+ * says. One without it was written before editions existed, and reads as an organisation — which
+ * is right for a server and wrong for most desktops. It is personal only on evidence a page cannot
+ * forge and that fails safe: the desktop app started it (`--desktop`, passed by the Electron shell
+ * alone), its roster holds exactly one person and that person is an Admin, and the home holds
+ * nothing only an organisation writes (`organisationTrace`). Anything else stays an organisation,
+ * as it read before, with the reason; several people are the merge preview's question (INV-1698).
+ */
+export function editionEvidence(file: unknown, desktop: boolean, home: string): Edition {
+  const raw = (file as { installation?: unknown } | null | undefined)?.installation;
+  if (raw !== null && raw !== undefined && typeof raw === "object") {
+    const installation = installationOf(file);
+    return { mode: installation.mode, why: installation.upgraded !== undefined ? "upgraded" : "recorded" };
+  }
+  if (!desktop) return { mode: "organisation", why: "server" };
+  const people = (file as { principals?: unknown } | null | undefined)?.principals;
+  const one = Array.isArray(people) && people.length === 1 ? people[0] as { id?: unknown; role?: unknown } | null : undefined;
+  if (typeof one?.id !== "string" || one.id === "" || one.role !== "admin") return { mode: "organisation", why: "people" };
+  const trace = organisationTrace(home);
+  return trace === undefined ? { mode: "single-machine", why: "upgraded" } : { mode: "organisation", why: "trace", trace };
+}
+
+/**
+ * Records `editionEvidence`'s answer in a roster with no field, once, when that answer is personal: under
+ * the roster lock, read again there, one atomic write, the one person becoming the Owner under the
+ * id they have. Every build since INV-1685 reads the field; one before it ignores it and reads an
+ * organisation, as it did. Nothing here writes `organisation` or touches a roster that has the field.
+ */
+export function settleEdition(path: string, desktop: boolean, now: number = Date.now()): Edition & { written: boolean } {
+  const home = dirname(path);
+  if (!desktop) return { ...editionEvidence(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined, false, home), written: false };
+  return withRosterLock(path, () => {
+    const roster = readRoster(path);
+    const edition = editionEvidence(roster, true, home);
+    if (roster.installation !== undefined || edition.mode !== "single-machine") return { ...edition, written: false };
+    const ownerId = String((roster.principals![0] as { id: string }).id);
+    writeRoster(path, { ...roster, installation: { mode: "single-machine", ownerId, upgraded: { at: now } } });
+    return { ...edition, written: true };
+  });
+}
+
+/** The log line a start says about the edition, when there is something to say. */
+function editionLine(edition: Edition & { written: boolean }): string | undefined {
+  if (edition.written) return "upgrade: this desktop installation's roster was written before editions and holds one Admin and nothing an organisation writes, so it is recorded as personal and that Admin is its Owner (INV-2423).";
+  if (edition.why === "people") return "edition: this desktop installation's roster says no edition and is not one Admin, so it stays an organisation; Settings → Team says why (INV-2423).";
+  if (edition.why === "trace") return `edition: this desktop installation's roster says no edition and the home holds ${edition.trace}, which only an organisation writes, so it stays an organisation (INV-2423).`;
+  return undefined;
+}
+
 /**
  * The roster's first-start step, in order: the Owner when this is the desktop app's first start
- * (or its first start after an upgrade), then the bootstrap code a server keeps for its first
- * Admin — which, once the Owner exists, finds a non-empty roster and arms nothing.
+ * (or its first start after an upgrade), then the edition of a roster from before editions
+ * (`settleEdition`), then the bootstrap code a server keeps for its first Admin — which, once the
+ * Owner exists, finds a non-empty roster and arms nothing.
  */
 export function openRoster(deps: { desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
   try {
@@ -166,6 +262,10 @@ export function openRoster(deps: { desktop: boolean; path: string; codePath: str
         ? "Owner created for this computer (desktop app, first start, INV-1685); first-admin bootstrap closed."
         : "upgrade: this desktop installation had nobody on its roster, so its Owner was created and the first-admin bootstrap code it had armed was closed (INV-1685).");
     }
+    const edition = settleEdition(deps.path, deps.desktop);
+    if (edition.written) deps.reload();
+    const line = editionLine(edition);
+    if (line !== undefined) deps.log(line);
     if (deps.bootstrap.ensure()) deps.log(`First-admin bootstrap is available at /bootstrap; read the one-use code from ${deps.codePath} on the server (expires in 24h).`);
   } catch { deps.log("First-admin bootstrap disabled: repair the local roster/bootstrap state."); }
 }

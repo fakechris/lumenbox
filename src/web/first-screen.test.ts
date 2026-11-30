@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
@@ -110,14 +110,18 @@ async function assertNoRefusal(request: Request, identity: string | undefined, s
 
 const INTERNAL = /Kubernetes|backend|\bpod\b|\bnode\b|\bBox\b|container|\bimage\b/;
 
-test("INV-2311: the desktop Owner — Your sandbox heading over the starter team; model, start it, talk to Ada, a channel; no button refuses", async (t) => {
+// INV-2423: the same screen for a desktop whose roster was written before editions (no `installation` field, one Admin):
+// its first start records it as personal, so the heading is "Your sandbox", not the box's name, and nothing offers to create one.
+for (const roster of ["recorded", "before editions"] as const) test(`INV-2311: the desktop Owner (${roster}) — Your sandbox heading over the starter team; model, start it, talk to Ada, a channel; no button refuses`, async (t) => {
   const dir = home(t, {});
-  writeFileSync(join(dir, "principals.json"), JSON.stringify({ principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }], installation: { mode: "single-machine", ownerId: "local:owner" } }));
+  const people = roster === "recorded" ? [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }] : [{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }];
+  writeFileSync(join(dir, "principals.json"), JSON.stringify({ principals: people, ...(roster === "recorded" ? { installation: { mode: "single-machine", ownerId: "local:owner" } } : {}) }));
   seedStarterTeam(new AgentRegistry(join(dir, "agents")), startsWithStarterTeam(boxBackendFromEnvironment()));
   const dial = async () => { throw new Error("no Docker in the suite"); };
-  const request = await boot(t, { boxProvisioner: { kind: "docker", boxName: "agentbox-box", label: "Docker", connect: dial, endpoint: dial } });
+  const request = await boot(t, { boxProvisioner: { kind: "docker", boxName: "agentbox-box", label: "Docker", connect: dial, endpoint: dial }, desktop: true });
   const screen = await firstScreenOf(request, undefined);
   assert.equal(screen.setup.edition, "personal");
+  if (roster === "before editions") assert.deepEqual(JSON.parse(readFileSync(join(dir, "principals.json"), "utf8")).installation.ownerId, "chris", "written back once: Chris is the Owner");
   assert.equal(screen.headings.length, 1, "one sandbox, one heading — the desktop's is the Owner's own");
   assert.match(screen.headings[0]!, /^Your sandbox · (Stopped|Failed)$/);
   assert.equal(screen.headingActs.length, 1, "the heading line carries the one button; nothing sits alone under it");
@@ -128,6 +132,7 @@ test("INV-2311: the desktop Owner — Your sandbox heading over the starter team
   // The suite has no credential, so no model is set; a run with one has nothing to choose (the logic test below holds both).
   if (screen.setup.key === false) assert.match(steps, /No model is chosen yet\. \| Choose a model/); else assert.doesNotMatch(steps, /Model/);
   assert.match(steps, /Your sandbox · (Stopped \| Start it|Failed · .+ \| (Try again|Get Docker Desktop))/);
+  assert.doesNotMatch(steps, /Create it/, "the desktop has its sandbox: nothing offers to make another");
   assert.match(steps, /Your agent \| Talk to Ada/);
   assert.match(steps, /Chat channel \(optional\) \| Connect DingTalk or Feishu/);
   const walked = screen.walk();
@@ -139,6 +144,7 @@ test("INV-2311: an organisation's Admin and member — each their own sandbox; t
   const request = await organisation(t);
   for (const identity of ["ding:boss", "ding:alice"]) await settled(request, identity);
   const admin = await firstScreenOf(request, "ding:boss"), member = await firstScreenOf(request, "ding:alice");
+  assert.equal(JSON.parse(readFileSync(join(process.env.AGENTBOX_HOME!, "principals.json"), "utf8")).installation, undefined, "a server's roster from before editions is not rewritten (INV-2423)");
   for (const screen of [admin, member]) {
     assert.equal(screen.setup.edition, "organisation");
     assert.equal(screen.headings.length, 1, "their own sandbox only: not the installation's, not the other person's");

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: identity-and-authority
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # The domain model: people, doors, workers, rooms
 
@@ -96,7 +96,8 @@ second person and never converts.
   in the access-control path, and a person left holding `owner` after a second person joined is
   exactly the "Owner beside an Admin" state this must make impossible. One field per
   installation makes "Owner or Admin, never both" a property of the data. No field, or one the
-  code cannot read, is `organisation`: the shape of every installation before INV-1685.
+  code cannot read, is `organisation`: the shape of every installation before INV-1685 — until
+  the desktop app's start records a personal one (the next bullet but one).
 - **Who creates the Owner.** `ensureOwner` (`src/host/installation.ts`), under the roster lock
   that bootstrap redemption and every save share, and only when all of these hold: the process
   is the desktop app (the Electron shell starts `agentbox web --desktop`; nothing infers it),
@@ -104,6 +105,25 @@ second person and never converts.
   closes bootstrap; the code file is deleted after it. Two concurrent starts create one Owner.
   A server deployment never passes `--desktop`, so it keeps the bootstrap code that produces its
   first Admin (docs/36 §2).
+- **A desktop roster from before editions (INV-2423).** A desktop installation older than
+  INV-1685 whose roster held one person had no field and read as an organisation: its own
+  sandbox was headed by the box's name and it was offered a second sandbox. `editionEvidence`
+  (`src/host/installation.ts`) is the one rule for a roster with no field. It is personal only
+  when all of these hold, none of which a page can set: the process is the desktop app
+  (`--desktop`), the roster holds exactly one person, that person is an admin, and the home holds
+  nothing only an organisation writes (`organisationTrace`: `activations.jsonl`,
+  `directory.json`, the guest desk's two ledgers, an invite for a new person, an organisation
+  node in `connect.json`, a member's sandbox in `personal-boxes/`; a file that cannot be read
+  counts). Then the start (`openRoster` → `settleEdition`), under the roster lock, writes
+  `installation: { mode: "single-machine", ownerId: <that person's id>, upgraded: { at } }` once
+  and says so in one `upgrade:` line; the person keeps their id, so their tokens and records still
+  name them. Anything else stays an organisation, unchanged: a server always; on the desktop,
+  several people (the merge below asks), one who is not an admin, or a trace — and the start says
+  why in one `edition:` line. Settings → Team → People says in one line which edition this is and
+  why. Nothing on this path writes `organisation`, rewrites a field, or widens what anyone may do:
+  a personal installation admits fewer people, never more. Every build since INV-1685 reads the
+  field, so this is not a home format change; a build before INV-1685 ignores it and reads an
+  organisation, as it did.
 - **The unsigned operator is the Owner.** With nobody signed in, the desktop acts as the one
   admin (`soleAdmin`, INV-1681), which on a single-machine installation is the Owner
   (`local:owner`): MCP tokens and the watchdog's token are issued to them with no person named.

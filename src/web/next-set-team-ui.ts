@@ -192,6 +192,8 @@ function inviteForm(personal) {
 function peopleBlock() {
   var box = el("section", "setting"), personal = (team.installation || {}).mode === "single-machine";
   box.appendChild(el("h2", "group", t("ui.next.team.people")));
+  var edition = team.merge && team.merge.edition; // which edition this is and why (INV-2423)
+  if (edition) box.appendChild(el("p", "guidance", t("ui.next.team.edition." + (edition.why === "recorded" ? edition.mode : edition.why), { file: edition.trace || "" })));
   (team.people || []).forEach(function (person) { box.appendChild(personLine(person, personal)); });
   box.appendChild(inviteForm(personal));
   if (team.invite) box.appendChild(inviteCard(team.invite));
