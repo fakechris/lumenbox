@@ -23,6 +23,7 @@ const HIDDEN = new RegExp(INVISIBLE.source, "gu");
  * extension kept. The name is the sender's; the folder never is.
  */
 export function safeFileName(raw: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is taken out
   const clean = raw.replace(HIDDEN, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/[/\\]/g, "_").trim().replace(/^[.\s]+/, "");
   if (clean.length <= 120) return clean || "file";
   const dot = clean.lastIndexOf("."), ext = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : "";
