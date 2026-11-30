@@ -13,10 +13,16 @@
  * key is used) or the bare hooks object. Re-read when its mtime changes, so an edit takes effect
  * on the next turn without a restart. A hook that fails to run is a log line; only a hook that
  * *answers* "block" blocks.
+ *
+ * A hook's environment is built, not inherited (INV-2408): its output reaches the model (a block
+ * reason), so it starts from `minimalEnv` of the server's, like every process the host starts for
+ * an agent, plus `CLAUDE_PROJECT_DIR` and the variables the hook names in `passEnv` — this dialect's
+ * one addition, which Claude Code ignores. A hook that read a key the server was started with names it.
  */
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { minimalEnv } from "./minimal-env.ts";
 
 export type HookEvent = "PreToolUse" | "PostToolUse" | "Stop" | "PreCompact";
 
@@ -25,6 +31,8 @@ export interface HookCommand {
   command: string;
   /** Seconds. Claude Code's default is 60. */
   timeout?: number;
+  /** Variables of the server's environment this hook is given by name, beyond `minimalEnv` (INV-2408). */
+  passEnv?: string[];
 }
 
 export interface HookMatcher {
@@ -70,6 +78,7 @@ export function parseHooksConfig(raw: unknown): HooksConfig {
           type: "command" as const,
           command: hook.command,
           ...(typeof hook.timeout === "number" ? { timeout: hook.timeout } : {}),
+          ...(Array.isArray(hook.passEnv) ? { passEnv: hook.passEnv.filter(name => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) } : {}),
         }));
       if (commands.length === 0) continue;
       matchers.push({ ...(typeof matcher === "string" ? { matcher } : {}), hooks: commands });
@@ -119,6 +128,8 @@ export interface HookRunnerDeps {
   config?: HooksConfig;
   cwd?: string;
   log?: (line: string) => void;
+  /** The server's environment, of which a hook gets `minimalEnv` and what it names; `process.env` unless a test replaces it. */
+  environment?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -216,7 +227,7 @@ export class HookRunner {
     return new Promise(resolve => {
       const child = spawn("sh", ["-c", hook.command], {
         cwd: this.deps.cwd,
-        env: { ...process.env, CLAUDE_PROJECT_DIR: this.deps.cwd ?? process.cwd() },
+        env: hookEnvironment(hook, this.deps.environment ?? process.env, this.deps.cwd ?? process.cwd()),
         stdio: ["pipe", "pipe", "pipe"],
       });
       let stdout = "";
@@ -242,4 +253,10 @@ export class HookRunner {
       child.stdin.end(input);
     });
   }
+}
+
+/** What a hook runs with: `minimalEnv` of the server's, the variables it names in `passEnv`, and `CLAUDE_PROJECT_DIR`. */
+export function hookEnvironment(hook: Pick<HookCommand, "passEnv">, parent: NodeJS.ProcessEnv, projectDir: string): Record<string, string> {
+  const named = (hook.passEnv ?? []).flatMap(name => (parent[name] === undefined ? [] : [[name, parent[name]!] as const]));
+  return { ...minimalEnv(parent), ...Object.fromEntries(named), CLAUDE_PROJECT_DIR: projectDir };
 }

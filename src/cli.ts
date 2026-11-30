@@ -602,7 +602,7 @@ async function cmdHostUp(argv: string[]): Promise<number> {
   out(dim(`Ctrl-C to stop. ${HOST_BOX_PROMISE}`));
   const child = spawn(process.execPath, [bundlePath], {
     stdio: "inherit",
-    env: headlessBoxdEnv(process.env, { bind: "127.0.0.1", port, token, workDir, repositories: repos }),
+    env: await headlessBoxdEnv(process.env, { bind: "127.0.0.1", port, token, workDir, repositories: repos }),
   });
   return new Promise<number>(resolveExit => {
     child.on("exit", code => resolveExit(code ?? 0));

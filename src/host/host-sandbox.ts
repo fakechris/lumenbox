@@ -129,7 +129,7 @@ export interface WrappedCommand {
 export const DENY_WRITE_UNDER_HOME: readonly string[] = [".ssh", ".gnupg", ".aws", ".config/gh", ".kube", ".docker/config.json", ".netrc", ...RUN_LATER_UNDER_HOME.filter(entry => entry.hostDenied === true).map(entry => entry.path)];
 /** Under the working directory, never writable: what turns a later command into this one's — the same table's entries for a project. */
 export const DENY_WRITE_UNDER_CWD: readonly string[] = RUN_LATER_UNDER_REPO.filter(entry => entry.hostDenied === true).map(entry => entry.path);
-/** Under the home directory: what a confined process may not even read. Shell rc files stay readable, a login shell needs them. */
+/** Under the home directory: what a confined process may not even read (with `confineReads` the shell rc files are not readable either: no command reads them, INV-2408). */
 export const CREDENTIAL_READS_UNDER_HOME = [".ssh", ".gnupg", ".aws", ".config/gh", ".kube", ".docker/config.json", ".netrc", "Library/Keychains", ".local/share/keyrings"] as const;
 /**
  * The Mach services a macOS process reads the Keychain through (INV-1711). `securityd`

@@ -49,7 +49,6 @@ function harness(options: { enabled?: boolean; confined?: boolean; answers?: boo
       return new Response(JSON.stringify({ ok: true, headless: true, confinement: options.confined === false ? { active: false, reason: "sandbox-exec is missing" } : { active: true } }));
     },
     execPath: "/Applications/LumenBox.app/Contents/MacOS/LumenBox",
-    baseEnv: { PATH: "/usr/bin", BOXD_NATIVE_SCREEN: "1", BOXD_REPOSITORIES: "[{\"path\":\"/\"}]" },
     computerName: () => "Chris的MacBook Pro",
     healthTimeoutMs: 1_000,
     now: () => clock,
@@ -65,7 +64,7 @@ function harness(options: { enabled?: boolean; confined?: boolean; answers?: boo
   return { daemon, reports, spawned, settle, wait, pending: () => timers.length, turn: (on: boolean) => { enabled = on; }, states: () => reports.map(report => report.state) };
 }
 
-test("on: the daemon starts from the server's description, without box-daemon settings the app inherited, and is reported running under the computer's name; off: it is stopped and nothing starts", async () => {
+test("on: the daemon starts from the server's description and nothing of the app's own environment, and is reported running under the computer's name; off: it is stopped and nothing starts", async () => {
   const at = harness();
   await at.daemon.sync(); await at.settle();
   assert.equal(at.spawned.length, 1);
@@ -73,8 +72,7 @@ test("on: the daemon starts from the server's description, without box-daemon se
   assert.deepEqual(started!.args, ["/app/docker/box/boxd.cjs"]);
   assert.equal(started!.env.ELECTRON_RUN_AS_NODE, "1", "run by the app's own binary as node");
   assert.equal(started!.env.BOXD_TOKEN, "t");
-  assert.equal(started!.env.BOXD_NATIVE_SCREEN, undefined, "the screen is never opened by an inherited setting");
-  assert.equal(started!.env.BOXD_REPOSITORIES, undefined, "nor roots inherited from whoever started the app");
+  assert.deepEqual(Object.keys(started!.env).sort(), ["BOXD_HEADLESS", "BOXD_TOKEN", "ELECTRON_RUN_AS_NODE"], "the app's environment (a key, its UI token, a screen or roots setting) is not inherited (INV-2408)");
   assert.deepEqual(at.states(), ["starting", "running"]);
   assert.equal(at.reports.at(-1)!.computerName, "Chris的MacBook Pro");
   at.turn(false);

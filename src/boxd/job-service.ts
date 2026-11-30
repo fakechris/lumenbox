@@ -43,6 +43,7 @@ import { killTree, readProcessTable, type ProcessRow } from "./process-tree.ts";
 import { capRefusal, JobLimitError, jobLimitsFrom, memoryNote, treeResident, type JobLimits } from "./job-limits.ts";
 import { CappedLog, logLimitsFrom, pruneLogs, type LogLimits, type PruneResult } from "./log-retention.ts";
 import { diskRefusal, outputLimitsFrom, outputRefusal, stopNote, treeWritten, type DiskSpace, type OutputLimits } from "./job-output-guard.ts";
+import { agentShell } from "../host/agent-shell.ts";
 import type { JobStartedResult, JobStatus, JobWaitRequest, JobWaitResult } from "../protocol/index.ts";
 
 /** Where logs live: inside the work directory, so the file tools and backups can see them. */
@@ -265,7 +266,9 @@ export class JobService {
       }
     }
     const cwd = input.cwd ?? process.env.HOME ?? "/home/box";
-    const shell = ["-n", String(input.nice), "/bin/bash", "-c", '/bin/bash -lc "$1"; rc=$?; printf %s "$rc" > "$2.tmp" && mv -f "$2.tmp" "$2"; exit "$rc"', "job", input.command];
+    // A login shell in a container; on the person's machine not, so their profile does not run (INV-2408, agent-shell.ts).
+    const inner = agentShell('"$1"', input.confine === undefined);
+    const shell = ["-n", String(input.nice), "/bin/bash", "-c", `${inner.command} ${inner.args.join(" ")}; rc=$?; printf %s "$rc" > "$2.tmp" && mv -f "$2.tmp" "$2"; exit "$rc"`, "job", input.command];
     // Wrapped before admission, so a refused job takes no slot and leaves no log.
     const confined = input.confine?.wrap("nice", shell, { what: "job", cwd, ...(input.actor !== undefined ? { actor: input.actor } : {}) });
     this.admit(input.actor);
