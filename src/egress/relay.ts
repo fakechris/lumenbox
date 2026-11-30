@@ -14,8 +14,9 @@
  */
 
 import { lookup as dnsLookup } from "node:dns/promises";
-import { createServer, connect as netConnect, isIP, type Server } from "node:net";
-import { hardDenied, hardDeniedAddress } from "./hard-deny.ts";
+import { createServer, connect as netConnect, isIP, type Server, type Socket } from "node:net";
+import { siteAllows } from "./browser-sites.ts";
+import { browserDenied, hardDenied, hardDeniedAddress } from "./hard-deny.ts";
 import { decodeCall } from "./call.ts";
 import {
   EgressProtocolError,
@@ -58,6 +59,8 @@ export interface RelayOptions {
    * the system resolver with every answer.
    */
   lookup?: (host: string) => Promise<readonly { address: string; family: number }[]>;
+  /** How a checked address is dialled. Tests stand a public address in for a loopback upstream; the default is `net.connect`. */
+  dial?: (address: string, port: number, family: number) => Socket;
   log?: (line: string) => void;
 }
 
@@ -205,7 +208,12 @@ export function startEgressRelay(options: RelayOptions): Server {
         box.end(encodeResponse(false, "unauthorized"));
         return;
       }
-      const denied = hardDenied(request.host, request.port, { channelPorts: channelPorts(options) });
+      // The browser's streams are held to more (INV-2368, browserDenied): no inside address, no host
+      // port at all, except a private address an allow list names. Everything else as before.
+      const named = request.class === "browser" && namedBy(request, who.allow);
+      const judge = (addresses: readonly string[]) =>
+        request.class === "browser" ? browserDenied(request.host, addresses, { allow: address => named || siteAllows(request.host, address, request.sites ?? []) }) : undefined;
+      const denied = judge([]) ?? hardDenied(request.host, request.port, { channelPorts: channelPorts(options) });
       if (denied !== undefined) {
         log(`relay: ${who.box}: ${request.host}:${request.port} refused outright: ${denied}`);
         options.onEvent?.({
@@ -245,9 +253,10 @@ export function startEgressRelay(options: RelayOptions): Server {
         return;
       }
       for (const { address } of addresses) {
-        const deniedAddress = hardDeniedAddress(address, request.port, { channelPorts: channelPorts(options) });
+        const browser = judge([address]);
+        const deniedAddress = browser ?? hardDeniedAddress(address, request.port, { channelPorts: channelPorts(options) });
         if (deniedAddress === undefined) continue;
-        const detail = `${request.host} resolves to ${address}: ${deniedAddress}`;
+        const detail = browser ?? `${request.host} resolves to ${address}: ${deniedAddress}`;
         log(`relay: ${who.box}: ${request.host}:${request.port} refused outright: ${detail}`);
         options.onEvent?.({
           at: new Date().toISOString(),
@@ -267,7 +276,7 @@ export function startEgressRelay(options: RelayOptions): Server {
       const opened = Date.now();
       let bytesUp = 0;
       let bytesDown = 0;
-      const upstream = netConnect({ port: request.port, host: first.address, family: first.family });
+      const upstream = options.dial?.(first.address, request.port, first.family) ?? netConnect({ port: request.port, host: first.address, family: first.family });
       upstream.on("data", (chunk: Buffer) => { bytesDown += chunk.length; });
       box.on("data", (chunk: Buffer) => { bytesUp += chunk.length; });
       let closedOnce = false;
@@ -357,6 +366,12 @@ export function permitted(
     }
     return request.host === patternHost;
   });
+}
+
+/** Whether a pattern other than `*` admits this destination: the operator named it (INV-2368). */
+export function namedBy(request: Pick<StreamRequest, "host" | "port">, allow: readonly string[]): boolean {
+  const explicit = allow.filter(pattern => splitPattern(pattern)[0] !== "*");
+  return explicit.length > 0 && permitted(request, explicit);
 }
 
 function splitPattern(pattern: string): [string, number | undefined] {

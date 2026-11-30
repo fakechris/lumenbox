@@ -358,3 +358,19 @@ test("INV-2349: an organisation box made with a hostd claim is recreated without
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("the installation's private sites reach the cluster as one NetworkPolicy over every box, and an empty list removes it (INV-2368)", async () => {
+  const fake = fakeKubeApi();
+  const driver = new KubernetesBoxDriver({ boxes: new KubeBoxes({ api: fake.api, namespace: "org", defaultImage: () => "x", volumes: BOX_VOLUMES }), image: "x", decision: staticDecision({}) });
+  await driver.allowBrowserSites(["intranet.example", "10.20.0.0/16", "0.0.0.0/0"]);
+  const policy = fake.policies.get("agentbox-browser-sites");
+  assert.deepEqual(policy?.spec, {
+    // Every box pod (managed here, with an instance), never the control plane's own pods.
+    podSelector: { matchLabels: { "app.kubernetes.io/managed-by": "agentbox" }, matchExpressions: [{ key: "app.kubernetes.io/instance", operator: "Exists" }, { key: "agentbox/role", operator: "DoesNotExist" }] },
+    policyTypes: ["Egress"],
+    // A name is not carried (a policy knows addresses); 0.0.0.0/0 still excepts metadata and loopback.
+    egress: [{ to: [{ ipBlock: { cidr: "10.20.0.0/16" } }, { ipBlock: { cidr: "0.0.0.0/0", except: ["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"] } }] }],
+  });
+  await driver.allowBrowserSites(["intranet.example"]);
+  assert.equal(fake.policies.has("agentbox-browser-sites"), false, "a list with no address carries nothing to the network");
+});

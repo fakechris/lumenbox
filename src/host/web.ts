@@ -276,7 +276,10 @@ export async function guardUrl(
   try {
     addresses = (await dns.lookup(literal, { all: true })).map(entry => entry.address);
   } catch {
-    // A name that does not resolve is the browser's problem to report, not ours to guess at.
+    // A name the host cannot resolve may mean something in the box (host.docker.internal, a cluster's
+    // service name). It is not let through unjudged: the box's browser proxy judges every stream at
+    // the place it resolves (INV-2368, src/egress/dial.ts), and a fetch from here dials only through
+    // guardedLookup. This check is the early, plain refusal for what the host can already see.
     return target;
   }
   for (const address of addresses) {

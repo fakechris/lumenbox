@@ -89,7 +89,7 @@ import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
 import { HEADLESS_NOTE, headlessFetch, withRecovery } from "./browser-recovery.ts";
 import { detectDisplay, getDisplay, parseDisplayNum } from "../cua/display.ts";
 import { readClipboard, writeClipboard } from "./clipboard-service.ts";
-import { DEFAULT_PORT as EGRESS_PROXY_PORT, startEgressProxy } from "../egress/proxy.ts";
+import { startBoxEgress } from "./browser-egress.ts";
 import { CALL_ENV, CallRegistry, callEnvironment } from "../egress/call.ts";
 import { RecordService, RECORDINGS_DIR, recordingRetentionFrom } from "./record-service.ts";
 import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-service.ts";
@@ -636,7 +636,7 @@ const routes: Record<string, Handler> = {
     // action in flight (call.ts). Released however the action ends.
     const release = body.call !== undefined ? calls.beginAmbient(body.call) : () => {};
     try {
-      return await browserRoute(body);
+      return await boxEgress.browser.browse(body, () => browserRoute(body));
     } finally {
       release();
     }
@@ -1209,27 +1209,10 @@ function releaseModifiers(index: number): Promise<void> {
 
 // Bind on all interfaces: Docker's port publishing reaches the container through
 // its bridge address, not loopback. The bearer token is the access control.
-// Egress, when a relay was named. The browser's traffic then leaves from wherever the relay
-// runs — the user's own network — instead of from wherever this box runs. Off unless
-// configured: without a relay there is nothing to send traffic to.
-const egressRelay = process.env.AGENTBOX_EGRESS_RELAY;
-if (egressRelay) {
-  try {
-    startEgressProxy({
-      relay: egressRelay,
-      token: process.env.AGENTBOX_EGRESS_TOKEN ?? token,
-      calls,
-      log: line => log(line),
-    });
-    egressProxyPort = EGRESS_PROXY_PORT; confinement?.bridge(EGRESS_PROXY_PORT);
-  } catch (error) {
-    // Not fatal: a box with no egress proxy is a box that browses from its own address, which
-    // is what it did before this existed.
-    log(`egress proxy not started: ${describe(error)}`);
-  }
-}
-
+// The agents' egress proxy when a relay is named; the browser's on every desktop box (INV-2368).
 const listenPort = process.env.BOXD_PORT ? parseInt(process.env.BOXD_PORT, 10) : BOXD_PORT;
+const boxEgress = startBoxEgress({ relay: process.env.AGENTBOX_EGRESS_RELAY, token: process.env.AGENTBOX_EGRESS_TOKEN ?? token, browser: !HEADLESS, boxdPorts: [listenPort], calls, clusterApi: process.env.KUBERNETES_SERVICE_HOST, log });
+if (boxEgress.agentsPort !== undefined) { egressProxyPort = boxEgress.agentsPort; confinement?.bridge(boxEgress.agentsPort); }
 // 0.0.0.0 in a container, where Docker is the only way in. As a drop-in on somebody else's
 // machine — Grok Bot's VM, reached over an SSH tunnel — loopback, so the daemon is not one
 // token away from that machine's network.
