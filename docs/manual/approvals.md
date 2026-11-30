@@ -21,6 +21,13 @@ is not there, nothing starts and a card says what is missing.
 "Always" is not a blanket yes: it allows that one exact action, for that agent only, until you
 revoke it; anything else still asks. Check Settings → Mine → Standing approvals.
 
+A command on [this computer](this-computer.md) offers "always" in two kinds, chosen on its card:
+*this command* (its exact text), or *commands starting with* its program and subcommand (such as
+`npm test`), never one with `;`, `&&`, `|`, `$(…)` or a redirection. Both hold for that agent, in
+that folder, on that Mac. A folder can also be set to *run commands without asking*; the command
+still runs under the Mac's isolation and still shows in the conversation. A copy into a read-only
+folder and an overwrite are only ever allowed once.
+
 A write to a **file that is run later** always asks, whatever the agent's tool permissions: a
 git hook, a CI workflow, a script in `package.json`, a Makefile, a shell startup file, a
 scheduled job. Such a file is run afterwards by something else, with someone else's rights, so

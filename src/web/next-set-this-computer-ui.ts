@@ -22,6 +22,8 @@ export const NEXT_SET_THIS_COMPUTER_CSS = `
 .chip.tc-rw { background: var(--warn-soft); color: var(--warn); }
 .tc-note { color: var(--muted); font-size: 13px; margin: 10px 0 0; } .tc-say { margin: 10px 0 0; }
 .tc-connect { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.tc-sites { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; } .tc-site { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.tc-x { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 0 0 4px; font-size: 13px; }
 `;
 
 export const NEXT_SET_THIS_COMPUTER_JS = `
@@ -83,7 +85,11 @@ function tcFolderRow(grant, shell) {
   title.appendChild(el("b", "", grant.name)); title.appendChild(document.createTextNode(" "));
   title.appendChild(el("span", "chip" + (grant.mode === "rw" ? " tc-rw" : ""), t("ui.tc.mode." + grant.mode)));
   text.appendChild(title);
-  var where = el("div", "why"); where.appendChild(el("span", "tc-path", grant.display)); where.appendChild(document.createTextNode(" · " + t("ui.tc.for", { agent: agent })));
+  var where = el("div", "why"), rules = grant.rules || { commands: [] };
+  where.appendChild(el("span", "tc-path", grant.display)); where.appendChild(document.createTextNode(" · " + t("ui.tc.for", { agent: agent })));
+  // What holds for it (INV-2394): its always-allowed commands, and whether its commands run without asking.
+  if (rules.commands.length) where.appendChild(document.createTextNode(" · " + tCount("ui.tc.commands", rules.commands.length)));
+  if (rules.withoutAsking) title.appendChild(el("span", "chip tc-rw", t("ui.tc.withoutAsking")));
   text.appendChild(where);
   row.appendChild(text);
   if (!shell) return row;
@@ -133,6 +139,35 @@ function tcFoldersBlock(view, shell) {
   return box;
 }
 
+/** The sites commands on this computer may reach (INV-2391, prototype G2): the relay's one list, edited only in the app. */
+function tcSitesBlock(view, shell) {
+  var box = el("section", "setting"), hosts = view.hosts || [];
+  box.appendChild(el("h2", "group", t("ui.tc.sites")));
+  box.appendChild(el("p", "tc-say", hosts.length ? t("ui.tc.sitesAbout") : t("ui.tc.sitesNone")));
+  var list = el("div", "tc-sites");
+  hosts.forEach(function (host) {
+    var chip = el("span", "chip tc-site", host);
+    if (shell) {
+      var drop = el("button", "tc-x", "×");
+      drop.setAttribute("aria-label", t("ui.tc.siteRemove", { host: host }));
+      drop.addEventListener("click", function () { shell.setHosts(hosts.filter(function (other) { return other !== host; })).then(function (got) { tcAnswer(got); }); });
+      chip.appendChild(drop);
+    }
+    list.appendChild(chip);
+  });
+  box.appendChild(list);
+  if (!shell) { box.appendChild(el("p", "tc-note", t("ui.tc.onlyThere", { name: tcName(view) }))); return box; }
+  var line = el("div", "tc-connect"), input = el("input"), add = el("button", "act", t("ui.tc.siteAdd"));
+  input.placeholder = t("ui.tc.sitePlaceholder"); input.setAttribute("aria-label", t("ui.tc.sites"));
+  add.addEventListener("click", function () {
+    var host = input.value.trim();
+    if (!host) { input.focus(); return; }
+    shell.setHosts(hosts.concat([host])).then(function (got) { tcAnswer(got); });
+  });
+  line.appendChild(input); line.appendChild(add); box.appendChild(line);
+  return box;
+}
+
 function renderMachinePane(view) {
   var shell = tcShell();
   if (!thisComputer.view) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadThisComputer(); return; }
@@ -140,6 +175,7 @@ function renderMachinePane(view) {
   else {
     view.appendChild(tcSwitchBlock(thisComputer.view, shell));
     view.appendChild(tcFoldersBlock(thisComputer.view, shell));
+    view.appendChild(tcSitesBlock(thisComputer.view, shell));
     var routines = el("section", "setting");
     routines.appendChild(el("h2", "group", t("ui.tc.routines")));
     routines.appendChild(el("p", "tc-note", t("ui.tc.routinesNote")));
