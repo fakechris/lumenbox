@@ -926,7 +926,7 @@ export const OPERATIONS = [
   {
     operationId: "sendNow", method: "POST", path: "/conversations/{id}/messages/{messageId}/send-now",
     auth: "credential", scope: "chat:write", tier: "stable", response: "SendNow",
-    pathParams: [conversationParam, { ...idParam("queued message"), name: "messageId" }], errors: ["api-not-found", "api-role-needed"],
+    pathParams: [conversationParam, { ...idParam("queued message"), name: "messageId" }], errors: ["api-not-found", "api-role-needed", "api-idempotency-conflict"],
     summary: "Ask the agent to read the sender's queued message now",
     description: "Interrupts only the current step if possible, or waits for that step. Messages are read in order. Only the sender can do this, while the message is still queued.",
   },

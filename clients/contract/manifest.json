@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "api": "1.8",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "ba8ec6c04d8be2595e20a7d6f3d30ecceb0893231bcdceeaaefef5a8a0da6d47",
-      "bytes": 339466
+      "sha256": "e3377746a65ae034dd1831867b08c0d513a0bbdb5349175c763e968e04ab5459",
+      "bytes": 340249
     },
     {
       "path": "examples/responses/answerInboxItem.json",
