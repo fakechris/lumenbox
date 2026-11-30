@@ -22,6 +22,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Confine } from "./confinement.ts";
+import { agentEnvironment } from "./shell-service.ts";
 import type { WriteStream } from "node:fs";
 import {
   closeSync,
@@ -286,7 +287,7 @@ export class JobService {
       {
         cwd,
         env: {
-          ...input.scrubbedEnv,
+          ...agentEnvironment(input.scrubbedEnv, input.confine),
           ...(input.display !== undefined ? { DISPLAY: `:${input.display}` } : {}),
           ...input.env,
           // The native box's state directory (INV-1710) wins: elsewhere the sandbox refuses the write.

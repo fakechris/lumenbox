@@ -37,7 +37,9 @@ process.stdin.on("data", chunk => {
       if (message.params.name === "boom") {
         reply(message.id, { isError: true, content: [{ type: "text", text: "it broke" }] });
       } else if (message.params.name === "echo") {
-        reply(message.id, { content: [{ type: "text", text: "echo: " + (message.params.arguments.text ?? "") }] });
+        const text = message.params.arguments.text ?? "";
+        // "$NAME" answers with the server's own variable, so a test can see what it was started with.
+        reply(message.id, { content: [{ type: "text", text: "echo: " + (text.startsWith("$") ? (process.env[text.slice(1)] ?? "absent") : text) }] });
       } else {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { message: "no such tool" } }) + "\\n");
       }
@@ -330,6 +332,24 @@ test("with host deps but no usable sandbox a server does not start bare: its sta
     assert.match(status.find(entry => entry.name === "bare")?.detail ?? "", /would run bare/);
     assert.equal(status.find(entry => entry.name === "bare")?.toolCount, 0);
     assert.equal(status.find(entry => entry.name === "opted")?.toolCount, 2, "the opted-out server runs as before");
+  } finally {
+    manager.stop();
+    cleanup();
+  }
+});
+
+test("a stdio server gets the minimal environment and its own env block, which may name a variable of the server's — not the server's keys (INV-2404)", async () => {
+  const { path, cleanup } = withStub();
+  const environment = { PATH: process.env.PATH, HOME: tmpdir(), LANG: "en_US.UTF-8", FAKE_MODEL_KEY: "sk-fake-model-key", AGENTBOX_UI_TOKEN: "fake-ui-token", SSH_AUTH_SOCK: "/tmp/fake-agent.sock", FAKE_GITHUB_TOKEN: "ghp-fake-named" };
+  const host = { sandbox: undefined, egress: Promise.resolve(undefined), environment };
+  const manager = new McpManager([{ name: "envy", command: process.execPath, args: [path], sandbox: "off" as const, env: { GRANTED: "literal", GITHUB_TOKEN: "${FAKE_GITHUB_TOKEN}" } }], () => {}, { host });
+  try {
+    await manager.ready();
+    const seen = async (name: string) => JSON.stringify(await manager.call("envy__echo", { text: `$${name}` })).match(/echo: ([^"\\]*)/)?.[1];
+    for (const name of ["FAKE_MODEL_KEY", "AGENTBOX_UI_TOKEN", "SSH_AUTH_SOCK", "FAKE_GITHUB_TOKEN"]) assert.equal(await seen(name), "absent", `${name} is not inherited`);
+    assert.equal(await seen("LANG"), "en_US.UTF-8", "the locale is");
+    assert.equal(await seen("GRANTED"), "literal", "the env block is the server's");
+    assert.equal(await seen("GITHUB_TOKEN"), "ghp-fake-named", "and names a variable of the server's on purpose");
   } finally {
     manager.stop();
     cleanup();

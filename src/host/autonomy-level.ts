@@ -17,6 +17,8 @@
  * carries; every inference says why, and a person may set it by hand, which is recorded.
  */
 
+import { posix } from "node:path";
+
 export type Level = 1 | 2 | 3 | 4 | 5;
 
 export const LEVEL_MEANING: Record<Level, string> = {
@@ -134,6 +136,22 @@ export function handsBack(tool: string, input: Record<string, unknown>, taskId: 
   const action = String(input.action ?? "");
   if (action === "read" || action === "list") return true;
   return taskId !== undefined && input.id === taskId && HAND_IN.has(action);
+}
+
+/**
+ * Keeping its own notes and report, and handing a file to the person who asked (INV-2407): a summary or a plan is
+ * often a file. A write counts only when its path, with every `..` resolved, is inside the work folder, outside the
+ * folders the agent's own skills, routines, memory and standing files live in, and in no hidden folder. A file
+ * that runs later is judged by `runsLater` and never counts. Shell, browser and messages are still refused.
+ */
+export function keepsOwnWork(tool: string, input: Record<string, unknown>, place: { work: string; apart: readonly string[]; runsLater: (path: string) => boolean }): boolean {
+  if (tool === "DeliverFile") return true;
+  if (tool !== "write_file" && tool !== "edit_file") return false;
+  if (typeof input.path !== "string" || !input.path.startsWith("/")) return false;
+  const path = posix.normalize(input.path);
+  const inside = (folder: string) => path.startsWith(`${folder.replace(/\/+$/, "")}/`);
+  if (!inside(place.work) || place.apart.some(inside) || path.split("/").some(part => part.startsWith("."))) return false;
+  return !place.runsLater(path);
 }
 
 export function parseLevel(raw: unknown): Level | undefined {
