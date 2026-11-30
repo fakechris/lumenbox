@@ -17,7 +17,36 @@
  * Once answered, a card is one line where it was answered — what was decided, by whom, when — and the
  * work's panel behind it holds everything the card said. Work the host ended with nobody's word has
  * its line too.
+ *
+ * Short by default (INV-2422): what the agent needs from you is its last message in the thread, so the entry is a slim bar
+ * above the box, as in mainstream chat products: the title (two lines at most), what each kind must always show (a
+ * command, an action, a field being typed in) and one row of buttons. Everything else a card holds is in its "more"
+ * part, one "Show more" away; opened, the card scrolls inside the entry with its buttons kept at its foot, and the same
+ * control or Esc folds it again. Folded, the entry is about a quarter of the window: never over 200px, and not under 160px,
+ * which a command's two lines and its buttons need at 800×600. The conversation keeps at least half the window whatever
+ * the entry holds.
  */
+export const NEXT_DOCK_CSS = `
+.dockbar { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+main:has(> .dockbar:not([hidden])) > .view { min-height: 50vh; }
+.needdock { position: relative; width: 100%; min-height: 0; max-height: min(200px, max(25vh, 160px)); gap: 4px; }
+.needdock[data-open] { max-height: 50vh; overflow: hidden; }
+.needdock > .card-need, .needdock > .card-plain, .needdock > .card-stuck { padding: 8px 12px; gap: 5px; min-height: 0; flex: 0 1 auto; }
+.needdock[data-open] > .card-need, .needdock[data-open] > .card-plain, .needdock[data-open] > .card-stuck { overflow: auto; }
+.needdock .card-head, .needdock [data-keep] { flex: none; overflow-wrap: anywhere; }
+.needdock:not([data-open]) .card-head, .needdock:not([data-open]) [data-keep] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.needdock:not([data-open]) .card-code[data-keep] { padding: 5px 10px 0; border-bottom: 5px solid var(--surface); box-sizing: content-box; max-height: 3em; }
+.needdock .card-head { padding-right: 84px; } .needdock .pager { flex: none; padding-right: 84px; } .needdock .pager .act { padding: 1px 9px; }
+.needdock .more { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.needdock:not([data-open]) .more { display: none; }
+.needdock .more > .said p { margin: 0 0 6px; } .needdock .more > .said p:last-child { margin: 0; } .needdock .more > .said { overflow-wrap: anywhere; font-size: 13.5px; }
+.needdock .acts { flex-wrap: wrap; } .needdock .acts .act, .needdock .acts .act-primary, .needdock .acts .act-danger { padding: 4px 12px; }
+.needdock[data-open] .acts { position: sticky; bottom: -8px; margin-bottom: -8px; padding: 6px 0 8px; background: inherit; }
+.more-toggle { position: absolute; top: 0; right: 8px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; }
+.more-toggle { color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.more-toggle:hover { background: var(--rail); }
+`;
+
 export const NEXT_DOCK_JS = `
 /** How long a settled card's line stays in the conversation: after a day it is history, and the work view has it. */
 var RECEIPT_KEEP = 86400000;
@@ -31,8 +60,19 @@ function waitsHere(row) {
 /** What this agent waits on the person for in this conversation, longest-waiting first: its work, then what it holds for a consent or a secret. */
 function dockEntries(agent) {
   var rows = next.rows.filter(waitsHere).sort(function (a, b) { return String(a.updatedAt).localeCompare(String(b.updatedAt)); });
-  return rows.map(function (row) { return { id: row.id, row: row }; }).concat(pendingCards(agent).map(function (node, index) { return { id: "held-" + index, node: node }; }));
+  // A held card names what it holds (data-held), so its place and its open state survive the others coming and going.
+  var held = pendingCards(agent).map(function (node, index) { return { id: (node.dataset && node.dataset.held) || "held-" + index, node: node }; });
+  return rows.map(function (row) { return { id: row.id, row: row }; }).concat(held);
 }
+
+/** The part of a card that waits behind "Show more" in the entry (INV-2422): made on first use, before the buttons are added. */
+function cardMore(box) {
+  if (!box.more) { box.more = el("div", "more"); box.appendChild(box.more); }
+  return box.more;
+}
+
+/** What a kind of card must always show, folded or not (INV-2422): a consent's action, a command, a target; cut to two lines. */
+function kept(node) { node.dataset.keep = "1"; return node; }
 
 /** The entry being shown: the one the person paged to while it still waits, else the first. */
 function dockShown(agent) {
@@ -45,20 +85,37 @@ function dockShown(agent) {
 function needDock(agent) {
   var shown = dockShown(agent), total = shown.entries.length;
   if (!shown.entry) return null;
-  var dock = el("div", "needdock"), entry = shown.entry;
+  var entry = shown.entry, card = entry.node || (nextNeedOf(entry.row) === "delivery" ? resultCard(entry.row) : needCard(entry.row));
+  var folds = !!(card.more && card.more.childNodes.length), open = folds && need.open === entry.id, dock = el("div", "needdock");
+  if (open) dock.dataset.open = "1";
   dock.dataset.dock = entry.id;
   if (total > 1) {
     // How many wait, and the way to the next said as a button: two small arrows were missed, and what they hid was too. The count is
     // said once, beside it (INV-2398): "Next (2/2)" next to "1 of 2" was two numbers to reconcile.
     var pager = el("div", "pager"), back = el("button", "act", "‹"), on = el("button", "act", t("ui.next.need.next") + " ›");
-    var turn = function (by) { need.page[agent.id] = shown.entries[(shown.at + by + total) % total].id; need.replying = ""; render(); };
+    var turn = function (by) { need.page[agent.id] = shown.entries[(shown.at + by + total) % total].id; need.replying = ""; need.open = ""; render(); };
     back.setAttribute("aria-label", t("ui.next.need.previous"));
     back.addEventListener("click", function () { turn(-1); }); on.addEventListener("click", function () { turn(1); });
     pager.appendChild(el("span", "", t("ui.next.need.page", { n: shown.at + 1, m: total })));
     pager.appendChild(back); pager.appendChild(on); dock.appendChild(pager);
   }
-  dock.appendChild(entry.node || (nextNeedOf(entry.row) === "delivery" ? resultCard(entry.row) : needCard(entry.row)));
+  if (folds) {
+    // One control, at the entry's top right, opens what the card holds beyond its title and buttons, and folds it again.
+    var toggle = el("button", "more-toggle", t(open ? "ui.next.need.less" : "ui.next.need.more"));
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.addEventListener("click", function () { need.open = open ? "" : entry.id; render(); var again = $("dock").querySelector(".more-toggle"); if (again) again.focus(); });
+    dock.appendChild(toggle);
+  }
+  dock.appendChild(card);
   return dock;
+}
+
+/** Esc folds the open entry again, from inside it or from nowhere in particular; in the box you type in it leaves a reply (next-chat-ui.ts). */
+function foldDock(event) {
+  var inside = $("dock").contains(event.target) || event.target === document.body;
+  if (event.key !== "Escape" || !need.open || !inside) return;
+  need.open = ""; event.preventDefault(); render();
+  var toggle = $("dock").querySelector(".more-toggle"); if (toggle) toggle.focus();
 }
 
 /**
@@ -186,6 +243,7 @@ function dockStart() {
   anchor();
   if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
   if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; syncJump(); }).observe(view);
+  document.addEventListener("keydown", foldDock);
 }
 
 /**

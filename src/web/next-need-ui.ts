@@ -3,20 +3,20 @@
  *
  * The card used to be assembled from a table: one sentence per category of reason and the same
  * buttons whatever was in the way. Now the agent that asks writes it (person-ask.ts). What the card
- * shows first is what there is to know or decide: the action as its title, the agent's sentences as
- * one running paragraph, what stays the person's to check set apart, and the buttons. The names the
- * agent wrote its sentences under are its writing format, not reading matter: the labelled breakdown
- * is one click away, in the work's panel. Where the agent wrote nothing, its note or the fixed
- * sentence is what is shown, as before.
+ * shows first is what there is to decide: the action as its title and the buttons (INV-2422). The
+ * agent's sentences, as one running paragraph, and what it did not verify, set apart, are one "Show
+ * more" away: it has just said them in the thread. The names the agent wrote its sentences under are
+ * its writing format, not reading matter: the labelled breakdown is in the work's panel. Where the
+ * agent wrote nothing, its note or the fixed sentence is what is shown, as before.
  *
  * The buttons follow what is in the way (next-logic-ui.ts `nextNeedOf`), not the category: something
- * only the person can do elsewhere is "I've done it / skip for now"; a go-ahead is the two outcomes
+ * only the person can do elsewhere is "Done / Skip this step"; a go-ahead is the two outcomes
  * the agent named, else approve and refuse; a result to look at keeps confirm and send back
  * (next-result-ui.ts). A press is the person's word written on the work it answers, so it need not
  * say again what it is about: the host tells
  * the agent and starts its turn (person-word.ts), and the card becomes one line (next-dock-ui.ts).
- * It changes no permission. Every family can be put off to one of a few ready times. One line under the buttons says
- * what each leads to.
+ * It changes no permission. Every family can be put off to one of a few ready times. Each button says in its
+ * title what follows; there is no paragraph under them explaining the buttons: a button that needs one is misnamed.
  *
  * What was handed over is one row of names: a picture, a recording or a text opens where the card
  * stands, and anything else is downloaded.
@@ -25,8 +25,8 @@ import { ASK_SENTENCES, askProse } from "../host/person-ask.ts";
 
 export const NEXT_NEED_JS = `
 var ASK_ORDER = ${JSON.stringify(ASK_SENTENCES)};
-/** refusing: the request being refused, while a reason may be typed; previews: files opened on a card; page and replying: next-dock-ui.ts. */
-var need = { refusing: "", previews: {}, page: {}, replying: "" };
+/** refusing: the request being refused, while a reason may be typed; previews: files opened on a card; page, replying and open: next-dock-ui.ts. */
+var need = { refusing: "", previews: {}, page: {}, replying: "", open: "" };
 ${askProse.toString()}
 
 /** Whether the person put this work off: nothing asks about it again until then. */
@@ -47,7 +47,7 @@ function askBlock(ask) {
   return box;
 }
 
-/** The same sentences as a person reads them first: one running paragraph, and apart from it what stays theirs to check. */
+/** The same sentences as a person reads them on the card: one running paragraph, and apart from it what the agent did not verify. */
 function askBrief(box, ask) {
   var prose = askProse(ask);
   if (prose.text) box.appendChild(rich(prose.text, "said"));
@@ -105,11 +105,13 @@ function embedInto(card, row) {
   card.appendChild(under);
 }
 
-/** "Later", as a few ready times: pressed, it becomes the choice, and the work is not asked about again until then. */
+/** "Remind me later", as a few ready times: pressed, it becomes the choice, which says the card comes back then. */
 function laterButton(taskId, done) {
   var later = el("button", "act", t("ui.next.act.snooze"));
+  later.title = t("ui.next.need.title.later");
   later.addEventListener("click", function () {
     var pick = el("span", "acts");
+    pick.appendChild(el("span", "why", t("ui.next.later.lead")));
     nextLaterTimes(new Date()).forEach(function (time) {
       var when = el("button", "act", t("ui.next.later." + time.key));
       when.addEventListener("click", function () {
@@ -145,16 +147,18 @@ function needInto(box, row, listed) {
   var ask = row.ask, last = (row.history || [])[(row.history || []).length - 1] || {};
   // Answered, and the agent has not moved yet: the one line it became, in place of the request and its buttons.
   if (row.receipt && row.status === "blocked") { box.appendChild(receiptLine(row)); return; }
+  // On the card all of it is "more": the title says what to do, and the agent has just said the rest in the thread (INV-2422).
+  var words = listed ? box : cardMore(box);
   if (ask && listed) box.appendChild(askBlock(ask));
-  else if (ask) askBrief(box, ask);
-  else box.appendChild(last.note ? rich(last.note, "report") : el("div", "why", t("ui.wr.reason.needs")));
-  if (!listed) embedInto(box, row); // the panel lists what was handed over under its own heading
+  else if (ask) askBrief(words, ask);
+  else words.appendChild(last.note ? rich(last.note, "report") : el("div", "why", t("ui.wr.reason.needs")));
+  if (!listed) embedInto(words, row); // the panel lists what was handed over under its own heading
   needActs(box, row, !listed); // Reply is the card's in the conversation, where the box it fills is
 }
 
 /**
- * The buttons that answer what is asked, and the line under them saying what each leads to. The card, the work's panel
- * and the inbox row all draw them from here (INV-2189), so a decision looks and works the same wherever it is met.
+ * The buttons that answer what is asked, each saying in its title what follows. The card, the work's panel and the inbox
+ * row all draw them from here (INV-2189), so a decision looks and works the same wherever it is met.
  */
 function needActs(box, row, reply) {
   var family = nextNeedOf(row), last = (row.history || [])[(row.history || []).length - 1] || {}, name = agentName(row.assigneeId), acts = el("div", "acts");
@@ -173,16 +177,19 @@ function needActs(box, row, reply) {
   }
   if (family === "act" || family === "tell") {
     var skip = el("button", "act", t("ui.next.need.skip"));
+    skip.title = t("ui.next.need.title.skip", { name: name });
     skip.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.skip")).catch(failed); });
     if (family === "act") {
       var did = el("button", "act-primary", t("ui.next.need.done"));
+      did.title = t("ui.next.need.title.done", { name: name });
       did.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.done")).catch(failed); });
       acts.appendChild(did);
-    } else if (reply) box.appendChild(replyBelow(row)); // asked for words, you reply, as in any chat: no "I've done it" (INV-2384)
+    } else if (reply) acts.appendChild(replyBelow(row)); // asked for words, you reply, as in any chat: no "Done" (INV-2384)
     acts.appendChild(skip);
   } else if (family === "release") {
     // The two outcomes in the agent's words where it named them ("Send it", "Don't send"); the plain pair where it did not.
     var yes = el("button", "act-primary", options[0] || t("ui.next.act.approve")), refuse = el("button", "act", options[1] || t("ui.next.act.deny"));
+    yes.title = t("ui.next.need.title.yes", { name: name }); refuse.title = t("ui.next.need.title.no", { name: name });
     yes.addEventListener("click", function () { sayNeed(row, options[0] || t("ui.next.act.approve")).catch(failed); });
     refuse.addEventListener("click", function () { need.refusing = row.id; render(); if (panel.taskId === row.id) renderPanel(); });
     acts.appendChild(yes); acts.appendChild(refuse);
@@ -196,23 +203,22 @@ function needActs(box, row, reply) {
   if (reply && family !== "tell") {
     // Answered in words: Reply marks the box below as an answer to this card, as a quoted reply does in any chat (INV-2379).
     var answer = el("button", "act", t("ui.next.need.reply"));
+    answer.title = t("ui.next.need.title.reply");
     answer.addEventListener("click", function () { replyOn(row); });
     acts.appendChild(answer);
   }
   acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); refreshSoon(); }));
   box.appendChild(acts);
-  // What each press leads to, in one line under the buttons. It was the buttons' tooltip, to save a line, and a person
-  // facing three or four buttons could not tell why they would pick one or what would follow.
-  box.appendChild(el("div", "why", t("ui.next.need.hint." + (family || "answer"), { name: name }) + " " + t("ui.next.need.hint.later")));
 }
 
 /**
- * The line a request for words carries in place of "I've done it" (INV-2384): reply below. What is typed there next is the person's
+ * The button a request for words carries in place of "Done" (INV-2384): reply below. What is typed there next is the person's
  * message, and also the answer to the newest request for words that waits here (person-word.ts \`answerTyped\`); pressed, the line
  * puts the cursor in the box, and on an older request marks the box "Replying to" it, so that is the one answered.
  */
 function replyBelow(row) {
-  var line = el("button", "reply-below", t("ui.next.need.replyBelow"));
+  var line = el("button", "act-primary", t("ui.next.need.replyBelow"));
+  line.title = t("ui.next.need.title.replyBelow");
   line.addEventListener("click", function () {
     var newest = typedAnswers();
     if (newest && newest.id === row.id) { stopReplying(); $("composer-text").focus(); } else replyOn(row);
@@ -227,7 +233,7 @@ function needCard(row) {
   card.appendChild(el("div", "card-head", ask ? ask.title : t("ui.next.need.head", { name: agentName(row.assigneeId) })));
   // Which work this is about, and the way into it and into everything the card leaves out: the title of the card is the action, not the work.
   open.addEventListener("click", function () { openPanel(row.id); });
-  card.appendChild(open);
+  cardMore(card).appendChild(open);
   needInto(card, row);
   return card;
 }
