@@ -130,9 +130,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       if (event.altKey || (!event.ctrlKey && !event.metaKey)) return;
       var key = event.key.toLowerCase();
       if (key === "v" || (key === "c" && event.metaKey)) event.stopImmediatePropagation();
-      if (key !== "c") return;
-      if (event.metaKey) copy(navigator.clipboard, true);
-      else scheduleCopy();
+      if (key === "c" || (key === "insert" && event.ctrlKey && !event.shiftKey && !event.metaKey)) scheduleCopy();
     }, true);
     document.addEventListener("paste", function (event) {
       var text = event.clipboardData && event.clipboardData.getData("text/plain");
@@ -140,22 +138,19 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       event.preventDefault();
       paste(text);
     }, true);
-    var selectionTimer;
+    var copyTimer, blurClipboard;
     function scheduleCopy() {
-      clearTimeout(selectionTimer);
-      selectionTimer = setTimeout(function () {
-        if (document.hasFocus()) copy(navigator.clipboard);
+      clearTimeout(copyTimer);
+      blurClipboard = undefined;
+      copyTimer = setTimeout(function () {
+        copyTimer = undefined;
+        copy(document.hasFocus() ? navigator.clipboard : blurClipboard);
       }, 300);
     }
-    function selectionEnded(event) {
-      if (event.target?.closest?.("#noVNC_container canvas")) scheduleCopy();
-    }
-    window.addEventListener("pointerup", selectionEnded, true);
-    window.addEventListener("keyup", selectionEnded, true);
     window.addEventListener("blur", function () {
-      var clipboard = navigator.clipboard;
-      try { if (window.parent !== window) clipboard = window.parent.navigator.clipboard; } catch (error) {}
-      copy(clipboard);
+      if (copyTimer === undefined) return;
+      blurClipboard = navigator.clipboard;
+      try { if (window.parent !== window) blurClipboard = window.parent.navigator.clipboard; } catch (error) {}
     });
     if (matchMedia("(pointer: coarse)").matches && navigator.clipboard) {
       var panel = document.createElement("div");
