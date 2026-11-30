@@ -302,7 +302,7 @@ function secretHolder(holder) {
 
 /**
  * The holders as typed: an agent by its name or id, a holder the secret already has as the list shows it, "agent:<id>",
- * "principal:<id>" or "*". A name with a comma in it is matched as whole items, and refused when its parts also name holders;
+ * "principal:<id>" or "*". A name with a comma in it is matched as whole items, and refused when its parts also name holders, even ambiguously;
  * anything naming no one, or more than one agent, is returned as unknown, never saved.
  */
 function secretHoldersTyped(text, held) {
@@ -316,12 +316,13 @@ function secretHoldersTyped(text, held) {
     var found = ids.filter(function (id) { return id.toLowerCase() === said.toLowerCase() || String(agents[id].name || "").toLowerCase() === said.toLowerCase(); });
     return found.length === 1 ? "agent:" + found[0] : null;
   };
+  var names = function (said) { return one(said) || ids.some(function (id) { return String(agents[id].name || "").toLowerCase() === said.toLowerCase(); }); };
   for (var at = 0; at < parts.length;) {
     var end = parts.length, named = null;
     for (; end > at + 1; end--) { named = commaNamed[parts.slice(at, end).join(",").toLowerCase()]; if (named) break; }
     if (named) {
       var whole = parts.slice(at, end).join(", ");
-      if (named.length === 1 && !parts.slice(at, end).every(one)) got.holders.push("agent:" + named[0]); else got.unknown.push(whole);
+      if (named.length === 1 && !parts.slice(at, end).every(names)) got.holders.push("agent:" + named[0]); else got.unknown.push(whole);
       at = end; continue;
     }
     var holder = one(parts[at]);
