@@ -120,7 +120,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
     lastUsed: { AIMDR_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
   // What the vault holds by the time a button is pressed: a card has since lent the key to Bob as well.
   const now = { ...team.vault, secrets: [{ ...team.vault.secrets[0]!, grants: [...team.vault.secrets[0]!.grants, { holder: "agent:bob" }] }] };
-  const { secretsBlock } = pageFunctions(["secretHolder", "secretsBlock"], {
+  const { secretsBlock } = pageFunctions(["secretHolder", "secretHolderTyped", "secretsBlock"], {
     team, next: { agents: { ada: { id: "ada", name: "Security operations" } } }, el: fakeEl, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
     postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ secrets: [] }); }, getJson: () => Promise.resolve(now),
     labelled: (_label: string, node: unknown) => node, listOf: (text: string) => text.split(","), toast: () => {}, failed: () => {}, render: () => {}, Date,
@@ -135,7 +135,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
     "only that grant changes, Bob's newer one stays; the value is not sent");
   // A new value for the same holders: who could use it in the sandbox still can.
   const [id, value, holders, sites, save] = block.kids.slice(-5) as unknown as (Record<string, unknown> & { press?: () => void })[];
-  Object.assign(id!, { value: "AIMDR_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "agent:ada,agent:bob"; sites!.value = "";
+  Object.assign(id!, { value: "AIMDR_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "Security operations,agent:bob"; sites!.value = ""; // an agent by the name the list shows
   save!.press!();
   id!.value = "SOMETHING_ELSE"; // edited while the vault is read: this Save still writes what was typed when it was pressed
   await new Promise(resolve => setImmediate(resolve));

@@ -299,6 +299,13 @@ function secretHolder(holder) {
   return agent ? agent.name : holder;
 }
 
+/** A holder as typed: an agent by its name or id becomes that agent's grant; anything else (agent:…, principal:…, *) as written. */
+function secretHolderTyped(text) {
+  if (text.indexOf(":") >= 0 || text === "*" || !next.agents) return text;
+  var said = text.toLowerCase(), found = Object.keys(next.agents).filter(function (id) { var agent = next.agents[id]; return id.toLowerCase() === said || String(agent.name || "").toLowerCase() === said; });
+  return found.length === 1 ? "agent:" + found[0] : text;
+}
+
 /** Secrets lent to agents. What is listed is that one exists, who holds it, where each may use it and its last use — never its value. */
 function secretsBlock() {
   if (!team.vault) return null;
@@ -332,14 +339,14 @@ function secretsBlock() {
       sure.addEventListener("click", function () { postJson("/api/vault/remove", { id: secret.id }).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); render(); }, failed); });
       remove.replaceWith(sure);
     });
-    line.appendChild(text); line.appendChild(remove); box.appendChild(line);
+    line.classList.add("secret-row"); line.appendChild(text); line.appendChild(remove); box.appendChild(line);
   });
   var id = el("input"), value = el("input"), holders2 = el("input"), sites = el("input"), save = el("button", "act", t("ui.next.team.saveSecret"));
   value.type = "password"; value.autocomplete = "off"; holders2.placeholder = t("ui.next.team.holdersPlaceholder"); sites.placeholder = t("ui.next.team.sitesPlaceholder");
   save.addEventListener("click", function () {
     if (!id.value.trim()) { id.focus(); return; }
     // What was typed is read once, now: an edit while the vault is read does not change what this Save writes.
-    var domains = listOf(sites.value), body = { id: id.value.trim() }, holders = listOf(holders2.value);
+    var domains = listOf(sites.value), body = { id: id.value.trim() }, holders = listOf(holders2.value).map(secretHolderTyped);
     // "git" among the sites means the secret is a git credential, as the classic field read it.
     body.kind = domains.indexOf("git") >= 0 ? "git" : null; body.domains = domains.filter(function (site) { return site !== "git"; });
     if (value.value) body.value = value.value;
