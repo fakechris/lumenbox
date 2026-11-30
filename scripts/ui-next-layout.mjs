@@ -98,7 +98,7 @@ try {
           await page.evaluate(() => refresh());
         }
         await page.locator(".desk .acts button").first().click();
-        const note = page.locator(".desk p");
+        const note = page.locator(".desk p").filter({ hasText: /^(现在由你操作|You are driving)/ });
         await note.waitFor();
         assert.equal(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, `${lang} ${deskWidth}: the driving instructions are clipped`);
         inside(await box(".desk .act-primary"), { x: 0, width: deskWidth }, "the hand-back button");
