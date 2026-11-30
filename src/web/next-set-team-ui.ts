@@ -299,11 +299,23 @@ function secretHolder(holder) {
   return agent ? agent.name : holder;
 }
 
-/** A holder as typed: an agent by its name or id becomes that agent's grant; anything else (agent:…, principal:…, *) as written. */
-function secretHolderTyped(text) {
-  if (text.indexOf(":") >= 0 || text === "*" || !next.agents) return text;
-  var said = text.toLowerCase(), found = Object.keys(next.agents).filter(function (id) { var agent = next.agents[id]; return id.toLowerCase() === said || String(agent.name || "").toLowerCase() === said; });
-  return found.length === 1 ? "agent:" + found[0] : text;
+/**
+ * The holders as typed: an agent by its name or id, "agent:<id>", "principal:<id>" or "*". A name with a comma in it is
+ * read whole before the list is split; anything naming no one, or more than one agent, is returned as unknown, never saved.
+ */
+function secretHoldersTyped(text) {
+  var agents = next.agents, got = { holders: [], unknown: [] };
+  if (!agents) { got.holders = listOf(text); return got; }
+  var ids = Object.keys(agents);
+  ids.filter(function (id) { return String(agents[id].name || "").indexOf(",") >= 0; }).sort(function (a, b) { return agents[b].name.length - agents[a].name.length; })
+    .forEach(function (id) { text = text.split(agents[id].name).join("agent:" + id); });
+  listOf(text).forEach(function (said) {
+    if (said === "*" || said.indexOf("principal:") === 0) { got.holders.push(said); return; }
+    if (said.indexOf("agent:") === 0 && agents[said.slice(6)]) { got.holders.push(said); return; }
+    var low = said.toLowerCase(), found = ids.filter(function (id) { return id.toLowerCase() === low || String(agents[id].name || "").toLowerCase() === low; });
+    if (found.length === 1) got.holders.push("agent:" + found[0]); else got.unknown.push(said);
+  });
+  return got;
 }
 
 /** Secrets lent to agents. What is listed is that one exists, who holds it, where each may use it and its last use — never its value. */
@@ -346,10 +358,11 @@ function secretsBlock() {
   save.addEventListener("click", function () {
     if (!id.value.trim()) { id.focus(); return; }
     // What was typed is read once, now: an edit while the vault is read does not change what this Save writes.
-    var domains = listOf(sites.value), body = { id: id.value.trim() }, holders = listOf(holders2.value).map(secretHolderTyped);
+    var domains = listOf(sites.value), body = { id: id.value.trim() }, typed = secretHoldersTyped(holders2.value), holders = typed.holders;
     // "git" among the sites means the secret is a git credential, as the classic field read it.
     body.kind = domains.indexOf("git") >= 0 ? "git" : null; body.domains = domains.filter(function (site) { return site !== "git"; });
     if (value.value) body.value = value.value;
+    if (typed.unknown.length) { holders2.focus(); toast(t("ui.next.team.holderUnknown", { who: typed.unknown.join(", ") })); return; }
     fresh(body.id, function (now) {
       // A holder it already had keeps where it may use it: replacing the value is not taking its sandbox away.
       var had = {}; now.forEach(function (grant) { had[grant.holder] = grant; });
