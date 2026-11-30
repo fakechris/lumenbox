@@ -34,6 +34,8 @@ export interface AgentConfiguration {
   provider?: ProviderProfile;
   /** A turn nobody is waiting on — a schedule's — instead of a person's: another tool list and the unattended conduct. */
   unattended?: boolean;
+  /** Folders on this computer connected for the agent (INV-2394): what those tools add, which an agent without them never pays. */
+  localFolders?: { path: string; mode: "ro" | "rw" }[];
 }
 
 export interface PromptSurface {
@@ -51,6 +53,17 @@ export interface PromptSurface {
   bytes: { system: number; stable: number; volatile: number; tools: number };
   /** One name for the pair: two configurations with the same digest send the same prompt and tools. */
   digest: string;
+}
+
+/** This computer with these folders connected for the front agent, online, its daemon never called: only what the turn is offered is read. */
+function thisComputerWith(folders: readonly { path: string; mode: "ro" | "rw" }[]) {
+  return (agentId: string) => ({
+    state: () => ({ enabled: true, grants: folders.map((folder, index) => ({ id: `lg_${index}`, agentId, path: folder.path, mode: folder.mode, connectedBy: "the person", connectedAt: "2026-11-30T00:00:00.000Z" })) }),
+    online: () => true,
+    computerName: () => "the person's Mac",
+    daemon: () => undefined,
+    hosts: () => [],
+  });
 }
 
 export async function promptSurface(configuration: AgentConfiguration = {}): Promise<PromptSurface> {
@@ -74,6 +87,7 @@ export async function promptSurface(configuration: AgentConfiguration = {}): Pro
     client,
     provider: configuration.provider ?? resolveProvider("anthropic"),
     ...(configuration.display !== undefined ? { display: configuration.display } : {}),
+    ...(configuration.localFolders !== undefined ? { local: thisComputerWith(configuration.localFolders) } : {}),
   });
   result.cleanup();
   if (first === undefined) throw new Error("the turn made no model call, so there is no prompt to read");

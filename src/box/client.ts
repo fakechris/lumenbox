@@ -358,6 +358,10 @@ export class BoxClient {
       call?: string;
       /** Answer after this long with the command still running as a job (INV-1461). */
       foregroundMs?: number;
+      /** Variables for this command only, over the box's own (a granted secret, INV-2394). */
+      env?: Record<string, string>;
+      /** On a confined box, the folders this one command may reach: narrows the box's roots, never widens them (INV-2394). */
+      roots?: { path: string; mode: "ro" | "rw" }[];
     } = {}
   ): Promise<ExecResult> {
     const commandTimeout = options.timeoutMs ?? 120_000;
@@ -373,6 +377,8 @@ export class BoxClient {
         owner: options.owner,
         actor: options.actor,
         call: options.call,
+        ...(options.env !== undefined ? { env: options.env } : {}),
+        ...(options.roots !== undefined ? { roots: options.roots } : {}),
       },
       // Give the HTTP layer headroom over the command's own timeout, so a
       // command that times out reports its output instead of aborting the request.

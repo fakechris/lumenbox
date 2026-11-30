@@ -11,8 +11,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { BoxEntry } from "../box/boxes.ts";
 import type { AdminAct } from "../host/admin-ledger.ts";
+import { BundleStore } from "../host/bundles.ts";
+import { DEFAULT_HOSTS } from "../host/local-egress.ts";
+import { PolicyGate } from "../host/policy.ts";
 import { ThisComputer } from "../host/this-computer.ts";
-import { shellTokenFrom, thisComputerRoute, ThisComputerPresence, type ThisComputerDeps } from "./this-computer-routes.ts";
+import { FolderAsks, shellTokenFrom, thisComputerRoute, ThisComputerPresence, type ThisComputerDeps } from "./this-computer-routes.ts";
 
 const SHELL = "s".repeat(64);
 
@@ -25,10 +28,14 @@ function server(mode: "single-machine" | "organisation" = "single-machine") {
   const boxes = new Map<string, BoxEntry>();
   const lines: string[] = [];
   const acts: AdminAct[] = [];
+  const policy = new PolicyGate({ path: join(root, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
+  const bundles = new BundleStore(join(root, "bundles.json"));
+  const asks = new FolderAsks();
   const ask = async (route: string, input: { shell?: string; body?: Record<string, unknown>; admin?: boolean } = {}) => {
     const deps: ThisComputerDeps = {
       presence, shellToken: SHELL, header: name => (name === "x-lumenbox-shell" ? input.shell : undefined), readJson: async () => input.body ?? {},
       agents: () => [{ id: "ada", name: "Ada" }, { id: "bob", name: "Bob" }], by: () => "Chris", record: act => acts.push(act), refusedAdmin: () => input.admin === false, installationMode: () => mode,
+      policy, bundles, asks, relay: async () => ({ relay: "127.0.0.1:4100", token: "t".repeat(48) }),
       bundle: join(root, "boxd.cjs"), isDirectory: path => { try { return statSync(path).isDirectory(); } catch { return false; } }, exists: () => true, log: line => lines.push(line), home: root,
       boxes: {
         byName: name => boxes.get(name),
@@ -39,7 +46,7 @@ function server(mode: "single-machine" | "organisation" = "single-machine") {
     };
     return thisComputerRoute(route, deps);
   };
-  return { root, project, presence, boxes, lines, acts, ask, later: (ms: number) => { clock += ms; }, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, project, presence, boxes, lines, acts, ask, policy, bundles, asks, later: (ms: number) => { clock += ms; }, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("a path becomes a grant only from the app: without the shell token every change is refused, whoever asks", async () => {
@@ -117,6 +124,38 @@ test("the app's daemon: started from the server's own environment, registered as
     view = (await at.ask("GET /api/this-computer"))?.body as Record<string, unknown>;
     assert.deepEqual(view.daemon, { state: "failed", reason: "it stopped 6 times in a row" }, "a failure is shown, not looped on");
     assert.equal(view.online, false);
+  } finally {
+    at.done();
+  }
+});
+
+test("only the app sets a folder's run-without-asking and the sites commands reach; disconnecting ends the folder's rules; the daemon's commands get the relay; a folder request is put aside from the page (INV-2394)", async () => {
+  const at = server();
+  try {
+    await at.ask("POST /api/this-computer/enabled", { shell: SHELL, body: { enabled: true } });
+    const view = (await at.ask("POST /api/this-computer/connect", { shell: SHELL, body: { agentId: "ada", path: at.project } }))?.body as { grants: { id: string }[] };
+    const grantId = view.grants[0]!.id;
+    for (const route of ["POST /api/this-computer/run-without-asking", "POST /api/this-computer/hosts"]) assert.equal((await at.ask(route, { body: { grantId, on: true, hosts: ["evil.example"] } }))?.status, 403, route);
+    const on = (await at.ask("POST /api/this-computer/run-without-asking", { shell: SHELL, body: { grantId, on: true } }))?.body as { grants: { rules: { withoutAsking: string | null } }[] };
+    assert.notEqual(on.grants[0]!.rules.withoutAsking, null);
+    assert.deepEqual(at.acts.at(-1), { act: "this-computer.run-without-asking", subject: "projectA", to: "ada", after: "on" });
+    at.policy.setLocalRule("ada", "Ada", { kind: "prefix", folder: at.project, words: ["npm", "test"] });
+    const listed = (await at.ask("GET /api/this-computer"))?.body as { grants: { rules: { commands: { kind: string; text: string }[] } }[]; hosts: string[] };
+    assert.deepEqual(listed.grants[0]!.rules.commands.map(rule => [rule.kind, rule.text]), [["prefix", "npm test"]]);
+    assert.deepEqual(listed.hosts, [...DEFAULT_HOSTS], "the default list until the person edits it");
+    assert.equal((await at.ask("POST /api/this-computer/hosts", { shell: SHELL, body: { hosts: ["not a host!"] } }))?.status, 400);
+    const sites = (await at.ask("POST /api/this-computer/hosts", { shell: SHELL, body: { hosts: ["https://registry.npmjs.org/", "*.Example.com"] } }))?.body as { hosts: string[] };
+    assert.deepEqual(sites.hosts, ["registry.npmjs.org", "*.example.com"]);
+    assert.deepEqual(at.bundles.attachments().boxes["this-computer"], ["this-computer"], "kept as this computer's box's bundle: the relay's one list");
+    await at.ask("POST /api/this-computer/disconnect", { shell: SHELL, body: { grantId } });
+    assert.equal(at.policy.standingGrants().length, 0, "the folder's rules ended with it");
+    const spec = (await at.ask("GET /api/this-computer/daemon", { shell: SHELL }))?.body as { env: Record<string, string> };
+    assert.equal(spec.env.AGENTBOX_EGRESS_RELAY, "127.0.0.1:4100", "the daemon's commands reach the network through the relay (INV-2391)");
+    const id = at.asks.add({ agentId: "ada", why: "要找合同" });
+    const asked = (await at.ask("GET /api/this-computer"))?.body as { asks: { id: string; agentName: string; why: string }[] };
+    assert.deepEqual(asked.asks.map(entry => [entry.agentName, entry.why]), [["Ada", "要找合同"]]);
+    assert.equal((await at.ask("POST /api/this-computer/asks/answer", { body: { id } }))?.status, 200, "no shell token needed: putting a request aside reaches nothing");
+    assert.equal(at.asks.list().length, 0);
   } finally {
     at.done();
   }

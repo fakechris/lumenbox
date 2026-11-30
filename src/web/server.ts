@@ -190,7 +190,7 @@ import {
 } from "../channels/identity.ts";
 import { TelegramChannel } from "../channels/telegram.ts";
 import { parseTailmsgRecordConfig, tailmsgDoorFromRecord } from "../channels/tailmsg.ts";
-import { startHostEgress } from "../host/host-egress.ts";
+import { hostNetwork, thisComputerHosts } from "../host/local-egress.ts"; import { lateReach } from "../host/local-reach.ts";
 import { HostRunner, hostRunnerConfig } from "../host/host-runner.ts";
 import { HostSandbox } from "../host/host-sandbox.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
@@ -672,11 +672,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   };
 
   // Host processes (RunOnHost, stdio MCP servers) run under the OS sandbox with the egress relay as their only network (INV-1344).
-  const relayEnv = egressRelayFromEnv();
-  const hostProcess = {
-    sandbox: new HostSandbox(),
-    egress: relayEnv === undefined ? Promise.resolve(undefined) : startHostEgress({ ...relayEnv, log }).catch((error: unknown) => { log(`host egress: not started (${error instanceof Error ? error.message : String(error)}); host processes have no network`); return undefined; }),
-  };
+  // With no relay configured, the desktop app's own relay for this computer, through its one list of sites (INV-2391).
+  const hostNet = hostNetwork({ configured: egressRelayFromEnv(), personal: options.desktop === true, hosts: () => thisComputerHosts(orchestrator.bundles), log });
+  const hostProcess = { sandbox: new HostSandbox(), egress: hostNet.egress };
   // The door out of the box, from config: off unless an operator turned it on; read once, like the provider.
   const hostRunner = new HostRunner(hostRunnerConfig(loadConfig().hostExec ?? {}), hostProcess);
   if (hostRunner.enabled) log("host execution is on; every host command still asks for approval");
@@ -748,7 +746,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const pendingHandovers = new Map<string, { agentId: string; agentName: string; instruction: string; reason: string; work?: import("../agents/work-attention.ts").WorkStamp; conversation?: string; at: string; desktopPath?: string }>();
 
   let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
-  const orchestrator = new Orchestrator({
+  const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
     pendingQuestions: (agentId, conversation) => questions.list().filter(item => item.agentId === agentId && item.conversation === conversation && item.expiresAt > Date.now()).length,
     registry,
@@ -917,7 +915,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     },
     onBusEvent: event => { broadcast(event); orchestrator.agentFacts.noteTurnEvent(event); if (event.type === "boundary_probe") void probeKeeper?.report(event.agentId, { kind: event.kind as ProbeKind, detail: event.detail }).catch(error => log(`boundary probe: ${error instanceof Error ? error.message : String(error)}`)); }, // INV-1553
   });
-  const thisComputer = serverThisComputer({ home: agentboxHome(), shellToken: options.shellToken, registry, orchestrator, log }); // 本机, changed by the app only (INV-2393)
+  const thisComputer = serverThisComputer({ home: agentboxHome(), shellToken: options.shellToken, registry, orchestrator, relay: () => hostNet.relay, ...(options.desktop === true ? { hostExec: loadConfig().hostExec ?? {} } : {}), log }); // 本机, changed by the app only (INV-2393)
 
   // ── chat channels ────────────────────────────────────────────────────────────
   //
@@ -5421,7 +5419,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const waiting = orchestrator.policy.pending().find(item => item.id === id);
           if (waiting && !seesAgent(waiting.agentId)) { send(res, 403, apiError("role-needed", { need: "admin", role: callerRole })); return; } // another box's approval (INV-2083)
           // Who answered, on the record (R8); the same path as an answer from a phone (approval-answer.ts).
-          if (!answerApproval(approvalAnswers, { id, allow: route === "POST /api/approve", scope, reason: String(body.reason ?? "") || undefined, decider: deciderOf(caller) })) {
+          if (!answerApproval(approvalAnswers, { id, allow: route === "POST /api/approve", scope, reason: String(body.reason ?? "") || undefined, decider: deciderOf(caller), prefix: body.prefix === true })) {
             // 404 rather than an error for an unknown id: the usual cause is a second click or a page left open.
             send(res, 404, apiError("approval-not-waiting"));
             return;

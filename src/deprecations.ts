@@ -26,6 +26,10 @@ export interface Deprecation {
 
 export const DEPRECATIONS: readonly Deprecation[] = [
   // INV-2220: when a member's box is made became a choice of three, not a switch. Still read: true as "first-use", false as "never".
+  // INV-2394: the host door became this computer's folders. RunOnHost is answered as local_run for an agent with a folder
+  // connected, and offered as before where hostExec is on and the agent has none; hostExec's one directory moved into a folder.
+  { item: "tool/RunOnHost", since: "0.4", replacement: "local_run, in a folder connected in Settings → 本机 (or with + beside the message box)", removableFrom: "0.6" },
+  { item: "config/hostExec", since: "0.4", replacement: "Settings → 本机: connect the folder for the agent and allow changes; its working directory was moved there on upgrade", removableFrom: "0.6" },
   { item: "config/autoPersonalBox", since: "0.4", replacement: 'config.json "personalBoxAt": "activation", "first-use" (what true meant) or "never" (what false meant)', removableFrom: "0.6" },
 ];
 

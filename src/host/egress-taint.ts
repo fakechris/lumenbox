@@ -143,7 +143,8 @@ export function outboundOf(tool: string, input: Record<string, unknown>): Outbou
     case "WebSearch":
       return { unknown: "the web search provider" };
     case "bash":
-    case "RunOnHost": {
+    case "RunOnHost":
+    case "local_run": {
       const command = typeof input.command === "string" ? input.command : "";
       const { hosts, named } = hostsInCommand(command);
       if (hosts.length > 0) return { hosts };

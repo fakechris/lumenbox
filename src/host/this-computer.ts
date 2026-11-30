@@ -163,6 +163,27 @@ export class ThisComputer {
     return found;
   }
 
+  /**
+   * The old host door's one typed working directory (`hostExec.cwd`, INV-2394 decision 13) becomes one
+   * folder the default agent may change, once: the person had already let agents run commands there.
+   * Not when the folder could not be connected by the picker either (the home folder, a credential
+   * folder, LumenBox's own data) — then the old setting keeps working as it did. Done at most once:
+   * a folder the person disconnects afterwards stays disconnected.
+   */
+  migrateHostExec(input: { enabled?: boolean; cwd?: string }, agentId: string | undefined, isDirectory: (path: string) => boolean): LocalGrant | undefined {
+    const marker = join(this.dir, "host-exec-moved.json");
+    if (input.enabled !== true || input.cwd === undefined || agentId === undefined || existsSync(marker)) return undefined;
+    const path = input.cwd.trim();
+    if (folderRefusal(path, { installationHome: this.home }) !== undefined || !isDirectory(path)) return undefined;
+    const state = this.read();
+    const at = this.now().toISOString();
+    const existing = state.grants.find(grant => grant.agentId === agentId && grant.path === path);
+    const grant: LocalGrant = existing !== undefined ? { ...existing, mode: "rw", changedAt: at } : { id: `lg_${randomUUID()}`, agentId, path, mode: "rw", connectedBy: "hostExec (moved on upgrade)", connectedAt: at };
+    this.write({ enabled: true, grants: existing !== undefined ? state.grants.map(entry => (entry.id === existing.id ? grant : entry)) : [...state.grants, grant] });
+    writeWhole(marker, `${JSON.stringify({ at, path, agentId })}\n`);
+    return grant;
+  }
+
   /** When the daemon was last seen running and what the computer is called, kept across restarts so another device can say so. */
   lastSeen(): { at?: string; name?: string } {
     try {

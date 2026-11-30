@@ -50,6 +50,8 @@ export const CONFIGURATIONS = {
   desktop: { display: 0 },
   /** A turn nobody is waiting on (a schedule's): another tool list, and the unattended conduct. */
   unattended: { unattended: true },
+  /** An agent with folders on this computer connected (INV-2394): only it is sent those tools; every other configuration pays nothing for them. */
+  "this-computer": { localFolders: [{ path: "/Users/person/Projects/project-a", mode: "rw" }, { path: "/Users/person/Documents/contracts", mode: "ro" }] },
 };
 
 const MEASURES = { stable: "the stable half of the prompt", volatile: "the volatile half of the prompt (no memory, no tasks)", tools: "the tool list" };

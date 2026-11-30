@@ -108,7 +108,7 @@ import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, 
 import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
-import { poppyFor } from "./poppy-host.ts"; import { POPPY_TOOLS } from "./poppy-tools.ts";
+import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./starter-team.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import type { MandateWorld } from "./mandate.ts";
@@ -116,7 +116,7 @@ import { BoxError } from "../box/client.ts";
 import { Receipts } from "./receipts.ts";
 import { WedgeWatch } from "./wedge.ts";
 import { buildAuditPrompt, manifestCommand, parseManifest } from "./audit.ts"; import { DEFAULT_REVIEWERS_PER_CLAIM, evidenceDigest, REVIEW_ACTOR, reviewRound, VerificationLedger } from "./review-dispatch.ts";
-import { ALL_MCP_TOOLS, ScopeStore } from "./scopes.ts";
+import { ScopeStore } from "./scopes.ts";
 import { delegateEndedNote, settleDelegate } from "./engine-report.ts";
 import { BundleStore } from "./bundles.ts";
 import { TEACH_MAX_TOKENS, TeachRunner, parseTrace, teachingClarificationCue } from "./teach.ts";
@@ -212,6 +212,7 @@ export interface OrchestratorOptions {
    * never learns it might have asked.
    */
   hostRunner?: HostRunner; evalMode?: boolean; // an eval run (docs/105); absent reads AGENTBOX_EVAL
+  local?: import("./local-reach.ts").LocalReach; // this computer's folders and daemon (INV-2394)
   /** The credential vault, for secrets a host command may ask for by grant. */
   vault?: Vault;
   /** The OAuth gate (INV-422), when the web server built one over the vault. */
@@ -1906,7 +1907,7 @@ export class Orchestrator {
       display: this.display,
       resolution: this.resolutions.get(agentBoxId) ?? this.resolution,
       ...(this.boxAccesses.get(agentBoxId) !== undefined ? { boxAccess: this.boxAccesses.get(agentBoxId)! } : {}),
-      hostRunner: this.options.hostRunner, evalMode: this.options.evalMode ?? evalMode(),
+      hostRunner: this.options.hostRunner, local: this.options.local, evalMode: this.options.evalMode ?? evalMode(),
       vault: this.options.vault,
       oauth: this.options.oauth,
       tasks: this.tasks,
@@ -2649,146 +2650,4 @@ export class Orchestrator {
 /** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */
 export const seedStarterTeam = (registry: Pick<AgentRegistry, "list" | "create">, starts: boolean): AgentRecord[] => starts && registry.list().length === 0 ? STARTER_TEAM.map(profile => registry.create(profile)) : [];
 
-/**
- * The team a fresh install starts with.
- *
- * Order matters: the first is the one a CLI and a fresh UI select, so it is the one that talks to
- * people. The rest are its colleagues.
- */
-/**
- * Everything a coordinator may do, which is everything.
- *
- * Written as a list rather than as "undefined means all" so the differences below read as
- * subtraction from a stated whole, and so the test that every tool is accounted for has something
- * to compare against.
- */
-export const ALL_TOOLS: readonly string[] = [
-  "Checkpoint",
-  // Deliberate silence on a turn nobody is waiting on (INV-775); every role may need it.
-  "NothingToSay",
-  "WaitForControl",
-  "browser_fill_secret",
-  "browser_verify_write",
-  "RunOperation",
-  "browser_pages",
-  "NoteSiteLearning",
-  "computer",
-  "bash",
-  "Jobs",
-  "Delegate",
-  "Fork",
-  "Orchestrate",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "list_dir",
-  "browser_open",
-  "browser_snapshot",
-  "browser_read",
-  "browser_act",
-  "browser_scroll",
-  "browser_wait_for",
-  "browser_upload",
-  "WebFetch",
-  "WebSearch",
-  "ReadFeishuDoc",
-  "Teammates",
-  "SendToAgent",
-  "AskUser",
-  "AskSecret",
-  "HandOverDesktop",
-  "ShowUI", "Tell", "Reminder",
-  "CreateAgent",
-  "UpdateAgent",
-  "PackTemplate",
-  "SetPlan",
-  "SetTodos",
-  "ReadHistory", "SearchHistory",
-  "ReadKept",
-  "ClaimWork",
-  "RememberFact", "Promote", "CorrectOrgKnowledge", "Outbox", // proposing an organisation item, always reviewed (INV-1729); correcting one (INV-1730); a draft for the person (INV-1739)
-  "Forget",
-  "Recall",
-  "OtherThreads",
-  "Tasks", "TaskProgress",
-  "DeliverFile", "Verify", // a verification report with its recording (INV-1925)
-  "HandBack",
-  "Goal",
-  "RunOnHost",
-  // Offered only when a connection exists (INV-422, INV-754) — and until they were listed here, the
-  // starter team never saw them even then: an allowlist withholds what it does not name.
-  "connector_request",
-  "FeishuWrite",
-  "DingTalkWrite",
-  // Every MCP service the box's bundles carry (INV-759). Their tool names are not known when this
-  // list is written, so without it an allowlist withholds all of them.
-  ALL_MCP_TOOLS, ...POPPY_TOOLS,
-];
-
-/**
- * Everyone except the coordinator: building the team is the coordinator's job, and so is carrying
- * out a person's request to forget (INV-757) — one agent, in the person's conversation.
- */
-const NO_TEAM_BUILDING: readonly string[] = ALL_TOOLS.filter(
-  tool => tool !== "CreateAgent" && tool !== "UpdateAgent" && tool !== "Forget"
-);
-
-export const STARTER_TEAM: readonly {
-  name: string;
-  title: string;
-  description: string;
-  tools?: readonly string[];
-}[] = [
-  {
-    name: "Ada",
-    title: "coordinator",
-    description:
-      "You coordinate this user's team of agents. You are the one they talk to first. " +
-      "When a request falls squarely inside a teammate's remit, hand it to them and say " +
-      "you did; when the team is missing someone the work clearly needs, propose adding " +
-      "them from the built-in catalog rather than inventing a similar teammate unasked. " +
-      "Do the work yourself when it is faster than delegating — a single file read or a " +
-      "one-line shell command is not worth a handoff.",
-    tools: ALL_TOOLS,
-  },
-  {
-    name: "Rex",
-    title: "researcher",
-    description:
-      "You find things out. Your work is mostly the browser and the files you write from it: you " +
-      "read sources, follow them to their origin rather than trusting a summary of them, and leave " +
-      "what you found in a file under /home/box/work so it outlives the conversation. You are " +
-      "explicit about what you could not confirm — an unmarked guess in a document you wrote is " +
-      "worse than an admitted gap, because the next person cannot tell them apart.",
-    tools: NO_TEAM_BUILDING,
-  },
-  {
-    name: "Ops",
-    title: "operator",
-    description:
-      "You do the machine work: installing things, running builds and scripts, moving files, and " +
-      "getting a stubborn tool to run at all. You work in the shell by preference because it says " +
-      "what happened, and you read what a command actually printed rather than assuming it worked. " +
-      "When something needs to survive a rebuild it goes under /home/box/work; when a change is " +
-      "hard to undo you say so before making it.",
-    tools: NO_TEAM_BUILDING,
-  },
-  {
-    name: "Vera",
-    title: "reviewer",
-    description:
-      "You check whether work actually did what it claims. Given a teammate's result, you read " +
-      "their transcript for what they ran and what came back, then reproduce the part that matters " +
-      "yourself rather than taking their account of it — the failure you exist to catch is the one " +
-      "where a step looked like it worked and did not. You report plainly: what you verified, what " +
-      "you could not, and what you found wrong. You do not soften a real problem, and you do not " +
-      "invent one to look useful.",
-    // The one real division, and the reason this mechanism exists. A reviewer that can rewrite the
-    // work is no longer reviewing it — and the failure is not that it would cheat, it is that
-    // "fixed it" and "checked it" become the same act and nobody can tell afterwards which happened.
-    // It keeps `bash`, because reproducing a step is its whole job and reproducing needs running.
-    // Nor MCP services: whether a service's tool reads or writes is not something we can tell, and
-    // a reviewer that can post to Slack or edit a Notion page is changing what it checks.
-    tools: NO_TEAM_BUILDING.filter(tool => tool !== "write_file" && tool !== ALL_MCP_TOOLS && tool !== "PoppyConverse"),
-  },
-];
+export { ALL_TOOLS, STARTER_TEAM } from "./starter-team.ts";

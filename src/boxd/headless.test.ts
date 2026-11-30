@@ -67,6 +67,13 @@ test("the app's daemon reads its roots from a file and sees a change on the next
     assert.equal(roots().restricted, true, "an empty list is not \"unrestricted\"");
     assert.match(roots().refusal(join(ada, "a"), "ro") ?? "", /outside/, "disconnected: refused on the next call");
     assert.deepEqual(rootsFrom({ BOXD_REPOSITORIES: JSON.stringify([{ path: ada, mode: "ro" }]) })().list(), [{ path: ada, mode: "ro" }], "without a file, the environment's list as before");
+    // One call narrowed to one agent's folders (INV-2394): only what the box holds, never wider, and nothing left is nothing.
+    writeFileSync(file, JSON.stringify([{ path: work, mode: "rw" }, { path: ada, mode: "ro" }]));
+    utimesSync(file, new Date(), new Date(Date.now() + 10_000));
+    assert.deepEqual(roots().narrowed([{ path: ada, mode: "rw" }, { path: join(dir, "elsewhere"), mode: "rw" }]).list(), [{ path: ada, mode: "ro" }]);
+    const none = roots().narrowed([]);
+    assert.equal(none.restricted, true, "narrowed to nothing is not unrestricted");
+    assert.match(none.refusal(join(work, "a"), "ro") ?? "", /outside/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

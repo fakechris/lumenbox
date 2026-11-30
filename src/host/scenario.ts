@@ -336,6 +336,8 @@ export interface EpisodeOptions {
   provider?: ProviderProfile;
   /** A policy gate every tool call is checked against (INV-753); absent means allow, as before. */
   policy?: PolicyGate;
+  /** This computer's folders and a daemon (INV-2394), or one made for the front agent once it exists; absent: nothing on this computer is reachable. */
+  local?: import("./local-reach.ts").LocalReach | ((frontId: string) => import("./local-reach.ts").LocalReach);
   claims?: import("./claims.ts").Claims;
   /** The kind of box the team lives in; `host` is the person's own machine (INV-438, INV-1700). */
   boxKind?: "docker" | "attached" | "host";
@@ -451,6 +453,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   // The agents' own ask-before settings (INV-1664), read from this episode's roster as the orchestrator reads its own.
   if (options.policy !== undefined && options.policy.agentPermissions === undefined) options.policy.agentPermissions = (agentId, turnId) => permissionsInEffect(registry, agentId, turnId); // held per turn (INV-1669)
   const front = registry.list()[0]!;
+  const local = typeof options.local === "function" ? options.local(front.id) : options.local;
   for (const entry of options.history ?? []) registry.appendTranscript(front.id, entry);
 
   // One responder for both wires: the turn loop streams, the summariser and the memory
@@ -530,7 +533,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     await runTurn(record, inbound, signal, {
       client,
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
-      ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}),
+      ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
       ...(options.turns !== undefined ? { turns: options.turns } : {}),

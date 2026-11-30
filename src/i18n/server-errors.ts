@@ -368,6 +368,7 @@ export const SERVER_ERRORS = {
   "err.this-computer-credentials": ["这个文件夹放着登录凭据或密钥，不能连接。", "This folder holds sign-in credentials or keys and cannot be connected."],
   "err.this-computer-installation": ["LumenBox自己的数据文件夹不能连接。", "LumenBox's own data folder cannot be connected."],
   "err.this-computer-not-a-folder": ["{path}不是一个文件夹。", "{path} is not a folder."],
+  "err.this-computer-bad-host": ["网站要写成主机名，例如 example.com 或 *.example.com。", "A site is a host name, such as example.com or *.example.com."],
   "err.this-computer-already-connected": ["这个文件夹已经连接给这个智能体了。", "This folder is already connected for this agent."],
   "err.this-computer-unknown-agent": ["没有这个智能体。", "There is no such agent."],
   "err.this-computer-unknown-grant": ["这个连接已经不在了。", "This connection is no longer there."],

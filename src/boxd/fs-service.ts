@@ -111,6 +111,18 @@ function withinDownloadRoot(real: string, root: string): boolean {
 }
 
 /**
+ * May a file be handed over here: inside the download root, or — on a box whose roots are restricted,
+ * the person's own machine — inside a root that allows this (INV-2394). There a file is handed between
+ * this computer and an agent's sandbox, and the roots are what the person connected. A container's
+ * roots are unrestricted, so there only the work directory is.
+ */
+function transferable(real: string, root: string, mode: "ro" | "rw"): boolean {
+  if (withinDownloadRoot(real, root)) return true;
+  const current = roots();
+  return current.restricted && current.refusal(real, mode) === undefined;
+}
+
+/**
  * Resolves a path and refuses anything outside the download root.
  *
  * `realpath` rather than `resolve`, because a symlink inside the root pointing out of it is the
@@ -127,7 +139,7 @@ async function requireDownloadable(path: string | undefined, workRoot?: string):
     throw new Error(`${requested} does not exist`);
   }
   const root = workRoot ?? await realpath(DOWNLOAD_ROOT).catch(() => DOWNLOAD_ROOT);
-  if (!withinDownloadRoot(real, root)) {
+  if (!transferable(real, root, "ro")) {
     throw new Error(
       `${requested} is outside ${DOWNLOAD_ROOT}. Only files under that directory can be handed ` +
         `over, because it is the one a person is allowed to browse and the one that survives a rebuild.`
@@ -172,7 +184,7 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
   const realParent = await realpath(parent).catch(() => {
     throw new Error(`${parent} does not exist`);
   });
-  if (realParent !== root && !realParent.startsWith(`${root}/`)) {
+  if (!transferable(realParent, root, "rw")) {
     throw new Error(`${requested} is outside ${DOWNLOAD_ROOT}; only that tree accepts uploads`);
   }
   // And the destination itself, not only its parent. `writeFile` follows a symlink, so a name inside
@@ -193,7 +205,7 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
           `different name; writing through it would create a file outside ${DOWNLOAD_ROOT}.`
       );
     }
-    if (target !== root && !target.startsWith(`${root}/`)) {
+    if (!transferable(target, root, "rw")) {
       throw new Error(
         `${requested} is a symlink to ${target}, which is outside ${DOWNLOAD_ROOT}. Writing to it ` +
           `would change a file outside the work directory, so it is refused.`

@@ -77,14 +77,36 @@ export function rootsFrom(env: { BOXD_REPOSITORIES?: string; BOXD_REPOSITORIES_F
  * that points out of it is the obvious way past a prefix check.
  */
 export class Roots {
-  constructor(private readonly repositories: readonly Repository[]) {}
+  /** `narrow`: made by `narrowed`, so restricted even when nothing is left — no roots there means none, never everything. */
+  constructor(private readonly repositories: readonly Repository[], private readonly narrow = false) {}
 
   get restricted(): boolean {
-    return this.repositories.length > 0;
+    return this.narrow || this.repositories.length > 0;
   }
 
   list(): Repository[] {
     return this.repositories.map(entry => ({ ...entry }));
+  }
+
+  /**
+   * These roots seen through what one call asks for (INV-2394): only the requested folders that sit
+   * inside a root, read-only unless both say rw. It only takes away — a folder no root holds is
+   * dropped, never added — so the host can confine one agent's command to that agent's own folders
+   * when the daemon holds every agent's.
+   */
+  narrowed(requested: readonly Repository[]): Roots {
+    if (!this.restricted) return new Roots(requested.map(entry => ({ path: resolve(entry.path), mode: entry.mode === "rw" ? "rw" : "ro" })), true);
+    const kept: Repository[] = [];
+    for (const entry of requested) {
+      if (typeof entry?.path !== "string" || entry.path === "") continue;
+      const target = realOrResolved(entry.path);
+      const holder = this.repositories.find(root => {
+        const base = realOrResolved(root.path);
+        return target === base || target.startsWith(base.endsWith(sep) ? base : `${base}${sep}`);
+      });
+      if (holder !== undefined) kept.push({ path: target, mode: entry.mode === "rw" && holder.mode === "rw" ? "rw" : "ro" });
+    }
+    return new Roots(kept, true);
   }
 
   /** Why a path may not be used this way, or undefined when it may. */

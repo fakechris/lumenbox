@@ -42,7 +42,7 @@ import { HostSandbox, sandboxViolations, type WrappedCommand } from "../host/hos
 import { HOW_TO_GRANT } from "../host/host-sandbox-reads.ts";
 import { mirrorOnUnixSocket } from "../host/host-egress.ts";
 import { STATE_VARIABLES, stateName } from "../host/box-paths.ts";
-import type { Roots } from "./headless.ts";
+import type { Repository, Roots } from "./headless.ts";
 import { SCREEN_PROGRAMS, SCREEN_SERVICES, SCREEN_USER_CLIENTS } from "../cua/macos-executor.ts";
 
 /** Refused before anything ran: the box answers 403, the host reads it as refused. */
@@ -69,6 +69,12 @@ export interface ConfineContext {
   actor?: string;
   /** What is being started, for the log line: `exec`, `job`, `acp`. */
   what: string;
+  /**
+   * The folders this one command may reach, when the host says (INV-2394): the box's roots narrowed
+   * to them (`Roots.narrowed`), so one agent's command on this computer reads and writes only that
+   * agent's folders although the daemon holds every agent's. Never wider than the box's roots.
+   */
+  roots?: readonly Repository[];
 }
 
 export interface Confine {
@@ -163,8 +169,8 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return { privateTmp: dir };
   };
-  const rules = () => {
-    const repositories = options.roots().list();
+  const rules = (context?: ConfineContext) => {
+    const repositories = (context?.roots !== undefined ? options.roots().narrowed(context.roots) : options.roots()).list();
     const writable = repositories.filter(entry => entry.mode === "rw").map(entry => entry.path);
     const home = options.workDir !== undefined && options.workDir !== "" ? options.workDir : writable[0];
     const port = options.egressPort();
@@ -196,7 +202,7 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
             "Nothing was started. The person can fix the sandbox on this machine; there is no way to run bare."
         );
       }
-      const wrapped = sandbox.wrap(command, args, { ...rules(), ...(context.cwd !== undefined ? { runIn: context.cwd } : {}) });
+      const wrapped = sandbox.wrap(command, args, { ...rules(context), ...(context.cwd !== undefined ? { runIn: context.cwd } : {}) });
       const env = stateEnvironment(join(stateRoot(), stateName(context.actor)));
       options.log(`confinement: ${who(context)} under ${wrapped.mechanism}`);
       return { command: wrapped.command, args: wrapped.args, wrapped, env };

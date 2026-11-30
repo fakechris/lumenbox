@@ -48,6 +48,9 @@ const DETAIL_MAX = 40;
  */
 const TEMPLATES: Record<string, Template> = {
   bash: { en: "running a command ({detail})", zh: "运行命令({detail})", ask: { en: "Run a command: {detail}", zh: "运行命令：{detail}" } },
+  local_files: { en: "reading a folder on this computer ({detail})", zh: "读取本机文件夹({detail})" },
+  local_copy: { en: "copying between this computer and the sandbox ({detail})", zh: "在本机和沙盒之间复制({detail})", ask: { en: "Copy a file onto this computer: {detail}", zh: "把文件复制到本机：{detail}" } },
+  local_run: { en: "running a command on this computer ({detail})", zh: "在本机上运行命令({detail})", ask: { en: "Run a command on this computer: {detail}", zh: "在本机上运行命令：{detail}" } },
   RunOnHost: { en: "running a command on the host ({detail})", zh: "在主机上运行命令({detail})", ask: { en: "Run a command on your own computer: {detail}", zh: "在你自己的电脑上运行命令：{detail}" } },
   read_file: { en: "reading {detail}", zh: "读取文件 {detail}" },
   write_file: { en: "writing {detail}", zh: "写入文件 {detail}", ask: { en: "Write the file {detail}", zh: "写入文件 {detail}" } },
@@ -169,7 +172,8 @@ export function safeDetailOf(tool: string, input: unknown): string | undefined {
   const record = asRecord(input);
   switch (tool) {
     case "bash":
-    case "RunOnHost": {
+    case "RunOnHost":
+    case "local_run": {
       const command = stringAt(record, "command");
       return command === undefined ? undefined : programOf(command);
     }
@@ -177,10 +181,15 @@ export function safeDetailOf(tool: string, input: unknown): string | undefined {
     case "write_file":
     case "edit_file":
     case "list_dir":
+    case "local_files":
     case "browser_upload": {
       const path = stringAt(record, "path");
       if (path === undefined) return undefined;
       const name = basename(path);
+      return name === "" ? undefined : clamp(name);
+    }
+    case "local_copy": {
+      const name = basename(stringAt(record, "local") ?? "");
       return name === "" ? undefined : clamp(name);
     }
     case "browser_open":
@@ -252,7 +261,7 @@ export function activityPhrase(tool: string, input: unknown, locale: Locale): st
 /** The argument a consent sentence names: the command itself (it is what is consented to), an agent's name, else the safe one. */
 function askDetailOf(tool: string, input: unknown): string | undefined {
   const record = asRecord(input);
-  if (tool === "bash" || tool === "RunOnHost") return clip(stringAt(record, "command"), ASK_DETAIL_MAX);
+  if (tool === "bash" || tool === "RunOnHost" || tool === "local_run") return clip(stringAt(record, "command"), ASK_DETAIL_MAX);
   if (tool === "CreateAgent" || tool === "UpdateAgent") return clip(stringAt(record, "name"), DETAIL_MAX);
   return safeDetailOf(tool, input);
 }
