@@ -182,7 +182,9 @@ function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]
 function toolDetail(name: string, input: unknown, roster: readonly RosterEntry[]): string {
   const args = (input ?? {}) as Record<string, unknown>;
 
-  if (name === "bash") return String(args.command ?? "");
+  if (name === "bash" || name === "local_run" || name === "RunOnHost") return String(args.command ?? ""); // a command on this computer, verbatim (INV-2394)
+  if (name === "local_files") return `${String(args.action ?? "")} ${String(args.path ?? "")}`.trim();
+  if (name === "local_copy") return `${String(args.direction ?? "")}: ${String(args.local ?? "")}${typeof args.sandbox === "string" ? ` ⇄ ${args.sandbox}` : ""}`;
   if (name === "SendToAgent") {
     // Named, not an id: this row is the sender's record of messaging a teammate, and
     // a uuid tells the reader nothing about who that was.

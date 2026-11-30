@@ -131,6 +131,10 @@ const DECLARED: Record<string, SideEffect> = {
 
   // Authority.
   RunOnHost: { tier: "credential", action: "run a command on the person's own machine" },
+  // This computer (INV-2394): reading a connected folder is a read; a copy out and a command ask by themselves (local-consent.ts).
+  local_files: { tier: "observe" },
+  local_copy: { tier: "self", action: "copy a file between this computer and the sandbox" },
+  local_run: { tier: "credential", action: "run a command on this computer" },
   browser_fill_secret: { tier: "credential", action: "type a stored secret into a web page" },
   CreateAgent: { tier: "credential", action: "create a new agent with its own tools" },
   UpdateAgent: { tier: "credential", action: "change an agent's tools or instructions" },

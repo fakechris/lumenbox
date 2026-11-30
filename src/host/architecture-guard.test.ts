@@ -423,6 +423,9 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/this-computer/mode": { acts: ["this-computer.mode"] },
   "POST /api/this-computer/disconnect": { acts: ["this-computer.disconnect"] },
   "POST /api/this-computer/enabled": { acts: ["this-computer.enabled"] },
+  "POST /api/this-computer/run-without-asking": { acts: ["this-computer.run-without-asking"] },
+  "POST /api/this-computer/hosts": { acts: ["this-computer.hosts"] },
+  "POST /api/this-computer/asks/answer": { not: "puts an agent's request for a folder aside: held in memory, reaches nothing; only the picker connects a folder" },
   "POST /api/this-computer/daemon": { not: "the app's report about its own daemon; registering it reaches nobody's folders — the connections do" },
   // Admission and the organisation's library: their own record ledgers, written first and exported
   "POST /api/activations/person": { ledger: "activations.jsonl", writer: "host/activations.ts" },

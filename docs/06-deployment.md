@@ -299,8 +299,13 @@ built in `src/host/host-sandbox.ts`:
   speaks to the relay named by `AGENTBOX_EGRESS_RELAY` / `AGENTBOX_EGRESS_TOKEN` — the same two
   variables the box is handed — and so applies the relay's allow list, hard denials and
   resolved-address check to host commands too. A `RunOnHost` command's connections carry its
-  call token, so its refusals come back on the result (INV-1345). No relay configured means
-  **no network** for host processes; the rules say so.
+  call token, so its refusals come back on the result (INV-1345). With no relay configured, the
+  **desktop app runs its own** (INV-2391, `src/host/local-egress.ts`): the same relay in the server
+  process, on loopback, whose one box `this-computer` reaches the list of sites in Settings → 本机
+  — the `egressHosts` of the bundle named `this-computer`, `DEFAULT_HOSTS` (the npm and Python
+  registries and GitHub) until edited; an emptied list reaches nothing. Host commands, stdio MCP
+  servers and this computer's native environment (its daemon is handed the relay) all go through
+  it. Anywhere else with no relay configured, host processes have **no network**; the rules say so.
 - **Environment (INV-2404).** Built, not inherited: the server's own environment holds the model
   keys, `AGENTBOX_UI_TOKEN` and whatever the shell that started it exported, and an approved
   `env` would hand them to the model. A `RunOnHost` command, a stdio MCP server, and every
@@ -339,8 +344,15 @@ built in `src/host/host-sandbox.ts`:
   those into an empty read-only root instead of `--ro-bind / /`. A refused read carries the
   `<sandbox_violations>` block naming the path and saying how the person adds the folder (Settings
   → 本机, or `agentbox host up <name> --repo <folder>:ro`). `RunOnHost` and local MCP servers keep
-  the orchestrator's reads: each `RunOnHost` command is approved, and it is being folded into the
-  local run tool (INV-2394); an MCP server reads its own install wherever it is.
+  the orchestrator's reads: each `RunOnHost` command is approved; an MCP server reads its own
+  install wherever it is.
+- **One agent's command reaches one agent's folders (INV-2394).** The desktop app's daemon holds
+  every agent's connected folders, so `local_run` sends, with each command, the folders connected
+  for the agent that asked (`ExecRequest.roots`); the daemon narrows its own roots to them
+  (`Roots.narrowed`), never widening — a folder it holds read-only stays read-only. Before the call
+  reaches the daemon the host has decided it (`localAccess`, then the policy gate with a `LocalAsk`).
+  `RunOnHost` from an agent with a folder is answered as `local_run`; `hostExec.cwd` was moved, once,
+  into a folder the default agent may change (docs/96 §10).
 - **Known gaps.** A hard link made outside the rules; on Linux the deny list covers only paths
   that exist when the process starts; the Seatbelt profile matches real paths, so every path is
   resolved before it is written into the profile (a `/var/folders` rule would silently miss

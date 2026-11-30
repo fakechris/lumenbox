@@ -258,6 +258,35 @@ test("under the real sandbox: writes land in the rw root and temp only; outside,
   }
 });
 
+test("under the real sandbox: one call narrowed to one agent's folders reads and writes only those, and never more than the box holds (INV-2394)", { skip: realSkip }, async () => {
+  const m = machine();
+  try {
+    // The daemon holds every agent's folders: Ada's project (rw), Bob's pictures (rw) and the docs (ro).
+    const project = join(m.dirs.home, "project"), pictures = join(m.dirs.home, "pictures");
+    for (const dir of [project, pictures]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(pictures, "bob.txt"), "BOBS-FILE\n");
+    const union = new Roots([...m.roots.list(), { path: project, mode: "rw" }, { path: pictures, mode: "rw" }]);
+    const confine = confinementFor({ headless: true, roots: () => union, workDir: m.dirs.work, egressPort: () => undefined, log: () => {}, systemTmp: m.dirs.tmp, sandbox: new HostSandbox({ home: m.dirs.home, tmp: m.dirs.tmp, systemTmp: m.dirs.tmp }) })!;
+    // Ada's call: her project, and the docs asked for rw, which the box holds read-only.
+    const ada = [{ path: project, mode: "rw" as const }, { path: m.dirs.docs, mode: "rw" as const }];
+    const run = (command: string) => runShell({ command, cwd: project, actor: "agent:ada", env: { HOME: m.dirs.home }, roots: ada }, {}, undefined, confine);
+    const wrote = await run("echo ok > made.txt");
+    assert.equal(wrote.exit_code, 0, wrote.stderr);
+    assert.equal(readFileSync(join(project, "made.txt"), "utf8"), "ok\n");
+    const bobs = await run(`cat ${pictures}/bob.txt`);
+    assert.doesNotMatch(bobs.stdout, /BOBS-FILE/, "Bob's folder is not readable from Ada's call, although the daemon holds it");
+    assert.notEqual((await run(`echo pwned > ${pictures}/new.txt`)).exit_code, 0);
+    assert.equal(existsSync(join(pictures, "new.txt")), false, "nor writable");
+    assert.notEqual((await run(`touch ${m.dirs.docs}/x`)).exit_code, 0);
+    assert.equal(existsSync(join(m.dirs.docs, "x")), false, "asking rw for a read-only root does not make it writable");
+    assert.equal((await run(`cat ${m.dirs.docs}/readme.md`)).stdout, "docs\n", "while reading it works");
+    assert.notEqual((await run(`echo pwned > ${m.dirs.outside}/new.txt`)).exit_code, 0);
+    assert.equal(existsSync(join(m.dirs.outside, "new.txt")), false, "a write outside every folder did not happen");
+  } finally {
+    m.dispose();
+  }
+});
+
 // A keychain client other than /usr/bin/security, which the sandbox refuses outright: what is left to stop it is the Mach rule.
 const KEYCHAIN_CLIENT = `#include <Security/Security.h>
 #include <stdio.h>

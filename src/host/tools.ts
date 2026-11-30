@@ -73,7 +73,7 @@ import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
 import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
-import { resolveHostSecrets } from "./host-secrets.ts";
+import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
 import { sniffImage } from "./image-refusal.ts";
 import { hostOf } from "./learnings.ts";
 import { noteSiteLearning, readSiteLearnings, siteLearningsNote } from "./site-learnings.ts";
@@ -268,7 +268,7 @@ export interface ToolContext extends TellContext {
    * execution — and, more than absent, the tool is not even offered, so an agent on a
    * box without this never learns it might have asked.
    */
-  hostRunner?: HostRunner;
+  hostRunner?: HostRunner; local?: LocalReach; unattended?: boolean; // this computer's folders and its daemon (INV-2394), absent in a fork; a routine's run
   /**
    * The credential vault. Present, a host command may ask for named secrets by their
    * grants; absent, the `secrets` argument is quietly nothing, since there is nowhere
@@ -439,7 +439,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "Forget",
   // A goal belongs to the conversation the person set it in; a fork works, it does not steer.
   "Goal",
-  "RunOnHost",
+  "RunOnHost", "local_files", "local_copy", "local_run",
   "computer",
   "SendToAgent",
   "CreateAgent",
@@ -644,7 +644,7 @@ export function buildTools(
   hasBox: boolean,
   vision = true,
   allowed?: readonly string[],
-  hasHostRunner = false,
+  hasHostRunner: HostOffer = false,
   /**
    * Whether the desktop tool may be offered. False withholds `computer` while keeping
    * shell and files — the shape a side conversation runs in, so it does headless work
@@ -1723,44 +1723,7 @@ evidence: {
     }
   ); withTellTool(tools); withReminderTool(tools); withSearchHistoryTool(tools); withDeliverFileTool(tools); withVerifyTool(tools); withPromoteTool(tools); withOrgCorrectionTool(tools); withOutboxTool(tools); // a task's deliverables (INV-1663); proposing an organisation item (INV-1729); correcting it (INV-1730); a draft for the person to approve (INV-1739)
 
-  // The door out of the box, only when an operator has built one. Not added-and-
-  // withheld — absent, so a box without host execution never puts the idea in an
-  // agent's prompt.
-  if (hasHostRunner) {
-    tools.push({
-      name: "RunOnHost",
-      description:
-        "Run a command on the person's own computer — the machine LumenBox runs on, " +
-        "outside your box. This is how you reach things the box cannot: a device on a " +
-        "USB port, AppleScript that drives desktop apps, or a command-line tool " +
-        "installed on the host such as `pi`, `claude`, `codex`, `git` against a local " +
-        "checkout, or `arduino-cli`. It runs under a directory the operator chose, " +
-        "through their shell, so their PATH and aliases apply. " +
-        "Every call stops for the person to approve the exact command before it runs, " +
-        "so write the command you mean and say in your message why you need it. " +
-        "Returns stdout, stderr and the exit code, the same as `bash`.\n\n" +
-        "If the command needs a credential — a token to push to git, an API key — name " +
-        "the vault secrets it needs in `secrets`, and they are placed in the command's " +
-        "environment for that one run. They live on the host, never enter your box, and " +
-        "are yours to use only if a person has granted them to you. You never see the " +
-        "values; you refer to them by the environment variable name the operator chose.",
-      input_schema: {
-        type: "object",
-        properties: {
-          command: { type: "string", description: "The command to run on the host." }, ...WHY_FIELD, // INV-1651
-          secrets: {
-            type: "array",
-            items: { type: "string" },
-            description:
-              "Vault secret ids to place in the command's environment for this run, " +
-              "e.g. [\"GITHUB_TOKEN\"]. Each must be granted to you; an ungranted one " +
-              "is left out and named back to you.",
-          },
-        },
-        required: ["command"],
-      },
-    });
-  }
+  withHostTools(tools, hasHostRunner); // the door out of the box, or this computer's folders (INV-2394)
 
   if (hasBox) {
     tools.push({
@@ -2507,6 +2470,8 @@ export async function dispatchTool(
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
+  // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
+  if (isLocalCall(name) && !isForkConversation(context.conversation)) return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
   // the model sees why, and can stop or ask, rather than retrying into a wall.
   // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
@@ -3351,86 +3316,6 @@ export async function dispatchTool(
             ? `--- its answer ---\n${report.finalText}`
             : `--- the last of it ---\n${waited.tail}`),
       };
-    }
-
-    case "RunOnHost": {
-      // The gate required approval, so a person read the command. The runner is still checked:
-      // "enabled" can change under a prompt built a moment earlier.
-      if (context.hostRunner === undefined || !context.hostRunner.enabled) {
-        return {
-          text: HOST_EXECUTION_UNAVAILABLE, unavailable: name,
-          isError: true,
-        };
-      }
-      const command = String(input.command ?? "").trim();
-      if (command === "") return { text: "`command` is required.", isError: true };
-      let erased: string[] = [];
-
-      // Named secrets, resolved through the vault against this agent's grants, audited there; a refused one is
-      // left out and named back. A git one reaches git through a one-run helper, not the environment (INV-1408).
-      // The box's bundles grant a secret (INV-420/INV-539), never an agent's own scope: two agents in one box
-      // differing in reach is docs/22 §0 being false. Fail-closed until `agentbox bundle migrate` has run.
-      const secrets = resolveHostSecrets(context.vault, Array.isArray(input.secrets) ? (input.secrets as unknown[]) : [], command, {
-        agentId: context.agent.id, agentName: context.agent.profile.name,
-        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
-        scopeGrants: secretId => context.bundles?.grantsSecret(boxOfAgent(context), secretId) === true,
-      });
-      const { refused: refusedSecrets } = secrets;
-      const granted = [...secrets.inEnvironment, ...secrets.toGit];
-      if (granted.length > 0) context.policy?.taint.mark(context.turnId ?? "", "vault");
-
-      try {
-        const result = await context.hostRunner.run(command, secrets.env, callFor(context).call, context.work ? {workId:context.work.id,signal:context.signal} : undefined).finally(() => { erased = secrets.finish().erased; });
-        const parts = [
-          result.stdout.trim() !== "" ? result.stdout : "(no stdout)",
-          result.stderr.trim() !== "" ? `stderr:\n${result.stderr}` : "",
-          result.sandbox?.note ?? "",
-          result.timedOut ? "The command hit the host time limit and was killed." : "",
-          result.truncatedBytes > 0
-            ? `(${result.truncatedBytes} bytes of output dropped for length.)`
-            : "",
-          refusedSecrets.length > 0
-            ? `Not run with these secrets — you have not been granted them: ${refusedSecrets.join(", ")}.`
-            : "",
-          secrets.inEnvironment.length > 0
-            ? `The secrets were in the command's environment only. Never quote a value back, even ` +
-              `partly; confirm a secret by its effect (a 200, a login, a non-empty check), not by printing it.`
-            : "",
-          secrets.toGit.length > 0 ? `${secrets.toGit.join(", ")} went to git through a credential helper for this run, not into the environment.` : "",
-          erased.length > 0 ? `git reported the credential refused by ${erased.join(", ")}: the token is wrong or lacks access there.` : "",
-          `exit code: ${result.code === null ? "unknown" : result.code}`,
-        ].filter(part => part !== "");
-        return {
-          text: parts.join("\n\n"),
-          isError: result.code !== 0 && !result.timedOut,
-          // A command that was handed a credential may have printed it. The record keeps
-          // everything that makes the call auditable — what ran, which secrets by name,
-          // how it ended — and not the one part that might be the secret itself.
-          ...(granted.length > 0
-            ? {
-                recordAs: [
-                  `$ ${command}`,
-                  `ran on the host with ${granted.join(", ")} available to it (git ones through a helper, the rest in its environment).`,
-                  `Output withheld from this record: a command given a credential may ` +
-                    `print it, and this is the one place that is known rather than guessed. ` +
-                    `The agent saw it; the transcript does not keep it.`,
-                  refusedSecrets.length > 0
-                    ? `Not granted: ${refusedSecrets.join(", ")}.`
-                    : "",
-                  result.timedOut ? "The command hit the host time limit and was killed." : "",
-                  `exit code: ${result.code === null ? "unknown" : result.code}`,
-                ]
-                  .filter(part => part !== "")
-                  .join("\n\n"),
-              }
-            : {}),
-        };
-      } catch (error) {
-        return {
-          text: error instanceof Error ? error.message : String(error),
-          isError: true,
-        };
-      }
     }
 
     case "read_file": {

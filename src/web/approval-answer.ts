@@ -27,10 +27,11 @@ export interface ApprovalAnswerDeps {
 }
 
 /** Allows or refuses the approval `id`. False when it is not waiting (answered already, expired, or never). */
-export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; allow: boolean; scope: "once" | "session" | "always"; reason?: string | undefined; decider: string }): boolean {
+/** `prefix`: "always" by the command's first words the card showed, not its exact text (a command on this computer, INV-2394). */
+export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; allow: boolean; scope: "once" | "session" | "always"; reason?: string | undefined; decider: string; prefix?: boolean }): boolean {
   const waiting: PendingApproval | undefined = deps.policy.pending().find(item => item.id === input.id);
   const parked = deps.parked(input.id);
-  const answered = input.allow ? deps.policy.grant(input.id, input.decider, input.scope) : deps.policy.deny(input.id, input.decider, input.reason);
+  const answered = input.allow ? deps.policy.grant(input.id, input.decider, input.scope, { prefix: input.prefix === true }) : deps.policy.deny(input.id, input.decider, input.reason);
   if (!answered) return false;
   // The answer reaches the agent as a message, so it goes on by itself. It used to sit until the person typed
   // something — the strip even said so — which read as the approval not having worked (docs/41 §4, 2026-09-08).

@@ -410,7 +410,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
   const key = sessionKey(request.session);
   const script = key ? wrapForSession(command, key, request.cwd, pinned) : command;
   const startIn = key ? undefined : (request.cwd ?? process.env.HOME ?? "/home/box");
-  const context = { what: "exec", ...(startIn !== undefined ? { cwd: startIn } : {}), ...(request.actor !== undefined ? { actor: request.actor } : {}) };
+  const context = { what: "exec", ...(startIn !== undefined ? { cwd: startIn } : {}), ...(request.actor !== undefined ? { actor: request.actor } : {}), ...(Array.isArray(request.roots) ? { roots: request.roots } : {}) };
   let argv: { command: string; args: string[]; wrapped?: WrappedCommand; env?: Record<string, string> } = { command: "nice", args: ["-n", String(AGENT_NICE), "/bin/bash", "-lc", script] };
   try {
     if (confine !== undefined) argv = confine.wrap(argv.command, argv.args, context);

@@ -25,7 +25,7 @@ The fill only types. Read the new outline, then press the page's own sign-in but
 
 `AskSecret` puts a card in the LumenBox app where the person types the value. It is saved in the vault, granted to you, and you are told when it is there. Only an admin can answer that card. Ask once per secret; if it is already saved, use it.
 
-It fits API keys and tokens that a host command will use (`RunOnHost` with `secrets: [...]`). A secret saved this way lists no sites, so `browser_fill_secret` will refuse it until an admin adds the site to it. For a web login the person has not stored, step 4 is usually faster.
+It fits API keys and tokens that a command on the person's computer will use (`local_run`, or `RunOnHost`, with `secrets: [...]`). A secret saved this way lists no sites, so `browser_fill_secret` will refuse it until an admin adds the site to it. For a web login the person has not stored, step 4 is usually faster.
 
 ## 4. Hand over the desktop: `HandOverDesktop`
 
@@ -56,7 +56,7 @@ An address, phone number, ID number or date of birth may be typed with `browser_
 
 ## Command-line sign-ins
 
-Do not put a token inside the box. To push to git or call `gh`, use `RunOnHost` and name a granted vault secret in `secrets`. The person approves each host command, and the value never enters the box. If GitHub is a connected service for you, `connector_request` may already be enough.
+Do not put a token inside the box. To push to git or call `gh`, run it on the person's computer: `local_run` in the connected folder that holds the checkout (or `RunOnHost` if that is the tool you have), naming a granted vault secret in `secrets`. The person approves each command unless they always allowed it, the value never enters the box, and the command reaches only the sites listed in Settings → 本机 (github.com is there by default); a refused connection says which site, so tell the person what to add. If GitHub is a connected service for you, `connector_request` may already be enough.
 
 ## In a group room
 

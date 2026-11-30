@@ -9,6 +9,8 @@
  * failed.
  */
 
+import { routineRefusalReason, takeRoutineRefusal } from "./local-routine.ts";
+
 export type RunResult = "done" | "partial" | "failed";
 
 export interface RunCounts {
@@ -61,6 +63,9 @@ export function ownRun(
   messageId: string
 ): { result: RunResult; reason?: string; tokens: number } {
   const { ids, ends } = turns?.turnsOf(messageId) ?? { ids: new Set<string>(), ends: [] };
+  // A command on this computer it was refused (INV-2394): not done, and the record says what it needed.
+  const local = takeRoutineRefusal(ids);
+  if (local !== undefined) return { result: "partial", reason: routineRefusalReason(local), tokens: usage.spentByTurns(ids) };
   const reason = routineReason(ends);
   return { result: routineResult(ends), ...(reason !== undefined ? { reason } : {}), tokens: usage.spentByTurns(ids) };
 }

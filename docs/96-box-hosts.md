@@ -339,3 +339,62 @@ the remote case needs, for whoever builds it:
    never a path, a file name or a command.
 4. Calls for the member's agents go to the app, which checks them against its list before the
    daemon sees them; a routine never runs a command there.
+
+## 10. The agent in its sandbox reaches this computer (INV-2394, 2026-11-30)
+
+Added with the tools that use §9's folders, after Chris's decisions on INV-2389 and INV-2394
+(2026-11-30). §0–§9 stand; this records what the default agent, living in its Docker sandbox,
+does with the folders connected for it.
+
+**Three tools, offered only to an agent with a folder connected and the switch on**
+(`src/host/local-tool-defs.ts`; an agent without one is sent not a byte more, which the
+`this-computer` configuration of `prompt-baseline.json` measures):
+
+- `local_files` lists and reads a connected folder without asking. `.env` files, keys and
+  certificates are skipped and the result says so; a file that is not text is not read, the agent
+  is told to copy it. `action: ask` puts the card "Ada wants to read a folder on your computer" in
+  front of the person, with the agent's reason: only the person connects a folder, with the picker.
+- `local_copy` copies between a connected folder and the sandbox (`src/host/local-copy.ts`). In:
+  no question. Out: into a folder the agent may change, a new file needs nothing; into a read-only
+  folder the person is asked, and "allow this once" writes that one copy (the host writes it,
+  because the daemon's roots keep the folder read-only, which is the point) and leaves the folder
+  read-only; replacing an existing file always asks, and the card can show the change. Both are
+  answered once, never "always", and consent binds the bytes (a digest is in what is approved).
+- `local_run` runs a command in a connected folder through the daemon, under the OS sandbox with
+  the minimal environment, narrowed to this agent's folders (`ExecRequest.roots`), reaching only
+  the sites in Settings → 本机 through the app's relay (INV-2391, docs/06).
+
+**The order of every call** (`src/host/local-tools.ts`): `localAccess` first (switch, online, a
+routine, this agent's folders, credential files, read-only), then the policy gate once, then the
+daemon. The gate is asked by the tool rather than by dispatch because what it is asked about —
+which folder, what the card shows — is known only after `localAccess`, and a card for a call that
+check refuses would ask the person about something that cannot happen. A command carries a
+`LocalAsk` (where it runs, what it can read and write, the sites, the prefix a pattern rule would
+cover), so it always asks unless a standing rule covers it.
+
+**Three kinds of "always", one home** (`src/host/local-consent.ts`, held by the policy gate as
+standing grants): the exact command text in that folder (the gate's own fingerprint); a pattern,
+the program and its subcommand the host derives (`src/host/command-prefix.ts`), offered only for a
+command with no shell syntax and matching only a command that, split the same way, has none and
+starts with exactly those words; and "run commands in this folder without asking", set by the
+person on the folder in the app (shell token only), which skips the card and nothing else — the
+sandbox, the folders, the sites and the routine refusal stay. Every use writes an
+`approval-used` row naming the rule. All three are per agent and per folder; disconnecting the
+folder ends them. None answers a call on a turn tainted by a secret (INV-1309).
+
+**Routines** do not run commands on this computer (decision 4): `localAccess` refuses a turn opened
+only by a routine's or a webhook's message, and the run's record says which command it needed
+(`src/host/local-routine.ts`), so the person can run it in the conversation.
+
+**`RunOnHost` is folded into `local_run`** (decision 13). On the desktop app, `hostExec.cwd` is moved
+once into a folder the default agent may change (`ThisComputer.migrateHostExec`) and the switch is
+turned on; that agent is offered `local_run`, and a call by the old name is answered as `local_run`.
+An agent with no folder keeps `RunOnHost` through the operator's runner while `hostExec` is on; an
+operator rule naming `RunOnHost` applies to `local_run`. Both are on the deprecation list
+(`tool/RunOnHost`, `config/hostExec`, removable from 0.6).
+
+**Decided conservatively, for Chris to revisit:** an agent with no folder cannot put the "connect a
+folder" card up (that would cost every agent the tool's bytes); it says so in words and the person
+uses + beside the message box. Changing the list of sites and "run without asking" are app-only, like
+the mode. A routine's or webhook's turn is the only one refused; a turn a teammate's message opened
+asks like any other.

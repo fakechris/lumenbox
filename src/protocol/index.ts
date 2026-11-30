@@ -380,15 +380,15 @@ export interface ExecRequest extends DisplayGuardProjection {
    * Who asked for this, for the record — an agent id, or what the host was doing. A label, never a
    * bypass: the token is the access control. It exists because host housekeeping and an agent's own
    * shell arrive on this one endpoint looking identical, so `mkdir` for a starter skill and `rm -rf`
-   * typed by a model were the same line in the box's log. Untrusted by construction: evidence about
-   * *our* callers, not proof about a stranger's.
+   * typed by a model were the same line in the box's log. Untrusted: evidence about our callers.
    */
   actor?: string;
+  /** Narrows a confined box's roots for this command (INV-2394), never widens them. */
+  roots?: { path: string; mode: "ro" | "rw" }[];
   /**
    * Answer after this long with the command still running (INV-1461): it is adopted as a job, its
    * output so far comes back with the job's id, and `/jobs/*` says what became of it. The command is
-   * not killed; `timeout_ms` no longer applies to it. A turn that would otherwise hold for a build
-   * stays free for the person's next message.
+   * not killed; `timeout_ms` no longer applies to it.
    */
   foreground_ms?: number;
   /** A job id the caller minted (docs/32 slice two): `job-` plus 8–32 hex characters, so the host records the job before it exists and a repeated start returns the running job instead of a second one. */

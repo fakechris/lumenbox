@@ -14,7 +14,8 @@ function everyTool(): string[] {
   const before = process.env[key];
   process.env[key] = "offered-for-the-guard";
   try {
-    return buildTools(true, true, undefined, true, true, true, true, false, ["github", "feishu", "dingtalk"]).map(tool => tool.name);
+    // The old door and this computer's tools are offered apart (INV-2394): both lists.
+    return [true, { legacy: false, folders: [{ path: "/folder", mode: "rw" as const }] }].flatMap(host => buildTools(true, true, undefined, host, true, true, true, false, ["github", "feishu", "dingtalk"]).map(tool => tool.name));
   } finally {
     if (before === undefined) delete process.env[key];
     else process.env[key] = before;

@@ -88,7 +88,7 @@ needed**:
 
 A `gh` login is stored under `~/.config` and survives a rebuild; it is also copied into
 every backup archive, so tell the person that when they log in. A token saved with
-`AskSecret` reaches only `RunOnHost` commands that name it, not your box shell.
+`AskSecret` reaches only commands on the person's computer (`local_run`, or `RunOnHost` where that is what you have) that name it, not your box shell.
 
 Never route around a refusal: no tokens pasted into chat, no searching files for
 credentials, no other account, no pushing to a fork or new remote the person did not

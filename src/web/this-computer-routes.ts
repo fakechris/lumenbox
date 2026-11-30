@@ -29,6 +29,12 @@ import type { BoxEntry } from "../box/boxes.ts";
 import { boxdBundle, headlessBoxdEnv, missingBoxd } from "../box/headless-boxd.ts";
 import { hostBoxChange } from "../host/host-box.ts";
 import { SECRET_FILE_PATTERNS } from "../host/local-access.ts";
+import type { PolicyGate } from "../host/policy.ts";
+import type { BoxClient } from "../box/client.ts";
+import type { BundleStore } from "../host/bundles.ts";
+import { hostEntry, setThisComputerHosts, thisComputerHosts } from "../host/local-egress.ts";
+import { localRulesView } from "../host/local-consent.ts";
+import { type FolderAsk, type LocalReach } from "../host/local-reach.ts";
 import { folderName, THIS_COMPUTER_BOX, ThisComputer, ThisComputerRefused } from "../host/this-computer.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
@@ -104,6 +110,34 @@ export interface ThisComputerDeps {
   exists: (path: string) => boolean;
   log: (line: string) => void;
   home?: string;
+  /** The gate holding the standing rules about this computer (INV-2394): shown per folder, set from it, ended with it. */
+  policy?: Pick<PolicyGate, "standingGrants" | "setLocalRule" | "revokeLocal" | "revokeStanding">;
+  /** The relay this computer's commands go through (INV-2391), for the daemon's environment; undefined: none. */
+  relay?: () => Promise<{ relay: string; token: string } | undefined>;
+  /** Where the list of sites lives (local-egress.ts). */
+  bundles?: BundleStore;
+  /** Folder requests waiting for the person (prototype B). */
+  asks?: FolderAsks;
+}
+
+/** What agents asked the person to connect, waiting for an answer; in memory, like the session's grants. */
+export class FolderAsks {
+  private readonly waiting = new Map<string, FolderAsk & { id: string; at: string }>();
+  private seq = 0;
+  add(ask: FolderAsk): string {
+    for (const [id, entry] of this.waiting) if (entry.agentId === ask.agentId) this.waiting.delete(id); // one card per agent: the newest reason
+    const id = `fa_${Date.now().toString(36)}_${++this.seq}`;
+    this.waiting.set(id, { ...ask, id, at: new Date().toISOString() });
+    return id;
+  }
+  list(): (FolderAsk & { id: string; at: string })[] {
+    return [...this.waiting.values()];
+  }
+  answer(id: string): (FolderAsk & { id: string; at: string }) | undefined {
+    const found = this.waiting.get(id);
+    this.waiting.delete(id);
+    return found;
+  }
 }
 
 /** Whether the caller is the app: the shell token, compared in constant time. */
@@ -121,7 +155,7 @@ function shown(path: string, home: string): string {
 }
 
 /** What Settings → 本机 reads. */
-export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agents" | "home">): Record<string, unknown> {
+export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agents" | "home" | "policy" | "bundles" | "asks">): Record<string, unknown> {
   const { presence } = deps;
   const state = presence.store.read();
   const names = new Map(deps.agents().map(agent => [agent.id, agent.name]));
@@ -135,7 +169,12 @@ export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agen
     lastOnlineAt: seen.at ?? null,
     daemon: presence.daemon(),
     secretPatterns: SECRET_FILE_PATTERNS,
-    grants: state.grants.map(grant => ({ ...grant, name: folderName(grant.path), display: shown(grant.path, home), agentName: names.get(grant.agentId) ?? null })),
+    grants: state.grants.map(grant => ({
+      ...grant, name: folderName(grant.path), display: shown(grant.path, home), agentName: names.get(grant.agentId) ?? null,
+      rules: localRulesView(deps.policy?.standingGrants() ?? [], grant.agentId, grant.path),
+    })),
+    hosts: thisComputerHosts(deps.bundles),
+    asks: (deps.asks?.list() ?? []).map(ask => ({ ...ask, agentName: names.get(ask.agentId) ?? null, ...(ask.near !== undefined ? { near: shown(ask.near, home) } : {}) })),
   };
 }
 
@@ -176,13 +215,22 @@ export async function thisComputerRoute(route: string, deps: ThisComputerDeps): 
   if (!route.startsWith("GET /api/this-computer") && !route.startsWith("POST /api/this-computer")) return undefined;
   if (deps.installationMode() === "organisation") return { status: 404, body: apiError("this-computer-organisation") };
   if (route === "GET /api/this-computer") return deps.refusedAdmin() ? { status: 0, body: null } : { status: 200, body: thisComputerView(deps) };
+  // A folder request is put aside from the page, the phone too: nothing is reached by it (only the picker connects).
+  if (route === "POST /api/this-computer/asks/answer") {
+    const body = await deps.readJson();
+    const answered = deps.asks?.answer(String(body.id ?? ""));
+    return answered === undefined ? { status: 404, body: apiError("this-computer-unknown-grant") } : { status: 200, body: thisComputerView(deps) };
+  }
   if (!fromShell(deps)) return { status: 403, body: apiError("this-computer-app-only") };
   const store = deps.presence.store;
   if (route === "GET /api/this-computer/daemon") {
     const state = store.read();
     const { workDir, rootsFile } = store.daemonPaths;
     store.writeRoots(state);
-    const env = headlessBoxdEnv({}, { bind: "127.0.0.1", port: THIS_COMPUTER_PORT, token: store.daemonToken(), workDir, repositories: store.roots(state), repositoriesFile: rootsFile });
+    // The relay its commands' connections go through (INV-2391): with none, they have no network.
+    const relay = await deps.relay?.();
+    const net = relay === undefined ? {} : { AGENTBOX_EGRESS_RELAY: relay.relay, AGENTBOX_EGRESS_TOKEN: relay.token };
+    const env = headlessBoxdEnv(net, { bind: "127.0.0.1", port: THIS_COMPUTER_PORT, token: store.daemonToken(), workDir, repositories: store.roots(state), repositoriesFile: rootsFile });
     const missing = deps.exists(deps.bundle) ? {} : { missing: missingBoxd(deps.bundle) };
     return { status: 200, body: { enabled: state.enabled, bundle: deps.bundle, url: `http://127.0.0.1:${THIS_COMPUTER_PORT}`, env, ...missing } };
   }
@@ -196,6 +244,8 @@ export async function thisComputerRoute(route: string, deps: ThisComputerDeps): 
       ? { act: "this-computer.mode", subject: grant === undefined ? "" : folderName(grant.path), to: grant?.agentId ?? "", before: grant?.mode ?? "", after: String(body.mode ?? "") }
     : route === "POST /api/this-computer/disconnect" ? { act: "this-computer.disconnect", subject: grant === undefined ? "" : folderName(grant.path), from: grant?.agentId ?? "" }
     : route === "POST /api/this-computer/enabled" ? { act: "this-computer.enabled", before: state.enabled ? "on" : "off", after: body.enabled === true ? "on" : "off" }
+    : route === "POST /api/this-computer/run-without-asking" ? { act: "this-computer.run-without-asking", subject: grant === undefined ? "" : folderName(grant.path), to: grant?.agentId ?? "", after: body.on === true ? "on" : "off" }
+    : route === "POST /api/this-computer/hosts" ? { act: "this-computer.hosts", after: String((Array.isArray(body.hosts) ? body.hosts : []).length) }
     : undefined;
   if (act === undefined) return undefined;
   const failed = unrecorded(deps.record, act);
@@ -210,7 +260,22 @@ export async function thisComputerRoute(route: string, deps: ThisComputerDeps): 
       deps.log(`this computer: ${changed.path} for ${changed.agentId} is now ${changed.mode === "rw" ? "can change" : "read-only"}`);
     } else if (route === "POST /api/this-computer/disconnect") {
       const ended = store.disconnect(String(body.grantId ?? ""));
-      deps.log(`this computer: ${ended.path} disconnected from ${ended.agentId}`);
+      // Its standing rules end with it (INV-2394): connecting it again starts from asking.
+      const rules = deps.policy?.revokeLocal(ended.agentId, ended.path, deps.by()) ?? 0;
+      deps.log(`this computer: ${ended.path} disconnected from ${ended.agentId}${rules > 0 ? `; ${rules} standing rule(s) about it ended` : ""}`);
+    } else if (route === "POST /api/this-computer/run-without-asking") {
+      if (grant === undefined) throw new ThisComputerRefused("unknown-grant");
+      if (deps.policy === undefined) return { status: 409, body: apiError("this-computer-app-only") };
+      const rule = { kind: "folder" as const, folder: grant.path };
+      if (body.on === true) deps.policy.setLocalRule(grant.agentId, deps.agents().find(agent => agent.id === grant.agentId)?.name ?? grant.agentId, rule, deps.by());
+      else for (const held of deps.policy.standingGrants()) if (held.agentId === grant.agentId && held.rule?.kind === "folder" && held.rule.folder === grant.path) deps.policy.revokeStanding(held.fingerprint, deps.by());
+      deps.log(`this computer: commands in ${grant.path} for ${grant.agentId} ${body.on === true ? "run without asking" : "ask again"}`);
+    } else if (route === "POST /api/this-computer/hosts") {
+      if (deps.bundles === undefined) return { status: 409, body: apiError("this-computer-app-only") };
+      const hosts = (Array.isArray(body.hosts) ? body.hosts : []).map(entry => hostEntry(String(entry)));
+      if (hosts.some(entry => entry === undefined)) return { status: 400, body: apiError("this-computer-bad-host") };
+      setThisComputerHosts(deps.bundles, hosts as string[]);
+      deps.log(`this computer: commands may reach ${hosts.length} site(s)`);
     } else {
       store.setEnabled(body.enabled === true);
       deps.log(`this computer: agents' use of this computer turned ${body.enabled === true ? "on" : "off"}`);
@@ -241,9 +306,15 @@ export function serverThisComputer(input: {
     attachBox(entry: BoxEntry): Promise<{ connected: boolean; detail: string }>;
     updateBox(name: string, changes: { endpoint: { baseUrl: string; tokenFile: string } }): Promise<{ connected: boolean; detail: string }>;
     boxStatus(): { name: string; connected: boolean }[];
+    boxClientById?(id: string): BoxClient | undefined;
+    policy?: ThisComputerDeps["policy"];
+    bundles?: BundleStore;
   };
+  relay?: () => Promise<{ relay: string; token: string } | undefined>;
+  /** The old host door's setting, moved into a folder once on the desktop app (`ThisComputer.migrateHostExec`). */
+  hostExec?: { enabled?: boolean; cwd?: string };
   log: (line: string) => void;
-}): { presence: ThisComputerPresence; route: (route: string, request: Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode">) => Promise<Reply | undefined> } {
+}): { presence: ThisComputerPresence; reach: LocalReach; route: (route: string, request: Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode">) => Promise<Reply | undefined> } {
   const presence = new ThisComputerPresence(new ThisComputer(input.home));
   const bundle = boxdBundle(join(dirname(fileURLToPath(import.meta.url)), ".."));
   const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
@@ -253,11 +324,30 @@ export function serverThisComputer(input: {
     update: (name, changes) => input.orchestrator.updateBox(name, changes),
     connected: name => input.orchestrator.boxStatus().some(box => box.name === name && box.connected),
   };
+  if (input.hostExec !== undefined) {
+    const moved = presence.store.migrateHostExec(input.hostExec, input.registry.list()[0]?.id, isDirectory);
+    if (moved !== undefined) input.log(`this computer: hostExec's working directory ${moved.path} is now a folder ${moved.agentId} may change (Settings → 本机)`);
+  }
+  const asks = new FolderAsks();
+  const shared = { policy: input.orchestrator.policy, bundles: input.orchestrator.bundles, asks, ...(input.relay !== undefined ? { relay: input.relay } : {}) };
+  // What a turn reaches this computer through (INV-2394): the daemon only once it is registered and connected.
+  const reach: LocalReach = {
+    state: () => presence.store.read(),
+    online: () => presence.online(),
+    computerName: () => presence.name(),
+    daemon: () => {
+      const entry = input.registry.boxByName(THIS_COMPUTER_BOX);
+      return entry === undefined || !boxes.connected(THIS_COMPUTER_BOX) ? undefined : input.orchestrator.boxClientById?.(entry.id);
+    },
+    hosts: () => thisComputerHosts(input.orchestrator.bundles),
+    ask: request => { asks.add(request); input.log(`this computer: ${request.agentId} asked the person to connect a folder`); },
+  };
   return {
     presence,
+    reach,
     route: (route, request) => {
       const agents = () => input.registry.list().map(agent => ({ id: agent.id, name: agent.profile.name }));
-      return thisComputerRoute(route, { ...request, presence, shellToken: input.shellToken, agents, bundle, boxes, isDirectory, exists: existsSync, log: input.log });
+      return thisComputerRoute(route, { ...request, ...shared, presence, shellToken: input.shellToken, agents, bundle, boxes, isDirectory, exists: existsSync, log: input.log });
     },
   };
 }

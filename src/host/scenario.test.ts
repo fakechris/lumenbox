@@ -6356,3 +6356,95 @@ test("a member's first conversation in a box with a required organisation skill 
     result.cleanup();
   }
 });
+
+test("an agent uses a folder on this computer: reads inside, is refused outside, asks to run npm test, always-by-pattern spares the card but not `&&`, and a routine is refused (INV-2394)", async () => {
+  const { ThisComputer } = await import("./this-computer.ts");
+  const daemonFs = await import("../boxd/fs-service.ts");
+  const { approvedCallNotice } = await import("./approval-notice.ts");
+  const { mkdirSync, realpathSync, writeFileSync } = await import("node:fs");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-this-computer-")));
+  const project = join(dir, "Projects", "项目A");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "package.json"), "{\"scripts\":{\"test\":\"node --test\"}}\n");
+  writeFileSync(join(dir, "Projects", "secret-plan.txt"), "not for Ada\n");
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  const store = new ThisComputer(join(dir, "agentbox"));
+  store.setEnabled(true);
+  const ran: string[] = [];
+  const daemon = {
+    listDir: async (path: string) => { daemonFs.setRoots(store.roots()); return daemonFs.listDir({ path }); },
+    readFile: async (path: string) => { daemonFs.setRoots(store.roots()); return daemonFs.readFile({ path }); },
+    exec: async (command: string) => { ran.push(command); return { stdout: `# pass 12\n# fail 0\n`, stderr: "", exit_code: 0, timed_out: false }; },
+  };
+  const local = { state: () => store.read(), online: () => true, computerName: () => "Chris的MacBook Pro", daemon: () => daemon as never, hosts: () => ["registry.npmjs.org"] };
+  // What the person asks for, step by step; the model reads the last result and does the next thing.
+  const plan: { call: string; input: Record<string, unknown> }[] = [
+    { call: "local_files", input: { action: "read", path: join(project, "package.json") } },
+    { call: "local_files", input: { action: "read", path: join(dir, "Projects", "secret-plan.txt") } },
+    { call: "local_run", input: { command: "npm test", why: "跑一遍测试" } },
+  ];
+  const results: string[] = [];
+  let lastCall: { call: string; input: Record<string, unknown> } | undefined;
+  const script: Script = ({ messages }) => {
+    const last = messages.at(-1);
+    const text = JSON.stringify(last?.content ?? "");
+    results.push(text);
+    if (/needs a person's approval/.test(text)) return { say: "等你批准。" };
+    if (/The person refused it/.test(text)) return { say: "好的，不跑了。" };
+    if (/The person allowed it/.test(text) && lastCall !== undefined) return lastCall; // the person allowed it: the same call again
+    if (/\[scheduled\]/.test(text)) return { call: "local_run", input: { command: "npm test" } };
+    if (/A scheduled routine does not run commands/.test(text)) return { say: "例行任务不能在本机运行命令，已记下。" };
+    const next = plan.shift();
+    if (next !== undefined) { lastCall = next; return next; }
+    return { say: "完成。" };
+  };
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], policy, local, script,
+    drive: async ({ bus, frontId }) => {
+      // The person connects the folder (the picker's handler, as the app calls it) and allows changes.
+      const grant = store.connect({ via: "picker", path: project }, { agentId: frontId, agentKnown: true, by: "chris", isDirectory: () => true });
+      store.setMode(grant.id, "rw");
+      bus.sendFromUser(frontId, "看一下项目A的 package.json，然后跑一下测试。");
+      await bus.wake(frontId); await bus.idle();
+      const card = policy.pending().at(-1);
+      assert.ok(card !== undefined, "running a command asked");
+      assert.deepEqual(card.local?.prefix, ["npm", "test"]);
+      assert.equal(ran.length, 0, "nothing ran before the person answered");
+      assert.equal(policy.grant(card.id, "user:chris", "once"), true);
+      bus.deliverSystem(frontId, approvedCallNotice(card.description, "once"), "main", card.returnTo?.work);
+      await bus.idle();
+      assert.deepEqual(ran, ["npm test"], "allowed once, it ran once");
+      // Always, by pattern: the next `npm test …` runs without a card; `&&` asks again.
+      plan.push({ call: "local_run", input: { command: "npm test -- --test-reporter=dot" } });
+      bus.sendFromUser(frontId, "再跑一次，用 dot 格式。");
+      await bus.wake(frontId); await bus.idle();
+      const second = policy.pending().at(-1)!;
+      assert.equal(policy.grant(second.id, "user:chris", "always", { prefix: true }), true);
+      bus.deliverSystem(frontId, approvedCallNotice(second.description, "always"), "main", second.returnTo?.work);
+      await bus.idle();
+      plan.push({ call: "local_run", input: { command: "npm test -- --test-only" } }, { call: "local_run", input: { command: "npm test && rm -rf build" } });
+      bus.sendFromUser(frontId, "再跑两个。");
+      await bus.wake(frontId); await bus.idle();
+      assert.deepEqual(ran, ["npm test", "npm test -- --test-reporter=dot", "npm test -- --test-only"], "the pattern covered the third, and not the fourth");
+      assert.match(policy.pending().at(-1)?.description ?? "", /npm test && rm -rf build/, "`&&` is a card");
+      const chained = policy.pending().at(-1)!;
+      policy.deny(chained.id, "user:chris");
+      bus.deliverSystem(frontId, `[The person refused it: ${chained.description}. Do not retry it.]`, "main", chained.returnTo?.work);
+      await bus.idle();
+      // A routine: refused, in words.
+      bus.sendFromUser(frontId, "[scheduled] run the tests", { steerable: false, lane: "background", synthetic: true }); // model-text: routine
+      await bus.runExclusive(frontId, { userDriven: true }); await bus.idle();
+      assert.equal(ran.length, 3, "the routine ran nothing");
+    },
+  });
+  try {
+    const all = results.join("\n");
+    assert.match(all, /node --test/, "it read the file in its folder");
+    assert.match(all, /not in a folder connected for this agent/, "and was refused outside it");
+    assert.doesNotMatch(all, /not for Ada/);
+    assert.match(all, /A scheduled routine does not run commands on this computer/, "the routine was refused, in words");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
