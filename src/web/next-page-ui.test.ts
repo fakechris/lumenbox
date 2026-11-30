@@ -1631,7 +1631,7 @@ test("an answered consent is one line saying what, for how long, who and when; p
   // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
   const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };
   let policy = { pending: [{ id: "a1", agentId: "ada" }] as unknown[] };
-  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, JSON,
+  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON,
     Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : {}) }) as () => void;
   loadCards(); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(reads, [], "still waiting: nothing to read again");

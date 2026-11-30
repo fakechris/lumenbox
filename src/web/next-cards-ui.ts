@@ -19,7 +19,7 @@ function loadCards() {
     if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers]) && next.view === "chat") render();
     if (settled && next.view === "chat") loadThread();
   });
-  if (next.view === "chat") loadThisComputer(); // the chips: a folder connected, changed or offline since
+  if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
 }
 
 /**

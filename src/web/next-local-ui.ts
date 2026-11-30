@@ -89,6 +89,9 @@ var FOLDER_ICON = '<svg class="ico" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5
 
 function folderIcon() { var span = el("span", ""); span.innerHTML = FOLDER_ICON; return span.firstChild; }
 
+/** Whether this installation has this computer at all: a personal one, read by an Admin (an organisation's server has none). */
+function localAvailable() { return canOperateInstallation() && !isOrganisation(); }
+
 /** This computer as Settings → 本机 reads it; the conversation reads the same, so the two never disagree. */
 function localView() { return thisComputer.view && !thisComputer.view.error ? thisComputer.view : null; }
 function localGrants(agentId) { var view = localView(); return view ? (view.grants || []).filter(function (grant) { return grant.agentId === agentId; }) : []; }
@@ -336,7 +339,7 @@ function localStart() {
   document.addEventListener("click", function () {
     if (localUi.open || localUi.plus) { localUi.open = ""; localUi.plus = false; localUi.confirm = ""; var agent = next.agents[chat.agentId]; renderLocalBand(agent); renderPlusMenu(agent); }
   });
-  $("composer-plus").addEventListener("click", function (event) { event.stopPropagation(); localUi.plus = !localUi.plus; if (localUi.plus) loadThisComputer(); renderPlusMenu(next.agents[chat.agentId]); });
+  $("composer-plus").addEventListener("click", function (event) { event.stopPropagation(); localUi.plus = !localUi.plus; if (localUi.plus && localAvailable()) loadThisComputer(); renderPlusMenu(next.agents[chat.agentId]); });
   $("plus-menu").addEventListener("click", function (event) { event.stopPropagation(); });
 }
 `;
