@@ -22,7 +22,7 @@ import { fakeKubeApi } from "../src/control/testing/fake-kube.ts";
 // --personal-boxes: two members with Kubernetes computers on a fake cluster, one stuck on its image (INV-2042).
 const personal = process.argv.includes("--personal-boxes"), member = (id: string, name: string) => ({ id, name, role: "driver" as const, identities: [`web:${id}`] });
 new Principals().save([{ id: "layout-viewer", name: "Layout reader", role: "admin", identities: ["web:layout-viewer"] },
-  ...(personal ? [member("alice", "Alice"), member("bob", "Bob")] : [])]);
+  ...(personal ? [member("alice", "Alice"), member("bob", "Bob")] : [member("layout-peer", "Layout peer")])]); // a second person: the box is a team sandbox (INV-2420)
 const cluster: { waitingReason?: string } = {}, image = "fakechris/lumenbox:0.4.9";
 const personalBoxDriver = personal ? new KubernetesBoxDriver({ image, decision: staticDecision({}),
   boxes: new KubeBoxes({ api: fakeKubeApi(cluster).api, namespace: "fixture", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 }) }) : undefined;

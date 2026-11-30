@@ -8,6 +8,7 @@
  * so the two pages can be switched between at will. It is the page a person gets; the classic one
  * is a link away at the foot of the side column.
  */
+import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
@@ -321,6 +322,7 @@ button.fact { width: 100%; text-align: left; }
 .ways { display: flex; flex-direction: column; gap: 10px; }
 .way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
 .way:hover { border-color: var(--text); } .way b { font-size: 15px; } .way .why { white-space: normal; }
+.member-target { display: flex; flex-direction: column; gap: 6px; margin: -6px 0 12px; color: var(--muted); font-size: 13px; } .member-target select { margin-left: 6px; }
 .way-back { align-self: flex-start; color: var(--muted); font-size: 13px; padding: 2px 0 8px; } .way-back:hover { color: var(--text); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; } button.chip.on { background: var(--text); color: var(--bg); }
 .setting #template-find { width: 100%; box-sizing: border-box; }
@@ -540,6 +542,7 @@ function toast(text) {
 function failed(error) { toast(t("ui.next.failed", { error: error && error.message ? error.message : String(error) })); }
 ${NEXT_LOGIC_JS}
 ${FIRST_SCREEN_LOGIC_JS}
+${AGENT_TARGET_LOGIC_JS}
 ${NEXT_VIEWS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}

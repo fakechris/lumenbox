@@ -147,7 +147,6 @@ function newAgentBack() {
 /** The templates to pick from: found by a word, narrowed by field of work, each row saying what it brings. */
 function templateList() {
   var box = el("div", "setting"), list = el("div", "shelf");
-  box.appendChild(memberBoxField());
   if (shelf.error) { box.appendChild(el("p", "why", shelf.error)); return box; }
   if (shelf.data === null) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
@@ -168,7 +167,7 @@ function templateList() {
       text.appendChild(head);
       if (row.note) text.appendChild(el("div", "", clip(row.note, 140)));
       if (holds) text.appendChild(el("div", "why", holds));
-      use.disabled = !member.boxId;
+      use.dataset.creates = "1"; use.disabled = !memberTargetReady();
       use.addEventListener("click", function () {
         use.disabled = true;
         postJson("/api/templates/stamp", Object.assign({ boxId: member.boxId }, row.send)).then(function (got) { shelfMade(got.created, got.waiting); }, function (error) {
@@ -213,7 +212,6 @@ function readIncoming(body) {
 /** A template somebody sent: the file or its text, then what it holds, then Import. A shared link lands here already read. */
 function importBlock() {
   var box = el("div", "setting"), shared = shelf.shared, got = shelf.incoming;
-  box.appendChild(memberBoxField());
   if (shared || got) {
     var card = el("div", "needbox"), go = el("button", "act-primary", t("ui.next.new.importGo")), no = el("button", "act", t("ui.next.auto.cancel")), acts = el("div", "acts");
     var name = shared ? shared.name : got.name, about = shared ? shared.about : got.description;
@@ -223,7 +221,7 @@ function importBlock() {
       var holds = templateHolds({ holds: { skills: (got.skills || []).length, routines: (got.routines || []).length, needs: got.connectors || [] } });
       if (holds) card.appendChild(el("div", "why", holds));
     }
-    go.disabled = !member.boxId;
+    go.dataset.creates = "1"; go.disabled = !memberTargetReady();
     go.addEventListener("click", function () {
       go.disabled = true;
       var body = Object.assign({ template: shared ? shared.document : got.document, boxId: member.boxId }, shared ? { shareId: shared.shareId } : {}, shared && shared.name ? { name: shared.name } : {});
