@@ -130,6 +130,16 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       event.preventDefault();
       paste(text);
     }, true);
+    var selectionTimer;
+    function selectionEnded(event) {
+      if (!event.target?.closest?.("#noVNC_container canvas")) return;
+      clearTimeout(selectionTimer);
+      selectionTimer = setTimeout(function () {
+        if (document.hasFocus()) copy(navigator.clipboard, true);
+      }, 300);
+    }
+    window.addEventListener("pointerup", selectionEnded, true);
+    window.addEventListener("keyup", selectionEnded, true);
     window.addEventListener("blur", function () {
       var clipboard = navigator.clipboard;
       try { if (window.parent !== window) clipboard = window.parent.navigator.clipboard; } catch (error) {}
