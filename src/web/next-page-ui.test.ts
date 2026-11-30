@@ -16,6 +16,7 @@ import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
+import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
@@ -354,7 +355,8 @@ function chatComposerTest() {
     replaceChildren() { send.text = ""; }, appendChild(node: { text?: string }) { send.text += node.text ?? ""; },
     addEventListener(_name: string, run: (event: unknown) => void) { send.press = run; },
   };
-  const nodes = { "composer-text": input, "composer-menu": { hidden: false }, "composer-send-status": status, "composer-send": send, "reply-to": { hidden: true, replaceChildren() {} } };
+  const menu = { hidden: false };
+  const nodes = { "composer-text": input, "composer-menu": menu, "composer-send-status": status, "composer-send": send, "reply-to": { hidden: true, replaceChildren() {} } };
   const posts: Array<{ path: string; body: unknown; accept: () => void; reject: (e: Error) => void }> = [];
   const postJson = (path: string, body: unknown) => new Promise<void>((accept, reject) => posts.push({ path, body, accept, reject }));
   const rows: Array<{ id: string; assigneeId: string }> = [];
@@ -384,7 +386,7 @@ function chatComposerTest() {
   const withCard = (id = "card", assigneeId = "ada") => rows.push({ id, assigneeId });
   const replyTarget = () => vm.runInContext("replyTarget()", context) as { id: string } | null;
   go("ada");
-  return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context };
+  return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context, menu };
 }
 
 // INV-2421: the only way to stop was "Stop this turn" beside the working line, and a press changed nothing until the turn
@@ -412,9 +414,11 @@ test("while it works an empty box's button is Stop, a press shows at once and ho
   assert.deepEqual([f.send.text, f.send.disabled], ["ui.next.act.send", false], "ended: Send again");
   say("turn_started");
   assert.equal(f.send.text, "ui.next.chat.stop", "the next turn starts unstopped");
-  f.need.replying = "card";
+  f.need.replying = "card"; f.menu.hidden = false;
   assert.equal(vm.runInContext("composerEscape()", f.context), true);
-  assert.deepEqual([f.need.replying, f.posts.length], ["", 1], "Esc leaves the reply to the card first");
+  assert.deepEqual([f.menu.hidden, f.need.replying, f.posts.length], [true, "card", 1], "Esc closes the skill menu first (INV-2490)");
+  assert.equal(vm.runInContext("composerEscape()", f.context), true);
+  assert.deepEqual([f.need.replying, f.posts.length], ["", 1], "then leaves the reply to the card");
   assert.equal(vm.runInContext("composerEscape()", f.context), true);
   assert.deepEqual([f.posts.length, f.send.text], [2, "ui.next.chat.stopping"], "then Esc in the empty box stops");
   say("turn_finished");
@@ -1163,7 +1167,7 @@ test("a conversation exported is what was said, by whom, in order; steps and asi
   assert.deepEqual(entries.map(entry => threadFinds(entry, "the")), [false, false, false, true], "found in what was said, whatever its case; never in a step or an aside");
 });
 
-test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colleague, and a path or an address asks for nothing", () => {
+test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colleague, and a path or an address asks for nothing", async () => {
   const composerQuery = pageFunction("composerQuery", {}), composerPick = pageFunction("composerPick", {});
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? null));
   assert.deepEqual(plain(composerQuery("/res", 4)), { kind: "skill", query: "res" });
@@ -1171,8 +1175,33 @@ test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colle
   assert.equal(composerQuery("/research brief on", 18), null, "a skill name is one word: after a space it is a message");
   assert.deepEqual(plain(composerQuery("ask @bo about it", 7)), { kind: "mention", query: "bo" }, "at the caret, not at the end");
   assert.equal(composerQuery("mail a@b.com", 12), null);
+  // INV-2490: a path that opens a message is a message: "/" plus one word, never a second "/".
+  for (const path of ["/root/aimdr_0.2.0_linux_amd64", "/stop/x", "//", "/su\nmore"]) assert.equal(composerQuery(path, path.length), null, path);
   assert.deepEqual(plain(composerPick("ask @bo about it", 7, "mention", "Bob", "")), { value: "ask @Bob  about it", caret: 9 });
   assert.deepEqual(plain(composerPick("/res", 4, "skill", "research-brief", "Use the research-brief skill.")), { value: "Use the research-brief skill.", caret: 29 });
+  // The menu itself (INV-2490): it shows what matches and nothing else — no "No skill matches" over a path or a sentence.
+  const input = { value: "", selectionStart: 0 }, menu = { hidden: true, replaceChildren() {}, appendChild() {} };
+  const page = vm.createContext({
+    $: (id: string) => (id === "composer-menu" ? menu : input), t: (key: string) => key, clip: (text: string) => text, chat: { agentId: "ada" },
+    el: () => ({ appendChild() {}, addEventListener() {} }), agentsHere: () => [{ id: "bo", name: "Bo" }], roleOf: () => "",
+    getJson: async () => ({ skills: [{ name: "summarise", slug: "summarise" }] }),
+  });
+  vm.runInContext(NEXT_COMPOSER_JS, page);
+  const typed = async (value: string) => {
+    input.value = value; input.selectionStart = value.length; vm.runInContext("renderComposerMenu()", page);
+    await new Promise(resolve => setImmediate(resolve)); // the skills, read the first time one is asked for
+    return [menu.hidden, vm.runInContext("composer.rows.map(function (row) { return row.name; }).join()", page)];
+  };
+  assert.deepEqual(await typed("/su"), [false, "summarise"]);
+  assert.deepEqual(await typed("/root/aimdr_0.2.0_linux_amd64"), [true, ""], "a path: no menu");
+  assert.deepEqual(await typed("/zzzz"), [true, ""], "nothing matches: nothing shows");
+  assert.deepEqual(await typed("@zz"), [true, ""], "nor for a colleague");
+  await typed("/su"); assert.deepEqual(await typed(""), [true, ""], "cleared: closed");
+  // Sent: the box is emptied by the page, not by typing, and the menu goes with it; the path is sent as it was typed.
+  const f = chatComposerTest();
+  f.input.value = "/root/aimdr_0.2.0_linux_amd64"; f.menu.hidden = false;
+  const sent = f.press(); await f.settle(); f.posts[0]!.accept(); await sent;
+  assert.deepEqual([f.menu.hidden, (f.posts[0]!.body as { text: string }).text], [true, "/root/aimdr_0.2.0_linux_amd64"]);
 });
 
 test("the share of input served from cache is of everything read, and unknown when nothing was", () => {
