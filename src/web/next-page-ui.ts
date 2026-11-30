@@ -53,7 +53,7 @@ import { NEXT_MEMBER_JS } from "./next-member-ui.ts";
 import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
-import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
+import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
@@ -261,8 +261,8 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .preview img, .preview video { max-width: 100%; max-height: 420px; border-radius: 6px; align-self: flex-start; } .preview pre { margin: 0; overflow: auto; max-height: 320px; font-size: 12.5px; }
 .preview .report { max-height: 320px; overflow: auto; } .needbox .parts { margin: 8px 0; } .needbox input { width: 100%; margin-top: 10px; }
 .card-plain .why, .panel .why { white-space: normal; }
-/* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it (next-dock-ui.ts).
-   Its height leaves the box and a few lines of the thread on screen; a taller card scrolls inside it. */
+/* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it.
+   Its height and what it folds: NEXT_DOCK_CSS in next-dock-ui.ts. */
 .jumpbar { height: 0; position: relative; z-index: 3; flex: none; padding: 0 24px; pointer-events: none; } .jumpbar[hidden] { display: none; }
 .jumpbar .inner { max-width: 780px; margin: 0 auto; position: relative; }
 .jump-btn { position: absolute; bottom: 8px; left: 0; pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; }
@@ -272,7 +272,7 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .jump-btn[data-fresh="1"] { background: var(--accent); color: #fff; border-color: var(--accent); }
 html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
 .dockbar { flex: none; padding: 10px 24px 0; border-top: 1px solid var(--border); background: var(--bg); } .dockbar[hidden] { display: none; }
-.needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; max-height: max(160px, calc(100vh - 360px)); overflow: auto; }
+.needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; overflow: auto; }
 .needdock > .card-need, .needdock > .card-plain, .needdock > .card-stuck { max-width: none; align-self: stretch; }
 .pager { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .pager span { margin-right: 4px; } .pager .act { padding: 3px 10px; font-size: 12px; }
@@ -302,7 +302,6 @@ html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
 .card-need .acts { flex-wrap: wrap; }
 .card-need input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 .card-need a.act-primary { text-decoration: none; }
-.card-need .reply-below { align-self: flex-start; background: none; border: 0; padding: 2px 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
 .msg-tools { display: none; gap: 4px; margin-top: 6px; }
 .msg:hover .msg-tools, .msg-me:hover .msg-tools, .msg:focus-within .msg-tools, .msg-me:focus-within .msg-tools { display: flex; }
 .msg-tools button { font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); }
@@ -401,7 +400,7 @@ body.electron-mac .side { padding-top: 40px; }
   .row { flex-wrap: wrap; } .when { display: none; }
   .board { grid-template-columns: 1fr; }
   .panel { inset: 0; width: auto; border-radius: 0; }
-  .jumpbar { padding: 0 14px; } .dockbar { padding: 8px 14px 0; } .needdock { max-height: max(140px, calc(100vh - 380px)); }
+  .jumpbar { padding: 0 14px; } .dockbar { padding: 8px 14px 0; }
   .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
 }
@@ -417,7 +416,8 @@ export const NEXT_HTML = `<!doctype html>
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
-<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}</style>
+<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
+${NEXT_DOCK_CSS}</style>
 </head>
 <body>
 <script>
