@@ -7,8 +7,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   CHAT_COMMANDS,
+  claimsReference,
   contextMode,
+  isContextCommand,
+  isGoalCommand,
   isPlainRetry,
+  isRecoveryCommand,
+  isRetryCommand,
   parseAcceptance,
   parseApprovalReply,
   parseBoardRequest,
@@ -20,6 +25,7 @@ import {
   parseScreenRequest,
   parseStopRequest,
   parseUpgradeApproval,
+  registeredSlashWords,
 } from "./commands.ts";
 
 const PARSERS: Record<string, (word: string, syntax: string) => unknown> = {
@@ -51,6 +57,11 @@ test("every word in the command table is accepted by the parser that dispatches 
   assert.equal(parseApprovalReply("一直允许"), "always");
   assert.equal(parseApprovalReply("拒绝"), "deny");
   assert.equal(contextMode("/new --clean"), "clean");
+  // And only the whole word (INV-2490): "/stop/x" or "/new/plan.md" is a path, work for an agent on every door.
+  for (const slash of registeredSlashWords()) {
+    const path = `${slash}/x`, claimed = isContextCommand(path) || isGoalCommand(path) || isRecoveryCommand(path) || isRetryCommand(path) || claimsReference(path);
+    assert.ok(!claimed && Object.values(PARSERS).every(parse => parse(path, "") === undefined), path);
+  }
 });
 
 test("every command says what it does in both languages and has a form to write it in", () => {
