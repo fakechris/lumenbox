@@ -261,6 +261,14 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .card-plain .why, .panel .why { white-space: normal; }
 /* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it (next-dock-ui.ts).
    Its height leaves the box and a few lines of the thread on screen; a taller card scrolls inside it. */
+.jumpbar { height: 0; position: relative; z-index: 3; flex: none; padding: 0 24px; pointer-events: none; } .jumpbar[hidden] { display: none; }
+.jumpbar .inner { max-width: 780px; margin: 0 auto; position: relative; }
+.jump-btn { position: absolute; bottom: 8px; left: 0; pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; }
+.jump-btn { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
+.jump-btn { font-size: 12.5px; font-weight: 500; box-shadow: 0 4px 14px rgba(0, 0, 0, .1); }
+.jump-btn:hover { background: var(--rail); border-color: var(--soft); }
+.jump-btn[data-fresh="1"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
 .dockbar { flex: none; padding: 10px 24px 0; border-top: 1px solid var(--border); background: var(--bg); } .dockbar[hidden] { display: none; }
 .needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; max-height: max(160px, calc(100vh - 360px)); overflow: auto; }
 .needdock > .card-need, .needdock > .card-plain, .needdock > .card-stuck { max-width: none; align-self: stretch; }
@@ -387,11 +395,12 @@ body.electron-mac .side { padding-top: 40px; }
   body[data-open="1"] .side { display: none; }
   .screen { position: fixed; inset: 0; width: auto; z-index: 2; }
   body:not([data-open="1"]) main { display: none; }
-  header.bar { padding: 8px 14px; flex-wrap: wrap; } .view { padding: 14px; } .composer { padding: 8px 14px 12px; }
+  header.bar { padding: 8px 14px; flex-wrap: wrap; } .view { padding: 14px 14px 44px; } .composer { padding: 8px 14px 12px; }
   .row { flex-wrap: wrap; } .when { display: none; }
   .board { grid-template-columns: 1fr; }
   .panel { inset: 0; width: auto; border-radius: 0; }
-  .dockbar { padding: 8px 14px 0; } .needdock { max-height: max(140px, calc(100vh - 380px)); } .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
+  .jumpbar { padding: 0 14px; } .dockbar { padding: 8px 14px 0; } .needdock { max-height: max(140px, calc(100vh - 380px)); }
+  .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
 }
 .back { display: none; padding: 4px 8px; border-radius: 8px; color: var(--muted); }
@@ -462,6 +471,7 @@ export const NEXT_HTML = `<!doctype html>
     <button id="find-close" aria-label="{{ui.next.card.dismiss}}">×</button>
   </div>
   <section class="view" id="view"></section>
+  <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>

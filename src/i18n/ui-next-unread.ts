@@ -3,4 +3,8 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.chat.notReadYet": ["还没读到", "Not read yet"],
   "ui.next.chat.notReadYetBusy": ["还没读到 · 等{name}做完这一步再看", "Not read yet · {name} will read it after this step"],
   "ui.next.chat.notDelivered": ["{name}没有收到这条", "{name} did not get this"],
+  "ui.next.chat.jumpLatest": ["↓ 最新消息", "↓ Latest"],
+  "ui.next.chat.jumpNew": ["↓ {n}条新消息", "↓ {n} new"],
+  "ui.next.chat.jumpNewOne": ["↓ 1条新消息", "↓ 1 new"],
+  "ui.next.chat.jumpBack": ["↑ 回到刚才位置", "↑ Back where you were"],
 };

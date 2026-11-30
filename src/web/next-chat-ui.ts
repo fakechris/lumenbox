@@ -85,7 +85,7 @@ function renderSide() {
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; }
+  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; if (typeof clearChatJump === "function") clearChatJump(); }
   chat.agentId = agentId;
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
@@ -305,7 +305,7 @@ function renderThread(view) {
   if (chat.find) {
     var found = conversationEntries().filter(function (entry) { return threadFinds(entry, chat.find); });
     found.forEach(function (entry) { thread.appendChild(bubble(entry)); });
-    renderThreadTools(found.length); view.appendChild(thread);
+    renderThreadTools(found.length); view.appendChild(thread); if (typeof renderChatJump === "function") renderChatJump(view);
     return;
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
@@ -351,6 +351,7 @@ function renderThread(view) {
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
   if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
   chat.jump = false;
+  if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
 }
 
 function renderChat(view) {
@@ -528,6 +529,7 @@ async function sendMessage() {
       setChatDraft(key, "");
       if (stillHere() && to) openChat(agent);
     }
+    if (typeof clearChatJump === "function") clearChatJump();
     if (!reply && stillHere()) { chat.jump = true; loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
