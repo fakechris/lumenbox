@@ -746,9 +746,10 @@ export class AgentBus {
     return [...stopped];
   }
 
-  sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined): boolean {
+  sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined, principalOf?: (id: string) => string): boolean {
     const messages = this.pending.get(agentId)?.filter(row => personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation) ?? [];
-    const message = messages.find(row => row.id === messageId && row.principalId === principalId);
+    const message = messages.find(row => row.id === messageId && (row.principalId === principalId ||
+      (principalId !== undefined && row.principalId !== undefined && principalOf !== undefined && principalOf(row.principalId) === principalOf(principalId))));
     const eligible = (row: InboundMessage) => this.workAttention?.eligible(agentId, conversation, row) !== false;
     if (!message || !eligible(message)) return false;
     const running = this.active.get(workerKey(agentId, conversation));

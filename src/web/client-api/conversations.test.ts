@@ -361,6 +361,16 @@ test("the live stream says a message was taken, and ends when the device does; w
   assert.deepEqual(await box.read("sendNow", own), { messageId: sent.messageId, conversationId: main });
   const pat = await box.mint({ principalId: "pat", scopes: SCOPE_NAMES });
   assert.equal((await box.call("sendNow", { ...own, token: pat })).status, 404, "someone else's queued message is not actionable");
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const webMessage = "queued-in-web";
+  const queued = await fetch(`${box.base()}/api/prompt`, {
+    method: "POST", headers: { cookie: `${SESSION_COOKIE}=${makeSession("ding:dee-staff", sessionKey("t0k"))}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: box.writer.id, text: "Read this too.", messageId: webMessage }),
+  });
+  assert.equal(queued.status, 202);
+  await queued.body?.cancel();
+  assert.deepEqual(await box.read("sendNow", { ...own, messageId: webMessage }), { messageId: webMessage, conversationId: main });
+  assert.equal((await box.call("sendNow", { ...own, messageId: webMessage, token: pat })).status, 404);
 
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const changes = await box.read<{ items: { type: string; id: string }[] }>("getChanges", { token: dee, query: "?since=0" });

@@ -8,8 +8,8 @@ import type { PolicyGate } from "./policy.ts";
  * the model stream is cut and a wait gives up, instead of the turn running on to its next step — which was up to a
  * minute in which the button seemed to do nothing.
  */
-export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user", sendNow?: { conversation: string; messageId: string; principalId: string | undefined }): boolean {
-  if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId);
+export function stopAgent(policy: PolicyGate, bus: AgentBus, agentId: string, by = "user", sendNow?: { conversation: string; messageId: string; principalId: string | undefined; principalOf?: (id: string) => string }): boolean {
+  if (sendNow) return bus.sendNow(agentId, sendNow.conversation, sendNow.messageId, sendNow.principalId, sendNow.principalOf);
   policy.stop(agentId, by);
   bus.interruptAgents([agentId], "stopped");
   return true;
