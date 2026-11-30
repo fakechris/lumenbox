@@ -17,6 +17,7 @@
  */
 const { WebContentsView, session: electronSession } = require("electron");
 const { randomBytes } = require("node:crypto");
+const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { windowOpenAction } = require("./external-links.cjs");
 const { JoinRefused, SESSION_COOKIE } = require("./organisations.cjs");
 const { PERSONAL, allowedRequest, installationList, readCounts } = require("./installations.cjs");
@@ -85,6 +86,7 @@ function installationViews({ store, mainWindow, openOutside, log, onCounts = () 
     const token = await store.token(record.id);
     if (!token) throw new JoinRefused("no-token");
     const ses = electronSession.fromPartition(`org-${randomBytes(8).toString("hex")}`, { cache: false });
+    restrictClipboard(ses, record.origin);
     ses.webRequest.onBeforeRequest((details, callback) => {
       const ok = allowedRequest(details.url, record.origin);
       if (!ok) log(`installations: ${record.id} asked for another origin; cancelled`);

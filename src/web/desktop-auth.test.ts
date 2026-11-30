@@ -39,3 +39,28 @@ test("a first start with no token file makes one, private, rather than serving w
   assert.equal(desktopAuth({ AGENTBOX_HOME: home }).token, first.token, "and the next start reads the same one");
   assert.match(first.bootstrapUrl("http://localhost/"), /\?token=/);
 });
+
+test("Electron grants clipboard permissions only to the installation and its same-origin frames", () => {
+  const { restrictClipboard } = createRequire(import.meta.url)("../../electron/clipboard-permissions.cjs");
+  type Contents = { getURL(): string } | null;
+  let check!: (contents: Contents, permission: string, requester: string, details: { embeddingOrigin?: string }) => boolean;
+  let request!: (contents: Contents, permission: string, callback: (allowed: boolean) => void, details: { requestingUrl: string }) => void;
+  const origin = "http://127.0.0.1:7777";
+  const trusted = { getURL: () => origin + "/" };
+  const foreign = { getURL: () => "http://127.0.0.1:7778/" };
+  restrictClipboard({
+    setPermissionCheckHandler: (handler: typeof check) => { check = handler; },
+    setPermissionRequestHandler: (handler: typeof request) => { request = handler; },
+  }, origin);
+
+  for (const permission of ["clipboard-read", "clipboard-sanitized-write", "deprecated-sync-clipboard-read"]) {
+    assert.equal(check(trusted, permission, origin, {}), true);
+    assert.equal(check(trusted, permission, foreign.getURL(), {}), false);
+    assert.equal(check(trusted, permission, origin, { embeddingOrigin: foreign.getURL() }), false);
+    assert.equal(check(null, permission, origin, {}), false);
+    request(trusted, permission, allowed => assert.equal(allowed, true), { requestingUrl: origin + "/desktop/1/vnc.html" });
+    request(trusted, permission, allowed => assert.equal(allowed, false), { requestingUrl: "data:text/html," });
+    request(foreign, permission, allowed => assert.equal(allowed, false), { requestingUrl: origin + "/desktop/1/vnc.html" });
+  }
+  assert.equal(check(trusted, "fullscreen", foreign.getURL(), {}), true);
+});

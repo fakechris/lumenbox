@@ -138,6 +138,7 @@ function renderScreen() {
   if (!wanted) { body.replaceChildren(el("p", "empty", t("ui.next.screen.none"))); return; }
   if (!frame || frame.getAttribute("src") !== wanted) {
     frame = el("iframe"); frame.setAttribute("src", wanted); frame.title = t("ui.next.screen.desktop");
+    frame.setAttribute("allow", "clipboard-read; clipboard-write");
     var full = el("a", "why", t("ui.next.screen.full")); full.href = agent.desktopUrl; full.target = "_blank"; full.rel = "noopener";
     var controls = el("div", "screen-controls");
     controls.hidden = true;
@@ -178,6 +179,7 @@ function deskControls(agent) {
   });
   var text = el("input"), paste = el("button", "act", t("ui.next.desk.paste")), copy = el("button", "act", t("ui.next.desk.copy"));
   text.placeholder = t("ui.next.desk.pastePlaceholder");
+  text.setAttribute("aria-label", text.placeholder);
   paste.addEventListener("click", function () {
     if (!text.value) return;
     postJson("/api/clipboard", { agent: id, text: text.value }).then(function () { text.value = ""; toast(t("ui.next.desk.pasted")); }, failed);
@@ -199,7 +201,9 @@ function deskControls(agent) {
   var hands = el("div", "acts"), clip2 = el("div", "acts");
   hands.appendChild(hold); hands.appendChild(record); hands.appendChild(pin);
   clip2.appendChild(text); clip2.appendChild(paste); clip2.appendChild(copy);
-  box.appendChild(hands); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name }))); box.appendChild(clip2);
+  box.appendChild(hands); if (mine) box.appendChild(el("p", "why", t("ui.next.desk.mineNote", { name: agent.name })));
+  var clipHint = el("p", "why", t("ui.next.desk.clipboardHint"));
+  clipHint.append(el("br"), t("ui.next.desk.terminalCopyHint")); box.appendChild(clipHint); box.appendChild(clip2);
   return box;
 }
 

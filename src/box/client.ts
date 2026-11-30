@@ -13,6 +13,7 @@ import type { UploadPartRequest, UploadPartResult } from "../protocol/upload-par
 import type {
   BrowserRequest,
   BrowserResponse,
+  ClipboardReadRequest,
   ClipboardResult,
   ComputerAction,
   ComputerResult,
@@ -456,13 +457,13 @@ export class BoxClient {
   }
 
   /** What is on a desktop's clipboard. Empty when nothing owns the selection. */
-  readClipboard(display?: number): Promise<ClipboardResult> {
-    return this.post<ClipboardResult>("/clipboard/read", { display });
+  readClipboard(display?: number, after?: ClipboardReadRequest["after"]): Promise<ClipboardResult> {
+    return this.post<ClipboardResult>("/clipboard/read", { display, after });
   }
 
   /** Puts text on a desktop's clipboard, ready for the user or agent to paste. */
-  writeClipboard(text: string, display?: number): Promise<ClipboardResult> {
-    return this.post<ClipboardResult>("/clipboard/write", { display, text });
+  writeClipboard(text: string, display?: number, paste?: boolean): Promise<ClipboardResult> {
+    return this.post<ClipboardResult>("/clipboard/write", { display, text, paste });
   }
 
   /** Starts recording a desktop. One recording per desktop at a time. */

@@ -411,13 +411,15 @@ test("private: the desktop's socket opens only with a ticket — this person's, 
   assert.deepEqual(signIns.filter(line => line.outcome === "signed-in").map(line => [line.door, line.account]), [["invite-code", "ann"], ["invite-code", "dee"], ["invite-code", "vic"]]);
 });
 
-test("local: the session opens the desktop as it always did — no ticket, no redirect, nothing added to the page — and the stream is recorded", async t => {
+test("local: the session opens the desktop with clipboard support but without a ticket or redirect, and the stream is recorded", async t => {
   const { index, asked, signIn, open, sessions, until, get, home } = await installation(t, {}, "127.0.0.1");
   const page = `/desktop/${index}/vnc.html?autoconnect=1&resize=scale&path=desktop/${index}/websockify`;
   const ann = await signIn("ann");
   const served = await get(page, { cookie: ann });
   assert.equal(served.status, 200, "the page is served where it was asked for");
-  assert.equal(await served.text(), "<html><body>desktop</body></html>", "exactly as the box sent it");
+  const html = await served.text();
+  assert.match(html, /desktop<script>[\s\S]*clipboard/);
+  assert.doesNotMatch(html, /lumenbox-desktop-reopen/, "only a ticketed stream needs the reopen notice");
   assert.equal(asked.at(-1), `/vnc/${index}/vnc.html?autoconnect=1&resize=scale&path=desktop/${index}/websockify referer=`);
   const stream = await open(`/desktop/${index}/websockify`, { cookie: ann });
   assert.equal(stream.status, "HTTP/1.1 101 Switching Protocols");

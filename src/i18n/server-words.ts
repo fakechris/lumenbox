@@ -131,6 +131,13 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.desktop.reconnecting": ["正在重新连接桌面…", "Reconnecting to the desktop…"],
   "page.desktop.still-closed": ["桌面还没有响应。它可能仍在重启，请稍后再试。", "The desktop is still not answering. It may still be restarting; try again in a moment."],
   "page.desktop.reopen": ["重新打开", "Reopen"],
+  "page.desktop.clipboard-paste": ["粘贴", "Paste"],
+  "page.desktop.clipboard-copy": ["复制", "Copy"],
+  "page.desktop.clipboard-failed": ["无法粘贴。请检查浏览器的剪贴板权限或重新打开桌面。", "Could not paste. Check browser clipboard permissions or reopen the desktop."],
+  "page.desktop.clipboard-update": [
+    "文字已在沙盒的剪贴板上。请在沙盒里按 Shift+Insert，或右键点击并选择「粘贴」。更新沙盒后即可直接粘贴。",
+    "The text is on the sandbox's clipboard. Press Shift+Insert or right-click and choose Paste there. Update the sandbox to paste directly.",
+  ],
   // The board's columns as the client API names them (GET /api/v1/board, docs/106 §4.2): the state's words for a person.
   "api.board.open": ["待开始", "Open"],
   "api.board.doing": ["进行中", "In progress"],

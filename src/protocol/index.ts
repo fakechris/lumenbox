@@ -3,7 +3,7 @@
  *
  * Plain JSON over HTTP, not an RPC framework with generated schemas: that buys
  * wire compatibility across independently-versioned services, and here host and
- * box ship together from this repo — so the schema lives in one file and both
+ * box ship together from this repo — so the schema lives in this module and both
  * sides import it.
  */
 
@@ -893,19 +893,7 @@ export interface RecordListResult {
   recordings: RecordingInfo[];
 }
 
-/** The box's clipboard. Text only, and bounded: this is not a file transfer. */
-export interface ClipboardReadRequest {
-  display?: number;
-}
-
-export interface ClipboardWriteRequest {
-  display?: number;
-  text: string;
-}
-
-export interface ClipboardResult {
-  text: string;
-}
+export type { ClipboardReadRequest, ClipboardWriteRequest, ClipboardResult } from "./clipboard.ts";
 
 /**
  * Driving the box's browser by name rather than by coordinate.

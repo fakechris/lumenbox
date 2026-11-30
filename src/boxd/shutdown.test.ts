@@ -19,7 +19,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { get as httpGet, Agent as HttpAgent } from "node:http";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +66,70 @@ function waitForListening(child: ChildProcess): Promise<string> {
     });
   });
 }
+
+test("clipboard paste sends a key only after the requested display owns nonempty text", async t => {
+  if (process.platform === "win32") { t.skip("box clipboard commands require Unix"); return; }
+  const base = mkdtempSync(join(tmpdir(), "agentbox-boxd-clipboard-"));
+  writeFileSync(join(base, "xclip"), [
+    "#!/bin/sh",
+    'case "$3" in',
+    '  -o) cat "$HOME/$2$DISPLAY" 2>/dev/null || { echo "Error: target not available" >&2; exit 1; } ;;',
+    '  *) cat > "$HOME/$2$DISPLAY" ;;',
+    "esac",
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(base, "xdotool"), [
+    "#!/bin/sh",
+    'if [ "$*" = getactivewindow ]; then [ "$DISPLAY" = :3 ] && echo 12345; exit; fi',
+    'printf "%s\\n" "$DISPLAY $*" >> "$HOME/keys"',
+    'cmp "$HOME/clipboard$DISPLAY" "$HOME/primary$DISPLAY" || exit 1',
+    'cat "$HOME/clipboard$DISPLAY" >> "$HOME/keys"',
+    'test "$(cat "$HOME/clipboard$DISPLAY")" != "cannot paste"',
+  ].join("\n"), { mode: 0o755 });
+  writeFileSync(join(base, "xprop"), [
+    "#!/bin/sh",
+    '[ "$DISPLAY $*" = ":3 -id 12345 WM_CLASS" ] || exit 1',
+    'cat "$HOME/wm-class"',
+  ].join("\n"), { mode: 0o755 });
+  const child = startBoxd({
+    PATH: `${base}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+    HOME: base,
+    BOXD_DATA_DIR: join(base, "data"),
+    BOXD_RECORDINGS_DIR: join(base, "recordings"),
+    BOXD_TEACH_DIR: join(base, "teach"),
+    BOXD_SPOOL_SWEEP_DIR: join(base, "spool"),
+    BOXD_JOBS_DIR: join(base, "jobs"),
+    BOXD_COMPONENT_LOG_DIR: join(base, "logs"),
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    rmSync(base, { recursive: true, force: true });
+  });
+  const port = await waitForListening(child);
+  const read = (after?: "ctrl+c") => fetch(`http://127.0.0.1:${port}/clipboard/read`, {
+    method: "POST", headers: { authorization: "Bearer shutdown-test-token-0123456789abcdef", "content-type": "application/json" },
+    body: JSON.stringify({ display: 3, after }),
+  });
+  const write = (text: string, paste?: boolean) => fetch(`http://127.0.0.1:${port}/clipboard/write`, {
+    method: "POST", headers: { authorization: "Bearer shutdown-test-token-0123456789abcdef", "content-type": "application/json" },
+    body: JSON.stringify({ display: 3, text, paste }),
+  });
+  assert.deepEqual(await (await write("clipboard only")).json(), { text: "clipboard only" });
+  const wmClass = join(base, "wm-class");
+  for (const name of ["Xfce4-terminal", "XTerm"]) {
+    writeFileSync(wmClass, `WM_CLASS(STRING) = "instance", "${name}"\n`);
+    assert.deepEqual(await (await read("ctrl+c")).json(), { text: "" });
+    assert.deepEqual(await (await read()).json(), { text: "clipboard only" });
+  }
+  writeFileSync(wmClass, 'WM_CLASS(STRING) = "chromium", "Chromium"\n');
+  assert.deepEqual(await (await read("ctrl+c")).json(), { text: "clipboard only" });
+  rmSync(wmClass);
+  assert.deepEqual(await (await read("ctrl+c")).json(), { text: "" }, "a failed focus lookup cannot export a selection");
+  assert.deepEqual(await (await write("", true)).json(), { text: "" });
+  assert.equal(existsSync(join(base, "keys")), false);
+  assert.deepEqual(await (await write("example", true)).json(), { text: "example", pasted: true });
+  assert.equal(readFileSync(join(base, "keys"), "utf8"), ":3 key --clearmodifiers shift+Insert\nexample");
+  assert.equal((await write("cannot paste", true)).ok, false);
+});
 
 test("SIGTERM exits the daemon within the hard deadline even with a live keep-alive socket", async t => {
   const base = mkdtempSync(join(tmpdir(), "agentbox-boxd-test-"));
