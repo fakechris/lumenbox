@@ -316,7 +316,7 @@ import { mountClientApi } from "./client-api/mount.ts";
 import { type SendMessageDeps, sendMessage } from "./send-message.ts";
 import { recordSent } from "./client-api/chat-access.ts";
 import { readSnapshot } from "../host/task-deliverables.ts";
-import { reachOf } from "./reach.ts";
+import { reachOf, readerOf } from "./reach.ts";
 import { clientTokenRoute } from "./client-token-routes.ts"; // docs/106 §4
 import { Vault, type Grant } from "../host/vault.ts";
 import { setRedactionSource, redactText } from "../host/secret-redaction.ts";
@@ -3468,7 +3468,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       let unavailableBoxes: Set<string> | undefined;
       const agentBoxes = new Map<string, string>();
       // What this caller may read: reach.ts, the same answer the client API gives (docs/106 §4.3).
-      const readable = reachOf(() => (caller.userId === undefined ? undefined : { personId: principals.resolve(caller.userId).id, known: principals.isKnown(caller.userId) }), {
+      const readable = reachOf(() => readerOf(principals, caller.userId), {
         boxById: id => registry.boxById(id), unavailable: () => (unavailableBoxes ??= unavailableHere()),
         boxIdOf: id => { let boxId = agentBoxes.get(id); if (!boxId && registry.has(id)) { boxId = registry.boxOf(id).id; agentBoxes.set(id, boxId); } return boxId; },
       });

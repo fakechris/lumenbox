@@ -81,7 +81,7 @@ test("GitHub shows the installation callback and provider switching replaces the
   assert.equal(callback.hidden, true);
 });
 
-test("an offline local computer has in-panel recovery actions instead of desktop controls", () => {
+test("an offline local computer has in-panel recovery actions instead of desktop controls, on both tabs", () => {
   const body = el("div"), pane = el("aside"), toggle = el("button");
   const nodes = { "screen-body": body, screen: pane, "screen-toggle": toggle };
   const box = { id: "own", name: "My computer", connected: false };
@@ -90,18 +90,55 @@ test("an offline local computer has in-panel recovery actions instead of desktop
   const context = vm.createContext({
     el, t, $: (id: keyof typeof nodes) => nodes[id], document: { querySelectorAll: () => [] },
     chat: { agentId: "ada" }, next: { view: "chat", agents: { ada: agent } }, boxes: { own: "own" },
-    boxById: () => box, canOperateInstallation: () => true,
+    boxById: () => box, canOperateInstallation: () => true, getJson: () => { throw new Error("a stopped sandbox is not asked for its files"); },
     startBox: () => { starts++; }, navigateView: (key: string) => { view = key; },
   });
   vm.runInContext(NEXT_SCREEN_JS, context);
-  vm.runInContext("screen2.open = true; renderScreen()", context);
-  assert.equal(body.querySelector("h2")!.textContent, "Sandbox not connected");
-  assert.match(body.querySelector("p")!.textContent, /My computer/);
-  assert.equal(body.querySelector("iframe"), undefined);
-  assert.equal(body.querySelector(".desk"), undefined);
-  const [start, computers] = body.querySelector(".acts")!.children;
-  start!.handlers.get("click")!();
-  computers!.handlers.get("click")!();
-  assert.equal(starts, 1);
+  for (const tab of ["desktop", "files"]) {
+    vm.runInContext(`screen2.open = true; screen2.tab = "${tab}"; renderScreen()`, context);
+    assert.equal(body.querySelector("h2")!.textContent, "Sandbox not connected");
+    assert.match(body.querySelector("p")!.textContent, tab === "files" ? /Connect My computer to see its files/ : /Connect My computer to see its desktop/);
+    assert.equal(body.querySelector("iframe"), undefined);
+    assert.equal(body.querySelector(".desk"), undefined);
+    const [start, computers] = body.querySelector(".acts")!.children;
+    start!.handlers.get("click")!();
+    computers!.handlers.get("click")!();
+  }
+  assert.equal(starts, 2);
   assert.equal(view, "boxes");
+});
+
+test("the panel's Files tab reads the open agent's sandbox and says what it is, empty, or refused (INV-2493)", async () => {
+  const body = el("div"), nodes = { "screen-body": body, screen: el("aside"), "screen-toggle": el("button") };
+  const sandboxes = [{ id: "own", name: "Your sandbox", connected: true }, { id: "grok", name: "grok", connected: true }];
+  const asked: { path: string; answer: (got: unknown) => void; refuse: (error: Error) => void }[] = [];
+  const agents = { ada: { id: "ada", boxId: "own" }, sec: { id: "sec", boxId: "grok" } };
+  const context = vm.createContext({
+    el, t, $: (id: keyof typeof nodes) => nodes[id], document: { querySelectorAll: () => [] },
+    chat: { agentId: "sec" }, next: { view: "chat", agents }, boxes: { own: "own" },
+    boxById: (id: string) => sandboxes.find(box => box.id === id), bytes: (n: number) => `${n} B`,
+    getJson: (path: string) => new Promise((answer, refuse) => asked.push({ path, answer, refuse })),
+  });
+  vm.runInContext(NEXT_SCREEN_JS, context);
+  vm.runInContext(`screen2.open = true; screen2.tab = "files"; renderScreen()`, context);
+  assert.deepEqual(asked.map(row => row.path), ["/api/files?boxId=grok"], "the sandbox the Desktop tab shows, not the installation's own");
+  const text = () => JSON.stringify(body);
+  asked[0]!.answer({ root: "/w", path: "/w", entries: [{ name: "report.md", type: "file", size: 12 }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(text(), /Files in this sandbox's work folder.*report\.md/);
+  assert.doesNotMatch(text(), /Upload/, "an upload lands in the installation's own sandbox, so it is not offered beside another one's files");
+  vm.runInContext(`screen2.preview = "/w/report.md"; screen2.text = ""; renderScreen()`, context);
+  const links = body.children[0]!.querySelector(".acts")!.children.map(link => link.attributes.get("href") ?? (link as unknown as { href: string }).href);
+  assert.deepEqual(links, ["/api/file?boxId=grok&path=%2Fw%2Freport.md&download=0", "/api/file?boxId=grok&path=%2Fw%2Freport.md&download=1"]);
+  vm.runInContext(`screen2.preview = ""; chat.agentId = "ada"; renderScreen()`, context);
+  assert.equal(asked[1]!.path, "/api/files?boxId=own", "another agent brings its own sandbox");
+  asked[1]!.answer({ root: "/w", path: "/w", entries: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(text(), /No files here yet\. What the agent saves in its work folder appears here\./);
+  assert.match(text(), /Upload a file/);
+  vm.runInContext(`loadFiles("")`, context);
+  asked[2]!.refuse(new Error(tr("err.box-not-yours", "en")));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(text(), /open only to its members.*An admin can add you/);
+  assert.doesNotMatch(text(), /caller/);
 });
