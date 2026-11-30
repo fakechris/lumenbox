@@ -11,7 +11,8 @@ export const WORDS = {
   zh: {
     report: "生成季度报告", essay: "写一段很长的总结",
     ask: "问我一个问题", askAnswer: "欧洲",
-    park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkReply: "已经下载好了，放在 inbox/ 里",
+    park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
+    asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
     deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
@@ -21,7 +22,8 @@ export const WORDS = {
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
     ask: "Ask me something", askAnswer: "Europe",
-    park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkReply: "Downloaded it, it is in inbox/",
+    park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",
+    asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
     deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
@@ -35,7 +37,7 @@ export const SAYS = {
   zh: {
     reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。",
     parkNote: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。", parkWait: "发票要你来下。",
-    aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。",
+    aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
     tellWait: "告诉我名字和模板的位置，我就开始建。", tellDone: "收到：按 templates/ops.md 建 Lumen。",
     consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
@@ -45,7 +47,7 @@ export const SAYS = {
   en: {
     reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.",
     parkNote: "Please do: Sign in to the vendor portal and download the October invoice\nWhy you: The code goes to your phone.",
-    parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.",
+    parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
     tellNote: "Please tell me: what to call the new agent, and where the template is\nWhat happened: There is no template in the workspace.\nWhy you: The name and the template are yours.",
     tellWait: "Tell me the name and where the template is, and I'll start.", tellDone: "Got it: building Lumen from templates/ops.md.",
     consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
@@ -88,6 +90,10 @@ export function reply(lang, said, turn) {
   const close = (id, wait) => ["close", () => (id ? call("Tasks", { action: "submit", id, note: s.closed, evidence: ["the conversation: what the person said"] }, "close", wait ? { wait } : {}) : null)];
   if (has(w.parkReply)) return plan([close(notice)], s.parkDone);
   if (has(w.aside)) return [text(s.aside)];
+  if (has(w.asideConsent)) return [text(s.asideConsent)];
+  if (has(w.asideResult)) return [text(s.asideResult)];
+  // Asked again where it is stuck: the agent parks the same work on the person again, a new request (INV-2491).
+  if (has(w.parkAgain)) return plan([update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
   if (has(w.park)) return plan([onTask(w.park), update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
   if (has(w.tellAnswer)) return plan([close(taskOf(w.tell), 3000)], s.tellDone);
   if (has(w.tell)) return plan([onTask(w.tell), update(w.tell, { status: "blocked", note: s.tellNote })], s.tellWait);
