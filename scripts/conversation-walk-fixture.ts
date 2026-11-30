@@ -1,0 +1,147 @@
+/**
+ * The server the release walk talks to (INV-2388, scripts/conversation-walk.mjs): the real web server on a temporary
+ * AGENTBOX_HOME, one admin and one agent, a scripted Anthropic-wire model on loopback (scripts/lib/walk-script.mjs) and an
+ * in-memory sandbox, so the tools that need one (AskUser, bash) are offered. Started the way ui-layout-fixture.ts is: it
+ * prints one line `{"base", ...}` on stdout and stops on SIGTERM.
+ *
+ * WALK_ROOT is the tree whose server is started (default: this one), so the same walk can be run against an older release.
+ * Where that tree has the folders on this computer (INV-2394), one folder is connected for the agent and the walk can
+ * report the app's daemon as running, which is what puts a command on this computer before the person.
+ */
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { reply } from "./lib/walk-script.mjs";
+
+if (!process.env.AGENTBOX_HOME || process.env.AGENTBOX_HOME === join(homedir(), ".agentbox")) {
+  process.stderr.write("conversation-walk-fixture: set AGENTBOX_HOME to a fresh temporary directory; it writes a roster and an agent there.\n");
+  process.exit(2);
+}
+const root = resolve(process.env.WALK_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
+const lang = process.env.WALK_LANG === "en" ? "en" : "zh";
+const from = async (path: string) => import(pathToFileURL(join(root, path)).href);
+const { AgentRegistry } = await from("src/agents/registry.ts");
+const { Principals } = await from("src/host/principals.ts");
+const { startWebServer } = await from("src/web/server.ts");
+const { agentboxHome } = await from("src/config.ts");
+const { resolveProviderPreset } = await from("src/host/provider.ts");
+
+new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }]);
+const registry = new AgentRegistry(join(agentboxHome(), "agents"));
+const ada = registry.create({ name: "Ada" });
+// A second sandbox, attached and not running, with its own agent (INV-2420): the new-agent panel opened beside that agent
+// must still make the new one in the person's own sandbox. Skipped where the tree cannot attach one this way.
+let lab = "";
+try {
+  const tokenFile = join(dirname(agentboxHome()), "lab.token");
+  writeFileSync(tokenFile, "walk-lab\n");
+  const box = registry.attachBox({ id: "walk-lab", name: "lab", kind: "attached", endpoint: { baseUrl: "http://127.0.0.1:9", tokenFile }, displayFloor: 10, workDir: "/home/box/work", members: "everyone" });
+  registry.create({ name: "Grok", boxId: box.id });
+  lab = "Grok";
+} catch { /* an older registry */ }
+
+// A folder on this computer, connected read-only for Ada, and the switch on (INV-2394): only where the tree has them.
+let folder = false;
+if (existsSync(join(root, "src/host/this-computer.ts"))) {
+  const { ThisComputer } = await from("src/host/this-computer.ts");
+  const store = new ThisComputer(agentboxHome()), path = join(dirname(agentboxHome()), "walk-folder");
+  mkdirSync(path, { recursive: true });
+  store.setEnabled(true);
+  store.connect({ path, via: "picker" }, { agentId: ada.id, agentKnown: true, by: "chris", isDirectory: () => true });
+  folder = true;
+}
+
+type Block = Record<string, unknown>;
+const textOf = (content: unknown): string => typeof content === "string" ? content
+  : Array.isArray(content) ? content.map(b => (b as Block).type === "text" ? String((b as Block).text) : "").join("") : "";
+/** How many model requests each person-side message started a turn with: the walk checks a reply on a card makes exactly one. */
+const turns = new Map<string, number>();
+/** The board as the server has it now: the tasks the person's messages became, with their titles. */
+async function board(): Promise<{ id: string; title: string }[]> {
+  const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
+  return Array.isArray(got) ? got : got.tasks ?? [];
+}
+async function answer(body: { messages: { role: string; content: unknown }[] }): Promise<Block[]> {
+  const msgs = body.messages;
+  let i = msgs.length - 1, rounds = 0;
+  for (; i >= 0; i--) {
+    const m = msgs[i]!;
+    if (m.role !== "user") continue;
+    const blocks = Array.isArray(m.content) ? m.content as Block[] : [];
+    if (blocks.length && blocks.every(b => b.type === "tool_result")) { rounds++; continue; }
+    break;
+  }
+  const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (rounds === 0) turns.set(said, (turns.get(said) ?? 0) + 1);
+  const tasks = await board();
+  const taskOf = (words: string) => tasks.find(task => task.title.startsWith(words.slice(0, 8)))?.id;
+  // The tags of the calls made since (walk-script.mjs `call`), read off the assistant's turns after the message.
+  const done = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_use")
+    .map(b => /^w-([a-z]+)-/.exec(String(b.id))?.[1] ?? "");
+  return reply(lang, said, { rounds, done, taskOf }) as Block[];
+}
+
+const DELAY = Number(process.env.WALK_DELAY_MS ?? "300");
+/** One answer on the Anthropic wire: streamed block by block, each after its `wait`, so a turn can be caught busy and cut. */
+function respond(res: ServerResponse, body: { stream?: boolean }, blocks: Block[]) {
+  const stop = blocks.some(b => b.type === "tool_use") ? "tool_use" : "end_turn";
+  const msg = { id: "msg_" + Math.random().toString(36).slice(2), type: "message", role: "assistant", model: "walk", stop_reason: null, stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 10 } };
+  if (body.stream !== true) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ...msg, content: blocks.map(({ wait: _wait, ...b }) => b), stop_reason: stop }));
+    return;
+  }
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const send = (event: string, data: unknown) => { if (!res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  send("message_start", { type: "message_start", message: { ...msg, content: [] } });
+  void (async () => {
+    for (const [index, b] of blocks.entries()) {
+      await new Promise(r => setTimeout(r, Number(b.wait ?? DELAY)));
+      if (res.destroyed) return;
+      if (b.type === "text") {
+        send("content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } });
+        send("content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: b.text } });
+      } else {
+        send("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: b.id, name: b.name, input: {} } });
+        send("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(b.input) } });
+      }
+      send("content_block_stop", { type: "content_block_stop", index });
+    }
+    send("message_delta", { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 10 } });
+    send("message_stop", { type: "message_stop" }); res.end();
+  })();
+}
+const model = createServer((req, res) => {
+  let raw = ""; req.on("data", c => { raw += c; });
+  req.on("end", () => {
+    if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
+    const body = JSON.parse(raw || "{}");
+    answer(body).then(blocks => respond(res, body, blocks), error => { res.writeHead(500); res.end(String(error)); });
+  });
+});
+await new Promise<void>(r => model.listen(0, "127.0.0.1", r));
+const modelUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
+process.env.WALK_MODEL_KEY = "not-a-real-key";
+const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", model: "walk", keyEnv: "WALK_MODEL_KEY", baseUrl: modelUrl };
+
+// The sandbox: every call answers at once, except the report's steps, which take long enough to be seen and stopped.
+const fakeBox = new Proxy({} as Record<string, unknown>, {
+  get: (_t, name) => name === "then" ? undefined
+    : name === "exec" ? async (command: string) => {
+      await new Promise(r => setTimeout(r, command.includes("--all") ? 7000 : command.includes("report.py") ? 1800 : 10));
+      return { exit_code: 0, stdout: `(ran) ${command}`, stderr: "" };
+    }
+    : async () => ({}),
+});
+const boxProvisioner = { kind: "attached", label: "walk box", boxName: "walk-box", endpoint: async () => ({ url: "http://127.0.0.1:9", token: "walk" }), connect: async () => fakeBox };
+let base = "";
+const stop = await startWebServer({
+  port: 0, host: "127.0.0.1", useBox: true, boxProvisioner, token: "walk", provider, shellToken: "walk-shell", desktop: true,
+  onLog: (line: string) => process.stderr.write(line + "\n"), onReady: (url: string) => { base = url; },
+});
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab }) + "\n");
+process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });
