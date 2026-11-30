@@ -69,7 +69,7 @@ const OWNERSHIP_TIMEOUT_MS = 2000;
  * followed immediately return empty: a race that only showed up once the box was busy
  * enough for the two to land in the wrong order.
  */
-export async function writeClipboard(display: number, text: string, paste = false): Promise<void> {
+export async function writeClipboard(display: number, text: string, paste = false): Promise<boolean> {
   if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_BYTES) {
     throw new ClipboardError(
       `Clipboard text is larger than ${MAX_CLIPBOARD_BYTES} bytes; write a file instead.`
@@ -83,7 +83,9 @@ export async function writeClipboard(display: number, text: string, paste = fals
     await execFileAsync("xdotool", ["key", "--clearmodifiers", "shift+Insert"], {
       env: displayEnv(display), timeout: READ_TIMEOUT_MS,
     });
+    return true;
   }
+  return false;
 }
 
 function writeSelection(display: number, text: string, selection: Selection): Promise<void> {

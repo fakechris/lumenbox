@@ -142,7 +142,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
       writes.push({ ...body });
       if (body.text === "fail") return { ok: false, status: 503 };
       held = body.text;
-      return { ok: true, json: () => ({ text: held }) };
+      return { ok: true, json: () => body.text === "older box" ? { text: held } : { text: held, pasted: true } };
     },
   });
   vm.runInContext(/<script>([\s\S]*)<\/script>/.exec(withDesktopClipboard("<html><body></body></html>", "zh"))![1]!, context);
@@ -170,6 +170,7 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   await idle();
   assert.equal(prevented, 1);
   assert.deepEqual(writes, [{ text: "你好", paste: true }]);
+  assert.equal(status().hidden, true, "confirmed paste does not show a toast");
   blur();
   await idle();
   assert.deepEqual(copied, [], "the text just pasted is not echoed back");
@@ -218,6 +219,10 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   copyButton!.onclick();
   await idle();
   assert.equal(copied.at(-1), held);
+  paste("older box");
+  await idle();
+  assert.equal(status().hidden, false);
+  assert.match(status().textContent, /更新沙盒/);
   paste("fail");
   await idle();
   assert.equal(status().hidden, false);

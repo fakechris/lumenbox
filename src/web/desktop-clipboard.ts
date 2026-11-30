@@ -69,6 +69,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     paste: tr("page.desktop.clipboard-paste", locale),
     copy: tr("page.desktop.clipboard-copy", locale),
     failed: tr("page.desktop.clipboard-failed", locale),
+    update: tr("page.desktop.clipboard-update", locale),
   }).replace(/</g, "\\u003c");
   return html.slice(0, at) + `<script>(function(words){
     var path = location.pathname.replace(/(?:\\/vnc\\.html|\\/)$/, "") + "/clipboard";
@@ -78,12 +79,13 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     status.hidden = true;
     status.style.cssText = "position:fixed;bottom:60px;right:10px;z-index:1000;padding:8px;border-radius:6px;background:#222;color:white;font:14px sans-serif";
     document.body.appendChild(status);
-    function failed() {
-      status.textContent = words.failed;
+    function toast(message) {
+      status.textContent = message;
       status.hidden = false;
       clearTimeout(toastTimer);
       toastTimer = setTimeout(function () { status.hidden = true; }, 3500);
     }
+    function failed() { toast(words.failed); }
     function request(body) {
       return fetch(path, {method:"POST", referrerPolicy:"no-referrer",
         headers:{"content-type":"application/json"}, body:JSON.stringify(body)}).then(function (res) {
@@ -119,7 +121,10 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
     function paste(text) {
       if (!text) return;
       ++revision;
-      request({text:text, paste:true}).then(function () { last = text; }, failed);
+      request({text:text, paste:true}).then(function (got) {
+        last = text;
+        if (got.pasted !== true) toast(words.update);
+      }, failed);
     }
     window.addEventListener("keydown", function (event) {
       if (event.altKey || (!event.ctrlKey && !event.metaKey)) return;

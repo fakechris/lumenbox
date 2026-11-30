@@ -99,7 +99,7 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
     if (req.url?.startsWith("/clipboard/")) {
       const body = JSON.parse(Buffer.concat(chunks).toString());
       clipboard.push({ url: req.url, body });
-      res.end(JSON.stringify({ text: body.text ?? "from the desktop" }));
+      res.end(JSON.stringify({ text: body.text ?? "from the desktop", ...(body.text && body.paste === true ? { pasted: true } : {}) }));
       return;
     }
     res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
@@ -173,7 +173,7 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   assert.equal((await post("/api/clipboard", { agent: worker.id, text: "not allowed", paste: true }, { cookie: vic })).status, 403);
   assert.equal((await clip({ agent: privateWorker.id, text: "not allowed", paste: true }, { cookie: dee })).status, 403);
   assert.equal((await clip({ agent: "unknown", text: "no desktop", paste: true })).status, 404);
-  assert.deepEqual(await (await clip({ text: "to the desktop", paste: true })).json(), { text: "to the desktop" });
+  assert.deepEqual(await (await clip({ text: "to the desktop", paste: true })).json(), { text: "to the desktop", pasted: true });
   assert.deepEqual(await (await clip({ text: "" })).json(), { text: "" });
   assert.deepEqual(await (await clip({ paste: true })).json(), { text: "from the desktop" });
   const forDesktop = `/desktop/${index}/clipboard`;
@@ -181,7 +181,7 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   assert.equal((await post(forDesktop, paste, { cookie: vic })).status, 403);
   assert.equal((await post(`${forDesktop}?mode=view`, paste, { cookie: dee })).status, 403);
   assert.equal((await post("/desktop/99/clipboard", paste, { authorization: "Bearer t0k" })).status, 404);
-  assert.deepEqual(await (await post(forDesktop, paste, { authorization: "Bearer t0k" })).json(), { text: paste.text });
+  assert.deepEqual(await (await post(forDesktop, paste, { authorization: "Bearer t0k" })).json(), { text: paste.text, pasted: true });
   assert.deepEqual(await (await post("/desktop/2/clipboard", {}, { authorization: "Bearer t0k" })).json(), { text: "from the desktop" });
   assert.deepEqual(clipboard, [
     { url: "/clipboard/write", body: { display: index, text: "to the desktop", paste: true } },

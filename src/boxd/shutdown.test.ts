@@ -106,7 +106,7 @@ test("clipboard paste sends a key only after the requested display owns nonempty
   assert.deepEqual(await (await write("clipboard only")).json(), { text: "clipboard only" });
   assert.deepEqual(await (await write("", true)).json(), { text: "" });
   assert.equal(existsSync(join(base, "keys")), false);
-  assert.deepEqual(await (await write("example", true)).json(), { text: "example" });
+  assert.deepEqual(await (await write("example", true)).json(), { text: "example", pasted: true });
   assert.equal(readFileSync(join(base, "keys"), "utf8"), ":3 key --clearmodifiers shift+Insert\nexample");
   assert.equal((await write("cannot paste", true)).ok, false);
 });

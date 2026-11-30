@@ -805,8 +805,8 @@ const routes: Record<string, Handler> = {
     const text = typeof body.text === "string" ? body.text : "";
     const display = body.display ?? defaultDisplayIndex;
     displays.markWorkload(display);
-    await writeClipboard(display, text, body.paste === true);
-    return { text };
+    const pasted = await writeClipboard(display, text, body.paste === true);
+    return pasted ? { text, pasted: true } : { text };
   },
   // Recording needs the desktop's real resolution, so it goes through ensure() rather
   // than trusting the request: a recording of a display that is not up is an empty file.
