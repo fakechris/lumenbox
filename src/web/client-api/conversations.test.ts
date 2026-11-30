@@ -319,9 +319,11 @@ test("a 150 MB file of no type goes from the page into the sandbox in parts, thr
   // Over the cap: refused before a byte is read when the length says so, and cut while streaming when it does not.
   const declared = await send(1024, { declare: 200 * 1024 * 1024 + 1 });
   assert.equal(declared.status, 413);
-  // Sent whole, with no length: the server cuts it at 200 MB, so the sender sees a 413 or its connection closed, never a success.
+  // Sent whole, with no length (a browser always sends one for a file): the server cuts it at 200 MB. Which refusal the sender then
+  // reads — 413, "stopped before it finished", or its connection closed — is the platform's timing; that it is refused and
+  // nothing of it is kept, below, is the rule.
   const undeclared = await send(201 * 1024 * 1024).catch(() => ({ status: 0 }));
-  assert.ok(undeclared.status === 413 || undeclared.status === 0, `cut at the cap: ${undeclared.status}`);
+  assert.ok([0, 400, 413].includes(undeclared.status), `refused at the cap: ${undeclared.status}`);
   // Cancelled halfway: the partial copy goes.
   await send(64 * 1024 * 1024, { declare: 64 * 1024 * 1024, stopAt: 20 * 1024 * 1024 });
   for (let n = 0; n < 50 && readdirSync(spool).length > 0; n++) await new Promise(resolve => setTimeout(resolve, 20));
