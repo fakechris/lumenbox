@@ -2,7 +2,7 @@
      title: Deployment
      family: guide
      status: current
-     updated: 2026-11-28
+     updated: 2026-11-30
 -->
 # Deployment
 
@@ -301,6 +301,26 @@ built in `src/host/host-sandbox.ts`:
   resolved-address check to host commands too. A `RunOnHost` command's connections carry its
   call token, so its refusals come back on the result (INV-1345). No relay configured means
   **no network** for host processes; the rules say so.
+- **Environment (INV-2404).** Built, not inherited: the server's own environment holds the model
+  keys, `AGENTBOX_UI_TOKEN` and whatever the shell that started it exported, and an approved
+  `env` would hand them to the model. A `RunOnHost` command, a stdio MCP server, and every
+  command, job and engine of this computer's native environment get `minimalEnv`
+  (`src/host/minimal-env.ts`): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`,
+  `TMPDIR`, `TZ`, `DISPLAY`/`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR`, the proxy variables and the CA-bundle paths — then
+  what the caller adds on purpose: the egress proxy and the sandbox's variables, an agent's state
+  directories (native environment), the secrets the person granted for the call (`RunOnHost`'s
+  `secretEnv`), a server's `env` block (MCP; a value may be `${NAME}` to pass one variable of the
+  server's by name). A Docker box's processes keep the container's environment, which holds only
+  what `docker.ts` passed by name, less `SCRUBBED_ENV`.
+  **Residual — the login shell.** `RunOnHost` and the native environment run commands through a
+  login shell (`sh -lc`, `bash -lc`) so `pi`, `claude` or `osascript` resolve as in the person's
+  terminal: `/etc/profile` (on macOS `path_helper`) and the person's profile files build `PATH`.
+  Kept on purpose — the person's own files, which their terminal reads too — so a key a profile
+  file `export`s reaches the command, and a profile that prints noise adds it to the output. The
+  server's in-memory environment does not. Also left: a process of the same user can read
+  another's environment (`ps eww`, `/proc/<pid>/environ` outside a pid namespace), so the
+  server's and the native daemon's own environments are not secret from a command bare enough
+  to look.
 - **What the model sees.** A failed command whose output looks like a refusal (EPERM, read-only
   file system, network unreachable…) gets a `<sandbox_violations>` block listing the rules in
   force, so `claude` failing to write `~/.claude` reads as "add it to `hostExec.allowWrite`"

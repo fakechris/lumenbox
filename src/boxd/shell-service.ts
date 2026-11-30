@@ -16,6 +16,7 @@ import { JobLimitError } from "./job-limits.ts";
 import { killTree } from "./process-tree.ts";
 import type { Confine } from "./confinement.ts";
 import type { WrappedCommand } from "../host/host-sandbox.ts";
+import { minimalEnv } from "../host/minimal-env.ts";
 import { DURABLE_RESULT_CHARS, type ExecRequest, type ExecResult, type JobStartedResult } from "../protocol/index.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -302,6 +303,20 @@ export function withoutBoxToken(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
+ * The environment a command, job or engine an agent starts here begins from, before the request's
+ * own variables and the confinement's state directories go over it.
+ *
+ * In a container, the container's environment less the credentials below: the container is the
+ * wall, and it holds only what docker.ts passed it by name. On the person's own machine (`confine`
+ * set: the native environment, INV-1700) the daemon inherited whatever started it — the app's or a
+ * terminal's environment, keys included — so a command gets only `minimalEnv` of it (INV-2404), the
+ * rule `RunOnHost` follows. What an engine needs arrives in the request, by name (its relay variables).
+ */
+export function agentEnvironment(parent: NodeJS.ProcessEnv, confine: Confine | undefined): NodeJS.ProcessEnv {
+  return confine === undefined ? withoutBoxToken(parent) : minimalEnv(parent);
+}
+
+/**
  * Credentials no agent shell has a reason to see.
  *
  * The model API keys matter once the orchestrator runs inside the box: they would
@@ -338,7 +353,9 @@ export const SCRUBBED_ENV = [
 
 function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}): string {
   const cwdFile = `/tmp/boxd-session-${key}.cwd`;
-  const envFile = `/tmp/boxd-session-${key}.env`;
+  // `.exports`, not the `.env` a daemon before INV-2404 saved: that one holds the daemon's whole environment
+  // (`export -p` of a shell that inherited it), and restoring it would hand a key back to every later command.
+  const envFile = `/tmp/boxd-session-${key}.exports`;
   // Per-call variables (INV-784) are set again after the saved environment is restored,
   // and left out of the save: the session remembers `cd` and `export`, not which tool
   // call ran last, and a call token that outlived its call would be a wrong record.
@@ -416,7 +433,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
       // With a session the script does its own cd; without one, honour the request.
       cwd: startIn,
       env: {
-        ...withoutBoxToken(process.env),
+        ...agentEnvironment(process.env, confine),
         // A GUI launched from the shell must land on the agent's own desktop, not
         // on whichever one the daemon happens to default to.
         ...(request.display ? { DISPLAY: `:${request.display}` } : {}),

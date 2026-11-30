@@ -1,0 +1,4 @@
+section: Security
+inv: INV-2404
+
+- **A command an agent runs on this computer no longer sees the server's environment.** A host command (RunOnHost), a local MCP server, and every command, background job and coding engine in this computer's native environment now get only what a program needs to run — `PATH`, `HOME`, the user and shell, the locale, `TERM`, `TMPDIR`, `TZ`, the display, the proxy and certificate settings — plus what was given on purpose: the sandbox's network proxy, the agent's own state folders, the secrets you granted for that command, and a server's own `env` block. Model keys, the page token, your ssh-agent and anything else the app was started with are no longer printable by `env` and no longer reach the model. Commands still run through a login shell so tools resolve as in your terminal; a key your own profile file exports still reaches them.

@@ -28,8 +28,9 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type HostProcessDeps, proxyEnvironment } from "./host-runner.ts";
+import { minimalEnv } from "./minimal-env.ts";
 import type { CapabilityLedger } from "./mcp-capabilities.ts";
-import { pinnedPackage } from "./mcp-connectors.ts";
+import { expandEnv, pinnedPackage } from "./mcp-connectors.ts";
 
 /** A description's first sentence, clamped — enough to choose by, not to call by. */
 function firstSentence(text: string): string {
@@ -46,7 +47,11 @@ export interface McpServerConfig {
   /** stdio: the command to spawn. Exactly one of `command` and `url` must be set. */
   command?: string;
   args?: string[];
-  /** Extra environment for the child. Inherits the orchestrator's, minus nothing. */
+  /**
+   * The child's environment beyond `minimalEnv` (INV-2404): the server's credentials, by name. The
+   * orchestrator's own environment — model keys, the page token — is not inherited; a value may name
+   * one of its variables as `${NAME}`, which is how a variable the server relied on is granted.
+   */
   env?: Record<string, string>;
   /** The OS sandbox around the process (INV-1344): on unless the operator wrote "off". */
   sandbox?: "on" | "off";
@@ -218,9 +223,12 @@ class McpServer {
   private async start(): Promise<void> {
     if (this.config.url !== undefined) throw new Error(`${this.config.name} is a remote server; use RemoteMcpServer`);
     const confined = await this.confine();
+    const parent = this.host?.environment ?? process.env;
     const child = spawn(confined.command, confined.args, {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...confined.env, ...this.config.env },
+      // Built, not inherited (INV-2404): what a program needs to run, the sandbox's variables, then the
+      // person's `env` block, which is how a server gets its credential (the doors fill it from theirs).
+      env: { ...minimalEnv(parent), ...confined.env, ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, expandEnv(value, parent)])) },
     });
     this.child = child;
     child.stdout.setEncoding("utf8");
