@@ -102,13 +102,25 @@ function autoRuns(routine) {
   (auto.runs.runs || []).forEach(function (run) {
     var line = el("div", "fact"), known = MSG["ui.next.auto.outcome." + run.outcome];
     line.appendChild(el("span", "why", new Date(run.at).toLocaleString() + (run.manual ? " · " + t("ui.next.auto.byHand") : "")));
-    line.appendChild(el("span", "", (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "")));
+    // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
+    var needs = run.code === "needs-this-computer" && run.reason;
+    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "");
+    line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
     if (run.agentId && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open
       var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
       go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
       line.appendChild(go);
+    }
+    if (needs && run.agentId) {
+      var now = el("button", "act", t("ui.local.run.now", { name: run.agentName || "" }));
+      // The person's own message, in their conversation: an explicit button that writes what they would have typed.
+      now.addEventListener("click", function () {
+        now.disabled = true;
+        postJson("/api/prompt", { agent: run.agentId, text: t("ui.local.run.nowText", { command: run.reason }) }).then(function () { chat.loadedFor = ""; openChat(run.agentId); }, failed);
+      });
+      line.appendChild(now);
     }
     box.appendChild(line);
   });

@@ -60,3 +60,19 @@ test("an answered or ended consent is one line in the conversation that asked it
     assert.equal(lines("ada", "main", thread, "web:chris").length, 4, "half a line is not read");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a request for a folder on this computer is never \"allowed\" from a phone or a chat — that would connect nothing; put aside, the agent is told (INV-2394)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "consent-folder-"));
+  try {
+    const gate = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
+    const told: string[] = [];
+    const deps = { policy: gate, parked: () => false, broadcast: () => {}, deliverSystem: (_agent: string, text: string, conversation: string) => { told.push(`${conversation}: ${text}`); } };
+    const card = gate.requestConfirmation({ agentId: "ada", agentName: "Ada", description: "Ada: connect a folder on this computer", local: { kind: "folder", folder: "", conversation: "side-1" } });
+    assert.equal(answerApproval(deps, { id: card.id, allow: true, scope: "once", decider: "user:chris device:phone-1" }), false);
+    assert.equal(gate.pending().length, 1, "still waiting for the picker");
+    assert.equal(answerApproval(deps, { id: card.id, allow: false, scope: "once", decider: "user:chris device:phone-1" }), true);
+    assert.deepEqual(told, ["side-1: [The person did not connect a folder now. Do not ask again in this conversation; do without it, or say what cannot be done.]"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

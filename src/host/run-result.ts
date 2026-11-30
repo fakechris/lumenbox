@@ -9,7 +9,7 @@
  * failed.
  */
 
-import { routineRefusalReason, takeRoutineRefusal } from "./local-routine.ts";
+import { NEEDS_THIS_COMPUTER, takeRoutineRefusal } from "./local-routine.ts";
 
 export type RunResult = "done" | "partial" | "failed";
 
@@ -61,11 +61,11 @@ export function ownRun(
   turns: { turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string }[] } } | undefined,
   usage: { spentByTurns(turnIds: ReadonlySet<string>): number },
   messageId: string
-): { result: RunResult; reason?: string; tokens: number } {
+): { result: RunResult; reason?: string; code?: string; tokens: number } {
   const { ids, ends } = turns?.turnsOf(messageId) ?? { ids: new Set<string>(), ends: [] };
-  // A command on this computer it was refused (INV-2394): not done, and the record says what it needed.
+  // A command on this computer it was refused (INV-2394): not done; the record names the command, the page says why in words.
   const local = takeRoutineRefusal(ids);
-  if (local !== undefined) return { result: "partial", reason: routineRefusalReason(local), tokens: usage.spentByTurns(ids) };
+  if (local !== undefined) return { result: "partial", code: NEEDS_THIS_COMPUTER, reason: local.slice(0, 300), tokens: usage.spentByTurns(ids) };
   const reason = routineReason(ends);
   return { result: routineResult(ends), ...(reason !== undefined ? { reason } : {}), tokens: usage.spentByTurns(ids) };
 }

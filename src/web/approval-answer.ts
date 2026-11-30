@@ -16,6 +16,7 @@ import type { WorkStamp } from "../agents/work-attention.ts";
 import type { ApprovalReply } from "../channels/commands.ts";
 import { consentAnswered, consentRefusedTo } from "../channels/strings.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
+import { folderAnswerNote } from "../host/local-consent.ts";
 import type { PendingApproval, PolicyGate } from "../host/policy.ts";
 
 export interface ApprovalAnswerDeps {
@@ -30,6 +31,9 @@ export interface ApprovalAnswerDeps {
 /** `prefix`: "always" by the command's first words the card showed, not its exact text (a command on this computer, INV-2394). */
 export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; allow: boolean; scope: "once" | "session" | "always"; reason?: string | undefined; decider: string; prefix?: boolean }): boolean {
   const waiting: PendingApproval | undefined = deps.policy.pending().find(item => item.id === input.id);
+  // A request for a folder is answered only by the picker, in the app on that computer (this-computer-routes.ts): from here,
+  // a phone or a chat, it can be put aside and never "allowed" — allowing would connect nothing (INV-2394).
+  if (waiting?.local?.kind === "folder" && input.allow) return false;
   const parked = deps.parked(input.id);
   const answered = input.allow ? deps.policy.grant(input.id, input.decider, input.scope, { prefix: input.prefix === true }) : deps.policy.deny(input.id, input.decider, input.reason);
   if (!answered) return false;
@@ -39,7 +43,8 @@ export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; al
     deps.broadcast({ type: "approval_settled", id: input.id, agentId: waiting.agentId, how: input.allow ? "allowed" : "refused", ...(input.allow ? { scope: input.scope } : {}) });
     // An extension's confirmation is continued by the harness itself (INV-861): the agent hears the result from there,
     // and a "go ahead" here would send it to retry nothing.
-    if (waiting.harnessResumes !== true && !parked) {
+    if (waiting.local?.kind === "folder") deps.deliverSystem(waiting.agentId, folderAnswerNote(undefined), waiting.local.conversation ?? MAIN_CONVERSATION);
+    else if (waiting.harnessResumes !== true && !parked) {
       deps.deliverSystem(
         waiting.agentId,
         input.allow ? approvedCallNotice(waiting.description, input.scope) : `[The person refused it: ${waiting.description}. Do not retry it; do without, or say what cannot be done.]`,
@@ -47,6 +52,21 @@ export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; al
       );
     }
   }
+  return true;
+}
+
+/**
+ * An agent's request for a folder, answered by the picker in the app (this-computer-routes.ts): allowed when a folder was
+ * connected for the agent since it asked — what the list shows, never what a page claims — and put aside otherwise; the
+ * agent is told which, in the conversation it asked in. False when it is not waiting.
+ */
+export function answerFolderRequest(deps: ApprovalAnswerDeps, input: { id: string; decider: string; connected: { name: string; path: string } | undefined }): boolean {
+  const waiting = deps.policy.pending().find(item => item.id === input.id && item.local?.kind === "folder");
+  if (waiting === undefined) return false;
+  const answered = input.connected !== undefined ? deps.policy.grant(input.id, input.decider, "once") : deps.policy.deny(input.id, input.decider);
+  if (!answered) return false;
+  deps.broadcast({ type: "approval_settled", id: input.id, agentId: waiting.agentId, how: input.connected !== undefined ? "allowed" : "refused", ...(input.connected !== undefined ? { scope: "once" as const } : {}) });
+  deps.deliverSystem(waiting.agentId, folderAnswerNote(input.connected), waiting.local?.conversation ?? MAIN_CONVERSATION);
   return true;
 }
 

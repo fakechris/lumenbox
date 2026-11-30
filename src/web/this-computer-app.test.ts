@@ -17,6 +17,8 @@ const app = createRequire(import.meta.url)("../../electron/this-computer.cjs") a
   thisComputerCalls(options: { call: Call; pickFolder: (labels: { message: string; button: string }) => Promise<string | undefined>; daemon: { sync(): Promise<void> } }): {
     connect(agentId: string, labels?: Record<string, string>): Promise<Record<string, unknown>>;
     setEnabled(enabled: boolean): Promise<Record<string, unknown>>;
+    runWithoutAsking(grantId: string, on: boolean): Promise<Record<string, unknown>>;
+    setHosts(hosts: unknown[]): Promise<Record<string, unknown>>;
   };
 };
 
@@ -151,4 +153,8 @@ test("connecting a folder: the app opens the system picker for the agent and sen
   assert.deepEqual(sent, [{ method: "POST", path: "/api/this-computer/connect", body: { agentId: "ada", path: "/Users/chris/Projects/projectA" } }]);
   await calls.setEnabled(true);
   assert.deepEqual(sent.slice(1).map(entry => entry.method + " " + entry.path), ["POST /api/this-computer/enabled", "SYNC ", "GET /api/this-computer"], "the switch, then the daemon brought in line");
+  // INV-2394: a folder's "run without asking" and the list of sites go the same way, from the app only.
+  await calls.runWithoutAsking("lg_1", true);
+  await calls.setHosts(["github.com", 7]);
+  assert.deepEqual(sent.slice(-2), [{ method: "POST", path: "/api/this-computer/run-without-asking", body: { grantId: "lg_1", on: true } }, { method: "POST", path: "/api/this-computer/hosts", body: { hosts: ["github.com", "7"] } }]);
 });

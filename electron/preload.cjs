@@ -34,5 +34,8 @@ contextBridge.exposeInMainWorld("lumenboxShell", {
     setMode: (grantId, mode) => ipcRenderer.invoke("this-computer:mode", String(grantId ?? ""), String(mode ?? "")),
     disconnect: grantId => ipcRenderer.invoke("this-computer:disconnect", String(grantId ?? "")),
     setEnabled: enabled => ipcRenderer.invoke("this-computer:enabled", enabled === true),
+    // INV-2394: one folder's commands run without a card (the sandbox stays), and the sites commands here reach.
+    runWithoutAsking: (grantId, on) => ipcRenderer.invoke("this-computer:run-without-asking", String(grantId ?? ""), on === true),
+    setHosts: hosts => ipcRenderer.invoke("this-computer:hosts", Array.isArray(hosts) ? hosts.map(String) : []),
   },
 });

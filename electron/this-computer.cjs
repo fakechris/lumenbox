@@ -171,6 +171,9 @@ function thisComputerCalls({ call, pickFolder, daemon }) {
     },
     setMode: (grantId, mode) => call("POST", "/api/this-computer/mode", { grantId: String(grantId), mode: String(mode) }),
     disconnect: grantId => call("POST", "/api/this-computer/disconnect", { grantId: String(grantId) }),
+    // INV-2394: the folder's "run commands without asking" and the list of sites, as the app only may change them.
+    runWithoutAsking: (grantId, on) => call("POST", "/api/this-computer/run-without-asking", { grantId: String(grantId), on: on === true }),
+    setHosts: hosts => call("POST", "/api/this-computer/hosts", { hosts: (Array.isArray(hosts) ? hosts : []).map(host => words(host)).slice(0, 200) }),
     async setEnabled(enabled) {
       const answer = await call("POST", "/api/this-computer/enabled", { enabled: enabled === true });
       if (!answer.error) await daemon.sync();

@@ -34,7 +34,7 @@ import type { BoxClient } from "../box/client.ts";
 import type { BundleStore } from "../host/bundles.ts";
 import { hostEntry, setThisComputerHosts, thisComputerHosts } from "../host/local-egress.ts";
 import { localRulesView } from "../host/local-consent.ts";
-import { type FolderAsk, type LocalReach } from "../host/local-reach.ts";
+import type { LocalReach } from "../host/local-reach.ts";
 import { folderName, THIS_COMPUTER_BOX, ThisComputer, ThisComputerRefused } from "../host/this-computer.ts";
 import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
@@ -93,6 +93,8 @@ export interface ThisComputerDeps {
   agents: () => { id: string; name: string }[];
   /** Who is changing it: the person signed in. */
   by: () => string;
+  /** Who answered, as the gate records an answer (auth.ts \`deciderOf\`); the name from \`by\` where not given. */
+  decider?: () => string;
   /** The administration ledger, as this request writes it: every change is recorded before it takes effect (docs/111 §7). */
   record: WriteAdminAct;
   /** True when the caller is not an Admin, and the refusal was already sent: the route then answers status 0. */
@@ -111,33 +113,13 @@ export interface ThisComputerDeps {
   log: (line: string) => void;
   home?: string;
   /** The gate holding the standing rules about this computer (INV-2394): shown per folder, set from it, ended with it. */
-  policy?: Pick<PolicyGate, "standingGrants" | "setLocalRule" | "revokeLocal" | "revokeStanding">;
+  policy?: Pick<PolicyGate, "standingGrants" | "setLocalRule" | "revokeLocal" | "revokeStanding" | "pending">;
   /** The relay this computer's commands go through (INV-2391), for the daemon's environment; undefined: none. */
   relay?: () => Promise<{ relay: string; token: string } | undefined>;
   /** Where the list of sites lives (local-egress.ts). */
   bundles?: BundleStore;
-  /** Folder requests waiting for the person (prototype B). */
-  asks?: FolderAsks;
-}
-
-/** What agents asked the person to connect, waiting for an answer; in memory, like the session's grants. */
-export class FolderAsks {
-  private readonly waiting = new Map<string, FolderAsk & { id: string; at: string }>();
-  private seq = 0;
-  add(ask: FolderAsk): string {
-    for (const [id, entry] of this.waiting) if (entry.agentId === ask.agentId) this.waiting.delete(id); // one card per agent: the newest reason
-    const id = `fa_${Date.now().toString(36)}_${++this.seq}`;
-    this.waiting.set(id, { ...ask, id, at: new Date().toISOString() });
-    return id;
-  }
-  list(): (FolderAsk & { id: string; at: string })[] {
-    return [...this.waiting.values()];
-  }
-  answer(id: string): (FolderAsk & { id: string; at: string }) | undefined {
-    const found = this.waiting.get(id);
-    this.waiting.delete(id);
-    return found;
-  }
+  /** Settles an agent's request for a folder through the one path that answers approvals (approval-answer.ts \`answerFolderRequest\`). */
+  answerFolder?: (input: { id: string; decider: string; connected: { name: string; path: string } | undefined }) => boolean;
 }
 
 /** Whether the caller is the app: the shell token, compared in constant time. */
@@ -155,7 +137,7 @@ function shown(path: string, home: string): string {
 }
 
 /** What Settings → 本机 reads. */
-export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agents" | "home" | "policy" | "bundles" | "asks">): Record<string, unknown> {
+export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agents" | "home" | "policy" | "bundles">): Record<string, unknown> {
   const { presence } = deps;
   const state = presence.store.read();
   const names = new Map(deps.agents().map(agent => [agent.id, agent.name]));
@@ -174,7 +156,6 @@ export function thisComputerView(deps: Pick<ThisComputerDeps, "presence" | "agen
       rules: localRulesView(deps.policy?.standingGrants() ?? [], grant.agentId, grant.path),
     })),
     hosts: thisComputerHosts(deps.bundles),
-    asks: (deps.asks?.list() ?? []).map(ask => ({ ...ask, agentName: names.get(ask.agentId) ?? null, ...(ask.near !== undefined ? { near: shown(ask.near, home) } : {}) })),
   };
 }
 
@@ -215,11 +196,15 @@ export async function thisComputerRoute(route: string, deps: ThisComputerDeps): 
   if (!route.startsWith("GET /api/this-computer") && !route.startsWith("POST /api/this-computer")) return undefined;
   if (deps.installationMode() === "organisation") return { status: 404, body: apiError("this-computer-organisation") };
   if (route === "GET /api/this-computer") return deps.refusedAdmin() ? { status: 0, body: null } : { status: 200, body: thisComputerView(deps) };
-  // A folder request is put aside from the page, the phone too: nothing is reached by it (only the picker connects).
+  // An agent's request for a folder (a card through the gate, prototype B), answered from the page, the phone too: what
+  // the agent is told is what the list shows — a folder connected for it since it asked — never what the page claims.
   if (route === "POST /api/this-computer/asks/answer") {
     const body = await deps.readJson();
-    const answered = deps.asks?.answer(String(body.id ?? ""));
-    return answered === undefined ? { status: 404, body: apiError("this-computer-unknown-grant") } : { status: 200, body: thisComputerView(deps) };
+    const asked = deps.policy?.pending().find(entry => entry.id === String(body.id ?? "") && entry.local?.kind === "folder");
+    if (asked === undefined || deps.answerFolder === undefined) return { status: 404, body: apiError("approval-not-waiting") };
+    const added = deps.presence.store.read().grants.filter(grant => grant.agentId === asked.agentId && grant.connectedAt >= asked.requestedAt).pop();
+    deps.answerFolder({ id: asked.id, decider: deps.decider?.() ?? `user:${deps.by()}`, connected: added === undefined ? undefined : { name: folderName(added.path), path: added.path } });
+    return { status: 200, body: thisComputerView(deps) };
   }
   if (!fromShell(deps)) return { status: 403, body: apiError("this-computer-app-only") };
   const store = deps.presence.store;
@@ -307,14 +292,14 @@ export function serverThisComputer(input: {
     updateBox(name: string, changes: { endpoint: { baseUrl: string; tokenFile: string } }): Promise<{ connected: boolean; detail: string }>;
     boxStatus(): { name: string; connected: boolean }[];
     boxClientById?(id: string): BoxClient | undefined;
-    policy?: ThisComputerDeps["policy"];
+    policy?: ThisComputerDeps["policy"] & Pick<PolicyGate, "requestConfirmation">;
     bundles?: BundleStore;
   };
   relay?: () => Promise<{ relay: string; token: string } | undefined>;
   /** The old host door's setting, moved into a folder once on the desktop app (`ThisComputer.migrateHostExec`). */
   hostExec?: { enabled?: boolean; cwd?: string };
   log: (line: string) => void;
-}): { presence: ThisComputerPresence; reach: LocalReach; route: (route: string, request: Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode">) => Promise<Reply | undefined> } {
+}): { presence: ThisComputerPresence; reach: LocalReach; route: (route: string, request: Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode" | "decider" | "answerFolder">) => Promise<Reply | undefined> } {
   const presence = new ThisComputerPresence(new ThisComputer(input.home));
   const bundle = boxdBundle(join(dirname(fileURLToPath(import.meta.url)), ".."));
   const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
@@ -328,8 +313,8 @@ export function serverThisComputer(input: {
     const moved = presence.store.migrateHostExec(input.hostExec, input.registry.list()[0]?.id, isDirectory);
     if (moved !== undefined) input.log(`this computer: hostExec's working directory ${moved.path} is now a folder ${moved.agentId} may change (Settings → 本机)`);
   }
-  const asks = new FolderAsks();
-  const shared = { policy: input.orchestrator.policy, bundles: input.orchestrator.bundles, asks, ...(input.relay !== undefined ? { relay: input.relay } : {}) };
+  const policy = input.orchestrator.policy;
+  const shared = { policy, bundles: input.orchestrator.bundles, ...(input.relay !== undefined ? { relay: input.relay } : {}) };
   // What a turn reaches this computer through (INV-2394): the daemon only once it is registered and connected.
   const reach: LocalReach = {
     state: () => presence.store.read(),
@@ -340,7 +325,16 @@ export function serverThisComputer(input: {
       return entry === undefined || !boxes.connected(THIS_COMPUTER_BOX) ? undefined : input.orchestrator.boxClientById?.(entry.id);
     },
     hosts: () => thisComputerHosts(input.orchestrator.bundles),
-    ask: request => { asks.add(request); input.log(`this computer: ${request.agentId} asked the person to connect a folder`); },
+    // The card asking the person for a folder is an approval like any other card (one entry, the phone, a line after), answered only by the picker.
+    ask: request => {
+      const name = input.registry.list().find(agent => agent.id === request.agentId)?.profile.name ?? request.agentId;
+      policy?.requestConfirmation({
+        agentId: request.agentId, agentName: name, description: `${name}: connect a folder on this computer${request.near !== undefined ? ` (near ${request.near})` : ""}`, action: "connect a folder on this computer", why: request.why,
+        phrase: { en: "Connect a folder on this computer", zh: "连接本机上的一个文件夹" },
+        local: { kind: "folder", folder: "", ...(request.near !== undefined ? { target: request.near } : {}), ...(request.conversation !== undefined ? { conversation: request.conversation } : {}) },
+      });
+      input.log(`this computer: ${request.agentId} asked the person to connect a folder`);
+    },
   };
   return {
     presence,

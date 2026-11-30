@@ -32,8 +32,13 @@ function tcShell() { return (window.lumenboxShell || {}).thisComputer; }
 function loadThisComputer() {
   if (thisComputer.reading) return;
   thisComputer.reading = true;
+  var before = JSON.stringify(thisComputer.view);
   getJson("/api/this-computer").then(function (got) { thisComputer.view = got; }, function (error) { thisComputer.view = { error: error.message, grants: [] }; })
-    .then(function () { thisComputer.reading = false; if (next.view === "settings" && settings.pane === "machine") render(); });
+    .then(function () {
+      thisComputer.reading = false;
+      // The conversation shows the same folders as chips (INV-2394): redrawn there only when something changed.
+      if ((next.view === "settings" && settings.pane === "machine") || (next.view === "chat" && before !== JSON.stringify(thisComputer.view))) render();
+    });
 }
 
 /** What the app answered: the new list, or a refusal in the server's words. */

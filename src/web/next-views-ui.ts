@@ -266,7 +266,7 @@ function renderView(view) {
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
   renderSide();
   $("work-tools").hidden = next.view !== "work";
-  $("composer").hidden = true; placeDock(null); // the conversation puts back what waits at its end
+  $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; // the conversation puts back what waits at its end, and its folders
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
     button.setAttribute("aria-current", String(button.dataset.nav === next.view));
@@ -403,7 +403,7 @@ function nextStart() {
   threadStart();
   screenStart();
   memberStart();
-  cardsStart();
+  cardsStart(); localStart();
   // Under the desktop app the header is also the window's title bar, and on a Mac its corner holds the window's buttons.
   if (navigator.userAgent.indexOf("Electron") >= 0) {
     document.body.classList.add("electron");

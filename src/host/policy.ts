@@ -744,7 +744,7 @@ export class PolicyGate {
    * agent, continues once it is answered (`harnessResumes`). Asking twice for the same text
    * returns the one already waiting.
    */
-  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5 }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
+  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
     const fingerprint = fingerprintOf(this.subjectOf(input.agentId), `extension-confirmation\0${input.description}${input.returnTo ? "\0" + JSON.stringify(input.returnTo) : ""}`);

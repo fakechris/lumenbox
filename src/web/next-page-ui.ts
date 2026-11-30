@@ -41,6 +41,7 @@ import { NEXT_SET_BOXES_MORE_JS } from "./next-set-boxes-more-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts"; import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts"; import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
+import { NEXT_LOCAL_CSS, NEXT_LOCAL_JS } from "./next-local-ui.ts";
 import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_THIS_COMPUTER_CSS, NEXT_SET_THIS_COMPUTER_JS } from "./next-set-this-computer-ui.ts"; import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
@@ -403,7 +404,7 @@ export const NEXT_HTML = `<!doctype html>
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
-<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}</style>
+<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}</style>
 </head>
 <body>
 <script>
@@ -452,6 +453,7 @@ export const NEXT_HTML = `<!doctype html>
       <button class="seg" data-layout="board" aria-pressed="false">{{ui.next.view.board}}</button>
     </div>
   </header>
+  <div class="localband" id="local-band" hidden></div>
   <div class="find" id="find" hidden>
     <input id="find-text" placeholder="{{ui.next.thread.findPlaceholder}}" aria-label="{{ui.next.thread.find}}">
     <span class="why" id="find-count"></span>
@@ -464,7 +466,9 @@ export const NEXT_HTML = `<!doctype html>
     <div class="reply-to" id="reply-to" hidden></div>
     <div class="why" id="composer-watch" role="status" hidden></div>
     <div class="reply-to" id="composer-send-status" role="status" hidden></div>
-    <form id="composer-form"><textarea id="composer-text" rows="1"></textarea><button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button></form>
+    <div class="plusmenu" id="plus-menu" hidden></div>
+    <form id="composer-form"><button type="button" class="plus" id="composer-plus" aria-label="{{ui.local.plus}}" title="{{ui.local.plus}}" hidden>+</button>
+      <textarea id="composer-text" rows="1"></textarea><button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button></form>
   </div>
 </main>
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
@@ -572,6 +576,7 @@ ${NEXT_COMPOSER_JS}
 ${NEXT_MEMBER_JS}
 ${PERSONAL_BOX_DIALOG_JS}${NEXT_BOXES_JS}
 ${NEXT_CARDS_JS}
+${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_LINE_JS}

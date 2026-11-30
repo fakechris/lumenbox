@@ -845,6 +845,8 @@ const thisComputer = (() => {
       ipcMain.handle("this-computer:mode", reply((grantId, mode) => calls.setMode(grantId, mode)));
       ipcMain.handle("this-computer:disconnect", reply(grantId => calls.disconnect(grantId)));
       ipcMain.handle("this-computer:enabled", reply(enabled => calls.setEnabled(enabled === true)));
+      ipcMain.handle("this-computer:run-without-asking", reply((grantId, on) => calls.runWithoutAsking(grantId, on === true)));
+      ipcMain.handle("this-computer:hosts", reply(hosts => calls.setHosts(Array.isArray(hosts) ? hosts : [])));
     },
   };
 })();
