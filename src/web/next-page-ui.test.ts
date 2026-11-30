@@ -1606,6 +1606,16 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const box = line("session", { door: "web", name: "Chris" });
   assert.equal(box.kids[0]!.kids.length, 3); box.kids[0]!.press!();
   assert.deepEqual([box.kids.at(-1)!.cls, box.kids.at(-1)!.text], ["card-code", "Ada: bash — rm build/a.txt"], "the exact text, on demand");
+  // INV-2394: a folder the agent asked for leaves what came of it, in the reader's words (prototype B3, B4); a copy and a command say theirs.
+  const zh = (key: string, values?: Record<string, unknown>) => String(MESSAGES.zh[key] ?? key).replace(/\{(\w+)\}/g, (_all, name: string) => String(values?.[name] ?? ""));
+  const zhLine = pageFunction("consentLine", { el: fakeEl, t: zh, clip: (text: string) => text, consentMeta: pageFunction("consentMeta", { t: zh, MSG: MESSAGES.zh, agoText: () => "10:42" }), consentWords }) as (entry: unknown) => Fake;
+  const folderLine = (decision: string, note?: string) => words(zhLine({ kind: "consent", id: "f1", at: "2026-11-30T10:42:00.000Z", decision, detail: "Ada: connect a folder on this computer", phrase: { en: "Connect a folder on this computer", zh: "连接本机上的一个文件夹" }, by: { door: "web", name: "Chris", you: true }, local: { kind: "folder" }, ...(note ? { note } : {}) }));
+  assert.deepEqual(folderLine("once", "合同"), [["✓", "已连接「合同」（只读）", "你 · 10:42"]], "connected: the folder by name, no scope");
+  assert.deepEqual(folderLine("refused"), [["↩", "没有连接文件夹", "你 · 10:42"]], "not now: in plain words, not a refused action");
+  const { consentPhrases: phrases } = await import("../host/activity-phrase.ts");
+  assert.equal(phrases("local_run", { command: "npm test" }).zh, "在本机上运行命令：npm test");
+  assert.equal(phrases("local_copy", { direction: "out", local: "/Users/c/合同/核对结果.md", sandbox: "/home/box/work/x" }).zh, "把文件复制到本机：核对结果.md");
+  assert.equal(phrases("local_copy", { direction: "out", local: "/Users/c/项目A/src/config.ts", sandbox: "/home/box/work/x", replace: true }).zh, "覆盖本机上的文件：config.ts");
   // INV-2398: the card and its line say the action in one sentence of the reader's language; the raw call only on demand, and a
   // call with no sentence of its own (or recorded before there was one) is never a whole JSON blob.
   const { consentPhrases } = await import("../host/activity-phrase.ts");

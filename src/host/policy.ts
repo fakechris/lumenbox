@@ -858,7 +858,7 @@ export class PolicyGate {
    * Returns false for an unknown or already-answered id rather than throwing: the usual cause is a
    * second click or a stale page, and neither deserves an error.
    */
-  grant(id: string, by = "user", scope: "once" | "session" | "always" = "once", as: { prefix?: boolean } = {}): boolean {
+  grant(id: string, by = "user", scope: "once" | "session" | "always" = "once", as: { prefix?: boolean; note?: string } = {}): boolean {
     const found = [...this.awaiting.values()].find(approval => approval.id === id);
     if (found === undefined) return false;
     // "Always" by pattern (INV-2394): the words the card offered, never wider; the person chose it on the card.
@@ -908,7 +908,7 @@ export class PolicyGate {
     }
 
     this.granted.set(found.fingerprint, found);
-    this.append({ at, kind: "approval-granted", id, by });
+    this.append({ at, kind: "approval-granted", id, by, ...(as.note !== undefined ? { note: as.note } : {}) });
     this.log(`${by} approved: ${found.description}`);
     this.settled(found, "allowed");
     return true;

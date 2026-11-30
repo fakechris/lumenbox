@@ -282,6 +282,9 @@ export function shellTokenFrom(env: { AGENTBOX_SHELL_FD?: string }, read: (fd: n
   }
 }
 
+/** What each request adds to the route: who asks, and how. */
+type RequestDeps = Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode" | "decider" | "answerFolder">;
+
 /** This computer as the web server holds it: one presence for the server's life, and the route with what each request adds. */
 export function serverThisComputer(input: {
   home: string;
@@ -299,7 +302,7 @@ export function serverThisComputer(input: {
   /** The old host door's setting, moved into a folder once on the desktop app (`ThisComputer.migrateHostExec`). */
   hostExec?: { enabled?: boolean; cwd?: string };
   log: (line: string) => void;
-}): { presence: ThisComputerPresence; reach: LocalReach; route: (route: string, request: Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record" | "refusedAdmin" | "installationMode" | "decider" | "answerFolder">) => Promise<Reply | undefined> } {
+}): { presence: ThisComputerPresence; reach: LocalReach; route: (route: string, request: RequestDeps) => Promise<Reply | undefined> } {
   const presence = new ThisComputerPresence(new ThisComputer(input.home));
   const bundle = boxdBundle(join(dirname(fileURLToPath(import.meta.url)), ".."));
   const isDirectory = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };

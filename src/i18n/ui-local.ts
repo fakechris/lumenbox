@@ -58,6 +58,7 @@ export const UI_LOCAL: Record<string, readonly [string, string]> = {
   "ui.local.run.nowText": ["现在在本机上运行：{command}", "Run this on this computer now: {command}"],
   "ui.local.sep": ["、", ", "],
   "ui.local.quoted": ["「{name}」", "“{name}”"],
-  "ui.local.connectedLine": ["已连接「{name}」（只读）", "Connected \"{name}\" (read-only)"],
+  "ui.local.connectedLine": ["已连接「{name}」（只读）", "Connected “{name}” (read-only)"],
   "ui.local.notNowLine": ["没有连接文件夹", "No folder connected"],
+  "ui.local.connectedSome": ["已连接一个文件夹（只读）", "Connected a folder (read-only)"],
 };

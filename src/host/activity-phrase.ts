@@ -274,6 +274,8 @@ const clip = (text: string | undefined, max: number): string | undefined => text
  * arguments cut short: never a whole JSON blob, and never nothing.
  */
 export function consentPhrases(tool: string, input: unknown): Phrase {
+  // A copy onto this computer that replaces a file is its own sentence (INV-2394): the card and its line say "overwrite".
+  if (tool === "local_copy" && asRecord(input).replace === true) return { en: fill("Overwrite a file on this computer: {detail}", askDetailOf(tool, input)), zh: fill("覆盖本机上的文件：{detail}", askDetailOf(tool, input)) };
   const ask = TEMPLATES[tool]?.ask, detail = ask === undefined ? undefined : askDetailOf(tool, input);
   if (ask !== undefined) return { en: fill(ask.en, detail), zh: fill(ask.zh, detail) };
   const args = clip(JSON.stringify(input ?? {}), ASK_DETAIL_MAX);

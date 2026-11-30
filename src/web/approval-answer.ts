@@ -63,7 +63,8 @@ export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; al
 export function answerFolderRequest(deps: ApprovalAnswerDeps, input: { id: string; decider: string; connected: { name: string; path: string } | undefined }): boolean {
   const waiting = deps.policy.pending().find(item => item.id === input.id && item.local?.kind === "folder");
   if (waiting === undefined) return false;
-  const answered = input.connected !== undefined ? deps.policy.grant(input.id, input.decider, "once") : deps.policy.deny(input.id, input.decider);
+  // The line it leaves names the folder (prototype B3): kept with the answer, so it outlives a later disconnect.
+  const answered = input.connected !== undefined ? deps.policy.grant(input.id, input.decider, "once", { note: input.connected.name }) : deps.policy.deny(input.id, input.decider);
   if (!answered) return false;
   deps.broadcast({ type: "approval_settled", id: input.id, agentId: waiting.agentId, how: input.connected !== undefined ? "allowed" : "refused", ...(input.connected !== undefined ? { scope: "once" as const } : {}) });
   deps.deliverSystem(waiting.agentId, folderAnswerNote(input.connected), waiting.local?.conversation ?? MAIN_CONVERSATION);
