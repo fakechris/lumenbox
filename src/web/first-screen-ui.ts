@@ -5,7 +5,7 @@
  *
  * The sidebar opens with the person's sandbox as a heading — "Your sandbox · Ready" — and the agents
  * in it under it; a person who may use more than one sandbox sees each as a heading, and pressing one
- * makes it the one a new agent goes in. A sandbox that is not ready says why under its heading, with
+ * shows its agents. A new agent goes in their own sandbox unless they choose another (INV-2420). A sandbox that is not ready says why under its heading, with
  * the one button that works.
  */
 export const FIRST_SCREEN_CSS = `
@@ -36,7 +36,7 @@ function mySandboxes(known) {
 /** "Your sandbox · Ready", or the sandbox's name for one that is not theirs. */
 function sandboxTitle(box) { return box.yours ? t("ui.first.yours") : box.name; }
 
-/** A sandbox's heading in the sidebar: pressed, it is the one the list adds to; a sandbox that is not ready carries its one button on this line. */
+/** A sandbox's heading in the sidebar: pressed, it is the one the list shows; a sandbox that is not ready carries its one button on this line. */
 function sandboxHeading(box) {
   var line = el("div", "sandbox-line"), head = el("button", "sandbox-head");
   head.setAttribute("aria-pressed", String(box.id === chat.box));
