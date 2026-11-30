@@ -407,6 +407,11 @@ body.electron-mac .side { padding-top: 40px; }
   .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
 }
+@media (max-width: 400px) {
+  .thread { container-type: inline-size; }
+  .msg-me.unread { margin-bottom: 30px; }
+  .unread-mark { width: max-content; max-width: calc(100cqw - 4px); white-space: normal; text-align: right; }
+}
 .back { display: none; padding: 4px 8px; border-radius: 8px; color: var(--muted); }
 `;
 

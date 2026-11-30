@@ -248,6 +248,10 @@ export const STEPS = [
         await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
         const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendAllNow") });
         await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
+        c.sendNowMarksFit = await c.page.locator(".unread-mark").evaluateAll(marks => marks.length === 2 && marks.every(mark => {
+          const { left, right } = mark.getBoundingClientRect();
+          return left >= 0 && right <= document.documentElement.clientWidth;
+        }));
         c.sendNowTarget = (await actions.last().boundingBox())?.height ?? 0;
         await actions.last().click();
         const [before, after] = c.t("ui.next.chat.interruptingStep", { name: "Ada", step: "|" }).split("|");
@@ -280,6 +284,7 @@ export const STEPS = [
         ...want(!!c.sendNowWaiting, "the press did not immediately name the step it is waiting for"),
         ...want(c.sendNowDisabled, "the pending action looks enabled"),
         ...want(c.sendNowTarget >= 24 && c.sendNowInset > 0, "the 320px action or waiting line lacks room"),
+        ...want(c.sendNowMarksFit, "an unread mark extends outside the 320px viewport"),
         ...want(seen.unread === 0 && !(await c.page.locator(".send-now").count()), "the actions or unread marks stayed after delivery"),
         ...want(first >= 0 && second === first + 1, "the queued messages did not stay together in their original order"),
       ];
