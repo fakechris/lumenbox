@@ -79,8 +79,10 @@ test("the old one-item body still saves, for commands on this computer when that
     assert.match(w.told.at(-1)!, /you have no such command, so you cannot use it\. Do not ask for it in the chat or a terminal/);
     // Withdrawn by the agent: gone from the page, and an answer to it is refused.
     w.card([{ id: "CHANGED_PLAN", kind: "secret", description: "x", use: "sandbox", usable: { host: false, sandbox: true } }]);
+    const events = w.events.length;
     assert.equal(w.ask({ agentId: "ada", withdraw: "all" }), "CHANGED_PLAN");
     assert.equal(w.pending.size, 0);
+    assert.equal(w.events.length, events, "no event: on the classic page that event draws a card");
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "CHANGED_PLAN", value: FAKE })).status, 404);
     assert.deepEqual((await w.post("POST /api/secrets/requests/dismiss", { id: "CHANGED_PLAN" })).body, { dismissed: false });
   } finally {

@@ -54,9 +54,9 @@ export function chatNotice(agentName: string, items: readonly SecretRequest[], p
 export function secretAsker(deps: SecretAskerDeps): (input: AskSecretCall) => string | undefined {
   return input => {
     if ("withdraw" in input) {
-      const gone = withdrawSecrets(deps, input.agentId, input.withdraw);
-      for (const id of gone) deps.broadcast({ type: "secret_requested", agentId: input.agentId, agentName: "", id, description: "" }); // the page reads the list again
-      return gone.join(",");
+      // No event: `secret_requested` draws a card on the classic page. Both pages read the list every few seconds, and a
+      // withdrawn item is gone from it, so its field goes with the next read.
+      return withdrawSecrets(deps, input.agentId, input.withdraw).join(",");
     }
     const at = new Date().toISOString();
     const rows: SecretRequest[] = input.items.map(item => ({
