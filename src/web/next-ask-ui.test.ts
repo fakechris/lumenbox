@@ -137,6 +137,8 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   const [id, value, holders, sites, save] = block.kids.slice(-5) as unknown as (Record<string, unknown> & { press?: () => void })[];
   Object.assign(id!, { value: "AIMDR_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "agent:ada,agent:bob"; sites!.value = "";
   save!.press!();
+  id!.value = "SOMETHING_ELSE"; // edited while the vault is read: this Save still writes what was typed when it was pressed
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal((posts.at(-1)!.body as { id: string }).id, "AIMDR_COPILOT_API_KEY");
   assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:ada", sandbox: true }, { holder: "agent:bob" }], "replacing the value takes no sandbox away");
 });
