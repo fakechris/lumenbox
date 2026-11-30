@@ -743,10 +743,14 @@ test("only my queued message has Send now; it immediately waits on the current s
   const [mine, theirs] = (f.context.unreadThread as Fake).kids;
   assert.equal(theirs?.kids[0]?.kids.length, 0);
   const press = mine?.kids[0]?.kids[0];
-  assert.equal(press?.text, "ui.next.chat.sendNow");
+  assert.equal(press?.text, "ui.next.chat.sendAllNow");
   press!.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0]!.body)), { agent: "ada", conversation: "main", messageId: "m1" });
   assert.equal(run("chat.live.interrupting"), true, "before the server answers");
+  Object.assign(f.context, { pendingThread: fakeEl("div") });
+  run("unreadBubbles(pendingThread, unreadAgent)");
+  const pending = (f.context.pendingThread as Fake).kids[0]?.kids[0]?.kids[0];
+  assert.equal((pending as Fake & { disabled: boolean }).disabled, true);
   run('chatEvent({ type: "step_interrupted", agentId: "ada" })');
   assert.deepEqual([run("chat.live.text"), run("chat.live.doing")], ["", "Reading annual.txt"], "partial text goes; the current step remains");
   run('chatEvent({ type: "steered", agentId: "ada" })');

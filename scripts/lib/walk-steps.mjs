@@ -240,21 +240,33 @@ export const STEPS = [
   {
     name: "Send now waits for the named step, then clears both marks in place",
     act: async c => {
-      await c.send(c.w.sendNowBusy);
-      await until(c.page, async () => (await c.seen()).live.some(line => inc(line, "annual.txt")), 10000, 50);
-      await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
-      const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendNow") });
-      await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
-      await actions.last().click();
-      c.sendNowWaiting = (await c.seen()).live.find(line => inc(line, c.t("ui.next.chat.interruptingStep", { step: "" }).split(/[「]/)[0]) && inc(line, "annual.txt"));
-      await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
-      await c.idle();
+      const viewport = c.page.viewportSize();
+      await c.page.setViewportSize({ width: 320, height: viewport.height });
+      try {
+        await c.send(c.w.sendNowBusy);
+        await until(c.page, async () => (await c.seen()).live.some(line => inc(line, "annual.txt")), 10000, 50);
+        await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
+        const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendAllNow") });
+        await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
+        c.sendNowTarget = (await actions.last().boundingBox())?.height ?? 0;
+        await actions.last().click();
+        c.sendNowDisabled = await actions.last().evaluate(button => button.disabled && getComputedStyle(button).textDecorationLine === "none");
+        c.sendNowInset = await c.page.locator(".livebar").evaluate(bar => parseFloat(getComputedStyle(bar).paddingInlineStart));
+        const [before, after] = c.t("ui.next.chat.interruptingStep", { name: "Ada", step: "|" }).split("|");
+        c.sendNowWaiting = (await c.seen()).live.find(line => inc(line, before.trim()) && inc(line, "annual.txt" + after));
+        await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
+        await c.idle();
+      } finally {
+        await c.page.setViewportSize(viewport);
+      }
     },
     expect: async (c, seen) => {
       const bubbles = seen.bubbles.map(bubble => bubble.text);
       const first = bubbles.indexOf(c.w.sendNowFirst), second = bubbles.indexOf(c.w.sendNowSecond);
       return [
         ...want(!!c.sendNowWaiting, "the press did not immediately name the step it is waiting for"),
+        ...want(c.sendNowDisabled, "the pending action looks enabled"),
+        ...want(c.sendNowTarget >= 24 && c.sendNowInset > 0, "the 320px action or waiting line lacks room"),
         ...want(seen.unread === 0 && !(await c.page.locator(".send-now").count()), "the actions or unread marks stayed after delivery"),
         ...want(first >= 0 && second === first + 1, "the queued messages did not stay together in their original order"),
       ];

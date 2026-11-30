@@ -151,9 +151,10 @@ h2.group:first-child { margin-top: 0; }
 .msg, .msg-me { max-width: 82%; padding: 9px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); overflow-wrap: anywhere; align-self: flex-start; }
 .msg-me .why { color: inherit; opacity: .7; font-size: 12px; }
 .msg-me { align-self: flex-end; background: var(--text); color: var(--bg); border-color: var(--text); white-space: pre-wrap; }
-.msg-me.unread { position: relative; opacity: .6; margin-bottom: 6px; } /* room for its mark: two in a row never touch (INV-2398) */
+.msg-me.unread { position: relative; opacity: .6; margin-bottom: 18px; } /* room for its mark: two in a row never touch (INV-2398) */
 .unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
-.send-now { margin-inline-start: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
+.send-now { margin-inline-start: 4px; min-height: 24px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
+.send-now:disabled { color: var(--muted); text-decoration: none; cursor: default; }
 .msg p { margin: 0 0 8px; } .msg p:last-child { margin-bottom: 0; }
 .msg pre { background: var(--bg); padding: 8px 10px; border-radius: 8px; overflow: auto; font-size: 12.5px; }
 .msg code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12.5px; }
@@ -165,7 +166,7 @@ h2.group:first-child { margin-top: 0; }
 .fold li { padding: 2px 0; overflow-wrap: anywhere; }
 .fold li.bad { color: var(--bad); }
 .fold b { color: var(--soft); font-weight: 500; }
-.livebar { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; align-self: flex-start; }
+.livebar { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; align-self: flex-start; padding-inline: 8px; }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }

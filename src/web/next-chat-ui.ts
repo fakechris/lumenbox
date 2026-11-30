@@ -166,12 +166,13 @@ function bubble(entry, bare) {
 
 /** What the person sent that the agent has not taken in yet (INV-2386): at the end, just above what it is doing now, quieter, and saying so. */
 function unreadBubbles(thread, agent) {
+  var action = chat.unread.filter(function (entry) { return entry.unread; }).length > 1 ? "ui.next.chat.sendAllNow" : "ui.next.chat.sendNow";
   chat.unread.forEach(function (entry) {
     var said = bubble(entry);
     if (entry.unread) {
       var mark = el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
       if (entry.canSendNow && !watchOnly()) {
-        var send = el("button", "send-now", t("ui.next.chat.sendNow"));
+        var send = el("button", "send-now", t(action));
         send.type = "button"; send.disabled = !chat.live || chat.live.stopping || chat.live.interrupting;
         send.addEventListener("click", function () { sendQueuedNow(entry.causedBy[0]); });
         mark.appendChild(send);
@@ -362,7 +363,7 @@ function renderThread(view) {
     bar.appendChild(el("span", "dot"));
     if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
     else if (chat.live.interrupting) bar.appendChild(el("span", "", chat.live.doing
-      ? t("ui.next.chat.interruptingStep", { step: chat.live.doing }) : t("ui.next.chat.interrupting")));
+      ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing }) : t("ui.next.chat.interrupting")));
     else bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
     thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
