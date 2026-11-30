@@ -300,21 +300,31 @@ function secretHolder(holder) {
 }
 
 /**
- * The holders as typed: an agent by its name or id, "agent:<id>", "principal:<id>" or "*". A name with a comma in it is
- * read whole before the list is split; anything naming no one, or more than one agent, is returned as unknown, never saved.
+ * The holders as typed: an agent by its name or id, a holder the secret already has as the list shows it, "agent:<id>",
+ * "principal:<id>" or "*". A name with a comma in it is matched as whole items, and refused when its parts also name holders;
+ * anything naming no one, or more than one agent, is returned as unknown, never saved.
  */
-function secretHoldersTyped(text) {
-  var agents = next.agents, got = { holders: [], unknown: [] };
-  if (!agents) { got.holders = listOf(text); return got; }
-  var ids = Object.keys(agents);
-  ids.filter(function (id) { return String(agents[id].name || "").indexOf(",") >= 0; }).sort(function (a, b) { return agents[b].name.length - agents[a].name.length; })
-    .forEach(function (id) { text = text.split(agents[id].name).join("agent:" + id); });
-  listOf(text).forEach(function (said) {
-    if (said === "*" || said.indexOf("principal:") === 0) { got.holders.push(said); return; }
-    if (said.indexOf("agent:") === 0 && agents[said.slice(6)]) { got.holders.push(said); return; }
-    var low = said.toLowerCase(), found = ids.filter(function (id) { return id.toLowerCase() === low || String(agents[id].name || "").toLowerCase() === low; });
-    if (found.length === 1) got.holders.push("agent:" + found[0]); else got.unknown.push(said);
-  });
+function secretHoldersTyped(text, held) {
+  var agents = next.agents || {}, ids = Object.keys(agents), parts = listOf(text), got = { holders: [], unknown: [] };
+  var low = function (name) { return listOf(name).join(",").toLowerCase(); }, commaNamed = {};
+  ids.forEach(function (id) { var name = String(agents[id].name || ""); if (name.indexOf(",") >= 0) commaNamed[low(name)] = (commaNamed[low(name)] || []).concat([id]); });
+  var one = function (said) {
+    if (said === "*" || said.indexOf("agent:") === 0 || said.indexOf("principal:") === 0 || held.indexOf(said) >= 0) return said;
+    var found = ids.filter(function (id) { return id.toLowerCase() === said.toLowerCase() || String(agents[id].name || "").toLowerCase() === said.toLowerCase(); });
+    return found.length === 1 ? "agent:" + found[0] : null;
+  };
+  for (var at = 0; at < parts.length;) {
+    var end = parts.length, named = null;
+    for (; end > at + 1; end--) { named = commaNamed[parts.slice(at, end).join(",").toLowerCase()]; if (named) break; }
+    if (named) {
+      var whole = parts.slice(at, end).join(", ");
+      if (named.length === 1 && !parts.slice(at, end).every(one)) got.holders.push("agent:" + named[0]); else got.unknown.push(whole);
+      at = end; continue;
+    }
+    var holder = one(parts[at]);
+    if (holder) got.holders.push(holder); else got.unknown.push(parts[at]);
+    at++;
+  }
   return got;
 }
 
@@ -358,7 +368,8 @@ function secretsBlock() {
   save.addEventListener("click", function () {
     if (!id.value.trim()) { id.focus(); return; }
     // What was typed is read once, now: an edit while the vault is read does not change what this Save writes.
-    var domains = listOf(sites.value), body = { id: id.value.trim() }, typed = secretHoldersTyped(holders2.value), holders = typed.holders;
+    var domains = listOf(sites.value), body = { id: id.value.trim() }, had = ((team.vault.secrets || []).filter(function (s) { return s.id === body.id; })[0] || {}).grants || [];
+    var typed = secretHoldersTyped(holders2.value, had.map(function (grant) { return grant.holder; })), holders = typed.holders;
     // "git" among the sites means the secret is a git credential, as the classic field read it.
     body.kind = domains.indexOf("git") >= 0 ? "git" : null; body.domains = domains.filter(function (site) { return site !== "git"; });
     if (value.value) body.value = value.value;

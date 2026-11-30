@@ -145,4 +145,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   Object.assign(holders!, { focus() {} }); holders!.value = "Nobody"; id!.value = "AIMDR_COPILOT_API_KEY"; save!.press!();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(posts.length, sent, "a holder naming no agent is never saved as a grant");
+  holders!.value = "agent:zed"; save!.press!(); // a holder off this page's roster, as the list shows it
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:zed" }]);
 });
