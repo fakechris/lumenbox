@@ -33,7 +33,7 @@ the sidebar, where the footer shows the sandbox and each agent's row shows what 
 - **Take over:** press *Take over* on the Desktop tab to use the mouse and keyboard yourself.
   Press *Hand back* when you are done.
 - **Copy and paste text:** click inside the desktop and press Ctrl+V (⌘+V on Mac) to paste.
-  Select text on the desktop and copy it with Ctrl+C (⌘+C on Mac), then paste it in the app.
+  Select text on the desktop and copy it with Ctrl+C (⌘+C on Mac) to put it on your own clipboard.
   In the terminal, use Ctrl+Shift+C or Ctrl+Insert to copy; Ctrl+C interrupts the running command.
   If the desktop says the text is on the sandbox's clipboard, press Shift+Insert or right-click
   and choose *Paste* in the sandbox. Update the sandbox to paste directly. On a touchscreen,

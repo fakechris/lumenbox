@@ -251,7 +251,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.desk.stopRecording": ["停止录屏", "Stop recording"],
   "ui.next.desk.recordingNow": ["正在录到{file}", "Recording to {file}"],
   "ui.next.desk.recorded": ["已保存{file}，在“文件”里", "Saved {file}; it is under Files"],
-  "ui.next.desk.clipboardHint": ["在桌面直接用 Ctrl/⌘+V 粘贴。复制桌面文字后，切回应用即可粘贴。", "Paste directly on the desktop with Ctrl/⌘+V. Copy text there, then paste it back in the app."],
+  "ui.next.desk.clipboardHint": ["在桌面里复制的文字会直接进入你自己的剪贴板。用 Ctrl/⌘+V 粘贴进桌面。", "Text you copy on the desktop lands on your own clipboard. Paste into the desktop with Ctrl/⌘+V."],
   "ui.next.desk.terminalCopyHint": ["终端里用 Ctrl+Shift+C 复制", "In the terminal, use Ctrl+Shift+C to copy."],
   "ui.next.desk.pastePlaceholder": ["手动传送剪贴板文字", "Clipboard text (manual transfer)"],
   "ui.next.desk.paste": ["送进去", "Send in"],

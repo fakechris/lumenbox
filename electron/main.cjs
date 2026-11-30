@@ -38,6 +38,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { desktopAuth } = require("./ui-auth.cjs");
+const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { dockSignals, shellWordsReader } = require("./dock-signals.cjs");
 const { syncLoginItem } = require("./login-item.cjs");
 const { windowOpenAction } = require("./external-links.cjs");
@@ -506,6 +507,7 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") },
   });
   mainWindow.setMenuBarVisibility(false);
+  restrictClipboard(mainWindow.webContents.session, new URL(PAGE).origin);
   // The Manual link and any other off-origin link open in the system browser: not a bare
   // child window, and not in place of the app when a link has no target="_blank".
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
