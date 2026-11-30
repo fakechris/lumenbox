@@ -127,7 +127,7 @@ test("a desktop roster from before editions with one Admin and no organisation t
     openRoster({ desktop, path, codePath, bootstrap: { ensure: () => false }, reload: () => logs.push("reload"), log: line => logs.push(line) });
     return logs;
   };
-  const chris = { id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] };
+  const chris = { id: "chris", name: "Chris", role: "admin" as const, identities: ["web:chris"] };
   try {
     writeFileSync(path, JSON.stringify({ principals: [chris] }));
     const first = start(true);
@@ -163,7 +163,7 @@ test("a desktop roster from before editions with one Admin and no organisation t
     const several = same({ principals: [chris, { id: "feishu:ann", name: "Ann", role: "driver", identities: ["feishu:ann"] }] }, true, "two people");
     assert.equal(several.evidence.why, "people");
     assert.ok(several.logs.some(line => line.startsWith("edition:") && line.includes("stays an organisation")), "the ambiguous start says so");
-    assert.equal(same({ principals: [{ ...chris, role: "driver" }] }, true, "one person who is not an Admin").evidence.why, "people");
+    assert.equal(same({ principals: [{ ...chris, role: "driver" as const }] }, true, "one person who is not an Admin").evidence.why, "people");
     const traces: Record<string, string> = {
       "activations.jsonl": "{}\n", "directory.json": "[]", "guests.jsonl": "{}\n", "guest-turns.jsonl": "{}\n", "invites.json": JSON.stringify({ invites: [{ role: "driver" }] }),
       "connect.json": JSON.stringify({ nodes: [{ id: "n1" }] }), "personal-boxes/p1.token": "x",
