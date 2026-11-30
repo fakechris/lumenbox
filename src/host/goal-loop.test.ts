@@ -200,6 +200,21 @@ test("a failed continuation is retried with backoff, and after the retries the g
   } finally { h.cleanup(); }
 });
 
+test("a continuation a person stopped pauses the goal at once: no retry undoes the Stop (INV-2421)", async () => {
+  const h = harness();
+  try {
+    h.loop.onTurnFinished("nova"); h.fire();
+    const wake = h.wakes.at(-1)!;
+    h.loop.turnStarting("nova", CONV, [{ id: "g1", fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
+    await h.loop.turnEnded({ marker: wake.goal!, how: "aborted", stopReason: "person", worked: true });
+    assert.equal(h.pursuit().status, "paused");
+    assert.equal(h.pursuit().pausedReason, "person");
+    assert.equal(h.timers.length, 0, "nothing is scheduled to run it again");
+    h.loop.onTurnFinished("nova");
+    assert.equal(h.wakes.length, 1, "and the turn ending does not start the next continuation");
+  } finally { h.cleanup(); }
+});
+
 test("at the continuation limit the last turn is finish-only, its report reaches the person, and the goal pauses", async () => {
   const h = harness();
   try {

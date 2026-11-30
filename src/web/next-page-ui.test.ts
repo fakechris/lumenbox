@@ -15,6 +15,7 @@ import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
+import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
@@ -341,8 +342,15 @@ test("the working line says what the tool is doing in the reader's language, nev
 
 function chatComposerTest() {
   const input = { value: "", style: { height: "" }, scrollHeight: 70 };
-  const status = { hidden: true, textContent: "" }, send = { disabled: false }, navigator = { onLine: true };
-  const nodes = { "composer-text": input, "composer-menu": { hidden: false }, "composer-send-status": status, "composer-send": send };
+  const status = { hidden: true, textContent: "" }, navigator = { onLine: true };
+  // The send button, which is Stop while the agent works and the box is empty (INV-2421).
+  const send = {
+    disabled: false, type: "submit", title: "", text: "", stop: false, press: undefined as undefined | ((event: unknown) => void),
+    classList: { toggle(_name: string, on: boolean) { send.stop = on; }, contains: () => send.stop },
+    replaceChildren() { send.text = ""; }, appendChild(node: { text?: string }) { send.text += node.text ?? ""; },
+    addEventListener(_name: string, run: (event: unknown) => void) { send.press = run; },
+  };
+  const nodes = { "composer-text": input, "composer-menu": { hidden: false }, "composer-send-status": status, "composer-send": send, "reply-to": { hidden: true, replaceChildren() {} } };
   const posts: Array<{ path: string; body: unknown; accept: () => void; reject: (e: Error) => void }> = [];
   const postJson = (path: string, body: unknown) => new Promise<void>((accept, reject) => posts.push({ path, body, accept, reject }));
   const rows: Array<{ id: string; assigneeId: string }> = [];
@@ -353,10 +361,11 @@ function chatComposerTest() {
     need, watchOnly: () => false, composerCanSend: async () => true, rereadRole: () => {},
     waitsOnPerson: () => true, pendingCards: () => [],
     sayNeed: (row: { id: string }, text: string) => postJson("/api/tasks/update", { id: row.id, note: text }),
-    postJson,
+    postJson, render: () => {}, failed: () => {},
+    el: (_tag: string, _cls: string, text?: string) => ({ text: text ?? "" }), document: { createTextNode: (text: string) => ({ text }) },
     t: (key: string, args?: { error: string }) => args?.error && key.endsWith("sendRefused") ? key + ": " + args.error : key,
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_DOCK_JS, context);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_DOCK_JS + NEXT_STOP_JS, context);
   const chat = context.chat as { agentId: string; conversation: string; entries: unknown[]; live: unknown; jump: boolean };
   const go = (id: string, conversation = "main") => {
     chat.agentId = id; chat.conversation = conversation;
@@ -373,6 +382,40 @@ function chatComposerTest() {
   go("ada");
   return { input, status, send, navigator, posts, chat, go, press, settle, loaded, withCard, need, replyTarget, context };
 }
+
+// INV-2421: the only way to stop was "Stop this turn" beside the working line, and a press changed nothing until the turn
+// ended on its own. Stop is where Send is, as in every chat product, and the press shows before the server answers.
+test("while it works an empty box's button is Stop, a press shows at once and holds until the turn ends, and Esc stops after a reply mark (INV-2421)", () => {
+  const f = chatComposerTest(), say = (type: string, extra = {}) => vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type, ...extra });
+  f.context.render = () => vm.runInContext("syncChatComposer(chatTarget())", f.context);
+  f.context.loadThread = f.context.render; // the re-read a turn's end asks for draws the page again
+  vm.runInContext("stopStart()", f.context);
+  assert.deepEqual([f.send.text, f.send.type], ["ui.next.act.send", "submit"], "idle: Send");
+  say("turn_started"); say("tool_start", { tool: "WebFetch" });
+  assert.deepEqual([f.send.text, f.send.type, f.send.title], ["ui.next.chat.stop", "button", "ui.next.chat.stopHint"], "working, nothing typed: Stop, saying what it stops");
+  f.input.value = "and June"; vm.runInContext("renderStopSend()", f.context);
+  assert.deepEqual([f.send.text, f.send.type], ["ui.next.act.send", "submit"], "words in the box are sent (queued), not a stop");
+  f.input.value = ""; vm.runInContext("renderStopSend()", f.context);
+  f.send.press!.call(f.send, { preventDefault() {} });
+  assert.deepEqual([f.send.text, f.send.disabled], ["ui.next.chat.stopping", true], "in the same task as the press, before any answer");
+  assert.equal(vm.runInContext("stoppingLine()", f.context), "ui.next.chat.stoppingStep", "and the working line names the step it waits on");
+  assert.equal(JSON.stringify(f.posts.map(post => [post.path, post.body])), JSON.stringify([["/api/stop", { agent: "ada" }]]));
+  f.send.press!.call(f.send, { preventDefault() {} });
+  assert.equal(f.posts.length, 1, "a second press asks nothing more");
+  say("turn_interrupted");
+  assert.equal(f.send.text, "ui.next.chat.stopping", "interrupted is not over: the step it waits on may still be running");
+  say("turn_finished");
+  assert.deepEqual([f.send.text, f.send.disabled], ["ui.next.act.send", false], "ended: Send again");
+  say("turn_started");
+  assert.equal(f.send.text, "ui.next.chat.stop", "the next turn starts unstopped");
+  f.need.replying = "card";
+  assert.equal(vm.runInContext("composerEscape()", f.context), true);
+  assert.deepEqual([f.need.replying, f.posts.length], ["", 1], "Esc leaves the reply to the card first");
+  assert.equal(vm.runInContext("composerEscape()", f.context), true);
+  assert.deepEqual([f.posts.length, f.send.text], [2, "ui.next.chat.stopping"], "then Esc in the empty box stops");
+  say("turn_finished");
+  assert.equal(vm.runInContext("composerEscape()", f.context), false, "with nothing running Esc does nothing");
+});
 
 test("drafts follow the exact agent and conversation, including explicit @ routing (INV-2106)", async () => {
   const f = chatComposerTest();

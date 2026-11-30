@@ -112,8 +112,13 @@ import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
+import { unlessStopped } from "./stop.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
 import { fetchXPost, XResolversUnavailable, xStatusRef } from "./x-post.ts";
+
+/** A shell command a person stopped (INV-2421): not waited for, and ended if it would have run on as a job. */
+const STOPPED_COMMAND = "Not finished: a person pressed Stop while this command ran. It is being ended; its output was not kept.";
+const personStopped = (context: ToolContext) => context.policy?.isStopped(context.agent.id) === true;
 
 /** How long a shell command holds a turn before it runs on as a job (INV-1461); AGENTBOX_FOREGROUND_MS, default 10 s. */
 function foregroundWindowMs(): number {
@@ -2674,7 +2679,7 @@ export async function dispatchTool(
         };
       }
       const foregroundMs = foregroundWindowMs();
-      const result = await box.exec(command, {
+      const running = box.exec(command, {
         cwd: input.cwd ? String(input.cwd) : undefined,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
@@ -2689,6 +2694,12 @@ export async function dispatchTool(
         actor: `agent:${context.agent.id}`,
         ...callFor(context),
       });
+      const result = await unlessStopped(running, context.signal, () => personStopped(context));
+      // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
+      if (result === undefined) {
+        void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
+        return { text: STOPPED_COMMAND, isError: true, outcome: "failed" };
+      }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
       const ending = { /* the policy the agent declared, or wake_on_failure; a command that only waits is recorded and the agent pointed at Jobs wait (INV-1613) */ onEnd: isWaitOnly(command) ? "record" as const : parseOnEnd(input.on_end) ?? "wake_on_failure" as const, waitOnly: isWaitOnly(command) };
       if (result.still_running !== undefined) context.jobWatch?.watch({ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: result.still_running.job_id, command, onEnd: context.work && !ending.waitOnly && parseOnEnd(input.on_end) === undefined ? "wake" : ending.onEnd, ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}) });
@@ -3280,11 +3291,13 @@ export async function dispatchTool(
       if (action !== "wait") {
         return { text: `Unknown Jobs action: ${action}. Use list, wait or kill.`, isError: true };
       }
-      const waited = await box.waitForJob({
+      const waited = await unlessStopped(box.waitForJob({
         job_id: jobId,
         ...(input.until !== undefined ? { until: String(input.until) } : {}),
         ...(input.timeout_ms !== undefined ? { timeout_ms: Number(input.timeout_ms) } : {}),
-      });
+      }), context.signal, () => personStopped(context));
+      // Only the wait ends with a Stop; the job, like any background work, keeps running (INV-2421).
+      if (waited === undefined) return { text: `Stopped waiting: a person pressed Stop. ${jobId} keeps running.`, isError: true };
       const settled = await observe(waited);
       // A delegated engine's log is its event stream; what a reader wants from it is the outcome
       // and the answer, so those come first and the raw tail only when there is no answer.

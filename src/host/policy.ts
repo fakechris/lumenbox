@@ -48,6 +48,9 @@ import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooL
 import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
 import { isHostCommand } from "./local-tool-names.ts";
 
+/** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
+export const STOPPED_REASON = "A person stopped this turn. Do not continue, retry, or start related work; report where you got to and end the turn.";
+
 export { describeRequest, fingerprintOf, MAX_APPROVABLE_DESCRIPTION, tooLargeToApprove } from "./policy-describe.ts"; export type { PolicyLimits } from "./policy-limits.ts";
 
 /**
@@ -436,12 +439,7 @@ export class PolicyGate {
     // call that happened to come next.
     if (this.stopped.has(request.agentId)) {
       return {
-        decision: {
-          allow: false,
-          reason:
-            "A person stopped this turn. Do not continue, retry, or start related work; " +
-            "report where you got to and end the turn.",
-        },
+        decision: { allow: false, reason: STOPPED_REASON },
       };
     }
 

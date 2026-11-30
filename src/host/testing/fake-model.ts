@@ -76,7 +76,7 @@ export function fakeModel(
         }
         return options.create({ index: created++, params });
       },
-      stream(params: Anthropic.MessageCreateParams) {
+      stream(params: Anthropic.MessageCreateParams, request: { signal?: AbortSignal } = {}) {
         // The messages array is snapshotted because the turn loop keeps appending to
         // the same array across rounds — holding the reference made every captured
         // request look identical to the last one.
@@ -120,7 +120,13 @@ export function fakeModel(
           finalMessage: async () => {
             settle();
             if (refusal !== undefined) throw refusal;
-            return answer as Anthropic.Message | Promise<Anthropic.Message>;
+            // An answer still coming ends when the request is aborted, as the SDK's does (INV-2421: Stop mid-stream).
+            const signal = request.signal;
+            if (signal === undefined || !(answer instanceof Promise)) return answer as Anthropic.Message;
+            return Promise.race([answer, new Promise<never>((_, reject) => {
+              const abort = () => reject(Object.assign(new Error("Request was aborted."), { name: "AbortError" }));
+              if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
+            })]);
           },
         };
       },
