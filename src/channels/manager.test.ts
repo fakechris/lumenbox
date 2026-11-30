@@ -1796,6 +1796,7 @@ test("explicit additions get tracked follow-up tasks; 停 remains a control comm
   const steers: string[] = [];
   const stops: (string | undefined)[] = [];
   const opened: string[] = [];
+  const asked: string[] = [];
   let release: () => void = () => {};
   const manager = new ChannelManager({
     mayDrive: () => true,
@@ -1803,7 +1804,8 @@ test("explicit additions get tracked follow-up tasks; 停 remains a control comm
     // when the follow-ups arrive. Later asks answer at once.
     ask: (() => {
       let first = true;
-      return async () => {
+      return async (_agent: string | undefined, text: string) => {
+        asked.push(text);
         if (first) {
           first = false;
           await new Promise<void>(resolve => {
@@ -1857,6 +1859,14 @@ test("explicit additions get tracked follow-up tasks; 停 remains a control comm
   const idleStop = await adapter.inject({ ...room, messageId: "m5", text: "停" });
   assert.match(String(idleStop ?? ""), /没有正在做的事/);
   assert.equal(stops.length, 1);
+
+  // A command is the whole message (INV-2490): a path that starts with one is work, sent as it was written.
+  for (const [n, text] of ["/stop/x", "/root/aimdr_0.2.0_linux_amd64"].entries()) {
+    const reply = await adapter.inject({ ...room, messageId: `m${6 + n}`, text });
+    await manager.idle();
+    assert.equal(reply, undefined, text);
+  }
+  assert.deepEqual([stops.length, asked.slice(-2)], [1, ["/stop/x", "/root/aimdr_0.2.0_linux_amd64"]]);
 });
 
 test("a fresh request while work runs queues as its own task, visibly, and runs when the conversation is free", async () => {

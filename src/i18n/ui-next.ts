@@ -244,8 +244,6 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.composer.modelSettings": ["设置 → 模型", "Settings → Model"],
   "ui.next.composer.watchOnly": ["你可以观看，不能操作。要让它做事，请找操作者或管理员。", "You can watch, not act. To have it do something, ask a driver or an admin."],
   "ui.next.composer.roleChanged": ["你的角色已改为{role}。", "Your role is now {role}."],
-  "ui.next.composer.noSkill": ["没有匹配的技能", "No skill matches"],
-  "ui.next.composer.noAgent": ["这个沙盒里没有这个智能体", "No agent by that name in this sandbox"],
   "ui.next.desk.take": ["我来操作", "Take over"],
   "ui.next.desk.handBack": ["交还给它", "Hand it back"],
   "ui.next.desk.taken": ["桌面在你手里了；{name}这段时间不会动它", "The desktop is yours; {name} will not touch it meanwhile"],
