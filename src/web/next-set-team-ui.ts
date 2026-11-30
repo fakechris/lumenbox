@@ -311,7 +311,7 @@ function secretHoldersTyped(text, held) {
   ids.forEach(function (id) { var name = String(agents[id].name || ""); if (name.indexOf(",") >= 0) commaNamed[low(name)] = (commaNamed[low(name)] || []).concat([id]); });
   var one = function (said) {
     if (said === "*" || said.indexOf("agent:") === 0 || said.indexOf("principal:") === 0 || held.indexOf(said) >= 0) return said;
-    var had = held.filter(function (h) { return h === "agent:" + said || secretHolder(h).toLowerCase() === said.toLowerCase(); });
+    var had = held.filter(function (h) { return h === "agent:" + said || (!agents[h.slice(6)] && secretHolder(h).toLowerCase() === said.toLowerCase()); });
     if (had.length === 1) return had[0];
     var found = ids.filter(function (id) { return id.toLowerCase() === said.toLowerCase() || String(agents[id].name || "").toLowerCase() === said.toLowerCase(); });
     return found.length === 1 ? "agent:" + found[0] : null;
