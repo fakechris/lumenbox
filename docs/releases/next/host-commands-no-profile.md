@@ -1,4 +1,0 @@
-section: Security
-inv: INV-2408
-
-- A command an agent runs on this computer (`RunOnHost`, `local_run`, this computer's native environment) no longer runs your shell profile each time. Your login shell runs once when LumenBox or the daemon starts, and only its `PATH` is kept. Anything your profile exports, such as a key, no longer reaches the command, and anything it prints no longer ends up in the output. The native environment's daemon now starts with a minimal environment, so a model key or the app's own token is no longer in its environment either. A lifecycle hook (`~/.agentbox/hooks.json`) now gets a minimal environment plus the variables it names, instead of the server's whole environment. On Linux a sandboxed command cannot read another process's environment. On macOS it still can (docs/06), so keep keys in Settings or the vault, not in the environment you start LumenBox from.
