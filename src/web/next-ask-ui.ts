@@ -31,6 +31,8 @@ export const NEXT_ASK_CSS = `
 .card-ask .ask-how ol { margin: 4px 0; padding-left: 20px; }
 .card-ask .ask-how a { overflow-wrap: anywhere; }
 .needdock:has(> .card-ask) { max-height: 50vh; }
+/* Opened, the whole card scrolls with Save kept in view: the fields keep their height rather than squeezing under the details. */
+.needdock[data-open] .card-ask .ask-items { flex: none; overflow: visible; }
 `;
 
 export const NEXT_ASK_JS = `
