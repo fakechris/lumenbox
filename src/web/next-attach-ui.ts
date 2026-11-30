@@ -27,7 +27,7 @@ main.dropping::after {
   content: attr(data-drop); position: absolute; inset: 8px; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--text);
   border-radius: 14px; background: color-mix(in srgb, var(--surface) 88%, transparent); font-size: 15px; z-index: 40; pointer-events: none;
 }
-.msg-me .handed { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .msg-me .handed:first-child { margin-top: 0; }
+.msg-me .handed { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 6px; } .msg-me .handed:first-child { margin-top: 0; }
 .msg-me .handed a { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px; background: rgba(255,255,255,.14); color: inherit; text-decoration: none; font-size: 12.5px; max-width: 260px; }
 .msg-me .handed a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .msg-me .handed a .sz { opacity: .75; flex: none; }
 .msg-me .handed a.pic { padding: 0; background: none; } .msg-me .handed img { display: block; max-width: 180px; max-height: 140px; border-radius: 8px; }
