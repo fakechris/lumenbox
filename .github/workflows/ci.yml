@@ -80,6 +80,10 @@ jobs:
         run: npx playwright-core install --with-deps chromium
       - name: panel layout and first-use guide browser regressions
         run: npm run test:layout
+      # A whole conversation on the real page, both languages (INV-2388, docs/27): what 0.4.14 shipped broken
+      # while every test above was green. About 75 s; release-check is told it ran here.
+      - name: a whole conversation walked on the real page
+        run: npm run walk
 
       # Last, because a build failure is less informative than a type error and takes longer to read.
       - name: build
@@ -97,3 +101,5 @@ jobs:
           RELEASE_CHECK_SKIP_IMAGE: "1"
           # Fragments accumulate on main between releases; the version pull request consumes them.
           RELEASE_CHECK_SKIP_FRAGMENTS: "1"
+          # The conversation walk ran in its own step above, after the layout check (INV-2388).
+          RELEASE_CHECK_SKIP_WALK: "1"

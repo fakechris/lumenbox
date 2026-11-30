@@ -34,6 +34,10 @@
  *     blocks a downloaded app that is not, and the build skips notarizing without a word
  *     when it has no Apple credentials (every release through 0.3.8; skippable per environment)
  *
+ *   - a whole conversation walked on the real page, in both languages, reads right: every typed message is the
+ *     person's bubble in order, no raw value or key, what waits sits above the composer and is counted once (INV-2388;
+ *     `npm run walk`, skippable only with RELEASE_CHECK_SKIP_WALK=1 where another step ran it)
+ *
  * Not here: anything needing a real box or an X server. `npm run smoke` covers those
  * in its disposable eval container and home and takes minutes — it belongs to a release, and this
  * belongs to every build that claims to be one.
@@ -397,6 +401,18 @@ check("the image tag this app pulls exists on Docker Hub before the app ships", 
   }
   requireReleasePlatforms(tag, `${repo}:${version}`);
   note(`${repo}:${version} is on Docker Hub`);
+});
+
+// A whole conversation on the real page, both languages (INV-2388): 0.4.14 shipped with "[object Object]" in the working line
+// and typed messages missing from the thread while every check above and the first-install acceptance were green. It needs
+// a headless Chromium (`npx playwright-core install chromium`), and takes a minute or two; CI runs it in its own step.
+await checkWaiting("a whole conversation walked on the real page reads right, in Chinese and in English (INV-2388)", async () => {
+  if (process.env.RELEASE_CHECK_SKIP_WALK === "1") return note("RELEASE_CHECK_SKIP_WALK=1 — the conversation walk was not run here; run npm run walk before publishing");
+  const { spawnSync } = await import("node:child_process");
+  const run = spawnSync(process.execPath, ["--experimental-transform-types", join(root, "scripts/conversation-walk.mjs")], { cwd: root, encoding: "utf8", timeout: 600_000 });
+  const lines = `${run.stdout ?? ""}${run.stderr ?? ""}`.split("\n").filter(line => /^\s*(FAIL|KNOWN)|^\s{7}\S|conversation walk:|known defect/.test(line));
+  for (const line of lines) note(line.trim());
+  if (run.status !== 0) throw new Error(`npm run walk failed (exit ${run.status ?? run.signal}); RELEASE_CHECK_SKIP_WALK=1 only where another step ran it`);
 });
 
 console.log("");

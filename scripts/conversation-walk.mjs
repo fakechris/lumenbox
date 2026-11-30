@@ -1,0 +1,136 @@
+/**
+ * The release walk (INV-2388): one whole back-and-forth piece of work on the real page, in Chinese and in English, read
+ * step by step. 0.4.14 shipped with `[object Object]` in the working line, typed messages missing from the thread and a
+ * scrambled order while every unit test and the first-install acceptance were green: nothing walked a conversation with
+ * questions, cards, consents and a send-back on the page a person uses. This does, before every release.
+ *
+ * The real web server on a temporary home with a scripted model and an in-memory sandbox (conversation-walk-fixture.ts),
+ * headless Chromium on loopback, an environment built from nothing: no credential, no network, no ~/.agentbox, no Docker.
+ * The steps are scripts/lib/walk-steps.mjs; the conversation is scripts/lib/walk-script.mjs.
+ *
+ *   npm run walk                        both languages, this tree
+ *   npm run walk -- --lang zh           one language
+ *   npm run walk -- --root <dir>        the server of another checkout (an older release), with this walk
+ *   npm run walk -- --out <dir>         where a failing step leaves its screenshot and page text (default: a temp dir)
+ *   npm run walk -- --serial            one language after the other (default: both at once, each on its own server)
+ *   npm run walk -- --only <regex>      only the steps whose names match (to look into one; a release runs them all)
+ *
+ * Prints one line per step; on a failure, which step, what was expected and what was seen, and exits 1.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { invariants, read, until } from "./lib/walk-page.mjs";
+import { SAYS, WORDS } from "./lib/walk-script.mjs";
+import { launchBrowser, startFixture } from "./lib/walk-server.mjs";
+import { STEPS } from "./lib/walk-steps.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const arg = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
+const root = resolve(arg("--root") ?? join(here, ".."));
+const langs = arg("--lang") ? [arg("--lang")] : ["zh", "en"];
+/** --only <regex>: just the steps whose names match, for finding out why one failed. A release runs them all. */
+const only = arg("--only") ? new RegExp(arg("--only")) : undefined;
+const out = arg("--out") ?? mkdtempSync(join(tmpdir(), "lumen-walk-run-"));
+mkdirSync(out, { recursive: true });
+
+/** The page's words, from the tree under test where it has them, else from this one. */
+async function messages() {
+  const load = async dir => { try { return (await import(pathToFileURL(join(dir, "src/i18n/messages.ts")).href)).MESSAGES; } catch { return undefined; } };
+  const mine = await load(join(here, "..")), theirs = root === resolve(here, "..") ? mine : await load(root);
+  return { zh: { ...mine.zh, ...theirs?.zh }, en: { ...mine.en, ...theirs?.en } };
+}
+const fill = (text, vars = {}) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
+const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox"];
+
+async function walk(lang, browser, words) {
+  const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts") });
+  const headers = { authorization: "Bearer walk", "x-agentbox-user": "web:chris" };
+  const failures = [];
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: headers });
+  const page = await context.newPage(), errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const c = {
+    page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [],
+    t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
+    seen: () => read(page),
+    send: async text => { await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(text); await page.waitForTimeout(250); },
+    idle: async () => { await until(page, async () => (await page.locator(".livebar").count()) === 0, 45000, 150); await page.waitForTimeout(500); },
+    dockButton: async label => { await page.locator("#dock button", { hasText: label }).first().click({ timeout: 5000 }); await page.waitForTimeout(250); },
+    get: async path => (await fetch(fixture.meta.base + path, { headers })).json(),
+    api: async (path, body, extra = {}) => {
+      const response = await fetch(fixture.meta.base + path, { method: "POST", headers: { ...headers, ...extra, "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error(`${path}: ${response.status} ${(await response.text()).slice(0, 200)}`);
+      return response.json().catch(() => ({}));
+    },
+    turns: () => c.lastTurns,
+    fetchTurns: async () => (await fetch(fixture.meta.model + "/walk/turns")).json(),
+    open: async () => {
+      await page.goto(`${fixture.meta.base}/?ui=next&lang=${lang}&agent=${fixture.meta.agent}`);
+      await page.waitForSelector(".agent"); await page.locator(".agent", { hasText: "Ada" }).first().click(); await page.waitForTimeout(900);
+    },
+  };
+  const check = async (step, when) => {
+    c.lastTurns = await (await fetch(fixture.meta.model + "/walk/turns")).json();
+    const seen = await read(page);
+    const problems = [...invariants(seen, { said: c.said, lang, needs: step.needs, allowEnglish: ALLOW_ENGLISH }), ...(await step.expect(c, seen)), ...errors.splice(0).map(e => `page error: ${e}`)];
+    if (problems.length === 0) return true;
+    const slug = `${lang}-${String(failures.length + 1).padStart(2, "0")}`;
+    await page.screenshot({ path: join(out, `${slug}.png`) }).catch(() => {});
+    const board = await c.get("/api/tasks").catch(() => ({}));
+    const rows = (Array.isArray(board) ? board : board.tasks ?? []).map(task => JSON.stringify({ id: task.id, title: task.title, status: task.status, receipt: task.receipt, history: task.history?.slice(-3) }));
+    const held = await c.get("/api/policy").then(got => (got.pending ?? []).map(one => `${one.id} ${one.description}`), () => []);
+    const drawn = await page.evaluate(() => JSON.stringify({ cards: typeof cards === "object" ? cards.approvals.map(one => one.id) : null, paged: typeof need === "object" ? need.page : null })).catch(() => "");
+    const parts = [`${step.name}${when}`, problems.join("\n"), `--- page text ---\n${seen.visible}`, `--- the board ---\n${rows.join("\n")}`,
+      `--- held by the gate ---\n${held.join("\n")}`, `--- what the page holds ---\n${drawn}`];
+    writeFileSync(join(out, `${slug}.txt`), `${parts.join("\n\n")}\n`);
+    failures.push({ step: step.name + when, problems });
+    console.log(`  FAIL ${lang} ${step.name}${when}`);
+    for (const problem of problems) console.log(`       ${problem}`);
+    console.log(`       (screenshot and page text: ${join(out, slug)}.png/.txt)`);
+    return false;
+  };
+  try {
+    await c.open();
+    for (const step of STEPS) {
+      if (only && !only.test(step.name)) continue;
+      if (step.when && !step.when(c)) { console.log(`  skip ${lang} ${step.name} (this tree has no such thing)`); continue; }
+      const at = Date.now();
+      try { await step.act(c); } catch (error) {
+        failures.push({ step: step.name, problems: [String(error.message ?? error).split("\n")[0]] });
+        console.log(`  FAIL ${lang} ${step.name}\n       could not do it: ${String(error.message ?? error).split("\n")[0]}`);
+        await page.screenshot({ path: join(out, `${lang}-stuck.png`) }).catch(() => {});
+        break;
+      }
+      if (step.said) c.said.push(step.said(c));
+      let ok = await check(step, "");
+      if (ok && step.reload) { await c.open(); ok = await check(step, ` (after a reload ${step.reload})`); }
+      const known = ok && step.known ? step.known(c) : undefined;
+      if (known) { console.log(`  KNOWN ${lang} ${step.name}: ${known}`); knownSeen.push(`${lang}: ${step.name}: ${known}`); continue; }
+      if (ok) console.log(`  ok   ${lang} ${step.name}${step.reload ? ` · reloaded ${step.reload}` : ""}${step.note ? ` · ${step.note(c)}` : ""} (${((Date.now() - at) / 1000).toFixed(1)} s)`);
+    }
+  } finally {
+    await context.close();
+    if (failures.length) writeFileSync(join(out, `${lang}-server.log`), fixture.log());
+    await fixture.stop();
+  }
+  console.log(`${lang}: ${failures.length ? `${failures.length} step(s) failed` : "every step as it should be"} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
+  return failures;
+}
+
+process.once("SIGINT", () => process.exit(130)); // so the servers' exit handlers run (walk-server.mjs)
+const words = await messages(), browser = await launchBrowser(), began = Date.now();
+let failed = 0;
+/** Defects this walk knows about and reports without failing, each named in the step that sees it (walk-steps.mjs `known`). */
+const knownSeen = [];
+try {
+  console.log(`conversation walk: ${root}`);
+  // The two languages at once, each on its own server and home: half the wall time. --serial walks one after the other.
+  if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words)).length;
+  else failed = (await Promise.all(langs.map(lang => walk(lang, browser, words)))).reduce((n, list) => n + list.length, 0);
+} finally { await browser.close(); }
+for (const line of knownSeen) console.log(`known defect, not a failure of this walk: ${line}`);
+if (!failed && !arg("--out")) rmSync(out, { recursive: true, force: true }); // nothing to look at: leave nothing behind
+console.log(`conversation walk: ${failed ? `${failed} failure(s); see ${out}` : "passed"} in ${((Date.now() - began) / 1000).toFixed(0)} s`);
+process.exit(failed ? 1 : 0);
