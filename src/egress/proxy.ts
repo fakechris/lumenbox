@@ -1,27 +1,31 @@
 /**
  * The proxy inside the box.
  *
- * An ordinary HTTP proxy on loopback, except that it never dials the destination itself: every
- * connection is handed to a relay outside the box, which opens it from wherever the relay runs.
- * That is the point — the box's browser then appears on the user's network instead of on a
- * datacentre address, and anything only reachable from there becomes reachable at all.
+ * An ordinary HTTP proxy on loopback. The one an agent's commands use (port 8791) never dials the
+ * destination itself: every connection is handed to a relay outside the box, which opens it from
+ * wherever the relay runs, so the box appears on the user's network instead of on a datacentre
+ * address. The browser's (port 8792, INV-2368) runs whether or not a relay is named, and every
+ * navigation, redirect hop, subresource, script fetch and WebSocket the browser makes is one stream
+ * here, judged before it is opened (dial.ts): through the relay when there is one, from the box
+ * when there is not.
+ *
+ * One request per connection for plain HTTP: a browser reuses a proxy connection for the next
+ * request, to any host, and a connection already piped to one destination would carry it there
+ * unjudged. The origin is told `Connection: close`, so the next request opens a stream of its own.
  *
  * Loopback only, and deliberately: a proxy listening on the container's other interfaces would
  * be an open proxy for anything that could route to it.
  */
 
-import { createServer, connect as netConnect, type Server, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { tokenFromProxyAuthorization } from "./call.ts";
-import {
-  decodeResponse,
-  encodeRequest,
-  parseProxyTarget,
-  type StreamRequest,
-} from "./protocol.ts";
+import { dialerFor, type DialOptions } from "./dial.ts";
+import { ALLOW_HINT, ALLOW_HINT_ZH } from "./hard-deny.ts";
+import { parseProxyTarget, type StreamRequest } from "./protocol.ts";
 
-export interface ProxyOptions {
-  /** host:port of the relay outside the box. */
-  relay: string;
+export interface ProxyOptions extends DialOptions {
+  /** host:port of the relay outside the box. Optional only for the browser's class (dial.ts). */
+  relay?: string;
   token: string;
   port?: number;
   /**
@@ -31,19 +35,23 @@ export interface ProxyOptions {
    * did before.
    */
   calls?: { resolve(credential: string | undefined): string | undefined };
+  /** A stream a rule refused (INV-2368): boxd tells the agent which address and why, on the action's result. */
+  onRefused?: (refusal: { host: string; port: number; detail: string; call?: string }) => void;
   log?: (line: string) => void;
 }
 
-/** Where box-chrome expects the proxy (docker/box/box-chrome); docs/06 lists it. */
+/** Where an agent's commands find the proxy when a relay is named; docs/06 lists it. */
 export const DEFAULT_PORT = 8791;
-/** A browser opens a lot of these; a stalled relay must not hold them all open forever. */
-const RELAY_TIMEOUT_MS = 20_000;
+/** Where box-chrome sends the browser (docker/box/box-chrome), with or without a relay (INV-2368). */
+export const BROWSER_PORT = 8792;
+/** On an answer the proxy wrote itself rather than the destination: a client may tell the two apart. */
+export const REFUSED_HEADER = "x-lumenbox-proxy";
 /** A request head longer than this is not one. */
 const MAX_HEAD_BYTES = 16_384;
 
 export function startEgressProxy(options: ProxyOptions): Server {
   const log = options.log ?? (() => {});
-  const [relayHost, relayPort] = splitHostPort(options.relay);
+  const dial = dialerFor(options);
 
   const server = createServer(client => {
     client.setNoDelay(true);
@@ -71,6 +79,8 @@ export function startEgressProxy(options: ProxyOptions): Server {
       }
 
       client.off("data", onData);
+      // Held until the stream is open: a body sent while the name resolves must not be emitted to nobody.
+      client.pause();
       const { headers, proxyAuthorization } = splitHeaders(head.subarray(lineEnd + 2, headersEnd));
       const body = head.subarray(headersEnd + 4);
       const rest = target.connect
@@ -87,68 +97,50 @@ export function startEgressProxy(options: ProxyOptions): Server {
           ]);
 
       const call = options.calls?.resolve(tokenFromProxyAuthorization(proxyAuthorization));
-      open(
-        { token: options.token, host: target.host, port: target.port, ...(call !== undefined ? { call } : {}) },
-        target.connect,
-        rest
-      );
+      void open({ token: options.token, host: target.host, port: target.port, ...(call !== undefined ? { call } : {}) }, target.connect, rest);
     };
 
-    const open = (request: StreamRequest, isConnect: boolean, pending: Buffer) => {
-      const relay = netConnect(relayPort, relayHost);
-      relay.setNoDelay(true);
-      relay.setTimeout(RELAY_TIMEOUT_MS, () => relay.destroy(new Error("relay timed out")));
-
-      let response = Buffer.alloc(0);
-      let established = false;
-
-      relay.on("connect", () => relay.write(encodeRequest(request)));
-
-      // Typed wide and narrowed here: a socket's `data` carries a Buffer unless an
-      // encoding was set — it is not set — but newer @types/node describe the listener
-      // as `string | Buffer`, and a build that only typechecks against the version
-      // installed today is a dependency bump waiting to fail (it did: the first
-      // dependabot npm PR after the release gate landed).
-      relay.on("data", (chunk: string | Buffer) => {
-        if (established) return;
-        response = Buffer.concat([response, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
-        let decoded: ReturnType<typeof decodeResponse>;
-        try {
-          decoded = decodeResponse(response);
-        } catch (error) {
-          client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
-          relay.destroy();
-          log(`egress: ${describe(error)}`);
-          return;
+    const open = async (request: StreamRequest, isConnect: boolean, pending: Buffer) => {
+      let dialed: Awaited<ReturnType<typeof dial>>;
+      try {
+        dialed = await dial(request);
+      } catch (error) {
+        dialed = { refused: describe(error), policy: false };
+      }
+      if ("refused" in dialed) {
+        log(`egress: ${request.host}:${request.port} refused (${dialed.refused})`);
+        if (dialed.policy) {
+          try {
+            options.onRefused?.({ host: request.host, port: request.port, detail: dialed.refused, ...(request.call !== undefined ? { call: request.call } : {}) });
+          } catch {
+            // A record must never decide a stream.
+          }
         }
-        if (!decoded) return;
-
-        established = true;
-        relay.setTimeout(0);
-        if (!decoded.ok) {
-          log(`egress: ${request.host}:${request.port} refused (${decoded.detail})`);
-          client.end(`HTTP/1.1 502 Bad Gateway\r\n\r\n${decoded.detail}\r\n`);
-          relay.destroy();
-          return;
-        }
-
-        // CONNECT gets its own 200 so the client starts TLS; a plain request does not, since
-        // the destination's own response is what follows.
-        if (isConnect) client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-        if (pending.length > 0) relay.write(pending);
-        if (decoded.rest.length > 0) client.write(decoded.rest);
-
-        relay.pipe(client);
-        client.pipe(relay);
-      });
-
+        // A page the browser shows for a plain request; a CONNECT's body is not shown, which is why
+        // boxd puts the same sentence on the action's result.
+        const text = dialed.policy ? `Not opened: ${dialed.refused}.\r\n${dialed.refused.includes(ALLOW_HINT) ? `${ALLOW_HINT_ZH}\r\n` : ""}` : `${dialed.refused}\r\n`;
+        const status = dialed.policy ? "403 Forbidden" : "502 Bad Gateway";
+        const marked = `${REFUSED_HEADER}: ${dialed.policy ? "refused" : "failed"}`;
+        client.end(`HTTP/1.1 ${status}\r\n${marked}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);
+        return;
+      }
+      const upstream = dialed.socket;
+      upstream.setNoDelay(true);
+      // CONNECT gets its own 200 so the client starts TLS; a plain request does not, since
+      // the destination's own response is what follows.
+      if (isConnect) client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (pending.length > 0) upstream.write(pending);
+      if (dialed.rest.length > 0) client.write(dialed.rest);
+      upstream.pipe(client);
+      client.pipe(upstream);
+      upstream.resume();
+      client.resume();
       const drop = () => {
-        relay.destroy();
+        upstream.destroy();
         client.destroy();
       };
-      relay.on("error", error => {
-        if (!established) client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
-        log(`egress: relay error for ${request.host}:${request.port}: ${describe(error)}`);
+      upstream.on("error", error => {
+        log(`egress: stream error for ${request.host}:${request.port}: ${describe(error)}`);
         drop();
       });
       client.on("error", drop);
@@ -159,7 +151,7 @@ export function startEgressProxy(options: ProxyOptions): Server {
   });
 
   server.listen(options.port ?? DEFAULT_PORT, "127.0.0.1", () => {
-    log(`egress proxy on 127.0.0.1:${options.port ?? DEFAULT_PORT} via ${options.relay}`);
+    log(`egress proxy on 127.0.0.1:${options.port ?? DEFAULT_PORT} ${options.relay !== undefined ? `via ${options.relay}` : "from this box"}${options.class !== undefined ? ` (${options.class})` : ""}`);
   });
   return server;
 }
@@ -168,6 +160,7 @@ export function startEgressProxy(options: ProxyOptions): Server {
 function splitHeaders(block: Buffer): { headers: string[]; proxyAuthorization: string | undefined } {
   const headers: string[] = [];
   let proxyAuthorization: string | undefined;
+  let upgrade = false;
   for (const header of block.toString("utf8").split("\r\n")) {
     if (header === "") continue;
     const at = header.indexOf(":");
@@ -176,8 +169,12 @@ function splitHeaders(block: Buffer): { headers: string[]; proxyAuthorization: s
       proxyAuthorization = header.slice(at + 1).trim();
       continue;
     }
+    if (name === "upgrade") upgrade = true;
+    if (name === "connection" || name === "proxy-connection" || name === "keep-alive") continue;
     headers.push(header);
   }
+  // One request per stream (see the top of this file); an upgrade keeps its connection, which is then the WebSocket's alone.
+  headers.push(upgrade ? "Connection: Upgrade" : "Connection: close");
   return { headers, proxyAuthorization };
 }
 
@@ -185,18 +182,9 @@ function versionOf(requestLine: string): string {
   return requestLine.split(/\s+/)[2] ?? "HTTP/1.1";
 }
 
-export function splitHostPort(value: string): [string, number] {
-  const at = value.lastIndexOf(":");
-  if (at <= 0) throw new Error(`Not a host:port: ${JSON.stringify(value)}`);
-  const port = Number(value.slice(at + 1));
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`Not a port in ${JSON.stringify(value)}`);
-  }
-  return [value.slice(0, at), port];
-}
-
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 export type { Socket };
+export { splitHostPort } from "./dial.ts";

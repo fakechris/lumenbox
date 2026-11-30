@@ -4,6 +4,7 @@
  * Everything the agent does inside the box goes through here.
  */
 
+import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
 import { BOXD_PROTOCOL, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
 import { isComputerWrite } from "../cua/execution.ts";
@@ -516,7 +517,7 @@ export class BoxClient {
    * that is slow to settle is normal, and the service already bounds its own waits.
    */
   browser(request: BrowserRequest): Promise<BrowserResponse> {
-    return this.post<BrowserResponse>("/browser", request, 120_000);
+    return this.post<BrowserResponse>("/browser", withBrowserSites(request), 120_000);
   }
 
   listDir(path: string, workOnly = false): Promise<ListDirResult> {

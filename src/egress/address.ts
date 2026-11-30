@@ -1,8 +1,10 @@
 /**
  * What an IP address *is*, shared by the host's own fetches (src/host/web.ts) and the egress
- * relay (relay.ts, INV-1343). One classification, two policies on top of it: the host's web
+ * relay (relay.ts, INV-1343). One classification, three policies on top of it: the host's web
  * reader refuses everything inside, the relay refuses only what INV-1224 names (cloud metadata
- * and the host itself) because a box reaching the user's LAN is the relay's reason to exist.
+ * and the host itself) because a box reaching the user's LAN is the relay's reason to exist, and
+ * the box's browser — wherever its names are resolved, relay or box — refuses everything inside
+ * but a private address an operator named (`browserDenied`, hard-deny.ts, INV-2368).
  *
  * An IPv6 address is read as its sixteen bytes, never as a string with a prefix cut off
  * (INV-2363: `::ffff:7f00:1`, the URL parser's spelling of `::ffff:127.0.0.1`, kept its hex tail

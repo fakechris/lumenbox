@@ -70,9 +70,17 @@ test("the headless floor: a page's text without a browser, said as such", async 
   const { title, text } = textOfHtml("<html><head><title> Hello &amp; welcome </title><style>p{}</style></head><body><script>x()</script><h1>Hi</h1><p>One&nbsp;two</p><ul><li>a</li><li>b</li></ul></body></html>");
   assert.equal(title, "Hello & welcome");
   assert.equal(text, "Hi\nOne two\na\nb");
-  const page = await headlessFetch("https://example.test/x", async () => ({ ok: true, status: 200, url: "https://example.test/x/", text: async () => "<title>T</title><p>body</p>" }));
+  // Each redirect is a request of its own (INV-2368): the proxy behind `get` judges every hop.
+  const asked: string[] = [];
+  const page = await headlessFetch("https://example.test/x", async url => {
+    asked.push(url.href);
+    return url.pathname === "/x" ? { status: 301, location: "/x/", body: "" } : { status: 200, body: "<title>T</title><p>body</p>" };
+  });
   assert.deepEqual(page, { url: "https://example.test/x/", title: "T", text: "body" });
-  await assert.rejects(headlessFetch("https://example.test/gone", async () => ({ ok: false, status: 404, url: "", text: async () => "" })), /HTTP 404/);
+  assert.deepEqual(asked, ["https://example.test/x", "https://example.test/x/"]);
+  await assert.rejects(headlessFetch("https://example.test/gone", async () => ({ status: 404, body: "" })), /HTTP 404/);
+  await assert.rejects(headlessFetch("https://example.test/loop", async () => ({ status: 302, location: "/loop", body: "" })), /redirected more than 5 times/);
+  await assert.rejects(headlessFetch("https://example.test/f", async () => ({ status: 302, location: "file:///etc/passwd", body: "" })), /file:, which it does not follow/);
   assert.match(HEADLESS_NOTE, /no login state/);
 });
 

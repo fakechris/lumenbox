@@ -93,11 +93,28 @@ test("a tenant gets a pod, a service, three PVCs and a secret, all named and lab
     assert.deepEqual(kinds, ["secret", "pvc", "pvc", "pvc", "service", "networkpolicy", "pod"]);
 
     // Ingress only from the control plane: another tenant's pod carries no such label (INV-1692).
-    assert.deepEqual(fake.policies.get(name)?.spec, {
+    // Egress: DNS, the control plane, and the internet without the inside (INV-2368).
+    const policy = fake.policies.get(name)?.spec as { egress: { to?: { ipBlock?: { cidr: string; except: string[] } }[] }[] } & Record<string, unknown>;
+    assert.deepEqual({ ...policy, egress: undefined }, {
       podSelector: { matchLabels: { "app.kubernetes.io/instance": name } },
-      policyTypes: ["Ingress"],
+      policyTypes: ["Ingress", "Egress"],
       ingress: [{ from: [{ podSelector: { matchLabels: { "agentbox/role": "control" } } }] }],
+      egress: undefined,
     });
+    assert.deepEqual(policy.egress[1], { to: [{ podSelector: { matchLabels: { "agentbox/role": "control" } } }] });
+    const { classifyAddress } = await import("../egress/address.ts");
+    const blocks = policy.egress.flatMap(rule => rule.to ?? []).flatMap(peer => (peer.ipBlock !== undefined ? [peer.ipBlock] : []));
+    assert.deepEqual(blocks.map(block => block.cidr), ["0.0.0.0/0", "::/0"]);
+    // Every excepted range is one the shared classifier calls inside, and every inside class a pod can reach is excepted.
+    const excepted = blocks.flatMap(block => block.except);
+    for (const cidr of excepted) assert.notEqual(classifyAddress(cidr.split("/")[0]!.replace(/::$/, "::1")), "public", cidr);
+    for (const [address, cidr] of [["10.96.0.1", "10.0.0.0/8"], ["172.17.0.1", "172.16.0.0/12"], ["192.168.1.1", "192.168.0.0/16"], ["100.64.0.10", "100.64.0.0/10"], ["169.254.169.254", "169.254.0.0/16"], ["fd00:ec2::254", "fc00::/7"], ["fe80::1", "fe80::/10"]] as const) {
+      assert.ok(excepted.includes(cidr), `${address} (${classifyAddress(address)}) is excepted by ${cidr}`);
+    }
+    // And the deployment guide tells an operator the same ranges, and what enforcing them needs.
+    const readme = (await import("node:fs")).readFileSync(new URL("../../deploy/kubernetes/README.md", import.meta.url), "utf8");
+    for (const cidr of excepted) assert.ok(readme.includes(`\`${cidr}\``), `README lists ${cidr}`);
+    assert.match(readme, /needs a CNI that enforces NetworkPolicy, Egress included/);
 
     // And the service selects exactly this pod, no other tenant's.
     assert.deepEqual(fake.services.get(name)?.spec.selector, { "app.kubernetes.io/instance": name });

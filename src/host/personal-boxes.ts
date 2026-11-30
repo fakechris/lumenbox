@@ -59,6 +59,8 @@ export interface PersonalBoxDriver {
    * the box's token for its next start (a Kubernetes Secret). Docker passes it at creation from the file, so optional.
    */
   keepToken?(record: PersonalBoxRecord): Promise<void>;
+  /** Carry the installation's private sites for the browser into the platform's network rules (a Kubernetes NetworkPolicy, INV-2368). Docker has none to carry. */
+  allowBrowserSites?(sites: readonly string[]): Promise<void>;
 }
 export class PersonalBoxStartError extends Error {
   constructor(message: string, readonly reason: string, readonly nextStep: string) {

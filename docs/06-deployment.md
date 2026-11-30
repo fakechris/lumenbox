@@ -27,7 +27,9 @@ sizing across Kubernetes clusters, box desktops and the Electron desktop app, se
 | 7777 | 0.0.0.0 in the container | `127.0.0.1:7777`, only with `--with-host` | The web UI |
 | 5900+N | container loopback | no | x11vnc per desktop |
 | 6080+N | container loopback | no | noVNC per desktop, proxied through 1337 |
-| 8791 | container loopback | no | The egress proxy |
+| 8791 | container loopback | no | The egress proxy for an agent's commands, when a relay is named |
+| 8792 | container loopback | no | The browser's egress proxy, on every box with a desktop: all of the browser's traffic, judged (§9) |
+| 9222+N | container loopback | no | A desktop browser's debugging port; boxd only, never the browser's own pages (§9) |
 | 8790 | the operator's machine | n/a | The egress relay |
 | 1337, 8790, 7777 | the gate container of a confined box | 1337 to `127.0.0.1`, ephemeral | Forwarding only: the daemon inwards, the relay and the web port outwards (§3.4) |
 | 7766 | the operator's tailnet IPv4 | n/a | The tailmsg door (docs/82), only when a `tailmsg` channel record exists |
@@ -278,6 +280,32 @@ State it plainly, because a deployment decision depends on it.
   and one more when it closes (bytes each way, duration); the file rotates at 20 MB keeping one
   previous generation. The relay is a tunnel, so an HTTPS request's method and status are not
   seen there — only what crossed.
+- **The sandbox's browser is held to more, in every topology** (INV-2368). box-chrome sends all of
+  its traffic, loopback included, to a proxy boxd runs on `127.0.0.1:8792`, relay or not; WebRTC
+  may not send UDP around it. Each stream — a navigation, every redirect hop, a subresource, a
+  script's `fetch` or WebSocket — is judged by `browserDenied` (`src/egress/hard-deny.ts`) where its
+  name resolves: by the relay (the stream says `Class: browser`) when one is named, in the sandbox
+  when not. Refused: every address `forbiddenAddress` calls inside (this machine, private, carrier,
+  link-local and metadata, unspecified, in every spelling) and the host's names on every port, with
+  no channel exception. **Private sites the browser may open** (Settings → Sandboxes, Admin only,
+  `<home>/browser-sites.json`, `src/egress/browser-sites.ts`) is the way through, relay or not: exact
+  host names, addresses and CIDRs, empty by default; each change is a `box.browser-sites` line in the
+  administration ledger. A listed name admits the private addresses it resolves to on that
+  connection (still pinned, so rebinding gains nothing); a listed address or CIDR the addresses in it.
+  The host sends the list with every browser action and boxd holds it in memory only — nothing on
+  the sandbox's disk, which an agent can write, decides it — so a change applies from the next
+  browser action, and a restarted daemon opens no private address until then. Through a relay the
+  list rides the stream (`Sites:`), and a private address the relay's own allow list names
+  explicitly (not `*`) is let through as well. No list reaches loopback, link-local and metadata,
+  the sandbox's gateway, the cluster's API server (`KUBERNETES_SERVICE_HOST`), its control ports
+  or the host's names — not even `0.0.0.0/0`.
+  The sandbox's own `localhost` is opened in the sandbox, except its daemon, 7777, the browsers'
+  debugging ports (9222+), VNC (5900+) and noVNC (6080+) and the proxies. The agent's result says
+  what was not opened and why. The agent's own commands keep the relay's ordinary rules above.
+  The host's `guardUrl` check before `browser_open` stays as the early refusal; a name the host
+  cannot resolve is passed on to be judged in the sandbox. Not covered: a browser registered from
+  outside (`BOXD_CDP_DISPLAY_<N>`, a controller's endpoint) is not box-chrome and uses its own
+  network; a relay older than this release ignores `Class: browser` and applies its ordinary rules.
 
 ### The host-side sandbox (INV-1344)
 
@@ -396,8 +424,9 @@ directly — measured 2026-11-19 on OrbStack: `curl` without the proxy variables
 for an internet name, an internet address, 169.254.169.254 and a loopback-bound port on this
 machine, with and without `sudo`.
 
-The relay decides only for traffic sent through it (the box's browser, and whatever an agent
-points at the proxy). A command in the box that connects directly is decided by the container
+The relay decides only for traffic sent through it (whatever an agent points at the proxy). The
+box's browser is judged in every row of the table below by its own proxy (§9, INV-2368); what the
+table measures is a command that connects directly. A command in the box that connects directly is decided by the container
 network alone, and that differs by platform. Probed from inside the running box with
 `curl -m 3` (exit 28 = timed out, 1 = connected to a non-HTTP service):
 

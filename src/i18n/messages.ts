@@ -37,7 +37,7 @@ import { UI_AUTO_HOOKS } from "./ui-auto-hooks.ts";
 import { UI_SIGN_INS } from "./ui-sign-ins.ts";
 import { UI_MEMORY_SOURCE } from "./ui-memory-source.ts";
 import { UI_MANAGE_OPERATION } from "./ui-manage-operation.ts";
-import { UI_THIS_COMPUTER } from "./ui-this-computer.ts"; import { UI_LOCAL } from "./ui-local.ts";
+import { UI_THIS_COMPUTER } from "./ui-this-computer.ts"; import { UI_BROWSER_SITES } from "./ui-browser-sites.ts"; import { UI_LOCAL } from "./ui-local.ts";
 import { SERVER_WORDS } from "./server-words.ts";
 import { SHELL_WORDS } from "./shell-words.ts";
 import { SETTINGS_PANES } from "../web/settings-registry.ts";
@@ -61,7 +61,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_MEMORY_SOURCE, // withdrawing a memory source in Settings → Memory (INV-2352)
   ...UI_MANAGE_OPERATION, // one past work-management operation's detail, Settings → System (INV-2352)
   ...UI_CLIENT_TOKENS, // the client API's personal and service tokens in Settings → Mine and Team (INV-2316)
-  ...UI_THIS_COMPUTER, ...UI_LOCAL, // Settings → 本机: the switch and the connected folders (INV-2393); in the conversation (INV-2394)
+  ...UI_THIS_COMPUTER, ...UI_LOCAL, ...UI_BROWSER_SITES, // Settings → 本机: the switch and the connected folders (INV-2393); in the conversation (INV-2394)
   ...UI_SECTIONS,
   ...Object.fromEntries(SETTINGS_PANES.map(pane => [`ui.pane.${pane.key}`, [pane.titleZh, pane.title] as const])),
   ...Object.fromEntries(SETTINGS_PANES.map(pane => [`ui.pane.${pane.key}.about`, [pane.aboutZh, pane.about] as const])), // what each is for, on the rebuilt page (INV-1825)
