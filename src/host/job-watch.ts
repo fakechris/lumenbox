@@ -134,6 +134,8 @@ export class JobWatch {
   openJobs(agentId: string, conversation: string): WatchedJob[] {
     return [...this.open.values()].filter(job => job.agentId === agentId && job.conversation === conversation);
   }
+  /** Ends a job nobody waits on: a command a person stopped before it became one (INV-2421). On the box itself, as the cap's kill is: its work is already settled. */
+  async kill(jobId: string): Promise<void> { await this.deps.box()?.killJob(jobId); }
   workJobs(workId: string): WatchedJob[] { return [...this.open.values()].filter(job => job.work?.id === workId); }
   async stopWorkJob(jobId: string, workId: string): Promise<StopResource> {
     const job = this.open.get(jobId), resource: StopResource = {kind:"job",id:jobId,state:"unconfirmed"};

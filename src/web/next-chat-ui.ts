@@ -339,11 +339,12 @@ function renderThread(view) {
     if (own) (chat.live.kept || []).forEach(function (text) { thread.appendChild(bubble({ role: "assistant", text: text }, true)); });
     if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
     unreadBubbles(thread, agent);
-    var bar = el("div", "livebar"), stop = el("button", "act", t("ui.next.chat.stop"));
+    // Stop is the composer's button (next-stop-ui.ts); this line says what it is doing, and once pressed, what it waits on.
+    var bar = el("div", "livebar"), name = agent ? agent.name : "";
     bar.appendChild(el("span", "dot"));
-    bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: agent ? agent.name : "" }) : t("ui.next.chat.busyElsewhere", { name: agent ? agent.name : "" })));
-    stop.addEventListener("click", function () { postJson("/api/stop", { agent: chat.agentId }).catch(failed); });
-    bar.appendChild(stop); thread.appendChild(bar);
+    if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
+    else bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
+    thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
@@ -498,6 +499,7 @@ function renderChatSend() {
   status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || "";
   status.hidden = !status.textContent;
   $("composer-send").disabled = watchOnly() || pending;
+  renderStopSend();
 }
 
 async function sendMessage() {
@@ -560,6 +562,7 @@ function chatEvent(event) {
   }
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); render(); }
   else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); render(); }
+  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) render(); // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") { chat.live = null; chat.liveSurfaces = {}; loadThread(); }
   else if (event.type === "question_expired") { chat.expired[event.question] = true; render(); }
   else if (event.type === "prompt" || event.type === "reset") loadThread();
@@ -570,9 +573,10 @@ function chatStart() {
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
   input.addEventListener("keydown", function (event) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); }
-    else if (event.key === "Escape" && stopReplying()) event.preventDefault(); // Esc leaves a reply to a card, as × does
+    else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // a reply to a card first, then Stop (next-stop-ui.ts)
   });
-  input.addEventListener("input", function () { sizeChatComposer(input); });
+  input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });
+  stopStart();
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { next.view = "chat"; delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");

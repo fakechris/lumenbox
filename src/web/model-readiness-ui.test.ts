@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 
 test("unconfigured send keeps the draft and shows the Model settings entry point", async () => {
   const nodes = new Map<string, any>();
   const node = () => ({ children: [] as any[], hidden: true, value: "", style: {}, scrollHeight: 70,
-    setAttribute() {}, prepend(child: unknown) { this.children.unshift(child); },
+    setAttribute() {}, prepend(child: unknown) { this.children.unshift(child); }, classList: { toggle() {}, contains: () => false },
     replaceChildren() { this.children = []; }, appendChild(child: unknown) { this.children.push(child); },
     addEventListener(_type: string, action: () => void) { this.click = action; }, click: () => {} });
   let configured = false, admin = true, posts = 0, opened = "";
   const checked: string[] = [];
-  const context = vm.createContext({ window: {}, Promise, encodeURIComponent, navigator: { onLine: true },
+  const context = vm.createContext({ window: {}, Promise, encodeURIComponent, navigator: { onLine: true }, document: { createTextNode: (text: string) => ({ text }) },
     next: { view: "chat", agents: { rex: { id: "rex", name: "Rex" } } },
     $: (id: string) => { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); },
     el: (_tag: string, _cls: string, text: string) => ({ ...node(), text }), t: (key: string) => key,
@@ -22,7 +23,7 @@ test("unconfigured send keeps the draft and shows the Model settings entry point
     canOperateInstallation: () => admin, settings: { me: null },
     openSettingsPane: (pane: string) => { opened = pane; },
   });
-  vm.runInContext(NEXT_CHAT_JS + NEXT_COMPOSER_JS + '; chat.agentId = "ada"; syncChatComposer(chatTarget()); $("composer-text").value = "Hello Ada"; loadThread = function () {};', context);
+  vm.runInContext(NEXT_CHAT_JS + NEXT_COMPOSER_JS + NEXT_STOP_JS + '; chat.agentId = "ada"; syncChatComposer(chatTarget()); $("composer-text").value = "Hello Ada"; loadThread = function () {};', context);
   await vm.runInContext("sendMessage()", context);
   assert.equal(posts, 0); assert.equal(nodes.get("composer-text").value, "Hello Ada");
   const notice = nodes.get("composer").children[0];

@@ -52,7 +52,7 @@ export const UI_APP: Record<string, readonly [zh: string, en: string]> = {
   "ui.app.ask-it-to-update-the": ["让它更新模板", "Ask it to update the template"],
   "ui.app.asked": ["已请", "asked"],
   "ui.app.asked-by": ["提出人：", "asked by"],
-  "ui.app.at-the-end-of-this": ["（本轮结束时）", "at the end of this round"],
+  "ui.app.at-the-end-of-this": ["（马上；停不下来的一步会先做完）", "now; a step that cannot be cut short finishes first"],
   "ui.app.attach-failed": ["接入失败", "attach failed"],
   "ui.app.attached": ["已接入", "attached"],
   "ui.app.attached-2": ["（接入）", "(attached)"],

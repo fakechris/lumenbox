@@ -1802,7 +1802,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         log(`refused stop: ${identity} is not in ${registry.boxOf(agent.id).name}`);
         return "refused";
       }
-      orchestrator.policy.stop(agent.id);
+      orchestrator.stopAgent(agent.id);
       return "stopped";
     },
     board: {
@@ -3147,7 +3147,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         orchestrator.prompt(agentId, text, { userId: personId }, { conversation, messageId: randomUUID(), ...(onAdmitted ? { onAdmitted } : {}) }).then(() => orchestrator.settle()),
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
       drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, answered: (draft, how) => broadcast({ type: "approval_settled", id: draft.approvalId, agentId: draft.agentId, how }) } },
-    chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.policy.stop(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
+    chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: (id, conversation) => orchestrator.bus.isActive(id, conversation), display: displayOf, // conversations (INV-2214)
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
@@ -5404,7 +5404,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           // Stop is per turn; persistent work cancellation is handled by workControlRoute.
-          orchestrator.policy.stop(agentId);
+          orchestrator.stopAgent(agentId);
           send(res, 202, { stopped: agentId });
           return;
         }
