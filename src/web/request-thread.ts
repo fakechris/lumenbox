@@ -12,6 +12,7 @@
  */
 
 import type { NotReadYet } from "../agents/not-read-yet.ts";
+import { handedFilesIn } from "../channels/drop-files.ts";
 import { DISPLAY_TAIL, latestForDisplay, type DisplayEntry } from "./transcript.ts";
 
 /** Runs of background entries become one entry each; everything else is left exactly as it was. */
@@ -60,6 +61,15 @@ export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchPa
   if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
   const newest: (DisplayEntry | UnreadEntry)[] = params.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000));
-  if (params.get("unread") !== "1") return newest;
-  return newest.concat(unread().map(row => ({ kind: "text", role: "user", text: row.text, at: row.at, causedBy: [row.messageId], unread: true })));
+  const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(row => ({ kind: "text", role: "user", text: row.text, at: row.at, causedBy: [row.messageId], unread: true })));
+  return all.map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));
+}
+
+/**
+ * A person's message with the files it carried drawn as files (INV-2492): the note the agent reads (drop-files.ts) becomes
+ * `handed`, each file's path, name and — where the note says — type and size, and the words are what was typed.
+ */
+export function withHandedFiles<T extends { text: string }>(said: T): T & { handed?: ReturnType<typeof handedFilesIn>["files"] } {
+  const { text, files } = handedFilesIn(said.text);
+  return files.length === 0 ? said : { ...said, text, handed: files };
 }

@@ -50,7 +50,7 @@ export interface ChatAccess {
   /** The page's Stop, recorded with who. */
   stop(agentId: string, by: string): void;
   /** Into the conversation's inbox in the agent's sandbox, as a chat's file goes: where it landed, or why not. */
-  store(agentId: string, conversation: string, file: { name: string; base64: string }, personId: string): Promise<{ name: string; path: string } | "no-box" | "refused">;
+  store(agentId: string, conversation: string, file: { name: string; base64: string }, personId: string | undefined): Promise<{ name: string; path: string } | "no-box" | "refused">;
   uploads: { put(record: UploadRecord): void; get(id: string): UploadRecord | undefined };
   /** Live events of one conversation; answers how to stop listening. */
   watch(agentId: string, conversation: string, listener: (event: LiveEvent) => void): () => void;

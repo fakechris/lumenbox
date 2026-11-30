@@ -81,7 +81,9 @@ async function answer(body: { messages: { role: string; content: unknown }[] }):
   // The tags of the calls made since (walk-script.mjs `call`), read off the assistant's turns after the message.
   const done = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_use")
     .map(b => /^w-([a-z]+)-/.exec(String(b.id))?.[1] ?? "");
-  return reply(lang, said, { rounds, done, taskOf }) as Block[];
+  // What the tools answered since, so a reply can say what it read (a file given in the conversation, INV-2492).
+  const seen = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_result").map(b => textOf(b.content)).join("\n");
+  return reply(lang, said, { rounds, done, taskOf, seen }) as Block[];
 }
 
 const DELAY = Number(process.env.WALK_DELAY_MS ?? "300");
@@ -128,9 +130,21 @@ const modelUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
 process.env.WALK_MODEL_KEY = "not-a-real-key";
 const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", model: "walk", keyEnv: "WALK_MODEL_KEY", baseUrl: modelUrl };
 
-// The sandbox: every call answers at once, except the report's steps, which take long enough to be seen and stopped.
+// The sandbox: every call answers at once, except the report's steps, which take long enough to be seen and stopped. A file put
+// in it is kept, so the agent can read what it was given and the page can show it (INV-2492).
+const files = new Map<string, string>();
+const kept: Record<string, unknown> = {
+  uploadFile: async (path: string, base64: string) => { files.set(path, base64); return { path, size: base64.length }; },
+  listDir: async (dir: string) => ({ path: dir, entries: [...files.keys()].filter(path => path.startsWith(`${dir}/`)).map(path => ({ name: path.slice(dir.length + 1), type: "file", size: 1 })) }),
+  readFile: async (path: string) => {
+    const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
+    return { path, content, total_lines: content.split("\n").length, truncated: false };
+  },
+  downloadFile: async (path: string) => ({ path, size: 0, media_type: "text/plain", base64: files.get(path) ?? "" }),
+};
 const fakeBox = new Proxy({} as Record<string, unknown>, {
   get: (_t, name) => name === "then" ? undefined
+    : typeof name === "string" && name in kept ? kept[name]
     : name === "exec" ? async (command: string) => {
       await new Promise(r => setTimeout(r, command.includes("--all") ? 7000 : command.includes("report.py") ? 1800 : 10));
       return { exit_code: 0, stdout: `(ran) ${command}`, stderr: "" };
@@ -143,5 +157,6 @@ const stop = await startWebServer({
   port: 0, host: "127.0.0.1", useBox: true, boxProvisioner, token: "walk", provider, shellToken: "walk-shell", desktop: true,
   onLog: (line: string) => process.stderr.write(line + "\n"), onReady: (url: string) => { base = url; },
 });
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab }) + "\n");
+const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

@@ -21,7 +21,7 @@ export interface GuardInput {
 }
 
 /** Zero-width, bidi-control, tag and soft-hyphen characters: invisible, and a classic way to smuggle. */
-const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+export const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
 /** A run that may be base64: long enough that prose never matches by accident. */
 const BASE64_RUN = /[A-Za-z0-9+/_-]{24,}={0,2}/g;
 /** An identifier: long, mixed letters and digits, no spaces. Hex alone is left out (a commit sha is a fact). */

@@ -141,6 +141,7 @@ function bubble(entry, bare) {
   if (entry.role === "user") node.textContent = entry.text;
   else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
   // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
   if (entry.answers) {
     var quote = el("button", "quote", t("ui.next.chat." + (entry.answers.what === "returned" ? "returnedOn" : "answeredOn"), { title: clip(entry.answers.title, 80) }));
@@ -361,7 +362,7 @@ function renderChat(view) {
   $("view-title").textContent = agent ? agent.name : t("ui.next.nav.chat"); $("view-title").title = agent ? t("ui.next.thread.agent") : "";
   $("view-hint").textContent = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
-  $("composer-plus").hidden = !agent || !localView(); renderLocalBand(agent); renderPlusMenu(agent); // this computer's folders (INV-2394)
+  $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
   $("composer-text").placeholder = agent ? t("ui.next.chat.placeholder", { name: agent.name }) : "";
@@ -416,13 +417,16 @@ function withSent(entries, sent, agentId, conversation, busy) {
   var left = sent.filter(function (row) { return !recorded[row.messageId]; }).map(function (row) { return unread[row.messageId] ? Object.assign({}, row, { queued: true }) : row; });
   var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation && !unread[row.messageId]; });
   // Queued once, now neither queued nor in the record, and no turn running that could be writing it: the bus let it go.
-  return { entries: entries.concat(here.map(function (row) { return Object.assign({ kind: "text", role: "user", text: row.text, at: row.at, sending: true }, row.queued && !busy ? { lost: true } : {}); })), sent: left };
+  return { entries: entries.concat(here.map(function (row) {
+    return Object.assign({ kind: "text", role: "user", text: row.text, at: row.at, sending: true }, row.handed ? { handed: row.handed } : {}, row.queued && !busy ? { lost: true } : {});
+  })), sent: left };
 }
 
 /** Holds a sent message until the record has it: from this page's own send, or from the queue's "prompt" event for any of the person's pages. */
-function noteSent(agentId, conversation, messageId, text) {
-  if (!agentId || !messageId || !text || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
-  chat.sent = chat.sent.concat([{ agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text, at: new Date().toISOString() }]);
+function noteSent(agentId, conversation, messageId, text, handed) {
+  if (!agentId || !messageId || (!text && !(handed && handed.length)) || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
+  var row = { agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text || "", at: new Date().toISOString() };
+  chat.sent = chat.sent.concat([handed && handed.length ? Object.assign(row, { handed: handed }) : row]);
 }
 
 /** An id for a message this page sends, so the record's copy of it can be recognised (INV-2367). */
@@ -500,13 +504,16 @@ function renderChatSend() {
   status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || "";
   status.hidden = !status.textContent;
   $("composer-send").disabled = watchOnly() || pending;
-  renderStopSend();
+  renderAttach(); renderStopSend();
 }
 
 async function sendMessage() {
-  var key = chatTarget(), draft = chatDraft(key), text = draft.trim();
-  if (!text || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
-  var to = addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
+  var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), files = attachCount() ? attachReady() : null;
+  if ((!text && !files) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
+  // Files go with the message once each is up; until then, or while one failed, the message waits and says why (INV-2492).
+  if (files && files.wait) { chatComposer.notices.set(key, files.wait); renderChatSend(); return; }
+  // Files were put in this agent's sandbox for this conversation: "@Bob" with them stays here.
+  var to = files ? null : addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
   chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend();
   try {
@@ -516,9 +523,11 @@ async function sendMessage() {
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;
     try {
-      var reply = !to && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
-      await (reply || postJson("/api/prompt", { agent: agent, conversation: conversation, text: said, messageId: messageId }));
-      if (!reply) noteSent(agent, conversation, messageId, said); // shown at once, not when the turn gets round to writing it (INV-2367)
+      var reply = !to && !files && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
+      var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
+      await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
+      if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
+      if (files) attachSent(files.ids);
     } catch (error) {
       // A lost response is not proof that the server never got the message.
       var refused = error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -541,7 +550,7 @@ async function sendMessage() {
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function chatEvent(event) {
   if (!event || event.agentId !== chat.agentId || next.view !== "chat") return;
-  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text); // from another page of the person's too
+  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") loadThread(); // taken into the running turn: read now, and in the record (INV-2386)

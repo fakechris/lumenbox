@@ -38,7 +38,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   new Principals().save([
     { id: "dee", name: "Dee", role: "driver", identities: ["ding:dee-staff"] },
     { id: "vic", name: "Vic", role: "viewer", identities: [] },
-    { id: "ann", name: "Ann", role: "admin", identities: [] },
+    { id: "ann", name: "Ann", role: "admin", identities: ["ding:ann-staff"] },
     { id: "pat", name: "Pat", role: "driver", identities: [] },
   ]);
   const registry = new AgentRegistry(join(home, "agents"));
@@ -190,7 +190,7 @@ test("a message sent again — the same Idempotency-Key, the same clientMessageI
   assert.equal(stop.stopped, false, "nothing ran in it");
 });
 
-test("a file goes into the conversation's inbox in the agent's sandbox, checked by type and size, and a message names where it is", async t => {
+test("a file goes into the conversation's inbox in the agent's sandbox, checked by type and size, and a message names where it is — from a phone and from the page's composer alike (INV-2492)", async t => {
   const box = await server(t);
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const main = conversationIdOf(box.writer.id, "main");
@@ -216,6 +216,36 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   const ann = await box.mint({ principalId: "ann", scopes: SCOPE_NAMES });
   const theirs = await box.call("sendMessage", { token: ann, id: main, body: { clientMessageId: "with-file-0003", text: "Mine now.", attachmentIds: [up.id] } });
   assert.equal((await theirs.json() as { code: string }).code, "upload-unknown", "an upload is its person's");
+  const queuedText = () => readFileSync(join(box.home, "inbox.jsonl"), "utf8");
+  assert.ok(queuedText().includes(`[随这条消息收到的文件: ${stored} (image/png, ${PNG.length} bytes)]`), "the agent is told where, what and how big");
+
+  // The page's composer (INV-2492): the same store under the same rules, as the person signed in on the page.
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const cookie = (identity: string) => `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, sessionKey("t0k"), 0, Math.floor(Date.now() / 1000)))}`;
+  const page = (path: string, init: { as?: string; type?: string; body?: string | Buffer } = {}) => fetch(`${box.base()}${path}`, {
+    method: init.body === undefined ? "GET" : "POST", headers: { cookie: cookie(init.as ?? "ding:dee-staff"), ...(init.type !== undefined ? { "content-type": init.type } : {}) },
+    ...(init.body !== undefined ? { body: typeof init.body === "string" ? init.body : new Uint8Array(init.body) } : {}),
+  });
+  const pageUp = (agent: string, name: string, body: string | Buffer, type = "text/plain", as?: string) =>
+    page(`/api/upload?agent=${agent}&conversation=main&name=${encodeURIComponent(name)}`, { body, type, ...(as !== undefined ? { as } : {}) });
+  const given = await pageUp(box.writer.id, "../.plan\u200B\u202Es.txt", "steps");
+  const file = await given.json() as { id: string; name: string; path: string; mimeType: string; sizeBytes: number };
+  assert.equal(given.status, 200, JSON.stringify(file));
+  assert.deepEqual([file.name, file.mimeType, file.sizeBytes], ["_.plans.txt", "text/plain", 5], "no path, no hidden name, no invisible characters; never another folder");
+  assert.ok(file.path.endsWith("/chats/main/inbox/_.plans.txt") && box.uploads.get(file.path)?.toString() === "steps", file.path);
+  assert.equal((await pageUp(box.patBot.id, "a.txt", "hi")).status, 403, "never into another member's sandbox");
+  assert.equal(box.uploads.size, [...box.uploads.keys()].filter(path => !path.includes("pat")).length, "nothing landed there");
+  assert.equal((await pageUp(box.writer.id, "x.svg", "<svg/>", "image/svg+xml")).status, 415);
+  assert.equal((await pageUp(box.writer.id, "big.bin", Buffer.alloc(20 * 1024 * 1024 + 1), "application/octet-stream")).status, 413, "the server holds the limit too");
+  const prompt = (body: Record<string, unknown>, as?: string) => page("/api/prompt", { body: JSON.stringify({ agent: box.writer.id, conversation: "main", ...body }), type: "application/json", ...(as !== undefined ? { as } : {}) });
+  assert.equal((await prompt({ text: "", attachments: [file.id] }, "ding:ann-staff")).status, 400, "an upload is its person's, on the page too");
+  assert.equal((await prompt({ text: "", attachments: Array.from({ length: 11 }, () => file.id) })).status, 400, "at most ten with one message");
+  // Files and no words: a message, admitted as any other — the agent is paused, so it waits and is "not read yet" (INV-2386).
+  assert.equal((await prompt({ text: "", attachments: [file.id], messageId: "page-file-0001" })).status, 202);
+  assert.ok(queuedText().includes(`[随这条消息收到的文件: ${file.path} (text/plain, 5 bytes)]`), "the agent is told the file's path, type and size");
+  const thread = await (await page(`/api/transcript?unread=1&agent=${box.writer.id}`)).json() as { text: string; unread?: true; causedBy?: string[]; handed?: unknown[] }[];
+  const mine = thread.find(entry => entry.causedBy?.includes("page-file-0001"));
+  assert.deepEqual([mine?.unread, mine?.text, mine?.handed], [true, "", [{ path: file.path, name: "_.plans.txt", mimeType: "text/plain", sizeBytes: 5 }]], "the bubble draws the file, not the note");
 });
 
 test("the live stream says a message was taken, and ends when the device does; what changed is in /changes for those who may read it", async t => {

@@ -11,9 +11,23 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
 import type { BoxEntry } from "../box/boxes.ts";
 import type { BoxClient } from "../box/client.ts";
+import { INVISIBLE } from "../host/memory-guard.ts";
 import { chatFilesRoot } from "../host/prompt.ts";
 
 export type ChatBox = { client: BoxClient | undefined; box: BoxEntry };
+
+const HIDDEN = new RegExp(INVISIBLE.source, "gu");
+/**
+ * A sent file's name as it may sit in the inbox: whatever a sender called it, never a path, never hidden (a leading dot), never
+ * characters a reader cannot see (memory-guard.ts `INVISIBLE`, INV-2028) or control characters, at most 120 characters with its
+ * extension kept. The name is the sender's; the folder never is.
+ */
+export function safeFileName(raw: string): string {
+  const clean = raw.replace(HIDDEN, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/[/\\]/g, "_").trim().replace(/^[.\s]+/, "");
+  if (clean.length <= 120) return clean || "file";
+  const dot = clean.lastIndexOf("."), ext = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : "";
+  return clean.slice(0, 120 - ext.length) + ext;
+}
 
 /** The box an agent's chat files are on, and the client that reaches it. */
 export function chatBoxFor(deps: { registry: Pick<AgentRegistry, "tryGet" | "boxOf" | "defaultBox">; boxClient: (agentId?: string) => BoxClient | undefined }): (agent: string | undefined) => ChatBox {
@@ -47,7 +61,7 @@ export function chatFiles(deps: { boxOf: (agent: string | undefined) => ChatBox;
       }
       const saved: string[] = [];
       for (const file of files) {
-        const clean = file.name.replace(/[/\\\0]/g, "_").slice(0, 120) || "file";
+        const clean = safeFileName(file.name);
         let name = clean;
         for (let n = 2; existing.has(name); n++) {
           const dot = clean.lastIndexOf(".");

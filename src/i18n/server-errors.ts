@@ -351,6 +351,7 @@ export const SERVER_ERRORS = {
   // ── conversations and files from a phone (docs/106 §4.2, INV-2214) ──
   "err.upload-too-large": ["文件太大：图片最多10 MB，语音和其他文件最多20 MB。", "The file is too large: an image may be 10 MB, a voice note or another file 20 MB."],
   "err.upload-type-refused": ["这里不接收这种文件，或图片的内容与它声明的类型不符。", "This kind of file is not taken here, or the image is not the type it says."],
+  "err.attachments-too-many": ["一条消息最多带10个文件。", "One message can carry at most 10 files."],
   "err.upload-unknown": ["附件不是你在24小时内上传到这个对话的文件。请重新上传。", "An attachment is not a file you uploaded to this conversation in the last 24 hours. Upload it again."],
   // ── deliverables and desktops from a phone (docs/106 §4.2, INV-2214) ──
   "err.link-expired": ["这个下载链接已失效：它只有五分钟，且只在你仍能查看这项工作时有效。请重新获取。", "This download link has ended: it lasts five minutes, and only while you may still read the work. Ask for a new one."],

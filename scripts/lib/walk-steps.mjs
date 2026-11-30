@@ -5,6 +5,7 @@
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
 import { until } from "./walk-page.mjs";
+import { FILE } from "./walk-script.mjs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
 const sq = text => String(text ?? "").replace(/\s+/g, "");
@@ -263,6 +264,33 @@ export const STEPS = [
       ...want(!!c.localDock && inc(c.localDock.all, c.t("ui.local.card.alwaysExact")) && inc(c.localDock.all, c.t("ui.local.card.alwaysPrefix", { words: "npm test" })),
         `the two kinds of always are not offered: ${JSON.stringify(c.localDock?.all)}`)],
     needs: 0,
+  },
+  {
+    // INV-2492: the agent asked for "the file as an attachment" and there was nowhere to give it one.
+    name: "a file given from \"+\": a chip until sent, then in the person's bubble, and the agent reads it",
+    when: c => c.meta.attach,
+    act: async c => {
+      await c.page.click("#composer-plus"); await c.page.waitForTimeout(150);
+      c.menu = await c.page.locator("#plus-menu").innerText();
+      const [chooser] = await Promise.all([c.page.waitForEvent("filechooser"), c.page.locator("#plus-menu button").first().click()]);
+      await chooser.setFiles({ name: FILE.name, mimeType: "text/plain", buffer: Buffer.from(FILE.text) });
+      // Up once its chip shows its size rather than its progress.
+      await until(c.page, async () => /\d+ B/.test(await c.page.locator("#attach-row").innerText()), 10000);
+      c.chip = await c.page.locator("#attach-row").innerText();
+      await c.send(c.w.attach); await c.idle();
+      c.chipsAfter = await c.page.locator("#attach-row .achip").count();
+    },
+    expect: async (c, seen) => {
+      const bubble = seen.bubbles.find(one => one.text === c.w.attach);
+      return [...want(inc(c.menu, c.t("ui.attach.upload")), `"+" does not offer "${c.t("ui.attach.upload")}": ${JSON.stringify(c.menu)}`),
+        ...want(inc(c.chip, FILE.name), `no chip for the chosen file above the box: ${JSON.stringify(c.chip)}`),
+        ...want(c.chipsAfter === 0, "the chip stayed after the message was sent"),
+        ...want(!!bubble && bubble.files.some(file => inc(file, FILE.name)), `the person's bubble does not carry the file: ${JSON.stringify(bubble)}`),
+        ...want(inc(seen.visible, c.s.fileRead), `the agent did not read the file ("${c.s.fileRead}" is not in the thread)`),
+        ...want(!inc(seen.visible, "随这条消息收到的文件"), "the note the agent reads is shown to the person")];
+    },
+    needs: 0,
+    reload: "after the file",
   },
   {
     name: "the new-agent panel, opened beside another sandbox's agent, says it is made in your sandbox",
