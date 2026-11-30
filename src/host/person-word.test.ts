@@ -99,25 +99,29 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   assert.deepEqual(spoke, [undefined, "ann"], "a send-back without a reason names nobody; one with a reason names who gave it");
 });
 
-// INV-2384: which request a typed message answers. The scenario proves the whole episode; this is the choice among several.
-test("a typed message answers only the newest request for words waiting on whoever typed it, and nothing else that waits", () => {
+// INV-2384, INV-2491: which request a typed message answers. The scenario proves the whole episode; this is the choice among several.
+test("a typed message answers the newest request waiting on whoever typed it, of any kind, and never a result or one put off", () => {
   const board = new TaskStore(null), told: string[] = [];
   watchPersonWord(board, () => false, (_task, text) => told.push(text));
   const ask = (title: string, note: string, at: string) => { const task = board.create({ title, requester: "chris", assigneeId: "mia" })!; board.update(task.id, { status: "blocked", note }, "mia", undefined, new Date(at)); return task.id; };
-  const older = ask("Name", "Please tell me: what to call it", "2026-11-30T09:00:00Z"), newer = ask("Port", "请告诉我：用哪个端口", "2026-11-30T10:00:00Z");
-  const act = ask("Sign in", "Please do: sign in to the portal", "2026-11-30T11:00:00Z"), go = ask("Send", "Please approve: send the notices", "2026-11-30T11:30:00Z");
+  const tell = ask("Name", "Please tell me: what to call it", "2026-11-30T09:00:00Z"), act = ask("Sign in", "请你做：登录供应商后台", "2026-11-30T10:00:00Z");
+  const go = ask("Send", "Please approve: send the notices", "2026-11-30T11:00:00Z"), check = ask("Header", "Please check: the invoice header", "2026-11-30T11:30:00Z");
   const off = ask("Later", "Please tell me: the budget", "2026-11-30T12:00:00Z"); board.update(off, { snoozeUntil: "2999-01-01T00:00:00Z" }, "chris");
+  const result = board.create({ title: "Export", requester: "chris", assigneeId: "mia" })!.id;
+  board.deliveryCommand(result, "submit", "mia", { note: "Result: fixed.\nPlease check: the totals" });
   const typed = (text: string, more: Record<string, unknown> = {}) => answerTyped(board, "mia", { id: text, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", principalId: "chris", ...more } as never);
+  const said = (id: string) => receiptOf(board.get(id)!)?.text;
   typed("someone else speaking", { principalId: "dana" });
   typed("a press on a card", { steerable: false });
   typed("in another conversation", { conversation: "feishu-1" });
-  const putOffLine = receiptOf(board.get(off)!)?.text; // putting it off is a word of its own, before anything is typed
-  assert.deepEqual([older, newer, act, go].map(id => receiptOf(board.get(id)!)), [undefined, undefined, undefined, undefined], "nobody it waits on typed here: nothing settled");
-  typed("8080");
-  assert.deepEqual([receiptOf(board.get(newer)!)?.text, receiptOf(board.get(newer)!)?.heard, receiptOf(board.get(older)!)], ["8080", true, undefined], "the newest request for words, and only it");
+  assert.deepEqual([tell, act, go, check].map(said), [undefined, undefined, undefined, undefined], "nobody it waits on typed here: nothing settled");
+  typed("the header is right");
+  assert.deepEqual([said(check), receiptOf(board.get(check)!)?.heard, said(go)], ["the header is right", true, undefined], "the newest request, and only it");
+  typed("go ahead");
+  typed("明白了，我上传到 /root 了");
   typed("call it Lumen");
-  assert.equal(receiptOf(board.get(older)!)?.text, "call it Lumen", "the next message answers the next one");
+  assert.deepEqual([go, act, tell].map(said), ["go ahead", "明白了，我上传到 /root 了", "call it Lumen"], "each next message answers the next newest: a go-ahead, a request to do something, a request for words");
   typed("and one more thing");
-  assert.deepEqual([...[act, go].map(id => receiptOf(board.get(id)!)), receiptOf(board.get(off)!)?.text], [undefined, undefined, putOffLine], "a request to do something, a go-ahead and one put off are never answered by typing");
-  assert.ok(!told.some(text => /8080|Lumen/.test(text)), "and the member is not told the typed words a second time");
+  assert.deepEqual([said(off), said(result)], [undefined, undefined], "one put off is not on show, and a result waiting to be accepted is accepted on its card");
+  assert.ok(!told.some(text => /header|go ahead|root|Lumen/.test(text)), "and the member is not told the typed words a second time");
 });

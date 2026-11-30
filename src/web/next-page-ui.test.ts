@@ -1512,10 +1512,10 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.ok(!seen(acting).some(kid => kid.cls === "parts"), "no label over each sentence on the card");
   const strip = seen(acting).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
   assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "download"], ["ui.next.need.check.failed", "said"]], "a picture opens where it stands, a sheet is downloaded, and the check's conclusion closes the row");
-  assert.deepEqual(buttons(acting).map(kid => [kid.text, kid.title]), [["ui.next.need.done", "ui.next.need.title.done(Mia)"], ["ui.next.need.skip", "ui.next.need.title.skip(Mia)"],
-    ["ui.next.need.reply", "ui.next.need.title.reply"], ["ui.next.act.snooze", "ui.next.need.title.later"]], "Done, Skip this step, Reply, Remind me later: each says in its title what follows");
-  await press(buttons(acting)[2]!);
-  assert.equal(need.replying, "t1", "Reply is the one way the box below answers a card"); need.replying = "";
+  assert.deepEqual(buttons(acting).map(kid => [kid.text, kid.title]), [["ui.next.need.done", "ui.next.need.title.done(Mia)"],
+    ["ui.next.need.reply", "ui.next.need.title.reply"], ["ui.next.act.snooze", "ui.next.need.title.later"]], "Done, Reply, Remind me later: each says in its title what follows; no Skip, which posted a canned message and started a turn (INV-2491)");
+  await press(buttons(acting)[1]!);
+  assert.equal(need.replying, "t1", "Reply makes this card the one the box below answers"); need.replying = "";
   // The work's panel is where the breakdown is: the same sentences under their names, by the same code.
   const inPanel = el("div"); needInto(inPanel, act, true);
   assert.deepEqual(inPanel.kids.find(kid => kid.cls === "parts")!.kids.map(kid => kid.dataset.part), [...ASK_SENTENCES], "what happened, why you, how, meanwhile, and what stays yours to check");
@@ -1529,8 +1529,6 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(settled.kids[0]!.kids[1]!.cls, "what-said", "and it wraps rather than being cut to one line");
   const closed = el("div"); needInto(closed, { ...act, receipt: { what: "lapsed", title: act.ask!.title, by: "host", at: "2026-11-19T10:05:00.000Z" } }, true);
   assert.equal(closed.kids[0]!.kids[1]!.text, `ui.next.receipt.lapsed(${act.ask!.title})`, "with nobody's words, what it was about");
-  await press(buttons(needCard(act))[1]!);
-  assert.equal(sent()[1].note, "ui.next.need.say.skip");
 
   // A go-ahead: the two outcomes in the agent's words, and a refusal that may say why.
   const release = { ...base, id: "t2", title: "Renewal notices", ask: splitAsk("Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name.").ask, history: [{ options: ["Send it", "Don't send"] }] };
@@ -1553,11 +1551,11 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(sent()[1].note, "ui.next.act.approve");
 
   // Words only the person can give (INV-2384): asked something in a chat, you reply. The card says so where "Done" would be;
-  // Skip and Remind me later stay; the button puts the cursor in the box, and on an older request marks the box as replying to it.
+  // Remind me later stays; the button puts the cursor in the box, and on an older request marks the box as replying to it.
   const tell = { ...base, id: "t4", title: "New agent", ask: splitAsk("请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。").ask, history: [{ by: "mia", status: "blocked", at: "2026-11-19T10:00:00.000Z" }] as { by: string; status: string; at: string; options?: string[] }[] };
   assert.equal(nextLogic.nextNeedOf(tell), "tell");
   const telling = needCard(tell), below = buttons(telling)[0]!;
-  assert.deepEqual(words(telling), ["ui.next.need.replyBelow", "ui.next.need.skip", "ui.next.act.snooze"], "no \"Done\" and no Reply: Reply below leads its one row of buttons, the box below is the answer");
+  assert.deepEqual(words(telling), ["ui.next.need.replyBelow", "ui.next.act.snooze"], "no \"Done\" and no Reply: Reply below leads its one row of buttons, the box below is the answer");
   assert.deepEqual([below.cls, below.title], ["act-primary", "ui.next.need.title.replyBelow"], "said as the card's first button, with what follows as its title");
   newest = tell; need.replying = "t2";
   await press(below);
@@ -1567,8 +1565,6 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(need.replying, "t4", "an older one: the box replies to this card, so it is the one answered"); need.replying = "";
   const tellPanel = el("div"); needInto(tellPanel, tell, true);
   assert.ok(!tellPanel.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.need.replyBelow"), "the panel has no box under it to reply in");
-  await press(buttons(telling)[1]!);
-  assert.equal(sent()[1].note, "ui.next.need.say.skip");
 
   // Nothing written by the agent: its note, or the fixed sentence, and the answers it offered, as before.
   const silent = { ...base, id: "t3", title: "Pick a region", history: [{ note: "Which region should the bucket live in?", options: ["eu-west-1", "us-east-1"] }] };
@@ -1595,6 +1591,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   await press(times.at(-1)!);
   const [path, body] = sent();
   assert.deepEqual([path, body.id, new Date(String(body.snoozeUntil)).getDay(), new Date(String(body.snoozeUntil)).getHours()], ["/api/tasks/update", "t3", 1, 9], "next Monday, nine in the morning");
+  assert.deepEqual(Object.keys(body).sort(), ["id", "snoozeUntil"], "and nothing said: the quiet way to set it aside, no message and no turn (INV-2398, INV-2491)");
   const friday = nextLogic.nextLaterTimes(new Date(2026, 10, 20, 10, 0)), sundayNight = nextLogic.nextLaterTimes(new Date(2026, 10, 22, 21, 0));
   assert.deepEqual(friday.map(time => [time.key, new Date(time.at).getDate(), new Date(time.at).getHours()]), [["tonight", 20, 18], ["tomorrow", 21, 9], ["monday", 23, 9]]);
   assert.deepEqual(sundayNight.map(time => [time.key, new Date(time.at).getDate()]), [["tomorrow", 23], ["monday", 30]], "no evening left, and tomorrow is not offered twice");
@@ -1642,10 +1639,13 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const typedAnswers = pageFunction("typedAnswers", { ...world, waitsHere }) as () => { id: string } | null;
   const asking = (id: string, at: string) => ({ ...tell, id, history: [{ by: "mia", status: "blocked", at }] as { by: string; status: string; at: string; options?: string[] }[] });
   page.rows = [act, asking("t5", "2026-11-19T10:10:00.000Z"), asking("t6", "2026-11-19T10:20:00.000Z"), { ...asking("t7", "2026-11-19T10:30:00.000Z"), snoozeUntil: "2999-01-01T00:00:00.000Z" }];
-  assert.equal(typedAnswers()?.id, "t6", "the newest on show; not the one put off, not the request to act");
+  assert.equal(typedAnswers()?.id, "t6", "the newest on show, not the one put off");
+  page.rows = [act, result];
+  assert.equal(typedAnswers()?.id, "t1", "a request to do something is answered by typing too; a result to accept never is");
+  page.rows = [result];
+  assert.equal(typedAnswers(), null, "only a result waits: typing answers nothing");
   page.rows = [act];
-  assert.equal(typedAnswers(), null, "only a request to act waits: typing answers nothing");
-  // What is typed below is the conversation; a card is answered in words only after Reply was pressed on it (INV-2379).
+  // What is typed below is the conversation; Reply pressed on a card makes it the one answered (INV-2379).
   const replyTarget = pageFunction("replyTarget", { ...world, dockShown });
   const sendReply = pageFunction("sendReply", { ...world, replyTarget, sayNeed });
   assert.deepEqual([replyTarget(), sendReply("unrelated")], [null, null], "a card on show: an ordinary message");
