@@ -250,10 +250,23 @@ export const STEPS = [
         await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
         c.sendNowTarget = (await actions.last().boundingBox())?.height ?? 0;
         await actions.last().click();
-        c.sendNowDisabled = await actions.last().evaluate(button => button.disabled && getComputedStyle(button).textDecorationLine === "none");
-        c.sendNowInset = await c.page.locator(".livebar").evaluate(bar => parseFloat(getComputedStyle(bar).paddingInlineStart));
         const [before, after] = c.t("ui.next.chat.interruptingStep", { name: "Ada", step: "|" }).split("|");
-        c.sendNowWaiting = (await c.seen()).live.find(line => inc(line, before.trim()) && inc(line, "annual.txt" + after));
+        await until(c.page, async () => {
+          const pending = await c.page.evaluate(() => {
+            const bar = document.querySelector(".livebar");
+            const buttons = [...document.querySelectorAll(".unread-mark .send-now")];
+            return {
+              line: bar?.innerText ?? "",
+              inset: bar ? parseFloat(getComputedStyle(bar).paddingInlineStart) : 0,
+              disabled: buttons.length === 2 && buttons.every(button => button.disabled && getComputedStyle(button).textDecorationLine === "none"),
+            };
+          });
+          if (!inc(pending.line, before.trim()) || !inc(pending.line, "annual.txt" + after)) return false;
+          c.sendNowWaiting = pending.line;
+          c.sendNowInset = pending.inset;
+          c.sendNowDisabled = pending.disabled;
+          return pending.disabled;
+        }, 1500, 50);
         await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
         await c.idle();
       } finally {
