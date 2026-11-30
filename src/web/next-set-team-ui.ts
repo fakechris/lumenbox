@@ -303,6 +303,8 @@ function secretHolder(holder) {
 function secretsBlock() {
   if (!team.vault) return null;
   var box = el("section", "setting"), needed = team.vault.neededBy || {};
+  // A change is made to the grants as they are now, not as this page last read them: a card may have granted since (INV-2496).
+  var fresh = function (id, then) { getJson("/api/vault").then(function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
   var put = function (body, after) { postJson("/api/vault", body).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); after(); render(); }, failed); };
   box.appendChild(el("h2", "group", t("ui.next.team.secrets")));
   box.appendChild(el("p", "why", t("ui.next.team.secretsNote")));
@@ -318,8 +320,10 @@ function secretsBlock() {
     (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
       var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
       flip.addEventListener("click", function () {
-        var grants = secret.grants.map(function (other) { if (other !== grant) return other; var next = Object.assign({}, other); if (grant.sandbox) delete next.sandbox; else next.sandbox = true; return next; });
-        put({ id: secret.id, grants: grants }, function () { toast(t("ui.next.settings.saved2")); });
+        fresh(secret.id, function (now) {
+          var grants = now.map(function (other) { if (other.holder !== grant.holder) return other; var next = Object.assign({}, other); if (grant.sandbox) delete next.sandbox; else next.sandbox = true; return next; });
+          put({ id: secret.id, grants: grants }, function () { toast(t("ui.next.settings.saved2")); });
+        });
       });
       text.appendChild(flip);
     });

@@ -118,9 +118,11 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   const posts: { path: string; body: unknown }[] = [];
   const team = { vault: { secrets: [{ id: "AIMDR_COPILOT_API_KEY", description: "copilot key", grants: [{ holder: "agent:ada", sandbox: true }, { holder: "principal:chris" }] }], neededBy: {},
     lastUsed: { AIMDR_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
+  // What the vault holds by the time a button is pressed: a card has since lent the key to Bob as well.
+  const now = { ...team.vault, secrets: [{ ...team.vault.secrets[0]!, grants: [...team.vault.secrets[0]!.grants, { holder: "agent:bob" }] }] };
   const { secretsBlock } = pageFunctions(["secretHolder", "secretsBlock"], {
     team, next: { agents: { ada: { id: "ada", name: "Security operations" } } }, el: fakeEl, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
-    postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ secrets: [] }); },
+    postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({ secrets: [] }); }, getJson: () => Promise.resolve(now),
     labelled: (_label: string, node: unknown) => node, listOf: (text: string) => text.split(","), toast: () => {}, failed: () => {}, render: () => {}, Date,
   });
   const block = secretsBlock!(), shown = texts(block).join(" | ");
@@ -128,5 +130,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   assert.match(shown, /last used by Security operations, in its sandbox/);
   const all = (node: { kids: unknown[] }): { text: string; press?: () => void; kids: unknown[] }[] => [node as never, ...node.kids.flatMap(kid => all(kid as never))];
   all(block).find(node => node.text === "This computer only for Security operations")!.press!();
-  assert.deepEqual(posts, [{ path: "/api/vault", body: { id: "AIMDR_COPILOT_API_KEY", grants: [{ holder: "agent:ada" }, { holder: "principal:chris" }] } }], "only that grant changes; the value is not sent");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts, [{ path: "/api/vault", body: { id: "AIMDR_COPILOT_API_KEY", grants: [{ holder: "agent:ada" }, { holder: "principal:chris" }, { holder: "agent:bob" }] } }],
+    "only that grant changes, Bob's newer one stays; the value is not sent");
 });
