@@ -118,15 +118,20 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   const handlers = new Map<string, Handler>(), copied: string[] = [];
   const writes: unknown[] = [], timers: (() => void)[] = [];
   let held = "already in the box", focused = true;
+  class ClipboardItem {
+    constructor(readonly data: Record<string, Promise<Blob>>) {}
+  }
   const navigator = { clipboard: { async writeText(text: string) {
     if (!focused) throw new Error("Document is not focused");
     copied.push(text);
-  }, async readText() { return "touch paste"; } } };
+  }, async readText() { return "touch paste"; }, async write([item]: ClipboardItem[]) {
+    copied.push(await (await item!.data["text/plain"]!).text());
+  } } };
   const body = el("body"), status = () => body.children[0]!;
   const document = { addEventListener: assertCapture, body, hasFocus: () => focused, createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
   const window = { addEventListener: assertCapture, parent: { navigator } };
   const context = vm.createContext({
-    window, document, navigator, location: { pathname: "/desktop/b/another/3/vnc.html" },
+    window, document, navigator, ClipboardItem, Blob, location: { pathname: "/desktop/b/another/3/vnc.html" },
     matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
     setTimeout: (fn: () => void, delay: number) => { assert.ok(delay > 0); timers.push(fn); }, clearTimeout() {},
     fetch: async (path: string, req: { method: string; body: string }) => {
@@ -186,13 +191,21 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   assert.equal(copied.at(-1), held);
   key("c", { ctrlKey: true });
   assert.equal(stopped, 2);
+  timers.shift()!();
+  await idle();
+  assert.deepEqual(copied.slice(2), [], "interrupting a terminal command does not export an unchanged selection");
+  key("c", { ctrlKey: true });
   held = "copied in the box";
   timers.shift()!();
   await idle();
   key("c", { metaKey: true });
   await idle();
   assert.equal(stopped, 3);
-  assert.deepEqual(copied.slice(2), [held, held]);
+  assert.deepEqual(copied.slice(2), [held], "Cmd+C does not export an unchanged selection either");
+  held = "new Cmd+C text";
+  key("c", { metaKey: true });
+  await idle();
+  assert.equal(copied.at(-1), held);
   const [pasteButton, copyButton] = body.children[1]!.children as ReturnType<typeof document.createElement>[];
   assert.deepEqual([pasteButton!.textContent, copyButton!.textContent], ["粘贴", "复制"]);
   pasteButton!.onclick();
@@ -200,7 +213,11 @@ test("the desktop page bridges text clipboard shortcuts and exposes touch contro
   assert.deepEqual(writes.at(-1), { text: "touch paste", paste: true });
   copyButton!.onclick();
   await idle();
-  assert.equal(copied.at(-1), "touch paste");
+  assert.equal(copied.at(-1), "new Cmd+C text", "the Copy button does not echo an unchanged paste");
+  held = "copied by touch";
+  copyButton!.onclick();
+  await idle();
+  assert.equal(copied.at(-1), held);
   paste("fail");
   await idle();
   assert.equal(status().hidden, false);

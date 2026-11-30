@@ -91,14 +91,19 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
         return res.json();
       });
     }
-    request({}).then(function (got) { if (revision === 0) last = got.text; }, function () {});
-    function copy(clipboard, changedOnly, gesture) {
+    var seeded = request({}).then(function (got) { if (last === undefined) last = got.text; }, function () {});
+    function changed(text, attempt) {
+      if (attempt !== revision) return false;
+      if (last === undefined) { last = text; return false; }
+      return !!text && text !== last;
+    }
+    function copy(clipboard, gesture) {
       if (!clipboard) return;
       var attempt = ++revision;
-      var reading = request({});
+      var reading = seeded.then(function () { return request({}); });
       if (gesture && clipboard.write && typeof ClipboardItem === "function") {
         var content = reading.then(function (got) {
-          if (!got.text || attempt !== revision) throw new Error("No text");
+          if (!changed(got.text, attempt)) throw new Error("No new text");
           return new Blob([got.text], {type:"text/plain"});
         });
         clipboard.write([new ClipboardItem({"text/plain":content})]).then(function () {
@@ -107,7 +112,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
         return;
       }
       reading.then(function (got) {
-        if (attempt !== revision || !got.text || (changedOnly && (last === undefined || last === got.text))) return;
+        if (!changed(got.text, attempt)) return;
         return clipboard.writeText(got.text).then(function () { if (attempt === revision) last = got.text; });
       }).catch(function () {});
     }
@@ -121,8 +126,8 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       var key = event.key.toLowerCase();
       if (key === "v" || (key === "c" && event.metaKey)) event.stopImmediatePropagation();
       if (key !== "c") return;
-      if (event.metaKey) copy(navigator.clipboard, false, true);
-      else setTimeout(function () { copy(navigator.clipboard, false); }, 300);
+      if (event.metaKey) copy(navigator.clipboard, true);
+      else scheduleCopy();
     }, true);
     document.addEventListener("paste", function (event) {
       var text = event.clipboardData && event.clipboardData.getData("text/plain");
@@ -131,19 +136,21 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
       paste(text);
     }, true);
     var selectionTimer;
-    function selectionEnded(event) {
-      if (!event.target?.closest?.("#noVNC_container canvas")) return;
+    function scheduleCopy() {
       clearTimeout(selectionTimer);
       selectionTimer = setTimeout(function () {
-        if (document.hasFocus()) copy(navigator.clipboard, true);
+        if (document.hasFocus()) copy(navigator.clipboard);
       }, 300);
+    }
+    function selectionEnded(event) {
+      if (event.target?.closest?.("#noVNC_container canvas")) scheduleCopy();
     }
     window.addEventListener("pointerup", selectionEnded, true);
     window.addEventListener("keyup", selectionEnded, true);
     window.addEventListener("blur", function () {
       var clipboard = navigator.clipboard;
       try { if (window.parent !== window) clipboard = window.parent.navigator.clipboard; } catch (error) {}
-      copy(clipboard, true);
+      copy(clipboard);
     });
     if (matchMedia("(pointer: coarse)").matches && navigator.clipboard) {
       var panel = document.createElement("div");
@@ -155,7 +162,7 @@ export function withDesktopClipboard(html: string, locale: Locale): string {
         panel.appendChild(control);
       }
       button(words.paste, function () { navigator.clipboard.readText().then(paste, failed); });
-      button(words.copy, function () { copy(navigator.clipboard, false, true); });
+      button(words.copy, function () { copy(navigator.clipboard, true); });
       document.body.appendChild(panel);
     }
   })(${words});</script>` + html.slice(at);
