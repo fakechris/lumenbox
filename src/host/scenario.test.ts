@@ -6539,6 +6539,7 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let busy = () => {}, unread = () => {}, finishRead = () => {};
   const killed: string[] = [];
+  const mixedOrder: string[] = [];
   const episode = await runEpisode({
     team: [{ name: "Ada" }], says: [], policy,
     jobWatch: ({ box }) => new JobWatch({ box: () => box, wake: async () => {}, log: () => {} }),
@@ -6553,6 +6554,11 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
     },
     script: ({ messages }) => {
       const text = JSON.stringify(messages.at(-1)?.content);
+      if (text.includes("mixed request")) {
+        assert.ok(!(text.includes("earlier mixed request") && text.includes("later mixed request")), "different principals must not share a model request");
+        mixedOrder.push(text.includes("earlier mixed request") ? "earlier" : "later");
+        return { say: "October has 31 days." };
+      }
       if (text.includes("second correction")) {
         assert.ok(text.indexOf("first correction") >= 0 && text.indexOf("first correction") < text.indexOf("second correction"), text);
         unread();
@@ -6594,10 +6600,21 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
         assert.ok(!transcript.some(entry => "text" in entry && entry.text === STOPPED_REASON));
         assert.equal(policy.isStopped(frontId), false);
       }
+      const started = new Promise<void>(resolve => { busy = resolve; });
+      bus.sendFromUser(frontId, "stream now", { principalId: "sender" });
+      const running = bus.wake(frontId);
+      await started;
+      bus.sendFromUser(frontId, "earlier mixed request", { principalId: "other" });
+      bus.sendFromUser(frontId, "later mixed request", { messageId: "later-mixed", principalId: "sender" });
+      assert.equal(stopAgent(policy, bus, frontId, "user", { conversation: "main", messageId: "later-mixed", principalId: "sender" }), true);
+      await running;
       await new Promise(resolve => setTimeout(resolve, 250));
     },
   });
-  try { assert.deepEqual(killed, ["fg", "fg"], "foreground jobs are terminated; delegated work is not"); }
+  try {
+    assert.deepEqual(mixedOrder, ["earlier", "later"]);
+    assert.deepEqual(killed, ["fg", "fg"], "foreground jobs are terminated; delegated work is not");
+  }
   finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });
 

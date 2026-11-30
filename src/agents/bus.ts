@@ -747,17 +747,16 @@ export class AgentBus {
   }
 
   sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined): boolean {
-    const message = this.pending.get(agentId)?.find(row => row.id === messageId &&
-      row.principalId === principalId && personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation);
-    if (!message) return false;
+    const messages = this.pending.get(agentId)?.filter(row => personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation) ?? [];
+    const message = messages.find(row => row.id === messageId && row.principalId === principalId);
+    const eligible = (row: InboundMessage) => this.workAttention?.eligible(agentId, conversation, row) !== false;
+    if (!message || !eligible(message)) return false;
     const running = this.active.get(workerKey(agentId, conversation));
     if (running?.controller.canSendNow) {
-      const steer = running.userDriven && isSteering(message) && message.principalId === running.principalId &&
-        (!this.userWork || message.work?.id === running.workId);
-      if (steer || this.workAttention?.eligible(agentId, conversation, message) !== false) {
-        running.controller.abort(steer ? "steer" : "yield");
-        this.onEvent({ type: "step_interrupted", agentId, conversation, reason: SEND_NOW });
-      }
+      const steer = running.userDriven && messages.filter(eligible).every(row => isSteering(row) && row.principalId === running.principalId &&
+        (!this.userWork || row.work?.id === running.workId));
+      running.controller.abort(steer ? "steer" : "yield");
+      this.onEvent({ type: "step_interrupted", agentId, conversation, reason: SEND_NOW });
     }
     return true;
   }
