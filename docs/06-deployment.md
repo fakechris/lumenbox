@@ -317,15 +317,44 @@ built in `src/host/host-sandbox.ts`:
   `secretEnv`), a server's `env` block (MCP; a value may be `${NAME}` to pass one variable of the
   server's by name). A Docker box's processes keep the container's environment, which holds only
   what `docker.ts` passed by name, less `SCRUBBED_ENV`.
-  **Residual — the login shell.** `RunOnHost` and the native environment run commands through a
-  login shell (`sh -lc`, `bash -lc`) so `pi`, `claude` or `osascript` resolve as in the person's
-  terminal: `/etc/profile` (on macOS `path_helper`) and the person's profile files build `PATH`.
-  Kept on purpose — the person's own files, which their terminal reads too — so a key a profile
-  file `export`s reaches the command, and a profile that prints noise adds it to the output. The
-  server's in-memory environment does not. Also left: a process of the same user can read
-  another's environment (`ps eww`, `/proc/<pid>/environ` outside a pid namespace), so the
-  server's and the native daemon's own environments are not secret from a command bare enough
-  to look.
+  **No login shell (INV-2408).** Commands used to start through a login shell (`sh -lc`,
+  `bash -lc`), which ran the person's profile files on every command: a key a profile `export`ed
+  was in the command's environment, and what it printed was in the output. Now the server (for
+  `RunOnHost`) and whatever starts the native environment's daemon (the app, `host up`, `node run`)
+  run the person's login shell **once**, interactive like their terminal, with its output captured,
+  and keep only `PATH`, read between two markers (`src/host/agent-shell.ts`, `loginPath`); nothing
+  else it printed or exported is kept or logged. Commands, jobs and engines then run in a plain
+  `bash -c` — no startup file read — over `minimalEnv` with that `PATH`, so `git`, `node`,
+  Homebrew's tools, nvm's and `pi`/`claude` still resolve. A Docker box keeps `bash -lc`: its
+  profile is the image's. With `confineReads` the shell startup files are no longer readable at
+  all. A `PATH` the profile sets later (a new terminal tab after an edit) is seen on the next start.
+- **Hooks (INV-2408).** A lifecycle hook (`~/.agentbox/hooks.json`) is the person's own command,
+  but its answer reaches the model (a block reason). It runs with `minimalEnv` of the server's,
+  `CLAUDE_PROJECT_DIR`, and the variables it names in `passEnv` (`{"type": "command",
+  "command": "…", "passEnv": ["GITHUB_TOKEN"]}`), not the server's whole environment. Hooks are not
+  part of the stable surface (docs/106 §3), so this changed without a deprecation; the release
+  note's Upgrading line says what a hook that read an inherited variable does now.
+- **Other processes' environments (INV-2408).** Measured 2026-11-30 with a throwaway node process
+  holding a fake key. **Linux:** bubblewrap's `--unshare-pid` with a fresh `/proc` shows a command
+  only its own processes: `/proc/<pid>/environ` of anything outside does not exist, `ps` lists
+  none — for a `RunOnHost` command and the native environment alike. **macOS:** `ps eww` and
+  `ps -E` are refused under Seatbelt (it will not start the setuid `ps`), but a program the command
+  builds itself reads another process's environment with `sysctl(KERN_PROCARGS2)`, and no Seatbelt
+  rule stops that: `(deny sysctl-read)` (which refuses `kern.ostype`), `(deny process-info*)`,
+  `mach-task-name` and `mach-priv-task-port` all leave it readable. The kernel withholds the
+  environment only of Apple's own platform binaries. So on macOS a confined command can read the
+  environment any process of the person's was **started** with — the server's, the app's, the
+  daemon's, their terminal's. What is done: the daemon starts from `minimalEnv` and its own
+  variables only (`headlessBoxdEnv`; the app no longer hands it its own environment), so its
+  environment holds no model key or `AGENTBOX_UI_TOKEN`; it does hold its own token, its relay's
+  token and its roots, which a confined command cannot use: its network is the egress proxy only,
+  never the daemon's port. What remains on macOS: the server's own start environment (from a
+  terminal it is that terminal's, keys included; from the app it holds `AGENTBOX_UI_TOKEN`, which
+  needs the loopback port a confined command cannot reach), and any other process of the person's.
+  Keys belong in Settings or the vault, not in the environment the server is started from.
+  **With the sandbox off** (`hostExec.sandbox: "off"`) nothing of this holds on either platform:
+  a command reads every same-user process's environment (`ps eww`, `/proc/<pid>/environ`); it
+  still does not inherit the server's, and runs no profile.
 - **What the model sees.** A failed command whose output looks like a refusal (EPERM, read-only
   file system, network unreachable…) gets a `<sandbox_violations>` block listing the rules in
   force, so `claude` failing to write `~/.claude` reads as "add it to `hostExec.allowWrite`"

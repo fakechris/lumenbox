@@ -116,6 +116,8 @@ export interface ThisComputerDeps {
   policy?: Pick<PolicyGate, "standingGrants" | "setLocalRule" | "revokeLocal" | "revokeStanding" | "pending">;
   /** The relay this computer's commands go through (INV-2391), for the daemon's environment; undefined: none. */
   relay?: () => Promise<{ relay: string; token: string } | undefined>;
+  /** The server's environment, which the daemon's is built from (`headlessBoxdEnv`, INV-2408); none in a test. */
+  environment?: NodeJS.ProcessEnv;
   /** Where the list of sites lives (local-egress.ts). */
   bundles?: BundleStore;
   /** Settles an agent's request for a folder through the one path that answers approvals (approval-answer.ts \`answerFolderRequest\`). */
@@ -215,7 +217,9 @@ export async function thisComputerRoute(route: string, deps: ThisComputerDeps): 
     // The relay its commands' connections go through (INV-2391): with none, they have no network.
     const relay = await deps.relay?.();
     const net = relay === undefined ? {} : { AGENTBOX_EGRESS_RELAY: relay.relay, AGENTBOX_EGRESS_TOKEN: relay.token };
-    const env = headlessBoxdEnv(net, { bind: "127.0.0.1", port: THIS_COMPUTER_PORT, token: store.daemonToken(), workDir, repositories: store.roots(state), repositoriesFile: rootsFile });
+    // Built from the server's environment, not the app's (INV-2408): the app starts the daemon with this and nothing else.
+    const daemon = { bind: "127.0.0.1", port: THIS_COMPUTER_PORT, token: store.daemonToken(), workDir, repositories: store.roots(state), repositoriesFile: rootsFile };
+    const env = await headlessBoxdEnv({ ...deps.environment, ...net }, daemon);
     const missing = deps.exists(deps.bundle) ? {} : { missing: missingBoxd(deps.bundle) };
     return { status: 200, body: { enabled: state.enabled, bundle: deps.bundle, url: `http://127.0.0.1:${THIS_COMPUTER_PORT}`, env, ...missing } };
   }
@@ -299,6 +303,7 @@ export function serverThisComputer(input: {
     bundles?: BundleStore;
   };
   relay?: () => Promise<{ relay: string; token: string } | undefined>;
+  environment?: NodeJS.ProcessEnv;
   /** The old host door's setting, moved into a folder once on the desktop app (`ThisComputer.migrateHostExec`). */
   hostExec?: { enabled?: boolean; cwd?: string };
   log: (line: string) => void;
@@ -317,7 +322,7 @@ export function serverThisComputer(input: {
     if (moved !== undefined) input.log(`this computer: hostExec's working directory ${moved.path} is now a folder ${moved.agentId} may change (Settings → 本机)`);
   }
   const policy = input.orchestrator.policy;
-  const shared = { policy, bundles: input.orchestrator.bundles, ...(input.relay !== undefined ? { relay: input.relay } : {}) };
+  const shared = { policy, bundles: input.orchestrator.bundles, ...(input.relay !== undefined ? { relay: input.relay } : {}), ...(input.environment !== undefined ? { environment: input.environment } : {}) };
   // What a turn reaches this computer through (INV-2394): the daemon only once it is registered and connected.
   const reach: LocalReach = {
     state: () => presence.store.read(),

@@ -35,7 +35,7 @@ const HEARTBEAT_MS = 30_000;
  * shell token) and resolves with its JSON, or `{ error }`. `spawn(command, args, options)` is
  * child_process.spawn. `computerName()` is the system's name for this computer.
  */
-function thisComputerDaemon({ call, spawn, fetchImpl = fetch, execPath, baseEnv = {}, computerName = () => "", log = () => {}, output = () => {}, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, now = Date.now, healthTimeoutMs = 20_000 }) {
+function thisComputerDaemon({ call, spawn, fetchImpl = fetch, execPath, computerName = () => "", log = () => {}, output = () => {}, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, now = Date.now, healthTimeoutMs = 20_000 }) {
   let child = null;
   let state = { state: "stopped" };
   let failures = 0;
@@ -94,10 +94,10 @@ function thisComputerDaemon({ call, spawn, fetchImpl = fetch, execPath, baseEnv 
     if (!spec.enabled) return set("stopped");
     if (spec.missing) return set("failed", spec.missing);
     await set("starting");
-    // The app's own environment, without any box-daemon setting it may have inherited: the server's are the daemon's.
-    const inherited = Object.fromEntries(Object.entries(baseEnv).filter(([name]) => !name.startsWith("BOXD_")));
+    // The server's description is the daemon's whole environment (INV-2408): nothing of the app's own is inherited,
+    // not a key the app was started with and not its UI token, which a command on macOS could read off the daemon.
     deliberate = false;
-    const started = spawn(execPath, [spec.bundle], { env: { ...inherited, ELECTRON_RUN_AS_NODE: "1", ...spec.env }, stdio: ["ignore", "pipe", "pipe"] });
+    const started = spawn(execPath, [spec.bundle], { env: { ...spec.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe"] });
     child = started;
     startedAt = now();
     started.stdout?.on("data", chunk => output(String(chunk)));

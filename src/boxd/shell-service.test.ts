@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { BoundedOutput, MAX_OUTPUT_BYTES, MAX_TIMEOUT_MS, runShell } from "./shell-service.ts";
 
 function cleanup(key: string): void {
-  for (const suffix of ["cwd", "exports"]) {
+  for (const suffix of ["cwd", "vars"]) {
     rmSync(`/tmp/boxd-session-${key}.${suffix}`, { force: true });
   }
 }

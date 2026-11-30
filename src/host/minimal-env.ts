@@ -11,8 +11,10 @@
  * server's configured `env` block — goes over this, at the call site, where the reason is written.
  *
  * Every path that starts a process for an agent on the host uses it: `RunOnHost`
- * (host-runner.ts), a stdio MCP server (mcp.ts), and the native-environment daemon's commands,
- * jobs and engines (src/boxd/shell-service.ts `agentEnvironment`). A Docker box's processes keep
+ * (host-runner.ts), a stdio MCP server (mcp.ts), the native-environment daemon's commands,
+ * jobs and engines (src/boxd/shell-service.ts `agentEnvironment`), and since INV-2408 a lifecycle
+ * hook (hooks.ts) and the daemon itself (src/box/headless-boxd.ts). `PATH` there is the login
+ * shell's, read once (agent-shell.ts), so no command runs the person's profile. A Docker box's processes keep
  * the container's environment: the container is their wall, and it holds only what docker.ts
  * passed it by name.
  */
