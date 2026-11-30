@@ -29,7 +29,7 @@ export const UI_NEXT_ASK: Record<string, readonly [string, string]> = {
   "ui.next.team.grantHost": ["{who}：只在本机上", "{who}: this computer only"],
   "ui.next.team.grantSandbox": ["{who}：本机和它的沙盒", "{who}: this computer and its sandbox"],
   "ui.next.team.allowSandbox": ["也允许{who}的沙盒", "Also allow {who}'s sandbox"],
-  "ui.next.team.agentGone": ["{who}（已不在这里的智能体）", "{who} (no longer an agent here)"],
+  "ui.next.team.agentGone": ["{who}（不在这里列出的智能体）", "{who} (an agent not listed here)"],
   "ui.next.team.hostOnly": ["改为{who}只在本机上用", "This computer only for {who}"],
   "ui.next.team.lastUsed": ["最近一次：{who}，{where}，{when}", "last used by {who}, {where}, {when}"],
   "ui.next.team.where.host": ["在本机上", "on this computer"],

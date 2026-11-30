@@ -293,7 +293,7 @@ function scopesBlock() {
   return box;
 }
 
-/** A grant's holder as a person reads it: an agent by its name, one no longer here by its id and so, anything else as written. */
+/** A grant's holder as a person reads it: an agent by its name, one not on this page's list by its id and so, anything else as written. */
 function secretHolder(holder) {
   if (holder.indexOf("agent:") !== 0 || !next.agents) return holder;
   var agent = next.agents[holder.slice(6)];
@@ -350,7 +350,7 @@ function secretsBlock() {
     var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", last, (secret.domains || []).join(", "),
       (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
     var text = el("span", ""); text.appendChild(el("b", "", secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
-    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0 && next.agents && next.agents[grant.holder.slice(6)]; }).forEach(function (grant) {
+    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
       var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
       flip.addEventListener("click", function () {
         fresh(secret.id, function (now) {
