@@ -484,6 +484,7 @@ function setChatDraft(key, value) {
   if (key === chatComposer.key) {
     var input = $("composer-text");
     input.value = value; sizeChatComposer(input);
+    $("composer-menu").hidden = true; // set, not typed: no input event closes it (INV-2490: it stayed over a sent message)
   } else if (value) chatComposer.drafts.set(key, value);
   else chatComposer.drafts.delete(key);
 }
@@ -584,7 +585,7 @@ function chatStart() {
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
   input.addEventListener("keydown", function (event) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); }
-    else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // a reply to a card first, then Stop (next-stop-ui.ts)
+    else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // the skill menu, a reply to a card, then Stop (next-stop-ui.ts)
   });
   input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });
   stopStart();
