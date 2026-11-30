@@ -461,8 +461,8 @@ export class BoxClient {
   }
 
   /** Puts text on a desktop's clipboard, ready for the user or agent to paste. */
-  writeClipboard(text: string, display?: number): Promise<ClipboardResult> {
-    return this.post<ClipboardResult>("/clipboard/write", { display, text });
+  writeClipboard(text: string, display?: number, paste?: boolean): Promise<ClipboardResult> {
+    return this.post<ClipboardResult>("/clipboard/write", { display, text, paste });
   }
 
   /** Starts recording a desktop. One recording per desktop at a time. */

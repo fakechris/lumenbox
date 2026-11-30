@@ -32,6 +32,12 @@ the sidebar, where the footer shows the sandbox and each agent's row shows what 
 - **Watch an agent:** pick the agent, then open the *Desktop* tab on the right.
 - **Take over:** press *Take over* on the Desktop tab to use the mouse and keyboard yourself.
   Press *Hand back* when you are done.
+- **Copy and paste text:** click inside the desktop and press Ctrl+V (⌘+V on Mac) to paste.
+  Copy or select text on the desktop, then click back into the app and paste there. On a touchscreen,
+  use the desktop's *Copy* and *Paste* buttons. If clipboard access is blocked, use the embedded
+  desktop's manual *Send in* and *Fetch its clipboard* controls.
+- **Recall a terminal command:** in the sandbox's Terminal, use Up and Down to browse your
+  shell history, including commands run in a previous terminal in the same sandbox.
 
 ### In a chat
 

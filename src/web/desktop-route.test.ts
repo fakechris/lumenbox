@@ -88,12 +88,20 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   const sockets: import("node:net").Socket[] = [];
   // A stand-in for the box's daemon that says which stream it was asked for.
   const asked: string[] = [];
+  const clipboard: { url: string; body: unknown }[] = [];
   const daemon = createServer(async (req, res) => {
-    for await (const _ of req) { /* drained */ }
-    if (req.url?.startsWith("/vnc")) { asked.push(req.url); res.setHeader("content-type", "text/html"); res.end("<html>desktop</html>"); return; }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.url?.startsWith("/vnc")) { asked.push(req.url); res.setHeader("content-type", "text/html"); res.end("<html><body>desktop</body></html>"); return; }
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
     if (req.url === "/displays/ensure") { res.end(JSON.stringify({ index: 1 })); return; }
+    if (req.url?.startsWith("/clipboard/")) {
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      clipboard.push({ url: req.url, body });
+      res.end(JSON.stringify({ text: body.text ?? "from the desktop" }));
+      return;
+    }
     res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
   });
   daemon.on("upgrade", (req, socket) => { asked.push(req.url ?? ""); sockets.push(socket as import("node:net").Socket); socket.resume(); socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); });
@@ -113,7 +121,8 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
     { id: "vic", name: "Vic", role: "viewer", identities: [] },
   ]);
   const registry = new AgentRegistry();
-  const index = registry.displayIndexFor(registry.create({ name: "Worker" }).id);
+  const worker = registry.create({ name: "Worker" });
+  const index = registry.displayIndexFor(worker.id);
   let base = "";
   stop = await startWebServer({
     port: 0, host: "127.0.0.1", token: "t0k", onLog: () => {},
@@ -153,6 +162,40 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   const pageFor = async (cookie: string) => { const before = asked.length; await (await fetch(`${base}/desktop/${index}/app/ui.js`, { headers: { cookie } })).text(); return asked[before]; };
   assert.equal(await pageFor(vic), `/vnc-ro/${index}/app/ui.js`);
   assert.equal(await pageFor(dee), `/vnc/${index}/app/ui.js`);
+
+  const clip = (body: Record<string, unknown>, headers = { authorization: "Bearer t0k" }) =>
+    post("/api/clipboard", { agent: worker.id, ...body }, headers);
+  assert.equal((await post("/api/clipboard", { agent: worker.id, text: "not allowed", paste: true }, { cookie: vic })).status, 403);
+  assert.equal((await clip({ agent: "unknown", text: "no desktop", paste: true })).status, 404);
+  assert.deepEqual(await (await clip({ text: "to the desktop", paste: true })).json(), { text: "to the desktop" });
+  assert.deepEqual(await (await clip({ text: "" })).json(), { text: "" });
+  assert.deepEqual(await (await clip({ paste: true })).json(), { text: "from the desktop" });
+  const forDesktop = `/desktop/${index}/clipboard`;
+  const paste = { text: "from the desktop page", paste: true };
+  assert.equal((await post(forDesktop, paste, { cookie: vic })).status, 403);
+  assert.equal((await post(`${forDesktop}?mode=view`, paste, { cookie: dee })).status, 403);
+  assert.equal((await post("/desktop/99/clipboard", paste, { authorization: "Bearer t0k" })).status, 404);
+  assert.deepEqual(await (await post(forDesktop, paste, { authorization: "Bearer t0k" })).json(), { text: paste.text });
+  assert.deepEqual(await (await post("/desktop/2/clipboard", {}, { authorization: "Bearer t0k" })).json(), { text: "from the desktop" });
+  assert.deepEqual(clipboard, [
+    { url: "/clipboard/write", body: { display: index, text: "to the desktop", paste: true } },
+    { url: "/clipboard/write", body: { display: index, text: "" } },
+    { url: "/clipboard/read", body: { display: index } },
+    { url: "/clipboard/write", body: { display: index, ...paste } },
+    { url: "/clipboard/read", body: { display: 2 } },
+  ]);
+  const served = async (cookie: string) => {
+    const page = `${base}/desktop/${index}/vnc.html`;
+    const loading = await fetch(page, { headers: { cookie } });
+    if (loading.status === 503) {
+      await loading.text();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      return (await fetch(page, { headers: { cookie } })).text();
+    }
+    return loading.text();
+  };
+  assert.match(await served(dee), /pointer: coarse/);
+  assert.doesNotMatch(await served(vic), /pointer: coarse/);
 
   // A driver made a viewer while driving loses the driving stream, and the next one is view-only.
   const closed = new Promise<void>(resolve => deeDriving.socket.once("close", () => resolve()));

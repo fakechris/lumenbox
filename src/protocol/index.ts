@@ -893,7 +893,7 @@ export interface RecordListResult {
   recordings: RecordingInfo[];
 }
 
-/** The box's clipboard. Text only, and bounded: this is not a file transfer. */
+/** A bounded, text-only clipboard. */
 export interface ClipboardReadRequest {
   display?: number;
 }
@@ -901,6 +901,7 @@ export interface ClipboardReadRequest {
 export interface ClipboardWriteRequest {
   display?: number;
   text: string;
+  paste?: boolean;
 }
 
 export interface ClipboardResult {

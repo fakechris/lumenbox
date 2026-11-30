@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
+import { withDesktopClipboard } from "./desktop-clipboard.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
 import { tr } from "../i18n/messages.ts";
@@ -106,6 +107,89 @@ test("an offline local computer has in-panel recovery actions instead of desktop
   }
   assert.equal(starts, 2);
   assert.equal(view, "boxes");
+});
+
+test("the desktop page bridges text clipboard shortcuts and exposes touch controls without stealing terminal Ctrl+C", async () => {
+  type Handler = (event: Record<string, unknown>) => void;
+  const assertCapture = (name: string, handler: Handler, capture?: boolean) => {
+    if (name !== "blur") assert.equal(capture, true);
+    handlers.set(name, handler);
+  };
+  const handlers = new Map<string, Handler>(), copied: string[] = [];
+  const writes: unknown[] = [], timers: (() => void)[] = [];
+  let held = "already in the box";
+  const navigator = { clipboard: { async writeText(text: string) { copied.push(text); }, async readText() { return "touch paste"; } } };
+  const body = el("body"), status = () => body.children[0]!;
+  const document = { addEventListener: assertCapture, body, createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
+  const window = { addEventListener: assertCapture, parent: { navigator } };
+  const context = vm.createContext({
+    window, document, navigator, location: { pathname: "/desktop/b/another/3/vnc.html" },
+    matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
+    setTimeout: (fn: () => void, delay: number) => { assert.ok(delay > 0); timers.push(fn); }, clearTimeout() {},
+    fetch: async (path: string, req: { method: string; body: string }) => {
+      assert.equal(path, "/desktop/b/another/3/clipboard");
+      assert.equal(req.method, "POST");
+      const body = JSON.parse(req.body);
+      if (body.text === undefined) return { ok: true, json: () => ({ text: held }) };
+      writes.push({ ...body });
+      if (body.text === "fail") return { ok: false, status: 503 };
+      held = body.text;
+      return { ok: true, json: () => ({ text: held }) };
+    },
+  });
+  vm.runInContext(/<script>([\s\S]*)<\/script>/.exec(withDesktopClipboard("<html><body></body></html>", "zh"))![1]!, context);
+  const idle = () => new Promise(resolve => setImmediate(resolve));
+  let stopped = 0, prevented = 0;
+  const key = (key: string, modifiers: Record<string, boolean>) => handlers.get("keydown")!({
+    key, ...modifiers, stopImmediatePropagation: () => stopped++, preventDefault: () => prevented++,
+  });
+  const paste = (text: string) => handlers.get("paste")!({
+    clipboardData: { getData: (type: string) => { assert.equal(type, "text/plain"); return text; } },
+    preventDefault: () => prevented++,
+  });
+  const blur = () => handlers.get("blur")!({});
+  await idle();
+  blur();
+  await idle();
+  assert.deepEqual(copied, [], "opening the pane does not overwrite the local clipboard");
+  key("v", { ctrlKey: true, altKey: true });
+  key("V", { ctrlKey: true });
+  key("v", { metaKey: true });
+  assert.equal(stopped, 2);
+  assert.equal(prevented, 0, "the browser must still dispatch paste");
+  paste("");
+  paste("你好");
+  await idle();
+  assert.equal(prevented, 1);
+  assert.deepEqual(writes, [{ text: "你好", paste: true }]);
+  blur();
+  await idle();
+  assert.deepEqual(copied, [], "the text just pasted is not echoed back");
+  held = "selected on the desktop";
+  blur();
+  await idle();
+  assert.deepEqual(copied, [held]);
+  key("c", { ctrlKey: true });
+  assert.equal(stopped, 2);
+  held = "copied in the box";
+  timers.shift()!();
+  await idle();
+  key("c", { metaKey: true });
+  await idle();
+  assert.equal(stopped, 3);
+  assert.deepEqual(copied.slice(1), [held, held]);
+  const [pasteButton, copyButton] = body.children[1]!.children as ReturnType<typeof document.createElement>[];
+  assert.deepEqual([pasteButton!.textContent, copyButton!.textContent], ["粘贴", "复制"]);
+  pasteButton!.onclick();
+  await idle();
+  assert.deepEqual(writes.at(-1), { text: "touch paste", paste: true });
+  copyButton!.onclick();
+  await idle();
+  assert.equal(copied.at(-1), "touch paste");
+  paste("fail");
+  await idle();
+  assert.equal(status().hidden, false);
+  assert.match(status().textContent, /无法粘贴/);
 });
 
 test("the panel's Files tab reads the open agent's sandbox and says what it is, empty, or refused (INV-2493)", async () => {

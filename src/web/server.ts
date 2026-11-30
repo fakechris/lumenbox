@@ -107,6 +107,8 @@ import { originRefusal, securityHeaders } from "./browser-guard.ts";
 import { appendTokenRecord, TOKENS_LEDGER, tokenLedger, type TokenRecord } from "./token-ledger.ts";
 import { recentSignIn } from "./recent-sign-in.ts";
 import { boxTokenRoute } from "./box-token-routes.ts"; // R7, R8 (docs/106 §5)
+import { desktopClipboard, withDesktopClipboard } from "./desktop-clipboard.ts";
+import { isDisplayIndex } from "../protocol/index.ts";
 import {
   DESKTOP_IDLE_MS, DESKTOP_SESSIONS_LEDGER, DesktopStreams, DesktopTickets, REVOKED_CLOSE_CODE, closeFrame, desktopSessionLedger, grantedMode, pageAddressWith, ticketIn,
   withReopenNotice, withoutTicket, type HeldStream, type ReopenWords, type StreamEnd, type StreamOpen,
@@ -2734,7 +2736,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     boxId?: string
   ): Promise<void> {
     const origin = await resolveBoxdOrigin(retried, boxId);
-    const isPage = /\/vnc\.html/.test(path);
+    const page = /^\/(vnc|vnc-ro)\/\d+(?:\/vnc\.html|\/)?(?:\?|$)/.exec(path);
+    const isPage = page !== null;
     if (!origin) {
       if (isPage) {
         sendDesktopWaiting(res, tr("page.desktop.box-down", requestLocaleOf(res.req)));
@@ -2758,24 +2761,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           host: `${origin.host}:${origin.port}`,
           // boxd requires the token on everything but /health and the VNC stream.
           authorization: `Bearer ${origin.token}`,
-          // Off local the page's address holds a ticket, and a Referer would carry it into the box's logs.
+          ...(isPage ? { "accept-encoding": "identity" } : {}),
           ...(ticketsRequired() ? { referer: "" } : {}),
         },
       },
       response => {
-        // No banner on the desktop page, embedded or standalone (2026-09-02, Chris): the
-        // box-class sentence lives in the main UI as #boxnotice, and on the page it covered
-        // the desktop's top edge — and, injected into a response boxd serves without a
-        // charset, came out as mojibake. The page streams through like every asset. The
-        // page itself is marked no-store, so a browser that cached the bannered version
-        // does not keep showing it after the server stopped sending it.
-        //
-        // Not ready is a page too, never JSON. Before a desktop is up boxd answers the page
-        // request with a JSON error, and a browser renders JSON in its own viewer — a white
-        // box with a "Pretty-print" checkbox, which is what the pane showed on every start
-        // (2026-09-08, Chris). The iframe's src never changes afterwards, so it never
-        // recovered either. The waiting page is black like the desktop and reloads itself
-        // until noVNC answers.
+        // An iframe whose desktop is not up gets a self-reloading page, never raw JSON.
         const status = response.statusCode ?? 502;
         if (isPage && status >= 400) {
           for (const agent of registry.agentsIn(boxId ?? registry.box.id)) desktopPagesReady.delete(agent.id);
@@ -2794,13 +2785,15 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         const headers = isPage
           ? { ...response.headers, "cache-control": "no-store" }
           : response.headers;
-        if (isPage && ticketsRequired() && /text\/html/.test(String(response.headers["content-type"] ?? ""))) {
-          // The page passes through whole, gaining a notice for when its stream ends: a spent ticket cannot reopen it (desktop-streams.ts).
+        if (isPage && /text\/html/.test(String(response.headers["content-type"] ?? ""))) {
           const chunks: Buffer[] = [];
           response.on("data", (chunk: Buffer) => chunks.push(chunk));
           response.on("end", () => {
             const locale = requestLocaleOf(res.req);
-            const body = Buffer.from(withReopenNotice(Buffer.concat(chunks).toString("utf8"), desktopClosedWords(locale)), "utf8");
+            let html = Buffer.concat(chunks).toString("utf8");
+            if (page[1] === "vnc") html = withDesktopClipboard(html, locale);
+            if (ticketsRequired()) html = withReopenNotice(html, desktopClosedWords(locale));
+            const body = Buffer.from(html, "utf8");
             const { "content-length": _length, "content-encoding": _encoding, "transfer-encoding": _transfer, ...rest } = headers;
             res.writeHead(status, { ...rest, "content-length": body.length });
             res.end(body);
@@ -3511,12 +3504,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // noVNC and its assets. `path` tells noVNC to open its socket under the
-        // same prefix, so the whole desktop lives on this origin.
+        // noVNC, its socket and its clipboard share a desktop prefix and origin.
         if (url.pathname.startsWith("/desktop/")) {
-          // Same choice as the upgrade: the page and the socket it opens must come from the same
-          // stack, or a viewer would be served a page pointing at a stream they are refused.
-          // Off local the page's address carries a ticket for the socket (desktop-streams.ts): never passed on to the box.
           const drives = mayDriveDesktop(gatewayCaller, webIdentity === undefined ? undefined : principals.roleOf(webIdentity));
           const asked = ticketsRequired() ? grantedMode(url.searchParams.get("mode"), drives) : undefined;
           const desktop = desktopRouteOf(url.pathname, asked === undefined ? url.search : withoutTicket(url.search), asked === undefined ? drives : asked === "control");
@@ -3525,6 +3514,15 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             return;
           }
           if (!mayReadBox(desktop.boxId ?? registry.box.id)) { send(res, 403, apiError("desktop-not-yours")); return; }
+          const clipboard = req.method === "POST" && /^\/vnc(?:-ro)?\/(\d+)\/clipboard(?:\?|$)/.exec(desktop.upstream);
+          if (clipboard) {
+            // HTTP uses the page's live session and scope; a one-use ticket only opens the socket.
+            if (desktop.upstream.startsWith("/vnc-ro/") || url.searchParams.get("mode") === "view") { send(res, 403, apiError("desktop-control-refused")); return; }
+            const display = Number(clipboard[1]);
+            if (!isDisplayIndex(display)) { send(res, 404, apiError("desktop-path-unknown", { path: url.pathname })); return; }
+            const answer = await desktopClipboard(orchestrator.boxClientById(desktop.boxId ?? registry.box.id), display, await readJson(req));
+            send(res, answer.status, answer.body); return;
+          }
           const page = /^\/(?:vnc|vnc-ro)\/(\d+)(?:\/(?:vnc\.html)?)?(?:\?|$)/.exec(desktop.upstream);
           if (page) {
             const agent = registry.agentsIn(desktop.boxId ?? registry.box.id)
@@ -3679,36 +3677,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // The clipboard, both directions. A VNC canvas is not a text field: without
-        // this, anything the user wants in the box has to be retyped by hand, and
-        // anything an agent leaves on the clipboard is stuck there.
+        // Read or write the named agent's desktop clipboard.
         if (route === "POST /api/clipboard") {
-          if (refused()) return;
           const body = await readJson(req);
           const agentId = String(body.agent ?? "");
+          if (refused(agentId)) return;
           if (!registry.has(agentId)) {
             send(res, 404, apiError("agent-unknown", { agent: agentId }));
             return;
           }
-          const client = orchestrator.boxClient(agentId);
-
-          if (!client) {
-            send(res, 503, apiError("box-unavailable"));
-            return;
-          }
-
-          const index = registry.displayIndexFor(agentId);
-          try {
-            // Text present means write, absent means read: one route, because the two
-            // are the same operation from the page's point of view.
-            const result =
-              typeof body.text === "string"
-                ? await client.writeClipboard(body.text, index)
-                : await client.readClipboard(index);
-            send(res, 200, result);
-          } catch (error) {
-            send(res, 400, { error: error instanceof Error ? error.message : String(error) });
-          }
+          const answer = await desktopClipboard(orchestrator.boxClient(agentId), registry.displayIndexFor(agentId), body);
+          send(res, answer.status, answer.body);
           return;
         }
 

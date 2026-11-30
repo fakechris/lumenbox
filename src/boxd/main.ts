@@ -798,15 +798,14 @@ const routes: Record<string, Handler> = {
     if (info === undefined) throw new HttpError(404, `Desktop ${body.index} is not running.`);
     return info;
   },
-  // Per desktop, like everything else: each agent has its own, so "the clipboard" is
-  // whichever screen the caller means.
   "POST /clipboard/read": async (body: ClipboardReadRequest): Promise<ClipboardResult> => ({
     text: await readClipboard(body.display ?? defaultDisplayIndex),
   }),
   "POST /clipboard/write": async (body: ClipboardWriteRequest): Promise<ClipboardResult> => {
     const text = typeof body.text === "string" ? body.text : "";
-    displays.markWorkload(body.display ?? defaultDisplayIndex);
-    await writeClipboard(body.display ?? defaultDisplayIndex, text);
+    const display = body.display ?? defaultDisplayIndex;
+    displays.markWorkload(display);
+    await writeClipboard(display, text, body.paste === true);
     return { text };
   },
   // Recording needs the desktop's real resolution, so it goes through ensure() rather
