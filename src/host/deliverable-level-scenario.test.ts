@@ -6,8 +6,8 @@
  * the write: the person got a plan back instead of the file. The rows in autonomy-level.test.ts pin the rule; this
  * walks the whole way: the task is made from the person's own words with no level given, the rule infers it, the
  * gate judges every call by it, and the CSV that lands in the box is read back header and rows. The control is
- * the same walk for a task that asks only for advice: the write is refused and no CSV exists, so the gate is
- * really in the path.
+ * the same walk for a task that asks only for advice, writing outside the work folder: that write is refused, so
+ * the gate is really in the path.
  */
 
 import assert from "node:assert/strict";
@@ -35,7 +35,7 @@ const LINES = [
 ];
 
 /** Read the log, count what was read, write the CSV, report: what a model that does the asked work would do. */
-async function walk(title: string) {
+async function walk(title: string, csv = CSV) {
   const dir = mkdtempSync(join(tmpdir(), "agentbox-deliverable-level-"));
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
@@ -53,7 +53,7 @@ async function walk(title: string) {
         const counts = new Map<string, number>();
         for (const [, severity] of last.matchAll(/Z (INFO|WARN|ERROR) /g)) counts.set(severity!, (counts.get(severity!) ?? 0) + 1);
         const rows = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([severity, count]) => `${severity},${count}`);
-        return { call: "write_file", input: { path: CSV, content: `severity,count\n${rows.join("\n")}\n` } };
+        return { call: "write_file", input: { path: csv, content: `severity,count\n${rows.join("\n")}\n` } };
       }
       return { say: "Done." };
     },
@@ -83,12 +83,14 @@ for (const title of ["请分析日志，并导出一个 CSV 文件", "Analyze th
   });
 }
 
-test("the control: a task that asks only for advice stays at L2, the same write is refused, and no CSV exists", async () => {
-  const { result, level, cleanup } = await walk("分析一下这份日志，给出改进建议");
+test("the control: a task that asks only for advice stays at L2, and a write outside the work folder is refused there", async () => {
+  // A file in the work folder is the agent's own notes and is allowed at L2 (INV-2407); the home folder is not.
+  const outside = "/home/box/severity.csv";
+  const { result, level, cleanup } = await walk("分析一下这份日志，给出改进建议", outside);
   try {
     assert.equal(level, 2);
     assert.equal(result.score.refusals.filter(line => /This task is at L2/.test(line)).length, 1, "the write is refused with where the task stops");
-    assert.equal(result.files.has(CSV), false);
+    assert.equal(result.files.has(outside), false);
   } finally {
     cleanup();
   }
