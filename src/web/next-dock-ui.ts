@@ -68,18 +68,124 @@ function needDock(agent) {
 function placeDock(dock) { var bar = $("dock"); bar.replaceChildren(); bar.hidden = !dock; if (dock) bar.appendChild(dock); }
 
 /**
+ * Jumping to the newest message and back where the person was reading (INV-2411).
+ *
+ * Scrolled up into history, one pill sits above the left edge of the composer: "↓ Latest" (or "↓ N new" when
+ * messages arrived meanwhile). Pressed, it remembers the message or topic at the top of the view and jumps to
+ * the end; at the end, the same pill offers "↑ Back where you were" until the person sends a message, opens
+ * another conversation, or scrolls away up the thread on their own.
+ */
+var chatJump = { saved: null, landed: false, count: -1, unseen: 0 };
+var JUMP_SHOW_GAP = 200;
+
+function clearChatJump() { chatJump.saved = null; chatJump.landed = false; chatJump.count = -1; chatJump.unseen = 0; }
+
+function jumpAnchorKey(node) {
+  var data = node && node.dataset;
+  if (!data) return "";
+  if (data.entry !== undefined) return "entry:" + data.entry;
+  if (data.topic) return "topic:" + data.topic;
+  if (data.consent) return "consent:" + data.consent;
+  if (data.receipt) return "receipt:" + data.receipt;
+  return "";
+}
+
+function captureJumpPlace(view) {
+  var saved = { key: chatTarget(), scrollTop: view.scrollTop, anchor: "", offset: 0 };
+  var thread = view.querySelector && view.querySelector(".thread");
+  if (!thread || !view.getBoundingClientRect) return saved;
+  var edge = view.getBoundingClientRect().top, children = thread.children || [];
+  for (var i = 0; i < children.length; i++) {
+    var child = children[i], key = jumpAnchorKey(child);
+    if (!key || !child.getBoundingClientRect) continue;
+    var box = child.getBoundingClientRect();
+    if (box.bottom > edge + 4) { saved.anchor = key; saved.offset = box.top - edge; break; }
+  }
+  return saved;
+}
+
+function restoreJumpPlace(view, saved) {
+  var thread = view.querySelector && view.querySelector(".thread");
+  if (saved.anchor && thread && view.getBoundingClientRect) {
+    var children = thread.children || [];
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      if (jumpAnchorKey(child) === saved.anchor && child.getBoundingClientRect) {
+        view.scrollTop = Math.max(0, view.scrollTop + (child.getBoundingClientRect().top - view.getBoundingClientRect().top - saved.offset));
+        return;
+      }
+    }
+  }
+  view.scrollTop = saved.scrollTop;
+}
+
+function noteChatJumpEntries(view) {
+  var total = (chat.entries || []).length;
+  var gap = view ? view.scrollHeight - view.scrollTop - view.clientHeight : 0;
+  if (chatJump.count >= 0 && total > chatJump.count && gap >= 80) chatJump.unseen += total - chatJump.count;
+  chatJump.count = total;
+}
+
+function renderChatJump(view) {
+  var bar = $("jump-bar"), btn = $("chat-jump");
+  if (!bar || !btn) return;
+  view = view || $("view");
+  if (next.view !== "chat" || !chat.agentId || chat.loadedFor !== chat.agentId || chat.find || !view) { bar.hidden = true; return; }
+  var gap = view.scrollHeight - view.scrollTop - view.clientHeight, atEnd = gap < 80;
+  if (atEnd) chatJump.unseen = 0;
+  var savedHere = chatJump.saved && chatJump.saved.key === chatTarget();
+  // Once the person was at the end with "Back where you were" and then scrolled up on their own, the old return spot is retired.
+  if (savedHere && chatJump.landed && gap >= JUMP_SHOW_GAP) { chatJump.saved = null; chatJump.landed = false; savedHere = false; }
+  if (atEnd) {
+    if (!savedHere) { bar.hidden = true; return; }
+    chatJump.landed = true;
+    btn.textContent = t("ui.next.chat.jumpBack");
+    delete btn.dataset.fresh;
+    btn.dataset.mode = "back";
+    bar.hidden = false;
+    return;
+  }
+  if (gap < JUMP_SHOW_GAP && chatJump.unseen === 0) { bar.hidden = true; return; }
+  btn.textContent = chatJump.unseen > 0 ? tCount("ui.next.chat.jumpNew", chatJump.unseen) : t("ui.next.chat.jumpLatest");
+  if (chatJump.unseen > 0) btn.dataset.fresh = "1"; else delete btn.dataset.fresh;
+  btn.dataset.mode = "latest";
+  bar.hidden = false;
+}
+
+function pressChatJump() {
+  var view = $("view");
+  if (!view || next.view !== "chat" || !chat.agentId) return;
+  var gap = view.scrollHeight - view.scrollTop - view.clientHeight;
+  if (gap < 80 && chatJump.saved && chatJump.saved.key === chatTarget()) {
+    var saved = chatJump.saved;
+    chatJump.saved = null; chatJump.landed = false;
+    restoreJumpPlace(view, saved);
+  } else {
+    chatJump.saved = captureJumpPlace(view);
+    chatJump.landed = true;
+    chatJump.unseen = 0;
+    scrollToEnd(view);
+  }
+  next.scrollTop = view.scrollTop;
+  next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+  renderChatJump(view);
+}
+
+/**
  * When the entry appears or grows, the conversation above it gets shorter and its end would slip under the entry's edge: a person
  * who was reading the end is kept at the end. A redraw measures that itself (renderView); this is for what changes in between.
  */
 function dockStart() {
-  var view = $("view"), atEnd = true;
+  var view = $("view"), atEnd = true, jump = $("chat-jump");
   // At the end the browser's scroll anchoring is off (INV-2398): a narrower window reflowed the thread, the browser held an
   // older message in place, its scroll said "not at the end", and the view stopped 100-270 px short. Further up it stays on,
   // so what a person is reading holds still while the window changes.
   var anchor = function () { view.style.overflowAnchor = atEnd ? "none" : ""; };
-  view.addEventListener("scroll", function () { atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; anchor(); });
+  var syncJump = function () { if (typeof renderChatJump === "function") renderChatJump(view); };
+  view.addEventListener("scroll", function () { atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80; anchor(); syncJump(); });
   anchor();
-  if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; }).observe(view);
+  if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
+  if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; syncJump(); }).observe(view);
 }
 
 /**

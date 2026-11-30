@@ -264,9 +264,9 @@ function renderView(view) {
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) next.view = "chat";
   document.body.dataset.view = next.view;
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
-  renderSide();
+  renderSide(); memberTargetRedraw(false); // an open new-agent panel follows its sandbox starting (INV-2420)
   $("work-tools").hidden = next.view !== "work";
-  $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; // the conversation puts back what waits at its end, and its folders
+  $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; if ($("jump-bar")) $("jump-bar").hidden = true; // the conversation puts back what waits at its end, and its folders
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
     button.setAttribute("aria-current", String(button.dataset.nav === next.view));

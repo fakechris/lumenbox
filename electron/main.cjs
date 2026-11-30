@@ -821,7 +821,6 @@ const thisComputer = (() => {
     call: (method, route, body) => asShell(method, route, body).catch(error => ({ error: "unreachable", message: error.message })),
     spawn,
     execPath: process.execPath,
-    baseEnv: withToolPath(process.env),
     computerName,
     log,
     output: text => { try { fs.mkdirSync(LOG_DIR, { recursive: true }); fs.appendFileSync(THIS_COMPUTER_LOG, text); } catch {} },
