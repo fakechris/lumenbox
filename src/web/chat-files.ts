@@ -13,6 +13,7 @@ import type { BoxEntry } from "../box/boxes.ts";
 import type { BoxClient } from "../box/client.ts";
 import { INVISIBLE } from "../host/memory-guard.ts";
 import { chatFilesRoot } from "../host/prompt.ts";
+import { type FileSource, writeIntoBox } from "./box-write.ts";
 
 export type ChatBox = { client: BoxClient | undefined; box: BoxEntry };
 
@@ -45,7 +46,8 @@ export function chatFiles(deps: { boxOf: (agent: string | undefined) => ChatBox;
     // A file dropped in the chat lands in that chat's inbox on the box, under a name
     // that never overwrites: a second report.pdf becomes report-2.pdf, because the
     // first one may be exactly what the agent is reading.
-    receiveFiles: async (chatKey: string, files: { name: string; base64: string }[], agent?: string, identity?: string): Promise<string[] | undefined> => {
+    // Any size: what is too big for one upload goes in parts, from memory or from the host's disk (box-write.ts, INV-2492).
+    receiveFiles: async (chatKey: string, files: ({ name: string } & FileSource)[], agent?: string, identity?: string): Promise<string[] | undefined> => {
       const { client, box } = boxOf(agent); // the box of the agent whose turn reads its inbox (INV-2261)
       if (client === undefined) return undefined;
       if (identity !== undefined && deps.mayEnter !== undefined && !deps.mayEnter(box, identity)) { // never into a box the sender may not enter (INV-2303)
@@ -69,7 +71,7 @@ export function chatFiles(deps: { boxOf: (agent: string | undefined) => ChatBox;
           name = dot > 0 ? `${clean.slice(0, dot)}-${n}${clean.slice(dot)}` : `${clean}-${n}`;
         }
         existing.add(name);
-        await client.uploadFile(`${dir}/${name}`, file.base64);
+        await writeIntoBox(client, `${dir}/${name}`, file);
         saved.push(`inbox/${name}`);
       }
       return saved;

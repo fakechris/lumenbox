@@ -349,8 +349,11 @@ export const SERVER_ERRORS = {
   "err.decision-refused": ["看板拒绝了这个决定：{why}。", "The board refused this decision: {why}."],
   "err.device-unknown": ["没有这台设备，或它不是你的。", "No such device, or it is not yours."],
   // ── conversations and files from a phone (docs/106 §4.2, INV-2214) ──
-  "err.upload-too-large": ["文件太大：图片最多10 MB，语音和其他文件最多20 MB。", "The file is too large: an image may be 10 MB, a voice note or another file 20 MB."],
+  "err.upload-too-large": ["文件太大：图片最多10 MB；从页面发送的其他文件最多200 MB，从手机发送的最多20 MB。", "The file is too large: a picture may be 10 MB; any other file 200 MB from the page, 20 MB from a phone."],
   "err.upload-type-refused": ["这里不接收这种文件，或图片的内容与它声明的类型不符。", "This kind of file is not taken here, or the image is not the type it says."],
+  "err.box-needs-update": ["这个沙盒的版本太旧，收不了这么大的文件。请先更新沙盒。", "This sandbox is too old to take a file this size. Update the sandbox first."],
+  "err.uploads-busy": ["正在上传的文件太多，磁盘暂时放不下。稍后重试。", "Too many files are uploading at once for the disk to hold. Try again in a moment."],
+  "err.upload-cancelled": ["上传在完成之前断开了。", "The upload stopped before it finished."],
   "err.attachments-too-many": ["一条消息最多带10个文件。", "One message can carry at most 10 files."],
   "err.upload-unknown": ["附件不是你在24小时内上传到这个对话的文件。请重新上传。", "An attachment is not a file you uploaded to this conversation in the last 24 hours. Upload it again."],
   // ── deliverables and desktops from a phone (docs/106 §4.2, INV-2214) ──

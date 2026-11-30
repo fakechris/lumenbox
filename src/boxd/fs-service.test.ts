@@ -188,3 +188,24 @@ test("with roots set, reads and writes outside them are refused, and inside they
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// INV-2492: a person hands an agent a 100 MB binary; one JSON body cannot carry it, so it is written in parts, confined the same.
+test("a file written in parts arrives whole and not executable, in order only, confined as a whole upload is, and an abort leaves nothing", async () => {
+  const { uploadPart } = await import("./upload-part.ts");
+  const path = join(ROOT, "aimdr_linux_amd64"), id = "0123abcd";
+  await uploadPart({ path, id, offset: 0, base64: base64("ELF-") });
+  await assert.rejects(uploadPart({ path, id, offset: 2, base64: base64("x") }), /refused/, "a part that does not start where the file ends");
+  assert.equal(readdirSync(ROOT).includes("aimdr_linux_amd64"), false, "nothing under the final name until the last part");
+  const done = await uploadPart({ path, id, offset: 4, base64: base64("body"), done: true });
+  assert.equal(done.size, 8);
+  assert.equal(readFileSync(path, "utf8"), "ELF-body");
+  assert.equal(lstatSync(path).mode & 0o111, 0, "it arrives not executable: what runs it is the agent's choice");
+  assert.equal(readdirSync(ROOT).some(name => name.endsWith(".part")), false);
+  await assert.rejects(uploadPart({ path: join(OUTSIDE, "x"), id, offset: 0, base64: base64("x") }), /outside/);
+  symlinkSync(join(OUTSIDE, "victim"), join(ROOT, "parts-link"));
+  await assert.rejects(uploadPart({ path: join(ROOT, "parts-link"), id, offset: 0, base64: base64("x") }), /symlink/);
+  await assert.rejects(uploadPart({ path: join(ROOT, "a"), id: "../x", offset: 0, base64: base64("x") }), /hex/);
+  await uploadPart({ path: join(ROOT, "left.bin"), id, offset: 0, base64: base64("half") });
+  await uploadPart({ path: join(ROOT, "left.bin"), id, offset: 0, abort: true });
+  assert.equal(readdirSync(ROOT).some(name => name.startsWith("left.bin")), false, "an abort removes what was written");
+});

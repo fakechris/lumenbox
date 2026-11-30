@@ -9,6 +9,7 @@ import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is 
 import { BOXD_PROTOCOL, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { parseSensitiveInput, type SensitiveInput } from "../protocol/sensitive-input.ts";
+import type { UploadPartRequest, UploadPartResult } from "../protocol/upload-part.ts";
 import type {
   BrowserRequest,
   BrowserResponse,
@@ -510,6 +511,11 @@ export class BoxClient {
 
   uploadFile(path: string, base64: string): Promise<UploadFileResult> {
     return this.post<UploadFileResult>("/fs/upload", { path, base64 });
+  }
+
+  /** One part of a file written in parts (protocol/upload-part.ts); a minute each, as a part may be 8 MB on a slow link. */
+  uploadPart(request: UploadPartRequest): Promise<UploadPartResult> {
+    return this.post<UploadPartResult>("/fs/upload-part", request, 60_000);
   }
 
   /**

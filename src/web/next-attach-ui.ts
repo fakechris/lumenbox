@@ -3,7 +3,7 @@
  *   - three ways in, one path: "+" beside the message box → "Upload a file…", a file dropped on the conversation, a file or a
  *     screenshot pasted into the box. A drag that carries no file is left alone;
  *   - chosen files are small chips above the message box until sent: name, size, upload progress, × to remove (or cancel while
- *     it uploads), and on a failure the reason with Retry;
+ *     it uploads), and on a failure the reason with Retry; any type, up to 200 MB (a picture 10 MB);
  *   - they go with the next message, with or without words; with files and no words the button is Send, never Stop;
  *   - sent, they are in the person's own bubble: a picture as a thumbnail, any other file as a card, each opening the file.
  *
@@ -11,6 +11,8 @@
  * decides where it lands and checks again what the page checks first (size, kind, count). The message names the uploads
  * (`attachments`), and the agent is told each file's path, type and size. Nothing here names a path to the server.
  */
+import { PAGE_FILE_MAX_BYTES } from "./conversation-uploads.ts";
+
 export const NEXT_ATTACH_CSS = `
 .attachrow { max-width: 780px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
 .attachrow[hidden] { display: none; }
@@ -35,18 +37,16 @@ main.dropping::after {
 
 export const NEXT_ATTACH_JS = `
 var attach = { items: [], seq: 0, drag: 0, note: "" };
-var ATTACH_MAX = 10, ATTACH_IMAGE_MAX = 10 * 1024 * 1024, ATTACH_FILE_MAX = 20 * 1024 * 1024;
+var ATTACH_MAX = 10, ATTACH_IMAGE_MAX = 10 * 1024 * 1024, ATTACH_FILE_MAX = ${PAGE_FILE_MAX_BYTES}; // the server's one place (conversation-uploads.ts)
 var ATTACH_IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/heif"];
 
 /** The files waiting to go with this conversation's next message. */
 function attachHere() { var key = chatComposer.key; return attach.items.filter(function (item) { return item.key === key; }); }
 function attachCount() { return attachHere().length; }
 
-/** What the server would refuse, said before anything is sent: the same rules (conversation-uploads.ts). */
+/** What the server would refuse, said before anything is sent: the same rules (conversation-uploads.ts). Any type is taken. */
 function attachRefusal(type, size) {
-  var image = type.indexOf("image/") === 0, ok = image ? ATTACH_IMAGES.indexOf(type) >= 0 : type.indexOf("audio/") === 0 || type.indexOf("application/") === 0 || type.indexOf("text/") === 0;
-  if (!ok) return t("ui.attach.type");
-  return size > (image ? ATTACH_IMAGE_MAX : ATTACH_FILE_MAX) ? t("ui.attach.tooLarge") : "";
+  return size > (ATTACH_IMAGES.indexOf(type) >= 0 ? ATTACH_IMAGE_MAX : ATTACH_FILE_MAX) ? t("ui.attach.tooLarge") : "";
 }
 
 function attachBox() { var agent = next.agents[chat.agentId]; return agent ? boxById(agent.boxId) : null; }
@@ -70,7 +70,7 @@ function attachFiles(list) {
 
 /** One upload, with progress and a way to cancel it: XMLHttpRequest, because fetch says neither. */
 function attachUpload(item) {
-  item.failed = ""; item.progress = 0; item.upload = null;
+  item.failed = ""; item.progress = 0; item.upload = null; item.placing = false;
   if (attachStopped()) { item.failed = t("ui.attach.stoppedChip"); item.stopped = true; return; }
   item.stopped = false;
   var request = new XMLHttpRequest(), query = "agent=" + encodeURIComponent(item.agentId) + "&conversation=" + encodeURIComponent(item.conversation) + "&name=" + encodeURIComponent(item.name);
@@ -78,6 +78,8 @@ function attachUpload(item) {
   request.open("POST", "/api/upload?" + query);
   request.setRequestHeader("content-type", item.type); request.setRequestHeader("accept-language", "{{@locale}}");
   request.upload.onprogress = function (event) { if (event.lengthComputable) { item.progress = Math.floor((event.loaded / event.total) * 100); renderAttach(); } };
+  // Every byte is with the server: what is left is putting it in the sandbox, said as such rather than as a stuck 100%.
+  request.upload.onload = function () { item.placing = true; renderAttach(); };
   request.onload = function () {
     item.request = null;
     var body = {}; try { body = JSON.parse(request.responseText || "{}"); } catch (error) {}
@@ -114,7 +116,8 @@ function attachChip(item) {
   chip.title = item.name;
   if (item.thumb) { var picture = el("img"); picture.src = item.thumb; picture.alt = ""; chip.appendChild(picture); }
   chip.appendChild(el("span", "nm", item.name));
-  var state = item.refused || item.failed || (item.request ? t("ui.attach.uploading", { n: item.progress || 0 }) : bytes(item.size));
+  var going = item.placing ? t("ui.attach.placing") : t("ui.attach.uploading", { n: item.progress || 0 });
+  var state = item.refused || item.failed || (item.request ? going : bytes(item.size));
   chip.appendChild(el("span", "sz", state));
   if (item.failed) {
     var again = el("button", "retry", t("ui.attach.retry")); again.type = "button";

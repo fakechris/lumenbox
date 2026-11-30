@@ -99,7 +99,7 @@ import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./b
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
 import { currentRoots, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
 import { headlessRefusal } from "./headless.ts"; import { ConfinementRefused, confinementFor } from "./confinement.ts"; import { nativeScreenFor } from "./native-screen.ts";
-import { XWatchdogService } from "./xwatchdog-service.ts";
+import { XWatchdogService } from "./xwatchdog-service.ts"; import { uploadPart } from "./upload-part.ts";
 import { DesktopOperations } from "./desktop-operations.ts";
 import { ComputerExecutionError, DesktopTargetError, isComputerWrite } from "../cua/execution.ts";
 
@@ -929,7 +929,7 @@ const routes: Record<string, Handler> = {
     };
   },
 
-  "POST /fs/upload": (body: UploadFileRequest): Promise<UploadFileResult> => uploadFile(body),
+  "POST /fs/upload": (body: UploadFileRequest): Promise<UploadFileResult> => uploadFile(body), "POST /fs/upload-part": uploadPart, // in parts (upload-part.ts)
 
   "POST /fs/read": (body: ReadFileRequest): Promise<ReadFileResult> =>
     readFile(body),

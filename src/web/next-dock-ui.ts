@@ -394,8 +394,8 @@ function renderReplyTo() {
 }
 
 /** Sends what was typed as the reply to the card on show, if there is one. */
-function sendReply(text) {
+function sendReply(text, attachments) {
   var row = replyTarget();
-  return row && sayNeed(row, text);
+  return row && sayNeed(row, text, attachments);
 }
 `;
