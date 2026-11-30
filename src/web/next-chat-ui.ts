@@ -56,8 +56,8 @@ function agentRow(agent) {
 
 /**
  * The sidebar (docs/112 §4): a heading per sandbox this person may use — "Your sandbox · Ready" for theirs — with the agents
- * in it under it, and why one is not ready with the button that works (first-screen-ui.ts). The one pressed is where a new
- * agent goes and what the team chips narrow.
+ * in it under it, and why one is not ready with the button that works (first-screen-ui.ts). The one pressed is what the team
+ * chips narrow; a new agent goes in the person's own sandbox unless they choose another (memberTarget, INV-2420).
  */
 function renderSide() {
   var known = boxesKnown(), sandboxes = mySandboxes(known), list = $("agents");

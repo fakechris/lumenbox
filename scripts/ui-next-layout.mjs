@@ -210,6 +210,8 @@ try {
   for (const lang of ["en", "zh"]) for (const [width, height] of [[1360, 840], [1120, 720]]) {
     const where = `new agent, ${lang} ${width}`, making = await admin.newPage();
     await making.setViewportSize({ width, height });
+    // Its sandbox is running: an agent is made only in one that runs (INV-2420), and the fixture's is a record with no box behind it.
+    await making.route("**/api/boxes?*", async route => { const response = await route.fetch(), result = await response.json(); for (const one of result.boxes) one.connected = true; await route.fulfill({ response, json: result }); });
     await making.goto(`${meta.base}/?ui=next&lang=${lang}`);
     await making.waitForSelector(".agent");
     // The team picker is drawn once agents are on teams.

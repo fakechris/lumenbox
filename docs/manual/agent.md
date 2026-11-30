@@ -25,7 +25,8 @@ Configure.
 ### In the app
 
 - **Make an agent:** press `+` on the first sandbox heading in the sidebar. Write one, or pick one *From
-  catalog*. To make one from a saved agent, use the sidebar *Templates* button.
+  catalog*. It is made in your sandbox, whichever agent is open; the panel says where, and lists any
+  other running sandbox you may choose instead. To make one from a saved agent, use the sidebar *Templates* button.
 - **Configure it:** pick the agent and press *Configure*. The *Settings* tab has its name, role
   label, Teams (comma separated), sandbox, persona, tools and standing files.
 - **See its versions:** Configure → *History*. Tick two versions and press *Compare ticked*, or

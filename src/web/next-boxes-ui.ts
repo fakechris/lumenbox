@@ -65,8 +65,9 @@ function ownCannotStart() { return !!(boxes.state && boxes.state.backend === "ku
  */
 function boxNotice() {
   var box = boxById(chat.box), members = $("box-members");
-  // Nobody shares the desktop's one sandbox: it is the Owner's (docs/112 §1), so it names no members.
-  if (box && box.members === "everyone" && box.membersLabel && isOrganisation()) {
+  // "Team sandbox" only when more than one person can enter it (the server says shared, membership.ts, INV-2420): an
+  // installation whose one person is its owner says nothing, whichever edition its roster reads as (docs/112 §1).
+  if (box && box.shared && box.members === "everyone" && box.membersLabel) {
     if (members.dataset.label !== box.membersLabel) { members.replaceChildren(boxMembers(box)); members.dataset.label = box.membersLabel; }
   } else { members.replaceChildren(); delete members.dataset.label; }
   members.hidden = !members.firstChild;
@@ -92,7 +93,7 @@ function renderBoxes(view) {
     var row = el("div", "row"), body = el("div", "body");
     body.appendChild(el("div", "title", box.name));
     body.appendChild(el("div", "why", [box.kind, t("ui.next.box.agents", { n: box.agents || 0 }), box.version || ""].filter(Boolean).join(" · ")));
-    if (box.membersLabel) body.appendChild(boxMembers(box));
+    if (box.membersLabel && (box.shared || box.members !== "everyone")) body.appendChild(boxMembers(box)); // nothing said of sharing a sandbox nobody else enters
     row.appendChild(el("span", "who", initial(box.name)));
     row.appendChild(body);
     row.appendChild(el("span", box.connected ? "chip-run" : "chip", t(box.connected ? "ui.next.box.on" : "ui.next.box.off")));

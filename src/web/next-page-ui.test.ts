@@ -16,6 +16,7 @@ import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { firstScreen } from "./first-screen.ts";
+import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
 
 /** The inline scripts of a page, in order. */
@@ -855,19 +856,42 @@ test("creating a personal box from chat clears the previous transcript before re
   assert.equal(chat.request, 3, "late progress for the previous agent is ignored");
 });
 
-test("new agent box picker shows the selected box and remembers a changed target", () => {
-  const member = { boxId: "personal" };
-  const pickBox = pageFunction("memberBoxField", {
-    member, el: fakeEl, t: String, boxesKnown: () => [{ id: "shared", name: "Shared" }, { id: "personal", name: "Personal" }],
-  }) as () => Fake;
-  const field = pickBox(), select = field.kids[0]!;
-  assert.equal(field.text, "ui.next.member.box");
-  assert.deepEqual(select.kids.map(option => option.text), ["Shared", "Personal"]);
-  assert.equal(select.value, "personal");
-  select.value = "shared";
-  select.press!();
-  assert.equal(member.boxId, "shared");
-  assert.equal(pickBox().kids[0]!.value, "shared");
+// INV-2420: with an agent of an attached, stopped sandbox open, the plus made the new agent there, and the panel never said where.
+test("a new agent goes in the person's own sandbox whatever agent is open; the panel says where, and a sandbox that cannot take it is greyed with why", () => {
+  const t = (key: string, vars?: Record<string, unknown>) => key + (vars ? ":" + Object.values(vars).join("/") : "");
+  const mine = { id: "mine", name: "agentbox-box", yours: true, state: "ready" }, grok = { id: "grok", name: "grok", yours: false, state: "stopped" };
+  let list: Record<string, unknown>[] = [mine, grok];
+  const member = { boxId: "", creating: true }, boxes = { own: "mine", starting: false }, went: unknown[] = [];
+  const targetChoices = pageFunction("targetChoices", { mySandboxes: () => list, boxesKnown: () => [], boxes, targetRefusalOf: agentTarget.targetRefusalOf,
+    sandboxTitle: (box: { yours: boolean; name: string }) => (box.yours ? "Your sandbox" : box.name) });
+  const memberTarget = pageFunction("memberTarget", { targetChoices, member, boxes, el: fakeEl, t, defaultTargetOf: agentTarget.defaultTargetOf,
+    sandboxActOf: firstScreen.sandboxActOf, goTo: (to: unknown) => went.push(to), memberTargetRedraw: () => {} }) as () => Fake;
+  const ready = pageFunction("memberTargetReady", { targetChoices, member });
+
+  const opened = { id: "", creating: false, way: "", boxId: "grok", open: "" };
+  pageFunction("openMember", { member: opened, shelf: { shared: null }, chat: { box: "grok" }, canDriveAgents: () => true, $: () => ({ hidden: true }), renderMember: () => {} })("");
+  assert.equal(opened.boxId, "", "the open agent's sandbox is not where the plus makes one");
+  let line = memberTarget();
+  assert.deepEqual([member.boxId, line.kids.map(kid => kid.text), ready()], ["mine", ["ui.next.new.inYours"], true], "one sandbox can take it: said, no select");
+
+  list = [mine, grok, { id: "lab", name: "lab", yours: false, state: "ready" }];
+  member.boxId = "grok"; // whatever asked for it, a stopped sandbox is never the target
+  line = memberTarget();
+  const select = line.kids[0]!.kids[0]!;
+  assert.equal(line.kids[0]!.text, "ui.next.new.where");
+  assert.deepEqual(select.kids.map(option => [option.text, !!(option as Fake & { disabled?: boolean }).disabled]), [["Your sandbox", false], ["ui.next.new.whereNot:grok/ui.first.state.stopped", true], ["lab", false]]);
+  assert.equal(select.value, "mine");
+  select.value = "lab"; select.press!();
+  assert.equal(member.boxId, "lab", "another one that runs may be chosen");
+
+  list = [{ ...mine, state: "stopped", act: "start" }, grok];
+  member.boxId = "";
+  line = memberTarget();
+  const why = line.kids[1]!;
+  assert.deepEqual([member.boxId, why.text, why.kids[0]!.text, ready()], ["mine", "ui.next.new.notReady:Your sandbox/ui.first.state.stopped", "ui.first.startIt", false],
+    "their own sandbox stopped: said, with the start button, and nothing is made into it");
+  why.kids[0]!.press!();
+  assert.deepEqual(went, [{ start: true }]);
 });
 
 test("\"@Bob …\" typed to Ada is said to Bob; a name mid-sentence, an unknown name and the agent's own are not", () => {
@@ -1211,12 +1235,13 @@ test("the plus opens on the three ways to make an agent; each way is its own pag
   const kept = { made: null as unknown };
   const renderMember = pageFunction("renderMember", {
     member, shelf: kept, madeNotice: () => (made.push("notice"), fakeEl("div")), next: { agents: {} }, $: (id: string) => (id === "member-inner" ? Object.assign(inner, { replaceChildren: () => { inner.kids.length = 0; } }) : title), t: (key: string) => key,
+    memberTarget: () => (made.push("where"), fakeEl("div")), // where it goes, said on every page of the panel (INV-2420)
     newAgentChoices: () => (made.push("choices"), fakeEl("div")), newAgentBack: () => (made.push("back"), fakeEl("button")),
     templateList: () => (made.push("templates"), fakeEl("div")), importBlock: () => (made.push("import"), fakeEl("div")),
     closeMember: () => {}, el: fakeEl, field: () => { throw new Error("the blank form is not drawn until it is chosen"); },
   });
   renderMember(); member.way = "template"; renderMember(); member.way = "import"; renderMember();
-  assert.deepEqual(made, ["choices", "back", "templates", "back", "import"]);
+  assert.deepEqual(made, ["where", "choices", "where", "back", "templates", "where", "back", "import"]);
   kept.made = { notes: [] }; made.length = 0; renderMember();
   assert.deepEqual(made, ["notice"], "what a create left waiting is said in the panel before anything else (INV-2397)");
 
