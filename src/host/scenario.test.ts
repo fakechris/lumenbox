@@ -5381,7 +5381,7 @@ test("an answer written on a request the member parked on the person starts the 
   const replies = [
     { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: ask } },
     { say: "能建，但我看不到你的模板：贴给我。" },
-    // Something else said in the conversation while the request waits (INV-2379): an ordinary message, answered as one.
+    // What the person says next while the request waits is their response to it (INV-2491): their message, answered as one.
     { say: "不能直接读你本机的文件。" },
     // Woken by the answer alone.
     { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "拿到模板，开始建。" } },
@@ -5406,8 +5406,9 @@ test("an answer written on a request the member parked on the person starts the 
     assert.ok(admitted !== undefined, "the request was admitted as work, which is what held the answer");
     assert.equal(before, 2, "parked on the person, and the turn ended");
     assert.equal(between - before, 1, "what the person says meanwhile is not held behind the waiting request");
-    assert.equal(waiting, "blocked", "and it does not settle the request: that is the member's to do");
-    assert.equal(asked, undefined, "a request to do something is answered on its card, never by typing (INV-2384)");
+    assert.equal(waiting, "blocked", "the work stays parked: whether it is unblocked is the member's to say");
+    assert.deepEqual([asked?.text, asked?.heard], ["你能够访问我们 local的文件吗", true], "but the request is answered by what they said, though it was a question of their own (INV-2491)");
+    assert.match(read[2]!, /local的文件/, "which the member read as their message");
     assert.equal(calls - between, 2, "the answer started a turn: it used to start none");
     assert.match(read[3]!, /The person answered on t1 .*templates\/ops\.md/s, "and the answer is what the member reads");
     assert.notEqual(tasks.get("t1")!.status, "blocked", "so the request no longer waits on the person");
@@ -5448,43 +5449,63 @@ test("putting a request off is not an answer: nobody is woken, and the card is b
   } finally { result.cleanup(); }
 });
 
-// INV-2384: Ada needed words from Chris ("paste the template here") and the card offered "I've done it / Skip for now":
-// nowhere to put them. Asked something in a chat, you reply. So a request for words says "reply below", and his next
-// message in the conversation is the answer: his own bubble, read by Ada once, as his message, under the work it answers;
-// the request settles on his words and stops waiting on him.
-test("a request for words is answered by the person's next message in the conversation: one bubble, one turn, read once, and the request settled with their words", async () => {
+// INV-2491 (INV-2384 for requests for words): Ada parked the work on Chris with "请你做: put the aimdr file on this machine".
+// He answered in his own words in the conversation; the card kept waiting, because only Reply counted, and "users cannot
+// remember to press Reply". Speaking in the conversation is the response to what the agent waits on there: his message is
+// his own bubble, read by Ada once, under the work it answers, and the request settles on his words. What grants a
+// permission (the policy gate's consent card) and a result waiting to be accepted still wait for their buttons; somebody
+// else speaking settles nothing.
+test("the person's next message in the conversation answers the request waiting on them: one bubble, one turn, read once; a consent and a result still wait, and somebody else speaking settles nothing", async () => {
   const { receiptOf, personWordsIn } = await import("./person-word.ts");
+  const { PolicyGate } = await import("./policy.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-talk-answers-"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(null), read: string[] = [];
+  const said = "明白了，你在沙箱里，我上传到 host 机器的 /root 了";
   const replies = [
-    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。" } },
-    { say: "名字由你定：在下面回复我就行。" },
-    { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "名字定为 Lumen，开始建。" } },
-    { say: "好，建 Lumen。" },
+    { call: "write_file", input: { path: "/home/box/work/shop/.git/hooks/pre-commit", content: "#!/bin/sh\nnpm test\n" } },
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请你做：把 aimdr_0.2.0_linux_amd64 放进这台机器\n为什么是你：文件在你手上。" } },
+    { say: "钩子等你同意；文件要你放进来。" },
+    // His answer: Ada carries on, and asks him something new on the same work.
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请告诉我：装到哪个目录\n为什么是你：目录由你定。" } },
+    { say: "在 /root 找到了。装到哪个目录？" },
+    { say: "这个我不清楚。" }, // to Dana
   ];
-  let calls = 0, before = 0, work: string | undefined, registry!: AgentRegistry, front = "";
-  const result = await runEpisode({
-    team: [{ name: "Ada" }], says: [], tasks, principalId: "chris",
+  let calls = 0, before = 0, work: string | undefined, registry!: AgentRegistry, front = "", answered: ReturnType<typeof receiptOf>, after: string[] = [], result = "", turn = 0;
+  const needs = () => attentionFor({ principalId: "chris", identities: [], tasks: tasks.list(), questions: [], nameOf: id => id, approvals: policy.pending().map(card => ({ id: card.id, agentId: card.agentId, agentName: "Ada", description: card.description, requestedAt: card.requestedAt })) }).mine.map(item => item.kind).sort();
+  let waited: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, policy, principalId: "chris",
     script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
-    drive: async ({ say, registry: agents, frontId }) => {
+    drive: async ({ say, bus, registry: agents, frontId }) => {
       registry = agents; front = frontId;
-      await say("帮我按模板建一个 agent");
-      before = calls; work = tasks.get("t1")?.workRoot?.state.id;
-      await say("叫它 Lumen");
+      await say("把 aimdr 装上，再加一个提交前跑测试的钩子");
+      work = tasks.get("t1")?.workRoot?.state.id;
+      result = tasks.create({ title: "导出", requester: "chris", reviewerId: "chris", assigneeId: frontId })!.id;
+      tasks.deliveryCommand(result, "submit", frontId, { note: "结论：导出修好了。\n请你确认：合计对不对" });
+      waited = needs(); before = calls;
+      tasks.onChange(task => { if (task.id === "t1" && answered === undefined) answered = receiptOf(task); }); // the moment his message is admitted
+      await say(said);
+      after = needs(); turn = calls - before;
+      // Somebody else in the sandbox speaks in the same conversation: it is not Chris's answer to what Ada asks him now.
+      bus.sendFromUser(frontId, "午饭吃什么？", { principalId: "dana" }); await bus.wake(frontId); await bus.idle();
     },
   });
   try {
-    assert.equal(before, 2, "parked on Chris with a request for words, and the turn ended");
-    assert.equal(calls - before, 2, "his message started one turn");
-    assert.match(read[2]!, /叫它 Lumen/, "Ada reads his words");
+    assert.deepEqual(waited, ["approval", "question", "review"], "a consent card, the request, and a result waited on Chris");
+    assert.equal(turn, 2, "his message started one turn");
+    assert.ok(read[before]!.includes(said), "Ada reads his words as he wrote them");
     assert.doesNotMatch(read.join("\n"), /The person answered on/, "once, as his message: not again as an answer on the card");
-    const said = registry.readTranscript(front) as { role?: string; kind?: string; text?: unknown; work?: { id?: string } }[];
-    assert.equal(said.filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes("叫它 Lumen")).length, 1, "one bubble");
-    assert.deepEqual(said.flatMap(entry => (typeof entry.text === "string" ? personWordsIn(entry.text) : [])), [], "and no host notice carrying it a second time");
-    const receipt = receiptOf(tasks.get("t1")!);
-    assert.deepEqual([receipt?.what, receipt?.text, receipt?.by, receipt?.heard], ["answered", "叫它 Lumen", "chris", true], "the request is settled with his words, said in the conversation");
+    const transcript = registry.readTranscript(front) as { role?: string; text?: unknown }[];
+    assert.equal(transcript.filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes(said)).length, 1, "one bubble");
+    assert.deepEqual(transcript.flatMap(entry => (typeof entry.text === "string" ? personWordsIn(entry.text) : [])), [], "and no host notice carrying it a second time");
+    assert.deepEqual([answered?.what, answered?.text, answered?.by, answered?.heard], ["answered", said, "chris", true], "the request is settled with his words, said in the conversation");
     assert.equal(tasks.get("t1")!.workRoot?.state.id, work, "under the work it answers");
-    assert.notEqual(tasks.get("t1")!.status, "blocked", "and Ada carried on from it");
-  } finally { result.cleanup(); }
+    assert.deepEqual(after.filter(kind => kind !== "question"), ["approval", "review"], "the consent card and the result still wait for their buttons");
+    assert.equal(receiptOf(tasks.get("t1")!), undefined, "what Ada asks him next waits on him, whatever somebody else says");
+    assert.equal(tasks.get(result)!.status, "review");
+  } finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 // INV-2387: Ada parked Chris's request on him and, in the same conversation, asked him with AskUser, naming a default.

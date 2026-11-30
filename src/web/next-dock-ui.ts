@@ -355,10 +355,13 @@ function receiptsAmong() {
   };
 }
 
-/** The request for words a message typed here answers (INV-2384): the newest still waiting, as the host picks it (person-word.ts). */
+/**
+ * The request a message typed here answers (INV-2384, INV-2491): the newest the agent wrote that still waits, whatever it asks, as
+ * the host picks it (person-word.ts). Never a result to accept, nor what is not a request on a task (a consent, a secret).
+ */
 function typedAnswers() {
   var asked = function (row) { return ((row.history || []).filter(function (change) { return change.by === row.assigneeId && change.status === "blocked"; }).pop() || row).at || ""; };
-  var rows = next.rows.filter(function (row) { return waitsHere(row) && nextNeedOf(row) === "tell"; });
+  var rows = next.rows.filter(function (row) { return waitsHere(row) && row.ask && row.status === "blocked"; });
   return rows.sort(function (a, b) { return String(asked(b)).localeCompare(String(asked(a))); })[0] || null;
 }
 

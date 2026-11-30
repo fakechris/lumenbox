@@ -10,7 +10,7 @@
  * agent wrote nothing, its note or the fixed sentence is what is shown, as before.
  *
  * The buttons follow what is in the way (next-logic-ui.ts `nextNeedOf`), not the category: something
- * only the person can do elsewhere is "Done / Skip this step"; a go-ahead is the two outcomes
+ * only the person can do elsewhere is "Done"; a go-ahead is the two outcomes
  * the agent named, else approve and refuse; a result to look at keeps confirm and send back
  * (next-result-ui.ts). A press is the person's word written on the work it answers, so it need not
  * say again what it is about: the host tells
@@ -175,17 +175,14 @@ function needActs(box, row, reply) {
     box.appendChild(why); acts.appendChild(no); acts.appendChild(back); box.appendChild(acts);
     return;
   }
+  // No "Skip": to have the agent go on without it, say so in the conversation; to set it aside quietly, "Remind me later" (INV-2491).
   if (family === "act" || family === "tell") {
-    var skip = el("button", "act", t("ui.next.need.skip"));
-    skip.title = t("ui.next.need.title.skip", { name: name });
-    skip.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.skip")).catch(failed); });
     if (family === "act") {
       var did = el("button", "act-primary", t("ui.next.need.done"));
       did.title = t("ui.next.need.title.done", { name: name });
       did.addEventListener("click", function () { sayNeed(row, t("ui.next.need.say.done")).catch(failed); });
       acts.appendChild(did);
     } else if (reply) acts.appendChild(replyBelow(row)); // asked for words, you reply, as in any chat: no "Done" (INV-2384)
-    acts.appendChild(skip);
   } else if (family === "release") {
     // The two outcomes in the agent's words where it named them ("Send it", "Don't send"); the plain pair where it did not.
     var yes = el("button", "act-primary", options[0] || t("ui.next.act.approve")), refuse = el("button", "act", options[1] || t("ui.next.act.deny"));
@@ -213,8 +210,9 @@ function needActs(box, row, reply) {
 
 /**
  * The button a request for words carries in place of "Done" (INV-2384): reply below. What is typed there next is the person's
- * message, and also the answer to the newest request for words that waits here (person-word.ts \`answerTyped\`); pressed, the line
- * puts the cursor in the box, and on an older request marks the box "Replying to" it, so that is the one answered.
+ * message, and also the answer to the newest request that waits here, of any kind (person-word.ts \`answerTyped\`, INV-2491);
+ * pressed, it puts the cursor in the box, and when this is not that newest request marks the box "Replying to" it, so this is
+ * the one answered.
  */
 function replyBelow(row) {
   var line = el("button", "act-primary", t("ui.next.need.replyBelow"));

@@ -78,19 +78,34 @@ export const STEPS = [
     name: "a \"Please do\" request: one compact card above the composer",
     act: async c => { await c.send(c.w.park); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); c.parked = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.s.parkNote.split("\n")[0].split(/[：:]\s*/)[1]), `the entry does not show the request: ${JSON.stringify(seen.dock?.text)}`),
-      ...["ui.next.need.done", "ui.next.need.skip", "ui.next.need.reply", "ui.next.act.snooze"].flatMap(key => want(!!seen.dock && inc(seen.dock.text, c.t(key)), `no "${c.t(key)}" button on the card`))],
+      ...["ui.next.need.done", "ui.next.need.reply", "ui.next.act.snooze"].flatMap(key => want(!!seen.dock && inc(seen.dock.text, c.t(key)), `no "${c.t(key)}" button on the card`)),
+      // No Skip (INV-2491): it sent a canned sentence as the person's message and started a turn.
+      ...want(!!seen.dock && !/跳过|Skip/.test(seen.dock.text), `the card still offers Skip: ${JSON.stringify(seen.dock?.text)}`)],
     needs: 1,
   },
   {
-    name: "a message typed while the card waits is the person's message, and the card still waits",
-    act: async c => { await c.send(c.w.aside); await until(c.page, async () => inc((await c.seen()).visible, c.s.aside), 15000); await c.idle(); },
-    expect: async (c, seen) => [...want(inc(seen.visible, c.s.aside), `the agent did not answer the message (${c.s.aside})`),
-      ...want(seen.dock?.id === c.parked, `the card left the entry: typing settled it (${JSON.stringify(seen.dock)})`)],
-    needs: 1,
-  },
-  {
-    name: "Reply on the card: the bubble quotes the request and the agent gets exactly one turn",
+    name: "the person's next message answers it, no button pressed: one bubble, an Answered line, exactly one turn",
     act: async c => {
+      await c.send(c.w.aside);
+      // The line stands until the agent moves the work on: read it while it is there.
+      c.asideAnswered = await until(c.page, async () => has((await c.seen()).receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.aside })), 5000, 50);
+      c.asideLines = (await c.seen()).receipts;
+      await until(c.page, async () => inc((await c.seen()).visible, c.s.aside), 15000); await c.idle(); await c.page.waitForTimeout(800);
+    },
+    expect: async (c, seen) => {
+      // A turn the message opened starts with it; the host's own background requests may quote the task's history, which holds it now.
+      const bubbles = seen.bubbles.filter(b => inc(b.text, c.w.aside)).length, turns = c.turns().filter(([said]) => said.trim().startsWith(c.w.aside)).reduce((n, [, k]) => n + k, 0);
+      return [...want(inc(seen.visible, c.s.aside), `the agent did not answer the message (${c.s.aside})`),
+        ...want(c.asideAnswered, `no "${c.t("ui.next.receipt.answeredSaid", { text: c.w.aside })}" line: ${JSON.stringify(c.asideLines)}`),
+        ...want(bubbles === 1, `${bubbles} bubble(s) of the message, not 1`), ...want(turns === 1, `the agent got ${turns} turn(s) from the message`),
+        ...want(!seen.dock, `the request still waits after the person answered it: ${JSON.stringify(seen.dock?.text)}`)];
+    },
+    needs: 0,
+  },
+  {
+    name: "parked again; Reply on the card: the bubble quotes the request and the agent gets exactly one turn",
+    act: async c => {
+      await c.send(c.w.parkAgain); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
       await c.dockButton(c.t("ui.next.need.reply")); c.replying = (await c.seen()).replyTo;
       await c.send(c.w.parkReply); await until(c.page, async () => inc((await c.seen()).visible, c.s.parkDone), 15000); await c.idle(); await c.page.waitForTimeout(1500);
     },
@@ -131,6 +146,12 @@ export const STEPS = [
     needs: 1,
   },
   {
+    name: "a consent card still waits after the person types: what grants a permission is answered on its card",
+    act: async c => { c.consentId = (await c.seen()).dock?.id; await c.send(c.w.asideConsent); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideConsent), 15000); await c.idle(); },
+    expect: async (c, seen) => want(!!seen.dock && seen.dock.id === c.consentId, `the consent card left after typing: ${JSON.stringify(seen.dock)}`),
+    needs: 1,
+  },
+  {
     name: "allowed once: one line with what, for how long, who and when, still there after a reload",
     act: async c => { await c.dockButton(c.t("ui.next.card.allow.once")); await until(c.page, async () => (await c.seen()).consents.length > 0, 10000); await c.idle(); },
     expect: async (c, seen) => {
@@ -157,6 +178,12 @@ export const STEPS = [
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
       ...want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.act.changes")), `no "${c.t("ui.next.act.changes")}" on the result`)],
+    needs: 1,
+  },
+  {
+    name: "a result waiting to be accepted still waits after the person types: accepting is a press",
+    act: async c => { await c.send(c.w.asideResult); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideResult), 15000); await c.idle(); },
+    expect: async (c, seen) => want(!!seen.dock && seen.dock.id === c.result, `the result left the entry after typing: ${JSON.stringify(seen.dock)}`),
     needs: 1,
   },
   {
@@ -225,25 +252,25 @@ export const STEPS = [
     needs: 1,
   },
   {
-    name: "two things wait: the pager says the count once and Needs you says 3",
-    act: async c => { await c.send(c.w.two); await until(c.page, async () => /\d/.test((await c.seen()).dock?.text ?? "") && (await c.seen()).needsText.includes("3"), 15000); await c.idle(); },
+    // What was typed answers the request that came back (INV-2491), so what waits is the two consents it asked for.
+    name: "two things wait: the pager says the count once and Needs you says 2; typing answered the request that came back",
+    act: async c => { await c.send(c.w.two); await until(c.page, async () => /\d/.test((await c.seen()).dock?.text ?? "") && (await c.seen()).needsText.includes("2"), 15000); await c.idle(); },
     expect: async (c, seen) => {
-      const page = c.t("ui.next.need.page", { n: 1, m: 3 }), text = seen.dock?.text ?? "";
-      return [...want(inc(text, page), `the pager does not say "${page}": ${JSON.stringify(text)}`), ...want(!/3/.test(sq(text).split(sq(page)).join("")), `the count is said more than once: ${JSON.stringify(text)}`)];
+      const page = c.t("ui.next.need.page", { n: 1, m: 2 }), text = seen.dock?.text ?? "";
+      return [...want(inc(text, page), `the pager does not say "${page}": ${JSON.stringify(text)}`), ...want(!/2/.test(sq(text).split(sq(page)).join("")), `the count is said more than once: ${JSON.stringify(text)}`),
+        ...want(has(seen.receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.two })), `the request that came back was not answered by what was typed: ${JSON.stringify(seen.receipts)}`)];
     },
-    needs: 3,
+    needs: 2,
   },
   {
-    name: "what waits is answered: two refused on the card, the request skipped",
+    name: "what waits is answered: the two consents refused on the card",
     act: async c => {
       // The second consent of one turn is put to the person when the first is answered: wait a moment for each, and after a
       // press for the entry to move on, so a card on its way out is not pressed twice.
       for (let n = 0; n < 5; n++) {
         if (!(await until(c.page, async () => !!(await c.seen()).dock, 6000))) break;
         const seen = await c.seen(), id = seen.dock.id;
-        // Skip is the person's word on the work, shown as their bubble quoting it; a refusal of a consent is a line, not words.
-        if (inc(seen.dock.text, c.t("ui.next.need.skip"))) { await c.dockButton(c.t("ui.next.need.skip")); c.said.push(c.t("ui.next.need.say.skip")); }
-        else await c.dockButton(c.t("ui.next.act.deny"));
+        await c.dockButton(c.t("ui.next.act.deny")); // a refusal of a consent is a line, not words
         await until(c.page, async () => (await c.seen()).dock?.id !== id, 6000);
       }
       await c.idle(); await until(c.page, async () => !(await c.seen()).dock, 10000);

@@ -54,14 +54,17 @@ nobody takes it until a person presses *Commit*.
 - **Answer what an agent asks you:** what an agent waits on you for is a short bar at the end of its
   conversation, just above where you type: the agent's ask as its title and one row of buttons;
   *Show more* (or Esc to close it again) opens the rest, which the agent has usually just said in
-  the conversation. A request to do something has *Done* and *Skip this step*; a go-ahead has its
+  the conversation. A request to do something has *Done*; a go-ahead has its
   two outcomes; any card has *Reply* to answer it in words and *Remind me later*, which brings it
   back at the time you pick. Hover a button to see what it does. A request for words
-  (*Please tell me: …*) says *Reply below*: your next message in that conversation is its answer.
-  It is your message as always, and it also settles that request — the card becomes the line
-  "Answered: …" under your message. If several requests for words wait, typing answers the newest;
-  press *Reply below* on another one to answer that one instead. Nothing else is answered by
-  typing: a request to do something, an approval and a result wait for their buttons.
+  (*Please tell me: …*) has *Reply below* instead of *Done*. You do not have to press anything to
+  answer: what you write next in that conversation is your answer to the newest request there,
+  whatever it asks. It is your message as always, and it also settles that request — the card
+  becomes the line "Answered: …" under your message. If several wait, press *Reply* (or *Reply
+  below*) on another one first to answer that one instead. Typing never accepts a result, grants
+  a permission (an approval, or a command on this computer), enters a secret or hands over the
+  desktop: those wait for their buttons. To have the agent go on without what it asked, just say
+  so; to set a card aside without a word, press *Remind me later* — the agent is not told.
 - **Accept work:** open a task awaiting review and inspect *Results and review*. An authorized
   requester, reviewer or direct operator can press *Accept completed work*, or record requested
   changes without claiming work has resumed. Follow its linked conversation to discuss the changes.
