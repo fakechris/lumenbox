@@ -81,7 +81,7 @@ test("a secret an agent asked for: listed for those who may read the agent, save
   const text = await saved.text();
   assert.equal(saved.status, 200, text);
   assert.equal(saved.headers.get("cache-control"), "no-store");
-  assert.deepEqual(box.vault, [{ id: "GITHUB_TOKEN", description: "to push the site", value, grants: [{ holder: "a1" }] }], "into the vault, for the agent that asked");
+  assert.deepEqual(box.vault, [{ id: "GITHUB_TOKEN", description: "to push the site", value, grants: [{ holder: "agent:a1" }] }], "into the vault, for the agent that asked, in the form a grant is read by (INV-2496)");
   assert.equal(box.pending.size, 0);
   assert.ok(!text.includes(value), "never in the answer");
   assert.ok(box.told.every(line => !line.includes(value)) && box.told.some(line => line.includes("GITHUB_TOKEN")), "the agent is told it is saved, by name");

@@ -330,7 +330,7 @@ import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
-import { type SecretAnswerDeps, type SecretRequest, answerSecret, dismissSecret } from "./secret-requests.ts";
+import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { personActions } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts";
@@ -729,11 +729,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // it the work — the same routing an approval uses, because the person who asked
     // for it is the one who can say what they meant. It reaches their chat and the
     // page; the reply is an ordinary message, so nothing here has to hold a turn open.
-    askSecret: input => {
-      pendingSecrets.set(input.id, { ...input, at: new Date().toISOString() });
-      broadcast({ type: "secret_requested", agentId: input.agentId, agentName: input.agentName, id: input.id, description: input.description });
-      return "in the app";
-    },
+    askSecret: secretAsker({ pending: pendingSecrets, broadcast, toChat: input => chats?.showSurface(input), publicUrl: () => configuredPublicUrl(), log }), // one card; the chat is told where (secret-routes.ts)
     handOver: input => {
       const index = registry.tryGet(input.agentId)?.profile.displayIndex;
       // The desktop is on the agent's box, own or attached — the plain /desktop/<index> form
@@ -4204,20 +4200,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // Secrets an agent asked for (AskSecret): names and descriptions, never values.
-        if (route === "GET /api/secrets/requests") {
-          send(res, 200, { requests: [...pendingSecrets.values()].filter(entry => mayReadAgent(entry.agentId)) });
-          return;
-        }
-        if (route === "POST /api/secrets/requests/answer" || route === "POST /api/secrets/requests/dismiss") {
-          if (refusedRole("admin")) return;
-          const body = await readJson(req), id = String(body.id ?? "");
-          if (route === "POST /api/secrets/requests/dismiss") { send(res, 200, { dismissed: dismissSecret(secretAnswers, id, caller.userId ?? "operator") }); return; }
-          if (typeof body.value === "string" && body.value !== "" && adminActRefused({ act: "vault.answer", subject: id })) return; // the request's id, never the value
-          const saved = answerSecret(secretAnswers, id, typeof body.value === "string" ? body.value : "", caller.userId ?? "operator"); // straight to the vault (secret-requests.ts)
-          if (saved === "saved") send(res, 200, { saved: true }); else if (saved === "unknown") send(res, 404, apiError("request-not-pending", { id })); else send(res, 400, apiError("value-required"));
-          return;
-        }
+        // What an agent asked for (AskSecret): names and descriptions, never values; answered whole or one by one (secret-routes.ts).
+        if (await secretRequestRoute(secretAnswers, { route, body: () => readJson(req), send: (status, body) => send(res, status, body), refusedAdmin: () => refusedRole("admin"), mayReadAgent,
+          actRefused: (...acts) => adminActRefused(...acts), by: caller.userId ?? "operator", notPending: id => apiError("request-not-pending", { id }), valueRequired: () => apiError("value-required") })) return;
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
         if (route === "GET /api/handover") {
@@ -4367,7 +4352,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         // only, because a secret's grants are who-may-do-what.
         if (route === "GET /api/vault") {
           if (refusedRole("admin")) return;
-          send(res, 200, { secrets: vault.list(), neededBy: secretsNeededBy(orchestrator.credentials, registry.list().map(agent => agent.id), registry.listBoxes().flatMap(box => orchestrator.skillsFor(box.id).current().skills)) }); // who needs each, for the Secrets list (INV-1666)
+          send(res, 200, { secrets: vault.list(), lastUsed: vault.lastUses(), neededBy: secretsNeededBy(orchestrator.credentials, registry.list().map(agent => agent.id), registry.listBoxes().flatMap(box => orchestrator.skillsFor(box.id).current().skills)) }); // who needs each, for the Secrets list (INV-1666)
           return;
         }
 
@@ -4387,9 +4372,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                   ...(typeof g.expiresAt === "string" && g.expiresAt !== ""
                     ? { expiresAt: g.expiresAt }
                     : {}),
+                  ...(g.sandbox === true ? { sandbox: true as const } : {}), // its sandbox too: the person's choice (INV-2496)
                 }))
             : [];
-          if (adminActRefused({ act: "vault.save", subject: id, after: grants.map(grant => grant.holder).join(", ") })) return; // the name and who may use it, never the value
+          if (adminActRefused({ act: "vault.save", subject: id, after: grants.map(grant => `${grant.holder}${grant.sandbox ? " +sandbox" : ""}`).join(", ") })) return; // who may use it and where, never the value
           vault.setSecret({
             id,
             ...(typeof body.description === "string" ? { description: body.description } : {}),

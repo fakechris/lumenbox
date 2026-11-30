@@ -361,6 +361,8 @@ export class BoxClient {
       foregroundMs?: number;
       /** Variables for this command only, over the box's own (a granted secret, INV-2394). */
       env?: Record<string, string>;
+      /** A name in `env` whose value is also the command's stdin (INV-2496). */
+      stdinEnv?: string;
       /** On a confined box, the folders this one command may reach: narrows the box's roots, never widens them (INV-2394). */
       roots?: { path: string; mode: "ro" | "rw" }[];
     } = {}
@@ -379,6 +381,7 @@ export class BoxClient {
         actor: options.actor,
         call: options.call,
         ...(options.env !== undefined ? { env: options.env } : {}),
+        ...(options.stdinEnv !== undefined ? { stdin_env: options.stdinEnv } : {}),
         ...(options.roots !== undefined ? { roots: options.roots } : {}),
       },
       // Give the HTTP layer headroom over the command's own timeout, so a

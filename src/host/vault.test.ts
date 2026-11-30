@@ -60,6 +60,15 @@ test("resolve honours grants by agent, principal and wildcard; refuses otherwise
     assert.equal(vault.resolve("S1", { agentId: "ada" }, new Date()), "v1");
     // An unknown secret and a refused one are the same answer.
     assert.equal(vault.resolve("nope", { agentId: "ada" }), undefined);
+
+    // The sandbox (INV-2496): only a grant the person opened to it, and never a box's bundle or scope.
+    assert.equal(vault.resolve("S1", { agentId: "ada", where: "sandbox" }), undefined, "granted for this computer only");
+    assert.equal(vault.resolve("S1", { agentId: "ada", where: "sandbox", scopeGrants: true }), undefined, "a scope does not open the sandbox");
+    vault.setSecret({ id: "S1", grants: [{ holder: "agent:ada", sandbox: true }] });
+    assert.equal(vault.resolve("S1", { agentId: "ada", where: "sandbox" }), "v1", "and its sandbox, once the person chose it");
+    assert.equal(vault.resolve("S1", { agentId: "ada" }), "v1", "commands on this computer still");
+    assert.equal(vault.resolve("S1", { agentId: "bob", where: "sandbox" }), undefined, "another agent's sandbox never");
+    assert.deepEqual(new Vault(vault["path"], vault["auditPath"]).list().find(secret => secret.id === "S1")?.grants, [{ holder: "agent:ada", sandbox: true }], "kept across a reload");
   } finally {
     cleanup();
   }
@@ -101,9 +110,15 @@ test("every resolution — allowed or refused — leaves an audit line", () => {
     vault.setSecret({ id: "S", value: "v", grants: [{ holder: "agent:ada" }] });
     vault.resolve("S", { agentId: "ada", agentName: "Ada", principalId: "chris" });
     vault.resolve("S", { agentId: "bob", agentName: "Bob" });
+    vault.setSecret({ id: "S", grants: [{ holder: "agent:ada", sandbox: true }] });
+    vault.resolve("S", { agentId: "ada", agentName: "Ada", where: "sandbox", command: "aimdr config init --copilot-api-key-stdin --base-url https://x.test" });
 
     const lines = readFileSync(audit, "utf8").trim().split("\n").map(l => JSON.parse(l));
-    assert.equal(lines.length, 2);
+    assert.equal(lines.length, 3);
+    // A use in the sandbox says where and the command's first words — never its arguments, never the value (INV-2496).
+    assert.deepEqual([lines[2]!.where, lines[2]!.command, lines[2]!.allowed], ["sandbox", "aimdr config init", true]);
+    assert.ok(!readFileSync(audit, "utf8").includes("\"v\""), "no value in the audit");
+    assert.deepEqual(vault.lastUses().S, { agentId: "ada", agentName: "Ada", where: "sandbox", at: lines[2]!.at }, "the Secrets list's last use");
     assert.equal(lines[0]!.secretId, "S");
     assert.equal(lines[0]!.allowed, true);
     assert.equal(lines[0]!.principalId, "chris");

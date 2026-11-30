@@ -20,9 +20,9 @@
 
 | 工具 | 做什么 | 层级 | 询问 | 何时提供 | 名单 | 工具组 | 参数 |
 |---|---|---|---|---|---|---|---|
-| `AskSecret` | Ask the person for a credential — an API key, a token, a password — by name, without ever seeing it. | self | 否 | 需要一台 box；分支里没有 | deferred | desk, web, code, team | `id`, `description` |
+| `AskSecret` | Ask the person on one card for credentials (API key, token, password) and settings (a URL, an account), never seeing a secret's value. | self | 否 | 需要一台 box；分支里没有 | deferred | desk, web, code, team | `items`, `withdraw` |
 | `AskUser` | Ask the person who gave you this work a question, when you genuinely cannot proceed without their answer — which of two things they meant, a value only they know, whether an assumption of yours is right. | self | 否 | 需要一台 box；分支里没有 | resident | desk, web, code, team | `question`, `options`, `recommended`, `default`, `expires_in_minutes` |
-| `bash` | Run a shell command inside your box. | self | 否 | 需要一台 box | resident | desk, web, code, team | `command`, `why`, `desktop`, `cwd`, `timeout_ms`, `background`, `on_end`, `wake_when` |
+| `bash` | Run a shell command in your sandbox: Debian with git, curl, python3, node, ffmpeg, and whatever you install. | self | 否 | 需要一台 box | resident | desk, web, code, team | `command`, `why`, `secrets`, `secret_stdin`, `desktop`, `cwd`, `timeout_ms`, `background`, `on_end`, `wake_when` |
 | `browser_act` | Do one thing to the current page, and get back what it looks like afterwards. | self | 否 | 需要一台 box | resident | web | `action`, `why`, `ref`, `snapshot`, `find`, `expect`, `text`, `key`, `replace`, `commit`, `writePath` |
 | `browser_fill_secret` | Type a vault secret into a field on the current page without ever seeing it. | credential | 是: “type a stored secret into a web page” | 需要一台 box | deferred | — | `ref`, `secret`, `snapshot` |
 | `browser_open` | Open a URL in your box's browser and get the page back as an outline. | self | 否 | 需要一台 box | resident | web | `url`, `page` |

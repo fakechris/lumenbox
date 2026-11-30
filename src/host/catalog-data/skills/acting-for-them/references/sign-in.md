@@ -23,9 +23,11 @@ The fill only types. Read the new outline, then press the page's own sign-in but
 
 ## 3. No stored secret: `AskSecret`
 
-`AskSecret` puts a card in the LumenBox app where the person types the value. It is saved in the vault, granted to you, and you are told when it is there. Only an admin can answer that card. Ask once per secret; if it is already saved, use it.
+`AskSecret` puts one card in the LumenBox app with everything you need for one step: secrets (a key, a token) and settings (an address, an account name). A secret is saved in the vault and granted to you; a setting comes back to you in words. Only an admin can answer that card. Ask once per secret; if it is already saved, use it. If your plan changes, withdraw what is still waiting (`withdraw: true`).
 
-It fits API keys and tokens that a command on the person's computer will use (`local_run`, or `RunOnHost`, with `secrets: [...]`). A secret saved this way lists no sites, so `browser_fill_secret` will refuse it until an admin adds the site to it. For a web login the person has not stored, step 4 is usually faster.
+For each item, write it so the person can do it without asking you: a direct `link` to the page where it is made (https), short `steps` ("Open API keys", "Create a key named lumenbox", "Paste it here, never in the chat"), an `example` for a setting, and `use`: `sandbox` if a command in your sandbox will use it, `host` if a command on their computer will. The person chooses on the card; you are told what they chose. A secret's value never goes in the chat or into a terminal they type in — if what they chose leaves you no way to use it, say so in one line instead.
+
+A secret is used by naming it in `secrets` of the command (`bash` in your sandbox, `local_run` or `RunOnHost` on their computer); a CLI with a `--…-stdin` flag takes it with `secret_stdin`. A secret saved this way lists no sites, so `browser_fill_secret` will refuse it until an admin adds the site to it. For a web login the person has not stored, step 4 is usually faster.
 
 ## 4. Hand over the desktop: `HandOverDesktop`
 

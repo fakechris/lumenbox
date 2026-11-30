@@ -1,15 +1,17 @@
 /**
  * The credential vault: named secrets, granted to who may use them, used only where
- * they never enter the box.
+ * the person said they may be.
  *
  * The framework this answers to asks for a keychain that is scope-granted, short-lived,
  * revocable, kept out of the prompt, and audited. This is the smallest thing that is
- * all of those and honest about its one boundary: a secret here is delivered *only*
- * through `RunOnHost`, which runs on the operator's own machine, outside the box — so
- * the value reaches a `git push` or a `gh` call without ever being written into a file,
- * an environment, or a dotfile inside the container. A secret an agent needs *inside*
- * the box cannot be kept out of it by definition, and this vault does not pretend
- * otherwise; it refuses that case rather than leaking into it.
+ * all of those and honest about its boundary. By default a secret is delivered only through
+ * `RunOnHost` / `local_run`, which run on the operator's own machine, outside the box — so the value
+ * reaches a `git push` or a `gh` call without ever being written into a file, an environment, or a
+ * dotfile inside the container. A secret the agent needs *inside* its sandbox (a CLI it installed
+ * there) is the person's choice, per secret (INV-2496): a grant marked `sandbox` lets that agent's
+ * sandbox command name it, and the value is then in that one command's process environment (or its
+ * stdin) while it runs — a program there can read it, and what the program then does with it is the
+ * program's. The host writes it to no file in the box, no saved shell state, no job record, no prompt.
  *
  * A Grant is the Scope seed. Today a holder is an agent, a principal, or everyone, and
  * the only capability is "use this secret". The shape — holder, resource, expiry — is
@@ -39,7 +41,16 @@ export interface Grant {
   holder: GrantHolder;
   /** ISO instant after which the grant is dead. Absent means it does not expire. */
   expiresAt?: string;
+  /**
+   * The person also let the holder's sandbox commands use it (INV-2496): the value is placed in that one
+   * command's environment, so a program running in the sandbox can read it while the command runs. Absent:
+   * commands on this computer only (RunOnHost, local_run) and the relay, as before.
+   */
+  sandbox?: true;
 }
+
+/** Where a secret is used: a command on this computer (and the relay), or a command in the agent's sandbox. */
+export type SecretUse = "host" | "sandbox";
 
 /**
  * What makes a secret an OAuth token rather than a pasted value (INV-422): the provider
@@ -119,6 +130,11 @@ interface RetiredValue {
   until: string;
 }
 
+/** A command as the audit names it: its first three words, never its arguments past them (which may carry anything). */
+export function firstWords(command: string): string {
+  return command.trim().split(/\s+/).slice(0, 3).join(" ").slice(0, 80);
+}
+
 /** How long a rotated or deleted value is still redacted. */
 export const RETIRED_KEEP_MS = 30 * 24 * 3_600_000;
 
@@ -139,8 +155,11 @@ export function vaultAuditPath(): string {
 export function grantCovers(
   grant: Grant,
   caller: { agentId: string; principalId?: string },
-  now: number
+  now: number,
+  where: SecretUse = "host"
 ): boolean {
+  // A sandbox command is covered only by a grant the person opened to the sandbox (INV-2496).
+  if (where === "sandbox" && grant.sandbox !== true) return false;
   if (grant.expiresAt !== undefined) {
     const expiry = Date.parse(grant.expiresAt);
     // An unreadable expiry is treated as expired: a credential that cannot prove it is
@@ -192,6 +211,7 @@ export class Vault {
                 .map(g => ({
                   holder: g.holder,
                   ...(typeof g.expiresAt === "string" ? { expiresAt: g.expiresAt } : {}),
+                  ...(g.sandbox === true ? { sandbox: true as const } : {}),
                 }))
             : [],
           ...(Array.isArray(raw.domains) ? { domains: raw.domains.filter((d: unknown): d is string => typeof d === "string" && d !== "") } : {}),
@@ -250,9 +270,10 @@ export class Vault {
    * Whether a live grant covers this caller, without resolving and without an audit
    * line — for deciding what to offer, not for handing anything out.
    */
-  covers(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date()): boolean {
+  covers(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): boolean {
     const secret = this.secrets.find(s => s.id === id);
-    return secret !== undefined && (caller.scopeGrants === true || secret.grants.some(grant => grantCovers(grant, caller, now.getTime())));
+    // A box's bundle or scope grants a secret to commands on this computer, never to a sandbox: that is the person's choice per secret.
+    return secret !== undefined && ((where === "host" && caller.scopeGrants === true) || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where)));
   }
 
   /** The hosts a secret may be filled into, or an empty list when none were named. */
@@ -348,25 +369,54 @@ export class Vault {
       principalId?: string;
       /** True when the caller's scope grants this secret — decided by the ScopeStore. */
       scopeGrants?: boolean;
+      /** Where it is used (INV-2496); a sandbox command needs a grant the person opened to the sandbox. */
+      where?: SecretUse;
+      /** The command it is for, of which the audit keeps the first words only. */
+      command?: string;
     },
     now: Date = new Date()
   ): string | undefined {
     const secret = this.secrets.find(s => s.id === id);
-    const allowed =
-      secret !== undefined &&
-      (caller.scopeGrants === true ||
-        secret.grants.some(grant => grantCovers(grant, caller, now.getTime())));
+    const where = caller.where ?? "host";
+    const allowed = secret !== undefined && this.covers(id, caller, now, where);
     this.audit({
       at: now.toISOString(),
       secretId: id,
       agentId: caller.agentId,
       ...(caller.agentName !== undefined ? { agentName: caller.agentName } : {}),
       ...(caller.principalId !== undefined ? { principalId: caller.principalId } : {}),
-      ...(caller.scopeGrants === true ? { via: "scope" } : {}),
+      ...(caller.scopeGrants === true && where === "host" ? { via: "scope" } : {}),
+      ...(caller.where !== undefined ? { where } : {}),
+      ...(caller.command !== undefined ? { command: firstWords(caller.command) } : {}),
       allowed,
       known: secret !== undefined,
     });
     return allowed ? secret!.value : undefined;
+  }
+
+  /**
+   * The last allowed use of each secret, read off the end of the audit log (INV-2496): who, where and when, for the
+   * Secrets list. Never a value: the log holds none.
+   */
+  lastUses(tailBytes = 256 * 1024): Record<string, { agentId: string; agentName?: string; where: SecretUse; at: string }> {
+    const out: Record<string, { agentId: string; agentName?: string; where: SecretUse; at: string }> = {};
+    let text = "";
+    try {
+      const all = readFileSync(this.auditPath, "utf8");
+      text = all.length > tailBytes ? all.slice(all.length - tailBytes) : all;
+    } catch {
+      return out;
+    }
+    for (const line of text.split("\n")) {
+      try {
+        const entry = JSON.parse(line) as Record<string, unknown>;
+        if (entry.allowed !== true || typeof entry.secretId !== "string" || typeof entry.agentId !== "string" || typeof entry.at !== "string") continue;
+        out[entry.secretId] = { agentId: entry.agentId, ...(typeof entry.agentName === "string" ? { agentName: entry.agentName } : {}), where: entry.where === "sandbox" ? "sandbox" : "host", at: entry.at };
+      } catch {
+        // A cut first line, or a line from another writer: skipped.
+      }
+    }
+    return out;
   }
 
   private persist(): void {

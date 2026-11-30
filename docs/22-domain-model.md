@@ -331,6 +331,18 @@ a fixture and that every status × world combination lands on exactly one labell
   differ. Fail-closed on purpose: an installation whose grants are still scopes
   gets a refusal and `agentbox bundle migrate`, rather than one agent quietly
   holding what its neighbour cannot.
+- **A secret a person gives one agent on its card** (AskSecret, INV-2496) is the one grant an
+  agent holds by itself: `agent:<id>`, because the person answered that agent's request, and an
+  `agent:` grant is still read by the vault (`grantCovers`). It reaches commands on the person's
+  computer (`RunOnHost`, `local_run`) and, only when the person chose *also commands in its
+  sandbox* on the card, that agent's sandbox commands that name it (`Grant.sandbox`; a box's
+  bundles and scopes never open the sandbox). There the value is in that one command's process
+  environment, or its stdin, while it runs — never written by the host into the box, the saved
+  shell state, a job's record, the prompt or the transcript, and every copy in the output is
+  replaced by the secret's name before the agent reads it. The confidentiality rule above still
+  bounds it honestly: the sandbox is the box's, so while that command runs another agent's
+  program in the same box could read the process's environment. The card and the manual say so;
+  a secret that must not be readable there stays *this computer only*.
 - **Per-chat scope bindings** (`scope <name>` on a chatKey) — same shape, one
   layer over: two doors into one box binding different scopes recreates door-level
   authority. Retired with the above; until then, a known hole.

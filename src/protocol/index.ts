@@ -377,10 +377,8 @@ export interface ExecRequest extends DisplayGuardProjection {
    */
   background?: boolean;
   /**
-   * Who asked for this, for the record — an agent id, or what the host was doing. A label, never a
-   * bypass: the token is the access control. It exists because host housekeeping and an agent's own
-   * shell arrive on this one endpoint looking identical, so `mkdir` for a starter skill and `rm -rf`
-   * typed by a model were the same line in the box's log. Untrusted: evidence about our callers.
+   * Who asked, for the record — an agent id, or what the host was doing. A label, never a bypass: host
+   * housekeeping and an agent's own shell arrive here looking identical. Untrusted: evidence about callers.
    */
   actor?: string;
   /** Narrows a confined box's roots for this command (INV-2394), never widens them. */
@@ -394,12 +392,13 @@ export interface ExecRequest extends DisplayGuardProjection {
   /** A job id the caller minted (docs/32 slice two): `job-` plus 8–32 hex characters, so the host records the job before it exists and a repeated start returns the running job instead of a second one. */
   job_id?: string;
   /**
-   * The call this command runs for (INV-784, egress/call.ts): an opaque token the host
-   * minted naming the agent, turn and tool call. boxd puts it in the command's environment
-   * and vouches for it to the egress proxy, so the relay's network events say which call
-   * opened each connection. A label for the record, not a permission.
+   * The call this command runs for (INV-784, egress/call.ts): an opaque token naming the agent,
+   * turn and tool call, in the command's environment and vouched for to the egress proxy, so the
+   * relay says which call opened each connection. A label for the record, not a permission.
    */
   call?: string;
+  /** A name in `env` whose value is also written to the command's stdin, then closed (INV-2496): a `--…-stdin` flag without the value in argv. */
+  stdin_env?: string;
 }
 
 /** What starting a background job answers with, instead of its output. */

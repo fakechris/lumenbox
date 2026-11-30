@@ -134,10 +134,11 @@ export async function inboxOf(call: Call): Promise<Built[]> {
       });
     }
   }
-  // A secret an agent asked for: the vault is the installation's, so an Admin saves it.
+  // A secret an agent asked for: the vault is the installation's, so an Admin saves it. A setting asked on the same card
+  // (INV-2496) is answered the same way and said to the agent instead of stored.
   for (const request of found.secrets) {
     built.push({
-      id: `secret:${request.id}`, kind: "secret", title: `${request.agentName} asks for a secret: ${request.id}`, detail: request.description, decision: true,
+      id: `secret:${request.id}`, kind: "secret", title: `${request.agentName} asks for ${request.kind === "value" ? "a setting" : "a secret"}: ${request.id}`, detail: request.description, decision: true,
       // Saving is stepped up: a value of somebody else's choosing (a key, an endpoint) is what the agent would then use.
       actions: person.role === "admin" ? ["save", "dismiss"] : ["open-on-page"], stepUpRequired: true, agentId: request.agentId, agentName: request.agentName,
       secret: { name: request.id, description: request.description }, hidden: { secretId: request.id },
