@@ -297,11 +297,18 @@ export const STEPS = [
     // message stood above them. Read at each moment it could move: sent, taken in, the turn ended, and after a reload.
     name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",
     act: async c => {
-      await c.send(c.w.streamed);
-      await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50);
-      await c.send(c.w.midway); c.orders = { sent: placed(c, await c.seen()) };
-      await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
-      await c.idle(); c.orders["turn ended"] = placed(c, await c.seen());
+      // Delay the captured HTTP snapshot while SSE continues on its separate connection (INV-2550).
+      const pattern = "**/api/transcript?**", delayed = async route => {
+        const response = await route.fetch(); await c.page.waitForTimeout(250); await route.fulfill({ response });
+      };
+      await c.page.route(pattern, delayed);
+      try {
+        await c.send(c.w.streamed);
+        await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50);
+        await c.send(c.w.midway); c.orders = { sent: placed(c, await c.seen()) };
+        await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
+        await c.idle(); c.orders["turn ended"] = placed(c, await c.seen());
+      } finally { await c.page.unroute(pattern, delayed); }
     },
     expect: async (c, seen) => Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
       want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),

@@ -129,6 +129,7 @@ export type TellOutcome =
 
 /** One thing a member told the person, as it is delivered and filed. */
 export interface Told {
+  callId?: string;
   agentId: string;
   agentName: string;
   conversation: string;
@@ -140,7 +141,7 @@ export interface Told {
 
 /** Said, and filed as said: the conversation is drawn from this record, and the work it belongs to keeps the line. */
 export function fileTold(bus: Pick<ToolContext["bus"], "heard" | "workAttention">, told: Told): void {
-  if (told.turnId !== undefined) bus.heard?.said(told.agentId, told.conversation, told.turnId, told.text, "told", told.work?.id, told.files);
+  if (told.turnId !== undefined) bus.heard?.said(told.agentId, told.conversation, told.turnId, told.text, "told", told.work?.id, told.files, told.callId);
   if (told.work !== undefined) bus.workAttention?.told(told.work, told.agentId, told.text);
 }
 
@@ -175,7 +176,7 @@ export class Teller {
       const detail = (message.detail ?? {}) as Partial<Told> & { callId?: string };
       const told: Told = {
         agentId: message.agentId ?? "", agentName: detail.agentName ?? "", conversation: message.conversation, text: message.text, files: detail.files ?? [],
-        ...(detail.turnId !== undefined ? { turnId: detail.turnId } : {}), ...(detail.work !== undefined ? { work: detail.work } : {}),
+        ...(detail.callId !== undefined ? { callId: detail.callId } : {}), ...(detail.turnId !== undefined ? { turnId: detail.turnId } : {}), ...(detail.work !== undefined ? { work: detail.work } : {}),
       };
       const attached = this.staging.get(message.id);
       this.staging.delete(message.id);
@@ -210,7 +211,7 @@ export class Teller {
     if (typeof attached === "string") return back(attached);
     const told: Told = {
       agentId: request.agentId, agentName: request.agentName, conversation: request.conversation, text: this.deps.redact?.(request.text) ?? request.text, files: attached?.files ?? [],
-      ...(request.turnId !== undefined ? { turnId: request.turnId } : {}), ...(request.work !== undefined ? { work: request.work } : {}),
+      ...(request.callId !== undefined ? { callId: request.callId } : {}), ...(request.turnId !== undefined ? { turnId: request.turnId } : {}), ...(request.work !== undefined ? { work: request.work } : {}),
     };
     const chatKey = this.deps.chatOf(request.conversation);
     const spend = (): void => { if (verdict.counted) this.deps.budget?.admit({ agentId: request.agentId, chatKey: chatKey ?? `app:${request.conversation}`, text: told.text }); };
@@ -408,6 +409,7 @@ export async function tellTool(context: ToolContext, input: Record<string, unkno
   }
   fileTold(context.bus, {
     agentId: context.agent.id, agentName: context.agent.profile.name, conversation, text: outcome.text, files: outcome.files,
+    ...(context.toolUseId !== undefined ? { callId: context.toolUseId } : {}),
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.work !== undefined ? { work: context.work } : {}),
   });
   const sent = outcome.files.map(file => file.name).filter(name => !outcome.unsent.includes(name));

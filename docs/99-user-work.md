@@ -309,6 +309,13 @@ record holds it, it stands at the end, below what the agent is saying now; what 
 before a step stays where it was said, live and in the record alike (`transcript.ts` `live`), so
 taking the message in, the turn ending or a reload never puts it above anything that was on
 screen above it when it was sent.
+The next page coordinates history and SSE through one snapshot boundary (INV-2550): a snapshot
+contains the transcript, the server's current transient conversation state, and their event cursor.
+While reading, events are buffered; only events after that cursor are applied. Discarded drafts and
+execution changes belong to that transient state, not guessed from transcript text. A reset invalidates
+pending reads. Tells are drawn from the durable heard ledger as soon as delivered, even before the
+rest of their tool batch finishes. Request generations are scoped to both agent and conversation.
+
 
 **A consent answered is a line where it was decided** (INV-2385). The policy gate's card asks
 for one exact action; once it is answered — on the page, in a chat, from a phone — or ended by

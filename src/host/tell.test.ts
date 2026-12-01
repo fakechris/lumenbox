@@ -4,7 +4,7 @@ import { satisfies } from "./action-claims.ts";
 import { GOAL_BOOKKEEPING_TOOLS } from "./goal-mode.ts";
 import { PushBudget } from "./push-budget.ts";
 import { QuietQueue } from "./quiet-delivery.ts";
-import { admitTell, awaitingAnswer, TELL, Teller, TELLS_PER_TURN, type TellRequest } from "./tell.ts";
+import { admitTell, awaitingAnswer, tellTool, TELL, Teller, TELLS_PER_TURN, type TellRequest } from "./tell.ts";
 import { BOOKKEEPING_TOOLS, PERSON_FACING_TOOLS } from "./tools.ts";
 import type { TurnEvent } from "./turn-events.ts";
 
@@ -144,4 +144,17 @@ test("telling is not finishing: a Tell is no filed answer, no work done, and no 
   assert.equal(GOAL_BOOKKEEPING_TOOLS.has(TELL), true, "a continuation that only told the person something did no work");
   assert.deepEqual((["send", "save", "schedule", "check"] as const).filter(claim => satisfies(claim, TELL)), [], "\"I sent it\" is not backed by having told the person");
   assert.equal(PERSON_FACING_TOOLS.has(TELL), true, "withheld, like a question, on a turn no person is party to");
+});
+
+
+test("an immediate Tell persists its actual call identity, not its ordinal among successful deliveries", async () => {
+  const filed: unknown[][] = [];
+  const teller = new Teller({ chatOf: () => undefined, toPage() {} });
+  const context = {
+    agent: { id: "ada", profile: { name: "Ada" } }, conversation: "main", turnId: "turn", toolUseId: "success-after-failure", personWaiting: true,
+    registry: { readTranscript: () => [] }, tell: teller, bus: { heard: { said: (...args: unknown[]) => filed.push(args) } },
+  } as unknown as import("./tools.ts").ToolContext;
+  const outcome = await tellTool(context, { text: "B" });
+  assert.ok(!outcome.isError);
+  assert.equal(filed.length, 1); assert.equal(filed[0]![7], "success-after-failure");
 });

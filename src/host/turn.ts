@@ -2243,7 +2243,12 @@ ${outcome.text}`;
 
       rounds.length = 0; // a fresh budget means a fresh judgement about looping
     }
-    const openWrite = writePaths.incomplete(writePathKey(agent.id, conversation)); if (openWrite !== undefined) emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite }); // INV-1379
+    const openWrite = writePaths.incomplete(writePathKey(agent.id, conversation));
+    if (openWrite !== undefined) {
+      registry.appendTranscript(agent.id, { role: "assistant", text: openWrite, at: new Date().toISOString(), turnId } satisfies TranscriptEntry, conversation);
+      bus.heard?.said(agent.id, conversation, turnId, openWrite, "reply", work?.id);
+      emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite });
+    } // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
     // Said where the person pressed it, as the refused model call says it: the page draws "Stopped · you · when".
