@@ -9,7 +9,7 @@
 export const NEXT_CHAT_JS = `
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
-  unread: [] }; // what the server's queue says the agent has not read yet (INV-2386)
+  unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
@@ -136,10 +136,29 @@ function messageTools(entry) {
 
 function bubble(entry, bare) {
   if (entry.aside && !entry.live) return el("div", "aside", entry.text);
-  var node = el("div", entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg");
+  var isLong = entry.role === "user" && typeof entry.text === "string" && (entry.text.length > 500 || entry.text.split("\\n").length > 8);
+  var msgKey = isLong ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
+  var expandedMap = typeof chat !== "undefined" && chat.expandedMsgs ? chat.expandedMsgs : null;
+  var isExpanded = !!(isLong && expandedMap && expandedMap[msgKey]);
+  var baseCls = entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
+  var node = el("div", isLong && !isExpanded ? baseCls + " msg-folded" : baseCls);
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
-  if (entry.role === "user") node.textContent = entry.text;
-  else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
+  if (entry.role === "user") {
+    if (isLong) {
+      var body = el("div", "msg-body", entry.text);
+      var toggle = el("button", "msg-more", t(isExpanded ? "ui.next.chat.readLess" : "ui.next.chat.readMore"));
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(isExpanded));
+      toggle.addEventListener("click", function () {
+        var nowOpen = !(expandedMap && expandedMap[msgKey]);
+        if (expandedMap) expandedMap[msgKey] = nowOpen;
+        if (node.classList && node.classList.toggle) node.classList.toggle("msg-folded", !nowOpen);
+        toggle.textContent = t(nowOpen ? "ui.next.chat.readLess" : "ui.next.chat.readMore");
+        toggle.setAttribute("aria-expanded", String(nowOpen));
+      });
+      node.appendChild(body); node.appendChild(toggle);
+    } else node.textContent = entry.text;
+  } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
   if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
   // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
@@ -362,11 +381,14 @@ function renderThread(view) {
     var bar = el("div", "livebar"), name = agent ? agent.name : "";
     bar.appendChild(el("span", "dot"));
     if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
-    else if (chat.live.interrupting) bar.appendChild(el("span", "", chat.live.doing
+    else if (chat.live.interrupting) bar.appendChild(el("span", "live-text", chat.live.doing
       ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing }) : t("ui.next.chat.interrupting")));
-    else bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
+    else bar.appendChild(el("span", "live-text", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
     thread.appendChild(bar);
   } else unreadBubbles(thread, agent);
+  if (agent && typeof inlineApprovalCards === "function") {
+    inlineApprovalCards(agent).forEach(function (card) { thread.appendChild(card); });
+  }
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
   if (focusTopic(view)) return;
@@ -385,7 +407,10 @@ function renderChat(view) {
   $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
-  $("composer-text").placeholder = agent ? t("ui.next.chat.placeholder", { name: agent.name }) : "";
+  var shortcut = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "⌘↵" : "Ctrl+Enter";
+  $("composer-text").placeholder = !agent ? "" : chat.live
+    ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: shortcut })
+    : t("ui.next.chat.placeholder", { name: agent.name });
   if (agent && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId) loadThread();
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).

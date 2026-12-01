@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: web-ui
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # The web UI's visual rules: type, spacing, components
 
@@ -290,7 +290,11 @@ A new control on a default surface has to be something a person decides or needs
 **What an agent asks is answered where it asked.** A question, a consent, a secret, a desktop handed
 over, a card it drew: each is a card in that agent's conversation, and a question or an approval is
 also a row in the inbox with its buttons on the row. Nothing that passed between agents is shown as
-a message: it is one folded line.
+a message: it is one folded line. Pending tool approvals render inline at the end of the thread with
+a split primary button (*Allow once* plus a chevron for broader scopes) beside *Refuse* and collapse
+to a single-line receipt once answered; long user messages fold with *Read more*; and while an agent
+works, the composer names both keys — `Enter` queues, `⌘+Enter` (`Ctrl+Enter`) interrupts and sends
+now ([docs/115](115-conversation-interaction-polish.md)).
 
 **A result is shown with where it came from and what was said about it.** A card asking for a
 decision says through which door the work was asked (this page, a chat, an agent of its own accord),

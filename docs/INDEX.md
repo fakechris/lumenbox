@@ -35,7 +35,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-30 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-01 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
-| [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-29 |
+| [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
 | [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-11-28 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
 | [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-11-30 |
@@ -109,6 +109,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [110-mobile-clients](110-mobile-clients.md) | Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push | current | 2026-11-28 |
 | [112-one-vocabulary-both-editions](112-one-vocabulary-both-editions.md) | One vocabulary and one first screen for the personal and the organisation editions | current | 2026-11-29 |
 | [114-architecture-assessment-2026-11-29](114-architecture-assessment-2026-11-29.md) | Architecture assessment, 2026-11-29: where the code departs from seven engineering properties | current | 2026-11-29 |
+| [115-conversation-interaction-polish](115-conversation-interaction-polish.md) | Conversation interaction polish: inline decisions, queue-first composer, and focused review | current | 2026-11-30 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |

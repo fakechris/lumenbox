@@ -358,7 +358,7 @@ test("the working line says what the tool is doing in the reader's language, nev
 
 function chatComposerTest() {
   const typed: Record<string, (event: unknown) => void> = {};
-  const input = { value: "", style: { height: "" }, scrollHeight: 70, focus() {}, addEventListener(name: string, run: (event: unknown) => void) { typed[name] = run; } };
+  const input = { value: "", placeholder: "", style: { height: "" }, scrollHeight: 70, focus() {}, addEventListener(name: string, run: (event: unknown) => void) { typed[name] = run; } };
   const status = { hidden: true, textContent: "" }, navigator = { onLine: true };
   // The send button, which is Stop while the agent works and the box is empty (INV-2421).
   const send = {
@@ -2170,7 +2170,8 @@ test("this computer in the conversation: two chips then +N, a grey one offline; 
   const words = all(card).filter(Boolean);
   assert.ok(words.includes("npm test"), "the command, verbatim");
   assert.deepEqual(card.kids.map(kid => [kid.cls, kid.dataset.keep ? kid.text : ""]), [["card-code", "npm test"], ["more", ""], ["acts", ""]], "folded (INV-2422): the command stays, the rest is one \"Show more\" away");
-  assert.equal(card.more!.kids[0]!.cls, "kinds", "\"always\" opened: its two kinds first in what the entry opens to");
+  const split = card.kids[2]!.kids[0]!, splitMenu = split.kids[2]!;
+  assert.deepEqual([split.cls, splitMenu.cls], ["split-act", "split-menu"], "broader scopes (session, exact always, prefix always) live inside the split menu (INV-2545)");
   assert.ok(words.includes("~/F1/src · Chris's Mac"), "where it runs, as the folder list shows it, and on which computer");
   assert.ok(words.includes("registry.npmjs.org"), "which sites it can reach");
   assert.ok(words.some(word => word.startsWith("ui.local.card.alwaysPrefix(npm test)")), "the pattern is the host's words, shown as they will be covered");
@@ -2267,4 +2268,73 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   assert.equal(bar.hidden, false);
   clearChatJump(); renderChatJump(view);
   assert.equal(bar.hidden, true, "sending a message or switching agents clears Back where you were");
+});
+
+test("running composer names queue vs guide keys, tool approvals use a split button inline, and long user messages fold with Read more (INV-2545)", async () => {
+  // 1. Dynamic running placeholder switches on turn_started and returns on turn_finished.
+  const f = chatComposerTest(), say = (type: string, extra = {}) => vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type, ...extra });
+  f.context.render = () => vm.runInContext("syncChatComposer(chatTarget())", f.context);
+  f.context.loadThread = f.context.render;
+  vm.runInContext("renderStopSend()", f.context);
+  assert.equal(f.input.placeholder, "ui.next.chat.placeholder", "idle composer shows the normal placeholder");
+  say("turn_started");
+  assert.equal(f.input.placeholder, "ui.next.chat.placeholderBusy", "busy composer tells the person Enter queues and shortcut guides now");
+  say("turn_finished");
+  assert.equal(f.input.placeholder, "ui.next.chat.placeholder", "idle again restores the normal placeholder");
+
+  // 2. Split-button approvalCard: primary click approves once, chevron opens session/always menu, onceOnly omits chevron.
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const posted: unknown[] = [];
+  const cardsState = { approvals: [{ id: "ap1", agentId: "ada", description: "Ada: bash — ls", action: "Run ls" }], secrets: [], handovers: [], credentials: {}, splitOpen: "" };
+  const consentWords = pageFunction("consentWords", { clip: (text: string, n: number) => text.slice(0, n) });
+  const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
+  const approvalCard = pageFunction("approvalCard", {
+    el: fakeEl, t, cards: cardsState, consentWords, cardMore, kept,
+    cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head),
+    postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
+    toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
+  }) as (approval: unknown, agent: unknown) => Fake;
+  const card = approvalCard(cardsState.approvals[0], { id: "ada", name: "Ada" });
+  const acts = card.kids.find(kid => kid.cls === "acts")!;
+  assert.deepEqual(acts.kids.map(kid => kid.cls), ["split-act", "act"], "primary split button beside Refuse");
+  const [mainBtn, caretBtn, menu] = acts.kids[0]!.kids as [Fake, Fake, Fake & { hidden?: boolean }];
+  assert.equal(menu.hidden, true, "broader scopes start closed");
+  caretBtn.press!();
+  assert.deepEqual([menu.hidden, caretBtn.attrs["aria-expanded"], cardsState.splitOpen], [false, "true", "ap1"], "chevron opens menu and remembers id");
+  mainBtn.press!();
+  menu.kids[0]!.press!();
+  menu.kids[1]!.press!();
+  assert.equal(JSON.stringify(posted), JSON.stringify([["/api/approve", { id: "ap1", scope: "once" }], ["/api/approve", { id: "ap1", scope: "session" }], ["/api/approve", { id: "ap1", scope: "always" }]]));
+  const onceCard = approvalCard({ id: "ap2", agentId: "ada", description: "Ada: RunOnHost", onceOnly: true }, { id: "ada", name: "Ada" });
+  assert.deepEqual(onceCard.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.cls), ["act-primary", "act"], "onceOnly shows no split menu");
+  // Approvals route to inlineApprovalCards rather than pendingCards (dock).
+  const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
+  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
+  assert.deepEqual([inlineApprovalCards({ id: "ada", name: "Ada" }).length, pendingCards({ id: "ada", name: "Ada" }).length], [1, 0]);
+
+  // 3. Long user message (>8 lines or >500 chars) folds with Read more and preserves open state across redraws.
+  const chatState = { expandedMsgs: {} as Record<string, boolean> };
+  const makeEl = (_tag: string, cls = "", text = "") => {
+    const classes = new Set(cls ? cls.split(" ") : []);
+    const node = Object.assign(fakeEl(_tag, cls, text), {
+      querySelectorAll: () => [],
+      classList: { toggle(name: string, force?: boolean) { if (force === undefined ? !classes.has(name) : force) classes.add(name); else classes.delete(name); node.cls = [...classes].join(" "); } },
+    });
+    Object.defineProperty(node, "textContent", { get: () => node.text, set: (value: string) => { node.text = value; } });
+    return node;
+  };
+  const drawBubble = pageFunction("bubble", {
+    el: makeEl, t, chat: chatState, clip: (text: string) => text,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: () => null,
+  }) as (entry: unknown, bare?: boolean) => Fake;
+  const longText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}: handoff context`).join("\n");
+  const entry = { kind: "text", role: "user", text: longText, at: "2026-11-30T10:00:00.000Z" };
+  const folded = drawBubble(entry, true);
+  assert.equal(folded.cls, "msg-me msg-folded");
+  assert.deepEqual(folded.kids.map(kid => kid.cls), ["msg-body", "msg-more"]);
+  assert.deepEqual([folded.kids[1]!.text, folded.kids[1]!.attrs["aria-expanded"]], ["ui.next.chat.readMore", "false"]);
+  folded.kids[1]!.press!();
+  assert.deepEqual([folded.cls, folded.kids[1]!.text, folded.kids[1]!.attrs["aria-expanded"]], ["msg-me", "ui.next.chat.readLess", "true"]);
+  const redrawn = drawBubble(entry, true);
+  assert.equal(redrawn.cls, "msg-me", "expanded state survives thread redraw");
 });
