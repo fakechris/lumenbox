@@ -173,6 +173,10 @@ export class DeviceStore {
     if (path === undefined || !existsSync(path)) return;
     try {
       this.devices = ((JSON.parse(readFileSync(path, "utf8")) as { devices?: StoredDevice[] }).devices ?? []).filter(device => typeof device.id === "string" && Array.isArray(device.refresh));
+      // Devices paired before v1.9 already carry the installation's fixed desktop-view grant.
+      for (const device of this.devices) {
+        if (Array.isArray(device.scopes) && device.scopes.includes("desktop:view") && !device.scopes.includes("desktop:clipboard")) device.scopes.push("desktop:clipboard");
+      }
     } catch (error) {
       // Unreadable is not "no devices": every phone would be told its access was removed and wipe itself. Say so, accept none, keep the file.
       warn(`devices: ${path} is unreadable (${error instanceof Error ? error.message : String(error)}); no device is accepted until it is fixed`);

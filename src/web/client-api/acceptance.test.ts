@@ -55,7 +55,9 @@ async function personal(t: TestContext, relayUrl: string) {
   Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_MOBILE_RELAY: relayUrl, AGENTBOX_PROVIDER: "custom", AGENTBOX_BASE_URL: model.url, AGENTBOX_API_KEY: "fixture-not-real" });
   writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }], installation: { mode: "single-machine", ownerId: "local:owner" } }));
   const { AgentRegistry } = await import("../../agents/registry.ts");
-  new AgentRegistry(join(home, "agents")).create({ name: "Ada" });
+  const registry = new AgentRegistry(join(home, "agents"));
+  registry.updateBox(registry.box.id, { members: ["old-owner-id"] });
+  registry.create({ name: "Ada" });
   const { startWebServer } = await import("../server.ts");
   let base = "";
   const stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${sandbox.port}`, token: "daemon" }), onLog: () => {}, onReady: url => { base = url.replace(/\/$/, ""); } });
@@ -106,6 +108,11 @@ test("personal mode: pair from the QR code's fragment, resume through a relay pr
   assert.equal(typeof (await phoneA.ok<{ durableSeq: number }>("getChanges", { query: { since: 0 } })).durableSeq, "number");
   const agents = await phoneA.ok<{ items: { id: string; name: string }[] }>("listAgents");
   assert.deepEqual(agents.items.map(agent => agent.name), ["Ada"]);
+  const desktop = { agentId: agents.items[0]!.id };
+  await phoneA.ok("issueDesktopTicket", { params: desktop, body: { mode: "view" } });
+  assert.deepEqual(await phoneA.ok("desktopClipboard", { params: desktop, body: { text: "From the phone", paste: true } }), { text: "From the phone", pasted: true });
+  assert.deepEqual(await phoneA.ok("desktopClipboard", { params: desktop, body: {} }), { text: "From the phone" });
+  await phoneA.refused("desktopClipboard", "api-not-found", { params: { agentId: "unknown-agent" }, body: {} });
   const conversations = await phoneA.ok<{ items: { id: string; agentId: string }[] }>("listConversations");
   const conversation = conversations.items.find(item => item.agentId === agents.items[0]!.id)!;
   // Write: a message to the agent, sent once whatever the retries.
@@ -200,6 +207,7 @@ test("organisation mode: PKCE through the DingTalk door, rotation and a late cop
   assert.equal(ticket.mode, "view");
   assert.match(await upgrade(box.base, ticket.path), /^HTTP\/1\.1 101 /, "the ticket opens the desktop");
   assert.doesNotMatch(await upgrade(box.base, ticket.path), /^HTTP\/1\.1 101 /, "once");
+  assert.deepEqual(await phone.ok("desktopClipboard", { params: { agentId: box.ids.writer }, body: {} }), { text: "From the desktop" });
 
   // Dee leaves the organisation: an Admin removes her, and every call the phone makes answers access-removed.
   assert.equal((await fetch(`${box.base}/api/principals/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ principalId: "dee" }) })).status, 200);

@@ -255,7 +255,7 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
     assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
     return line.seq;
   };
-  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model };
+  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
 }
 
 /** A body each operation that takes one accepts as well-formed (what it then finds in it is another matter). */
@@ -275,6 +275,7 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   sendMessage: { clientMessageId: "contract-message-0001", text: "hello" },
   sendCardAction: { clientMessageId: "contract-press-0001", surfaceId: "no-such-card", action: "go" },
   issueDesktopTicket: { mode: "view" },
+  desktopClipboard: { text: "Text from the phone", paste: true },
   setDevicePush: { pushToken: `LumenPushToken[${"A".repeat(22)}]`, connId: "conn_contract" },
 };
 /** An image's first bytes: what `/uploads` checks an image by. */
@@ -315,6 +316,7 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   stopTurn: (box, token) => box.call(box.op("stopTurn"), { token }),
   uploadFile: (box, token) => box.upload(token, PNG, "image/png"),
   issueDesktopTicket: (box, token) => box.call(box.op("issueDesktopTicket"), { token, body: WELL_FORMED.issueDesktopTicket }),
+  desktopClipboard: (box, token) => box.call(box.op("desktopClipboard"), { token, body: WELL_FORMED.desktopClipboard }),
   // Only a device is woken: a phone signed in for the purpose.
   setDevicePush: async box => box.call(box.op("setDevicePush"), { token: (await box.phone()).tokens.accessToken, body: { ...WELL_FORMED.setDevicePush, level: "needs-you-and-completions", quietFrom: "22:00", quietUntil: "07:00", timeZone: "Asia/Shanghai" } }),
   clearDevicePush: async box => box.call(box.op("clearDevicePush"), { token: (await box.phone()).tokens.accessToken }),

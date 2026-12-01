@@ -11,6 +11,8 @@ import { BOXD_PROTOCOL } from "../../../protocol/index.ts";
 /** A box daemon: health, uploads kept by path, listings of what was uploaded, desktop sockets held open, and an empty answer for anything else. */
 export async function fakeBox(t: TestContext) {
   const uploads = new Map<string, Buffer>();
+  const clipboard = { calls: [] as { path: string; body: unknown }[], text: "From the desktop", fail: false };
+  const desktop = { running: true, started: 0, onList: async () => {} };
   const parts = new Map<string, { size: number; sha256: string; largest: number }>(), writing = new Map<string, { size: number; hash: ReturnType<typeof createHash>; largest: number }>();
   const daemon = createServer(async (req, res) => {
     let raw = "";
@@ -18,6 +20,19 @@ export async function fakeBox(t: TestContext) {
     const body = raw ? JSON.parse(raw) as Record<string, string> : {};
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
+    if (req.url === "/displays") {
+      try { await desktop.onList(); } catch { res.writeHead(500).end("{}"); return; }
+      res.end(JSON.stringify(desktop.running ? Array.from({ length: 12 }, (_, index) => ({ index })) : []));
+      return;
+    }
+    if (req.url === "/displays/ensure") desktop.started += 1;
+    if (req.url === "/clipboard/read" || req.url === "/clipboard/write") {
+      clipboard.calls.push({ path: req.url, body });
+      if (clipboard.fail) { res.statusCode = 400; res.end(JSON.stringify({ error: "Clipboard unavailable" })); return; }
+      if (req.url === "/clipboard/write") clipboard.text = body.text!;
+      res.end(JSON.stringify({ text: clipboard.text, ...(req.url === "/clipboard/write" && (body as { paste?: boolean }).paste === true ? { pasted: true } : {}) }));
+      return;
+    }
     if (req.url === "/fs/upload") { uploads.set(body.path!, Buffer.from(body.base64!, "base64")); res.end(JSON.stringify({ path: body.path, bytes: uploads.get(body.path!)!.length })); return; }
     // A file in parts (boxd upload-part.ts), kept as its size, its digest and its largest part, never whole: a test sends 150 MB.
     if (req.url === "/fs/upload-part") {
@@ -45,7 +60,7 @@ export async function fakeBox(t: TestContext) {
   });
   await new Promise<void>(resolve => daemon.listen(0, "127.0.0.1", resolve));
   t.after(() => { for (const held of sockets) held.socket.destroy(); daemon.closeAllConnections(); daemon.close(); });
-  return { uploads, parts, sockets, port: (daemon.address() as { port: number }).port };
+  return { uploads, parts, sockets, clipboard, desktop, port: (daemon.address() as { port: number }).port };
 }
 
 /** The card the scripted model draws, and its one action. */

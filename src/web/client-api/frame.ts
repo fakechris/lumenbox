@@ -130,6 +130,8 @@ export interface Call {
   locale: Locale;
   /** Whether the credential still works and its person still has access: what a long-lived stream asks before each event. */
   stillValid(): boolean;
+  /** Reauthorize a mutation after waiting, with the same refusals as a fresh request. */
+  reauthorize(): void;
   /** A stream says how it ends; `recheckStreams` ends it the moment its credential stops being valid. Returns the undo, for when it ends on its own. */
   track(end: () => void): () => void;
   /** A credential tried in the body did not work (`signIn` operations): a sign-in try, limited and on the record (R4). */
@@ -145,7 +147,7 @@ export interface Call {
 export function callAs(deps: ClientApiDeps, caller: Caller, operation: Operation, params: Record<string, ParamValue>, locale: Locale = "en"): Call {
   return {
     operation, params, body: {}, caller, deps, requestId: "server", locale, stillValid: () => true, track: () => () => {},
-    signInFailed: () => {}, signInSucceeded: () => {},
+    reauthorize: () => {}, signInFailed: () => {}, signInSucceeded: () => {},
   };
 }
 
@@ -157,7 +159,7 @@ const STREAM = Symbol("stream");
 export const stream = (open: Stream["open"]): Stream & { [STREAM]: true } => ({ open, [STREAM]: true });
 const isStream = (value: unknown): value is Stream => typeof value === "object" && value !== null && STREAM in value;
 
-export type Handler = (call: Call) => unknown;
+export type Handler = ((call: Call) => unknown) & { authorize?(call: Call): void };
 export type Handlers = { readonly [K in OperationId]: Handler };
 
 /** What a handler throws to refuse: a code from `schema.ts`, and the blanks of its words. */
@@ -290,9 +292,12 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       if (match.kind === "method") throw new Refused("api-method-not-allowed", { method: req.method ?? "", allowed: match.allowed.join(", ") }, { allow: match.allowed.join(", ") });
       if (match.kind === "malformed") throw new Refused("api-param-invalid", { name: match.name, why: "percent-encoded UTF-8" });
       const operation = match.operation;
-      let caller = operation.auth === "credential" ? authenticate(req) : undefined;
+      const caller = operation.auth === "credential" ? authenticate(req) : undefined;
       limited(caller === undefined ? `address:${deps.address(req)}` : `credential:${caller.credential.id}`, caller === undefined ? limits.address : limits.credential);
-      if (caller !== undefined && operation.scope !== undefined && !caller.credential.scopes.includes(operation.scope)) throw new Refused("api-scope-needed", { scope: operation.scope });
+      const checkScope = (who: Caller) => {
+        if (operation.scope !== undefined && !who.credential.scopes.includes(operation.scope)) throw new Refused("api-scope-needed", { scope: operation.scope });
+      };
+      if (caller !== undefined) checkScope(caller);
       const read = readParams(operation, match.pathParams, url.searchParams);
       if ("code" in read) throw new Refused(read.code, { name: read.vars.name, why: read.vars.why ?? "" });
       // A credential in the body is a sign-in try: an address that is waiting is refused before it is looked at (R4).
@@ -303,16 +308,29 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       const raw = upload !== undefined ? { query: read.values, type: upload.type, sha256: createHash("sha256").update(upload.bytes).digest("hex") } : operation.method === "POST" || operation.method === "PUT" ? await readJsonBody(req) : {};
       const body = upload !== undefined ? { values: {} } : readBody(operation, raw);
       if ("code" in body) throw new Refused(body.code, { name: body.vars.name, why: body.vars.why ?? "" });
-      // This request is a use: what it answers already says so.
-      if (caller !== undefined) caller = { ...caller, credential: { ...caller.credential, lastUsedAt: deps.tokens.touch(caller.credential.id, now()) } };
       const handler = table.handlers[operation.operationId];
       if (handler === undefined) throw new Error(`no handler for ${operation.operationId}`);
       const stillValid = (): boolean => { try { return caller === undefined || recheck(req, caller); } catch { return false; } };
       const track = (end: () => void) => { const entry = { stillValid, end }; streams.add(entry); return () => { streams.delete(entry); }; };
       const call: Call = {
         operation, params: read.values, body: body.values, ...(upload !== undefined ? { upload } : {}), ...(caller !== undefined ? { caller } : {}), deps, requestId, locale: requestLocaleOf(req), stillValid, track,
+        reauthorize() {
+          if (caller !== undefined) {
+            const current = authenticate(req);
+            if (current.credential.id !== caller.credential.id || current.person.id !== caller.person.id) throw new Refused("access-removed");
+            checkScope(current);
+            call.caller = current;
+          }
+          handler.authorize?.(call);
+        },
         signInFailed: reason => deps.signIns.failed(req, reason), signInSucceeded: account => deps.signIns.succeeded(req, account),
       };
+      if (handler.authorize !== undefined) call.reauthorize(); // Resource access can change before an idempotent replay.
+      // This request is a use: what it answers already says so.
+      if (call.caller !== undefined) {
+        const credential = call.caller.credential;
+        call.caller = { ...call.caller, credential: { ...credential, lastUsedAt: deps.tokens.touch(credential.id, now()) } };
+      }
       // A stream, or a file's bytes: the handler writes the answer itself once the frame has said yes.
       if (operation.stream === true || operation.download === true) {
         const opened = await handler(call);

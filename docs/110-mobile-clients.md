@@ -256,6 +256,7 @@ below.
      never echo through chat messages.
    - Desktop viewing in v1 requests `"view"` tickets only (60 s single-use ticket routed to
      `/vnc-ro/<index>/`, docs/106 §5 R6), preventing accidental touch clicks on a live desktop.
+     Clipboard actions use the separate `desktop:clipboard` scope (docs/106 §4.2), not a control ticket.
    - *As built (INV-2214 part 1, docs/106 §8.1):* the 30-second grace answers `409 refresh-superseded`
      and issues nothing; only a retry with the first request's `Idempotency-Key` gets the pair again.
      One refresh family per device sign-in, so a family revoked is that device ended. Refresh tokens

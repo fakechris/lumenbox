@@ -16,6 +16,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import type { BoxClient } from "../../box/client.ts";
+import { mayDrive } from "../auth.ts";
+import { desktopClipboard } from "../desktop-clipboard.ts";
 import { type Call, refuse } from "./frame.ts";
 import { apiTime } from "./times.ts";
 import { sightOf } from "./visibility.ts";
@@ -36,6 +39,7 @@ export interface DesktopAccess {
   /** Where an agent's desktop is: its box and display; undefined when its sandbox has none to watch now. */
   desktopOf(agentId: string): { boxId: string; display: number; path: string; relayPath: string } | undefined;
   issue(ticket: Omit<ClientTicket, "expiresAt" | "used">): { ticket: string; expiresAt: number };
+  boxClient(agentId: string): BoxClient | undefined;
 }
 
 /** The live client tickets, in memory: a restart forgets every one, which is right for a credential a minute long. */
@@ -85,9 +89,14 @@ export class ClientDesktopTickets {
   }
 }
 
-export function issueDesktopTicket(call: Call) {
+function reachableDesktopAgent(call: Call): string {
   const agentId = String(call.params.agentId);
   if (!call.deps.world.agents().some(agent => agent.id === agentId) || !sightOf(call).agent(agentId)) return refuse("api-not-found");
+  return agentId;
+}
+
+export function issueDesktopTicket(call: Call) {
+  const agentId = reachableDesktopAgent(call);
   if (call.body.mode === "control") return refuse("desktop-control-refused");
   const desktop = call.deps.desktops.desktopOf(agentId);
   if (desktop === undefined) return refuse("desktop-unavailable");
@@ -97,4 +106,29 @@ export function issueDesktopTicket(call: Call) {
     ticket, path: `${desktop.path}?ticket=${ticket}`, relayPath: `${desktop.relayPath}?ticket=${ticket}`, mode: "view",
     expiresInSeconds: DESKTOP_TICKET_TTL_MS / 1000, expiresAt: apiTime(new Date(expiresAt).toISOString()),
   };
+}
+
+export async function useDesktopClipboard(call: Call) {
+  const agentId = String(call.params.agentId);
+  const desktop = call.deps.desktops.desktopOf(agentId);
+  if (desktop === undefined) return refuse("desktop-unavailable");
+  const client = call.deps.desktops.boxClient(agentId);
+  if (client === undefined) return refuse("desktop-unavailable");
+  const displays = await client.listDisplays().catch(() => []);
+  if (!displays.some(display => display.index === desktop.display)) return refuse("desktop-unavailable");
+  call.reauthorize();
+  const current = call.deps.desktops.desktopOf(agentId);
+  if (current?.boxId !== desktop.boxId || current.display !== desktop.display) return refuse("desktop-unavailable");
+  const box = call.deps.desktops.boxClient(agentId);
+  if (box === undefined) return refuse("desktop-unavailable");
+  const answer = await desktopClipboard(box, current.display, call.body);
+  if (answer.status !== 200 || !("text" in answer.body)) return refuse("desktop-clipboard-failed");
+  const { text, pasted } = answer.body;
+  return { text, ...(pasted === true ? { pasted } : {}) };
+}
+
+export function authorizeDesktopClipboard(call: Call): void {
+  const { person } = call.caller!;
+  reachableDesktopAgent(call);
+  if (!mayDrive({ userId: person.id, role: person.role })) refuse("desktop-clipboard-refused");
 }
