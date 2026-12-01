@@ -6,6 +6,7 @@
  */
 import { until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
+import { randomUUID } from "node:crypto";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
 const sq = text => String(text ?? "").replace(/\s+/g, "");
@@ -39,6 +40,82 @@ export const STEPS = [
     act: async c => { await c.idle(); },
     expect: async (c, seen) => want(inc(seen.visible, c.s.reportDone), `no "${c.s.reportDone}" in the thread`),
     needs: 0,
+  },
+  {
+    name: "quoting a message shows its author and excerpt, can be replaced or canceled without losing the draft, and is sent",
+    act: async c => {
+      const assistant = c.page.locator(".thread .msg").filter({ hasText: c.s.reportDone }).first();
+      await c.page.fill("#composer-text", c.w.quoteDraft);
+      await assistant.hover();
+      await assistant.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quoteAgentAuthor = await c.page.locator("#composer-quote-author").innerText();
+      c.quoteAgentText = await c.page.locator("#composer-quote-text").innerText();
+      c.quoteDraftAfterSelect = await c.page.locator("#composer-text").inputValue();
+      const person = c.page.locator(".thread .msg-me").filter({ hasText: c.w.report }).first();
+      await person.hover();
+      await person.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quotePersonAuthor = await c.page.locator("#composer-quote-author").innerText();
+      c.quoteDraftAfterReplace = await c.page.locator("#composer-text").inputValue();
+      await c.page.keyboard.press("Escape");
+      c.quoteCanceled = await c.page.locator("#composer-quote").isHidden();
+      c.quoteDraftAfterCancel = await c.page.locator("#composer-text").inputValue();
+      await assistant.hover();
+      await assistant.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quoteSentText = `> ${c.s.reportDone}\n\n${c.w.quoteReply}`;
+      await c.send(c.w.quoteReply, c.quoteSentText);
+      c.quoteSent = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.quoteSentText.replace(/\s+/g, " ").trim()), 5000, 50);
+      c.quoteCleared = await c.page.locator("#composer-quote").isHidden() && await c.page.locator("#composer-text").inputValue() === "";
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.quoteAgentAuthor === "Ada" && c.quoteAgentText === c.s.reportDone, `the assistant quote preview has the wrong source: ${JSON.stringify([c.quoteAgentAuthor, c.quoteAgentText])}`),
+      ...want(c.quoteDraftAfterSelect === c.w.quoteDraft && c.quoteDraftAfterReplace === c.w.quoteDraft && c.quoteDraftAfterCancel === c.w.quoteDraft, "selecting, replacing, or canceling the quote changed the draft"),
+      ...want(c.quotePersonAuthor === c.t("ui.next.chat.you"), `the replaced quote is not attributed to ${c.t("ui.next.chat.you")}: ${c.quotePersonAuthor}`),
+      ...want(c.quoteCanceled && c.quoteCleared, "cancel or successful send left a quote preview behind"),
+      ...want(c.quoteSent, `the sent message did not include the quote and reply: ${c.quoteSentText}`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "a scheduled task is a quiet one-line hint that opens, closes and leaves the conversation intact",
+    act: async c => {
+      c.ordinary = "Synthetic ordinary note: the fictional queue has one sample.";
+      await c.send(c.ordinary); await c.idle();
+      const resultBefore = await c.page.locator(".thread .msg").count();
+      const created = await c.api("/api/automations", { name: `Synthetic ${c.lang} scheduled hint ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent });
+      await c.api("/api/schedules/resume", { slug: created.slug });
+      await c.api("/api/schedules/run", { slug: created.slug });
+      await until(c.page, async () => (await c.page.locator(".msg-scheduled-hint").count()) === 1, 30000, 100);
+      const hint = c.page.locator(".msg-scheduled-hint").last();
+      await c.page.setViewportSize({ width: 320, height: 900 });
+      c.hint = await hint.evaluate(node => {
+        const rect = node.getBoundingClientRect(), button = node.querySelector(".msg-more"), body = node.querySelector(".msg-body");
+        return { width: Math.round(rect.width), height: Math.round(rect.height), viewport: { width: window.innerWidth, height: window.innerHeight },
+          label: node.querySelector(".msg-routine-summary")?.textContent?.trim() ?? "", expanded: button?.getAttribute("aria-expanded"),
+          detailsHidden: body?.hidden ?? false, userBubble: node.classList.contains("msg-me"), text: body?.textContent ?? "" };
+      });
+      await hint.locator(".msg-more").click();
+      c.opened = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, detailsHeight: node.querySelector(".msg-body")?.getBoundingClientRect().height ?? 0, text: node.querySelector(".msg-body")?.textContent ?? "" }));
+      await hint.locator(".msg-more").click();
+      c.closed = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, labelVisible: !!node.querySelector(".msg-routine-summary") && !node.querySelector(".msg-routine-summary").hidden }));
+      await c.page.setViewportSize({ width: 1440, height: 900 });
+      await c.idle();
+      await c.api("/api/schedules/pause", { slug: created.slug });
+      const seen = await c.seen();
+      c.resultText = c.lang === "zh" ? "好的。" : "OK.";
+      c.keptVisible = inc(seen.visible, c.ordinary) && inc(seen.visible, c.resultText);
+      c.resultBefore = resultBefore; c.resultAfter = await c.page.locator(".thread .msg").count();
+    },
+    expect: async (c, seen) => [
+      ...want(c.hint?.label === c.t("ui.next.chat.scheduledInstructions"), `the hint label is ${JSON.stringify(c.hint?.label)}`),
+      ...want(c.hint?.height <= 30 && c.hint?.width <= c.hint?.viewport.width, `the collapsed hint measures ${JSON.stringify(c.hint)} at mobile width`),
+      ...want(c.hint?.expanded === "false" && c.hint?.detailsHidden && !c.hint?.userBubble, `the collapsed hint is not quiet and closed: ${JSON.stringify(c.hint)}`),
+      ...want(c.opened?.expanded === "true" && c.opened?.detailsHidden === false && c.opened?.detailsHeight > 24 && c.opened?.text.startsWith("[scheduled]"), `the full scheduled prompt did not open: ${JSON.stringify(c.opened)}`),
+      ...want(c.closed?.expanded === "false" && c.closed?.detailsHidden && c.closed?.labelVisible, `the scheduled hint did not collapse again: ${JSON.stringify(c.closed)}`),
+      ...want(c.keptVisible && c.resultAfter >= c.resultBefore, "the ordinary user message or assistant result disappeared"),
+    ],
+    needs: 0,
+    note: c => `collapsed hint ${c.hint?.width}×${c.hint?.height}px in ${c.hint?.viewport.width}×${c.hint?.viewport.height}px viewport`,
   },
   {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",
@@ -449,6 +526,134 @@ export const STEPS = [
       await c.page.keyboard.press("Escape"); await c.open();
     },
     expect: async c => want(inc(c.panel, c.t("ui.next.new.inYours")), `the panel does not say "${c.t("ui.next.new.inYours")}": ${JSON.stringify(c.panel.slice(0, 200))}`),
+    needs: 0,
+  },
+  {
+    name: "conversation workspace paths load the current Box in Files",
+    act: async c => {
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
+      const root = String(listing.root ?? "").replace(/\/+$/, "");
+      c.workspaceBox = boxId;
+      c.workspacePath = `${root}/examples/demo/report.md`;
+      c.accessDeniedPath = `${root}/examples/demo/access-denied-47.txt`;
+      const report = "# Synthetic workspace report\n\nFictional acceptance content.";
+      await c.api("/api/file", { path: c.workspacePath, base64: Buffer.from(report).toString("base64") });
+      await c.api("/api/file", { path: c.accessDeniedPath, base64: Buffer.from("Fictional restricted content.").toString("base64") });
+      const commaParent = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/"));
+      c.commaSpacedPaths = [commaParent + "/comma space first.md", commaParent + "/comma space second.md"];
+      c.commaTightPaths = [commaParent + "/comma-tight-first.md", commaParent + "/comma-tight-second.md"];
+      c.commaFilenamePaths = [commaParent + "/report, draft.md", commaParent + "/a,b.md"];
+      c.commaExpectedPaths = [...c.commaSpacedPaths, ...c.commaTightPaths, ...c.commaFilenamePaths];
+      c.commaFileNames = c.commaExpectedPaths.map(path => path.slice(commaParent.length + 1));
+      for (const [index, path] of c.commaExpectedPaths.entries()) {
+        await c.api("/api/file", { path, base64: Buffer.from("Synthetic comma path " + index + ".").toString("base64") });
+      }
+      const parent = `${root}/examples/demo`;
+      const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
+      c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
+      await c.page.evaluate(path => {
+        const tick = String.fromCharCode(96);
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: `Report: ${path} and ${tick}${path}${tick}。` }]);
+        render();
+      }, c.workspacePath);
+      const link = c.page.locator(".workspace-file-path").last();
+      await link.waitFor({ state: "visible", timeout: 5000 });
+      c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
+      await link.click();
+      await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path: c.workspacePath }), 15000, 100);
+      c.openedWorkspacePath = await c.page.evaluate(() => screen2.preview);
+      c.previewHeading = await c.page.locator("#screen-body .report h1").textContent();
+      c.previewBox = await c.page.evaluate(() => screen2.box);
+      c.fileActions = await c.page.locator("#screen-body .files .acts a.act").evaluateAll(nodes => nodes.map(node => node.getAttribute("href")));
+      await c.page.locator("#screen-body .files .acts button.act").click();
+      c.rawPreview = await c.page.locator("#screen-body .files pre.raw").textContent();
+      await c.page.locator("#screen-body .files .acts button.act").click();
+      const tick = String.fromCharCode(96);
+      const commaMessage = [
+        tick + c.commaSpacedPaths[0] + ", " + c.commaSpacedPaths[1] + tick + "。",
+        tick + c.commaTightPaths[0] + "," + c.commaTightPaths[1] + tick + "。",
+        tick + c.commaFilenamePaths[0] + tick + " and " + tick + c.commaFilenamePaths[1] + tick + "。",
+      ].join("\n");
+      await c.page.evaluate(text => {
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text }]);
+        render();
+      }, commaMessage);
+      await until(c.page, async () => {
+        const links = await c.page.locator(".workspace-file-path").allTextContents();
+        return c.commaExpectedPaths.every(path => links.includes(path));
+      }, 5000, 50);
+      c.commaPathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => c.commaExpectedPaths.includes(path));
+      c.commaOpenedPaths = [];
+      for (const path of c.commaExpectedPaths) {
+        await c.page.locator(".workspace-file-path[aria-label='" + path + "']").click();
+        await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+          screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path }), 15000, 100);
+        c.commaOpenedPaths.push(await c.page.evaluate(() => screen2.preview));
+      }
+
+      c.missingPath = `${parent}/SKILL.md`;
+      await c.page.evaluate(path => window.openSandboxFile(path), c.missingPath);
+      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("file not found")), 15000, 100);
+      c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
+
+      await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
+      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("permission denied")), 15000, 100);
+      c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
+
+      const slowPath = `${root}/annual.txt`;
+      let beginSlow, releaseSlow;
+      const slowStarted = new Promise(resolve => { beginSlow = resolve; });
+      const slowPending = new Promise(resolve => { releaseSlow = resolve; });
+      const holdSlowPreview = async route => {
+        if (new URL(route.request().url()).searchParams.get("path") === slowPath) {
+          beginSlow();
+          await slowPending;
+        }
+        await route.continue();
+      };
+      await c.page.route(/\/api\/file\?/, holdSlowPreview);
+      let slowStartTimeout;
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), slowPath);
+        await Promise.race([
+          slowStarted,
+          new Promise((_, reject) => { slowStartTimeout = setTimeout(() => reject(new Error("the slow preview request did not start")), 10000); }),
+        ]);
+        const slowResponse = c.page.waitForResponse(response => new URL(response.url()).searchParams.get("path") === slowPath);
+        await c.page.evaluate(box => {
+          const agent = next.agents[chat.agentId];
+          agent.boxId = "synthetic-stale-box";
+          renderScreen();
+          agent.boxId = box;
+          renderScreen();
+        }, boxId);
+        await until(c.page, async () => c.page.evaluate(box => screen2.box === box && !screen2.loading && !screen2.error, boxId), 10000, 100);
+        releaseSlow();
+        await slowResponse;
+        await c.page.waitForTimeout(100);
+        c.staleBoxState = await c.page.evaluate(() => ({ box: screen2.box, preview: screen2.preview, text: screen2.text, error: screen2.error }));
+      } finally {
+        clearTimeout(slowStartTimeout);
+        releaseSlow();
+        await c.page.unroute(/\/api\/file\?/, holdSlowPreview);
+      }
+    },
+    expect: async c => [
+      ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
+      ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
+      ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt") && c.commaFileNames.every(name => c.seededNames.includes(name)), "synthetic Files were not present in the current Box"),
+      ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
+      ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
+      ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
+      ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
+      ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
+      ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
+      ...want(JSON.stringify(c.commaOpenedPaths) === JSON.stringify(c.commaExpectedPaths), "the comma paths did not open separately in Files: " + JSON.stringify(c.commaOpenedPaths)),
+      ...want(c.pathLinkTexts.length === 2 && c.pathLinkTexts.every(path => path === c.workspacePath), `the conversation did not link both prose and inline-code paths: ${JSON.stringify(c.pathLinkTexts)}`),
+    ],
     needs: 0,
   },
 ];

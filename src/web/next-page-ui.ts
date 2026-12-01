@@ -14,9 +14,11 @@ import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
+import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_AUTO_HOOKS_CSS } from "./next-auto-hooks-ui.ts";
@@ -159,6 +161,12 @@ h2.group:first-child { margin-top: 0; }
 .msg-me.msg-folded .msg-body { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
 .msg-more { display: inline-block; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: inherit; opacity: .88; text-decoration: underline; text-underline-offset: 3px; }
 .msg-more:hover { opacity: 1; }
+.msg-scheduled-hint { align-self: flex-start; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 2px 0; color: var(--muted); font-size: 12.5px; line-height: 1.3; }
+.msg-scheduled-hint .msg-routine-summary { white-space: nowrap; }
+.msg-scheduled-hint .msg-more { flex: none; min-height: 24px; margin: 0; }
+.msg-scheduled-hint:not(.msg-folded) { align-items: flex-start; flex-direction: column; width: 100%; max-width: 82%; }
+.msg-scheduled-hint:not(.msg-folded) .msg-body { order: 1; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-scheduled-hint:not(.msg-folded) .msg-more { order: 2; }
 .unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
 .send-now { margin-inline-start: 4px; min-height: 24px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 .send-now:disabled { color: var(--muted); text-decoration: none; cursor: default; }
@@ -181,6 +189,18 @@ h2.group:first-child { margin-top: 0; }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+.composer-quote {
+  width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
+  display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
+}
+.composer-quote[hidden] { display: none; }
+.composer-quote-copy { flex: 1; min-width: 0; }
+.composer-quote-author { color: var(--text); font-size: 12px; font-weight: 600; }
+.composer-quote-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 2px 0 0;
+  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: 12.5px; line-height: 1.35;
+}
+.composer-quote-clear { flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
 .composer textarea:disabled, .composer button:disabled { opacity: .45; cursor: not-allowed; } /* a viewer: shut, and looking it (INV-2047) */
 .ask { align-self: flex-start; max-width: 82%; background: var(--warn-soft); border-radius: 14px; padding: 10px 14px; }
 .ask .acts { margin-top: 8px; flex-wrap: wrap; }
@@ -388,7 +408,10 @@ body.electron-mac .side { padding-top: 40px; }
 .needbox .acts { margin-top: 10px; flex-wrap: wrap; }
 .needbox textarea { width: 100%; margin-top: 10px; min-height: 64px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; font: inherit; background: var(--surface); }
 .file { display: flex; justify-content: space-between; gap: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 6px 0; font-size: 13px; text-decoration: none; }
-.file span:last-child { color: var(--muted); flex: none; }
+.file .file-size { color: var(--muted); flex: none; }
+.file-type-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; color: var(--muted); }
+.file-type-icon svg { display: block; width: 18px; height: 18px; }
+.file .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tallies { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 8px 0; }
 .tally { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
 .tally b { display: block; font-size: 20px; }
@@ -502,6 +525,10 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
+    <div class="composer-quote" id="composer-quote" role="group" aria-label="{{ui.next.msg.quotePreview}}" hidden>
+      <div class="composer-quote-copy"><div class="composer-quote-author" id="composer-quote-author"></div><div class="composer-quote-text" id="composer-quote-text"></div></div>
+      <button type="button" class="composer-quote-clear" id="composer-quote-clear" aria-label="{{ui.next.msg.cancelQuote}}" title="{{ui.next.msg.cancelQuote}}">×</button>
+    </div>
     <div class="why" id="composer-watch" role="status" hidden></div>
     <div class="reply-to" id="composer-send-status" role="status" hidden></div>
     <div class="plusmenu" id="plus-menu" hidden></div>
@@ -588,6 +615,7 @@ ${NEXT_VIEWS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
+${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_JS}
@@ -638,6 +666,7 @@ ${NEXT_NEED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_FOCUS_JS}
 ${NEXT_REVIEW_JS}
+${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
 nextStart();

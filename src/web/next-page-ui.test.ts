@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import markdownit from "markdown-it";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
@@ -13,11 +14,13 @@ import { ASK_SENTENCES, askProse, askShown, splitAsk } from "../host/person-ask.
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
+import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { MARKDOWN_OPTIONS } from "./markdown.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
@@ -76,7 +79,12 @@ test("Files opens in the main view and downloads from the selected box", async (
   const node = (tag: string, cls = "", text = "") => ({
     tag, cls, text, kids: [] as unknown[], classList: { add() {} },
     appendChild(child: unknown) { this.kids.push(child); },
-    addEventListener(event: string, run: () => void) { if (event === "click") clicks.set(text, run); },
+    addEventListener(event: string, run: () => void) {
+      if (event === "click") {
+        const childText = this.kids.map((child: unknown) => (child as { text?: string }).text || "").find(Boolean);
+        clicks.set(text || childText || "", run);
+      }
+    },
     setAttribute() {},
   });
   let view = node("main");
@@ -86,6 +94,7 @@ test("Files opens in the main view and downloads from the selected box", async (
     getJson: (path: string) => new Promise(resolve => pending.push({ path, resolve })),
     render: () => { view = node("main"); vm.runInContext("renderFiles(view)", Object.assign(context, { view })); },
   });
+  vm.runInContext(NEXT_FILE_ICONS_JS, context);
   vm.runInContext(NEXT_FILES_JS, context);
   vm.runInContext("render()", context);
   assert.equal(pending[0]!.path, "/api/files?boxId=private");
@@ -94,6 +103,17 @@ test("Files opens in the main view and downloads from the selected box", async (
   pending[0]!.resolve({ root: "/work", path: "/work", entries: [{ name: "private.md", type: "file", size: 1 }] });
   pending[1]!.resolve({ root: "/work", path: "/work", entries: [
     { name: "one turn.md", type: "file", size: 47 },
+    { name: "readme-47.txt", type: "file", size: 48 },
+    { name: "picture-47.png", type: "file", size: 48 },
+    { name: "letter-47.docx", type: "file", size: 49 },
+    { name: "budget-47.xlsx", type: "file", size: 50 },
+    { name: "slides-47.pptx", type: "file", size: 51 },
+    { name: "manual-47.pdf", type: "file", size: 52 },
+    { name: "sound-47.mp3", type: "file", size: 53 },
+    { name: "clip-47.mp4", type: "file", size: 54 },
+    { name: "bundle-47.tar.gz", type: "file", size: 55 },
+    { name: "source-47.ts", type: "file", size: 56 },
+    { name: "mystery-47.bin", type: "file", size: 57 },
     { name: "latest.md", type: "symlink", target_in_work: true, target_type: "file" },
     { name: "archive-link", type: "symlink", target_in_work: true, target_type: "directory" },
     { name: "outside.md", type: "symlink", target_in_work: false },
@@ -106,9 +126,25 @@ test("Files opens in the main view and downloads from the selected box", async (
   assert.match(JSON.stringify(view), /latest\.md.*\/api\/file\?boxId=shared&path=%2Fwork%2Flatest\.md/);
   assert.doesNotMatch(JSON.stringify(view), /(?:outside|broken|unverified)\.md/);
   assert.doesNotMatch(JSON.stringify(view), /\/api\/file\?boxId=shared&path=%2Fwork%2Farchive-link/);
+  const fileList = JSON.stringify(view);
   assert.ok(clicks.has("archive-link/"), "an in-root directory alias is a folder button, not a download");
   clicks.get("archive-link/")!();
   assert.equal(pending[2]!.path, "/api/files?boxId=shared&dir=%2Fwork%2Farchive-link");
+  for (const kind of ["directory", "markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic"]) {
+    assert.match(fileList, new RegExp("file-type-icon--" + kind), "standalone Files draws the " + kind + " icon");
+  }
+  const documentIcon = vm.runInContext("fileTypeIcon('letter-47.docx', 'file').innerHTML", context) as string;
+  const genericIcon = vm.runInContext("fileTypeIcon('mystery-47.bin', 'file').innerHTML", context) as string;
+  assert.match(documentIcon, /M5\.2 7\.5h5\.6/, "documents retain a lined page icon");
+  assert.match(genericIcon, /<circle cx="8" cy="8" r="6\.3"\/>/, "unknown formats use a circled question mark");
+  assert.notEqual(documentIcon, genericIcon, "documents and unknown formats are visually distinct");
+  const kindOf = (name: string, type: string) => vm.runInContext("fileTypeKind(" + JSON.stringify(name) + ", " + JSON.stringify(type) + ")", context);
+  assert.deepEqual([
+    kindOf("guide-47.markdown", "file"), kindOf("image-47.avif", "file"), kindOf("letter-47.odt", "file"),
+    kindOf("budget-47.tsv", "file"), kindOf("deck-47.key", "file"), kindOf("manual-47.pdf", "file"),
+    kindOf("sound-47.wav", "file"), kindOf("clip-47.webm", "file"), kindOf("archive-47.7z", "file"),
+    kindOf("source-47.rs", "file"), kindOf("readme-47.txt", "file"), kindOf("unknown-47.bin", "file"), kindOf("directory-47.md", "directory"),
+  ], ["markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic", "directory"]);
 });
 
 test("automation refresh shows discovery, ignores an old response and renders the new paused routine", async () => {
@@ -1590,9 +1626,184 @@ test("a managed row says its state, where it came from and when it next acts, an
   assert.equal(manageNote({ state: "running", source: "" }), "Running", "a code the page has words for is said in them");
 });
 
-test("a file is shown in place as a picture or as text, and one that cannot be shown says so", () => {
+test("sandbox file links open in the current conversation's Files pane with rendered Markdown, raw view, and downloads", async () => {
+  type FakeNode = {
+    tag: string; cls: string; text: string; kids: FakeNode[]; events: Record<string, () => void>;
+    href?: string; src?: string; alt?: string; target?: string; rel?: string; textContent?: string; innerHTML?: string;
+    appendChild(child: FakeNode): void; addEventListener(event: string, run: () => void): void; setAttribute(name: string, value: string): void;
+    querySelectorAll(selector: string): { getAttribute(name: string): string | null; setAttribute?(name: string, value: string): void; target?: string; rel?: string }[];
+  };
+  const previewLink = { href: "https://example.test/preview", target: "", rel: "", getAttribute(name: string) { return name === "href" ? this.href : null; } };
+  const previewImage = (src: string) => ({
+    src,
+    getAttribute(name: string) { return name === "src" ? this.src : null; },
+    setAttribute(name: string, value: string) { if (name === "src") this.src = value; },
+  });
+  const previewImages = [previewImage("../images/cover-47.png"), previewImage("https://example.test/remote-47.png")];
+  const el = (tag: string, cls = "", text = ""): FakeNode => {
+    const node: FakeNode = {
+      tag, cls, text, kids: [], events: {},
+      appendChild(child) { this.kids.push(child); },
+      addEventListener(event, run) { this.events[event] = run; },
+      setAttribute() {},
+      querySelectorAll(selector) {
+        if (cls !== "report") return [];
+        if (selector === "a[href]") return [previewLink];
+        return selector === "img[src]" ? previewImages : [];
+      },
+    };
+    return node;
+  };
+  type Listing = { root: string; path: string; entries: { name: string; type: string; size?: number }[] };
+  const makeHarness = () => {
+    const screen2 = {
+      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "",
+      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewTruncated: false, text: null as string | null,
+    };
+    const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
+    const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
+    const listings: { url: string; resolve: (result: Listing) => void; reject: (error: Error) => void }[] = [];
+    const contents: { url: string; resolve: (result: { ok: boolean; text: () => Promise<string> }) => void }[] = [];
+    const globals = {
+      screen2, chat, boxes, next,
+      URL,
+      boxById: (id: string) => boxes.list.find(box => box.id === id),
+      getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
+      fetch: (url: string) => new Promise<{ ok: boolean; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
+      markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
+      renderScreen() {},
+    };
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const ui = {
+      loadFiles: functions.loadFiles!,
+      openSandboxFile: functions.openSandboxFile!,
+      selectScreenFile: functions.selectScreenFile!,
+      previewKind: functions.previewKind!,
+      previewBlock: functions.previewBlock!,
+      filesBlock: functions.filesBlock!,
+      fileTypeKind: functions.fileTypeKind!,
+    };
+    return { screen2, chat, boxes, listings, contents, ui };
+  };
+  const find = (node: FakeNode, predicate: (candidate: FakeNode) => boolean): FakeNode | undefined => predicate(node) ? node : node.kids.map(child => find(child, predicate)).find(Boolean);
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  const fileListPage = makeHarness();
+  fileListPage.screen2.box = "box-a"; fileListPage.screen2.dir = "/work"; fileListPage.screen2.root = "/work";
+  fileListPage.screen2.entries = [
+    { name: "folder-47", type: "directory" },
+    { name: "note-47.md", type: "file", size: 47 },
+    { name: "readme-47.txt", type: "file", size: 48 },
+    { name: "image-47.png", type: "file", size: 48 },
+    { name: "manual-47.pdf", type: "file", size: 49 },
+  ];
+  const fileListView = fileListPage.ui.filesBlock() as FakeNode, fileListText = JSON.stringify(fileListView);
+  for (const kind of ["directory", "markdown", "text", "image", "pdf"]) {
+    assert.match(fileListText, new RegExp("file-type-icon--" + kind), "sandbox Files draws the " + kind + " icon");
+  }
+  assert.deepEqual([
+    fileListPage.ui.fileTypeKind("guide-47.md", "file"),
+    fileListPage.ui.fileTypeKind("readme-47.txt", "file"),
+    fileListPage.ui.fileTypeKind("source-47.ts", "file"),
+    fileListPage.ui.fileTypeKind("unknown-47.bin", "file"),
+    fileListPage.ui.fileTypeKind("folder-47", "directory"),
+  ], ["markdown", "text", "code", "generic", "directory"]);
+  const folderRow = find(fileListView, item => item.tag === "button" && item.kids.some(child => child.text === "folder-47/"))!;
+  folderRow.events.click!();
+  assert.equal(fileListPage.listings[0]!.url, "/api/files?boxId=box-a&dir=%2Fwork%2Ffolder-47", "folder icon leaves directory navigation intact");
+  const noteRow = find(fileListView, item => item.tag === "button" && item.kids.some(child => child.text === "note-47.md"))!;
+  noteRow.events.click!();
+  assert.equal(fileListPage.screen2.preview, "/work/note-47.md", "file icon leaves selection intact");
+  const page = makeHarness(), content = "## Invented result 47\n\n**Ready**\n\n[External documentation](https://example.test/preview)\n\n![Sibling image](../images/cover-47.png)\n\n![Remote image](https://example.test/remote-47.png)\n\n<img src=x onerror=alert(1)>";
+  assert.equal(page.ui.previewKind("notes-47.md"), "markdown");
+  assert.equal(page.ui.previewKind("notes-47.markdown"), "markdown");
+  assert.equal(page.ui.openSandboxFile("relative/notes-47.md"), false);
+  assert.equal(page.ui.openSandboxFile("/work/invalid\u0000name.md"), false);
+  page.boxes.own = ""; page.chat.agentId = "unknown";
+  assert.equal(page.ui.openSandboxFile("/work/reports/notes-47.md"), false, "no current conversation Box is not opened");
+  page.boxes.own = "box-a"; page.chat.agentId = "ada";
+  assert.equal(page.ui.openSandboxFile("/work/reports/notes-47.md"), true);
+  assert.deepEqual([page.screen2.open, page.screen2.tab, page.screen2.box, page.screen2.dir], [true, "files", "box-a", "/work/reports"]);
+  assert.equal(page.listings[0]!.url, "/api/files?boxId=box-a&dir=%2Fwork%2Freports");
+  page.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "notes-47.md", type: "file" }] });
+  await settle();
+  page.screen2.text = content;
+  let shown = page.ui.previewBlock() as FakeNode;
+  let rendered = find(shown, item => item.cls === "report")!;
+  assert.match(rendered.innerHTML!, /<h2>Invented result 47<\/h2>/);
+  assert.match(rendered.innerHTML!, /<a href="https:\/\/example\.test\/preview">External documentation<\/a>/);
+  assert.match(rendered.innerHTML!, /<img src="\.\.\/images\/cover-47\.png" alt="Sibling image">/);
+  assert.match(rendered.innerHTML!, /&lt;img src=x/);
+  assert.doesNotMatch(rendered.innerHTML!, /<img src=x/);
+  assert.equal(previewLink.target, "_blank", "an external Markdown link leaves the current preview and composer open");
+  assert.equal(previewLink.rel, "noopener noreferrer");
+  assert.equal(previewImages[0]!.src, "/api/file?boxId=box-a&path=%2Fwork%2Fimages%2Fcover-47.png", "a sibling image resolves from the Markdown file's directory via the current Box");
+  assert.equal(previewImages[1]!.src, "https://example.test/remote-47.png", "external image URLs remain external");
+  let acts = shown.kids[1]!;
+  assert.equal(acts.kids[0]!.text, "ui.next.screen.showRaw");
+  assert.equal(acts.kids[1]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=0");
+  assert.equal(acts.kids[2]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=1");
+  acts.kids[0]!.events.click!();
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.equal(shown.kids[1]!.kids[0]!.text, "ui.next.screen.showRendered");
+  assert.equal(find(shown, item => item.tag === "pre")!.textContent, content);
+  shown.kids[1]!.kids[0]!.events.click!();
+  assert.ok(find(page.ui.previewBlock() as FakeNode, item => item.cls === "report"), "Markdown returns to rendered view");
+  page.ui.selectScreenFile("/work/reports/photo-47.png");
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
+
+  const longPreview = makeHarness(), longContent = "invented-47 ".repeat(20001);
+  longPreview.ui.openSandboxFile("/work/reports/long-47.txt");
+  longPreview.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "long-47.txt", type: "file" }] });
+  await settle();
+  longPreview.ui.previewBlock();
+  assert.equal(longPreview.contents[0]!.url, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt");
+  longPreview.contents[0]!.resolve({ ok: true, text: async () => longContent });
+  await settle();
+  shown = longPreview.ui.previewBlock() as FakeNode;
+  assert.equal(longPreview.screen2.previewTruncated, true);
+  assert.equal(find(shown, item => item.text === "ui.next.screen.previewTruncated")!.text, "ui.next.screen.previewTruncated");
+  assert.equal(find(shown, item => item.tag === "pre")!.textContent, longContent.slice(0, 200000) + "\n…");
+  assert.equal(shown.kids[1]!.kids.find(item => item.tag === "a" && item.href?.endsWith("&download=1"))!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt&download=1");
+
+  const race = makeHarness();
+  race.ui.openSandboxFile("/work/reports/preview-47.md");
+  race.chat.agentId = "bea"; race.ui.loadFiles("/work");
+  race.chat.agentId = "ada"; race.ui.loadFiles("/work");
+  race.listings[0]!.resolve({ root: "/work", path: "/work/stale-47", entries: [{ name: "stale-47.md", type: "file" }] });
+  await settle();
+  assert.equal(race.screen2.dir, "", "a stale response cannot replace the current Box's root directory");
+  assert.equal(race.screen2.entries.length, 0);
+  race.listings[2]!.resolve({ root: "/work", path: "/work", entries: [{ name: "current-47.md", type: "file" }] });
+  await settle();
+  race.listings[1]!.resolve({ root: "/work", path: "/work/stale-box-47", entries: [{ name: "stale-box-47.md", type: "file" }] });
+  await settle();
+  assert.equal(race.screen2.entries.length, 1);
+  assert.equal(race.screen2.entries[0]!.name, "current-47.md", "a response from the previous box is ignored");
+  race.ui.openSandboxFile("/work/reports/preview-47.md");
+  race.listings[3]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "preview-47.md", type: "file" }] });
+  await settle();
+  race.ui.previewBlock();
+  assert.equal(race.contents.length, 1);
+  race.chat.agentId = "bea"; race.ui.loadFiles("/work");
+  race.chat.agentId = "ada"; race.ui.loadFiles("/work");
+  race.contents[0]!.resolve({ ok: true, text: async () => "stale preview 47" });
+  await settle();
+  assert.equal(race.screen2.preview, "", "the old selection is cleared across a box change");
+  assert.equal(race.screen2.text, null, "a late preview response cannot populate the same path after switching away and back");
+
+  const denied = makeHarness();
+  denied.ui.openSandboxFile("/outside/private-47.md");
+  denied.listings[0]!.reject(new Error("browse-outside-work"));
+  await settle();
+  const errorView = denied.ui.filesBlock() as FakeNode;
+  assert.match(JSON.stringify(errorView), /browse-outside-work/);
+  assert.equal(denied.contents.length, 0, "a refused parent listing prevents the content request");
+});
+
+test("a file that cannot be previewed says so", () => {
   const previewKind = pageFunction("previewKind", {});
-  assert.deepEqual(["chart.PNG", "notes.md", "data.jsonl", "report.pdf", "archive.tar.gz", "Makefile"].map(name => previewKind(name)), ["image", "text", "text", "other", "other", "text"]);
+  assert.deepEqual(["chart.PNG", "data.jsonl", "report.pdf", "archive.tar.gz", "Makefile"].map(name => previewKind(name)), ["image", "text", "other", "other", "text"]);
 });
 
 test("saving the model sends a key only when one was typed, clears what was emptied, and touches web search only when it changed", () => {
@@ -2382,12 +2593,13 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   closeSplitMenus();
   assert.deepEqual([cardsState.splitOpen, localUiState.always, menu.hidden, caretBtn.attrs["aria-expanded"]], ["", "", true, "false"]);
 
-  // 3. Long user message (>8 lines or >500 chars) folds with Read more and preserves open state across redraws.
+  // 3. Long user messages and routine briefs fold with Read more and preserve open state across redraws.
   const chatState = { expandedMsgs: {} as Record<string, boolean> };
   const makeEl = (_tag: string, cls = "", text = "") => {
     const classes = new Set(cls ? cls.split(" ") : []);
     const node = Object.assign(fakeEl(_tag, cls, text), {
       querySelectorAll: () => [],
+      insertBefore(kid: Fake) { node.kids.unshift(kid); },
       classList: { toggle(name: string, force?: boolean) { if (force === undefined ? !classes.has(name) : force) classes.add(name); else classes.delete(name); node.cls = [...classes].join(" "); } },
     });
     Object.defineProperty(node, "textContent", { get: () => node.text, set: (value: string) => { node.text = value; } });
@@ -2395,7 +2607,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   };
   const drawBubble = pageFunction("bubble", {
     el: makeEl, t, chat: chatState, clip: (text: string) => text,
-    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: () => null,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: (source: string) => source === "routine" ? makeEl("div", "routine-source") : null,
   }) as (entry: unknown, bare?: boolean) => Fake;
   const longText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}: handoff context`).join("\n");
   const entry = { kind: "text", role: "user", text: longText, at: "2026-11-30T10:00:00.000Z" };
@@ -2407,6 +2619,31 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual([folded.cls, folded.kids[1]!.text, folded.kids[1]!.attrs["aria-expanded"]], ["msg-me", "ui.next.chat.readLess", "true"]);
   const redrawn = drawBubble(entry, true);
   assert.equal(redrawn.cls, "msg-me", "expanded state survives thread redraw");
+
+  const scheduledText = "[scheduled] Synthetic routine brief: review the fictional queue and draft a daily summary.";
+  const routineEntry = { kind: "text", role: "user", source: "routine", text: scheduledText, at: "2026-11-30T10:01:00.000Z" };
+  const routine = drawBubble(routineEntry, true);
+  const routineSummary = routine.kids.find(kid => kid.cls === "msg-routine-summary")!;
+  const routineBody = routine.kids.find(kid => kid.cls === "msg-body")!;
+  const routineToggle = routine.kids.find(kid => kid.cls === "msg-more")!;
+  assert.equal(routine.cls, "msg-scheduled-hint msg-folded");
+  assert.equal(routine.kids.some(kid => kid.cls === "routine-source"), false, "the scheduled label is its provenance, without a duplicate routine badge");
+  assert.deepEqual([routineSummary.text, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden], ["ui.next.chat.scheduledInstructions", false, true], "scheduled instructions start as a one-line hint with details hidden");
+  assert.equal((routineToggle as Fake & { type?: string }).type, "button", "native button activation keeps the toggle keyboard-accessible");
+  assert.deepEqual([routineToggle.text, routineToggle.attrs["aria-expanded"]], ["ui.next.chat.readMore", "false"]);
+  routineToggle.press!();
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineBody.text, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-scheduled-hint", true, false, scheduledText, "ui.next.chat.readLess", "true"]);
+  routineToggle.press!();
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-scheduled-hint msg-folded", false, true, "ui.next.chat.readMore", "false"]);
+
+  const markerText = "[scheduled] Synthetic user note: " + "example ".repeat(70);
+  const markedUser = drawBubble({ kind: "text", role: "user", text: markerText, at: "2026-11-30T10:02:00.000Z" }, true);
+  assert.deepEqual([markedUser.cls, markedUser.kids[0]!.text], ["msg-me msg-folded", markerText], "ordinary user text is not classified by a similar marker");
+  const otherRoutineText = "Synthetic webhook notice: the fictional queue was updated.";
+  const otherRoutine = drawBubble({ kind: "text", role: "user", source: "routine", text: otherRoutineText, at: "2026-11-30T10:03:00.000Z" }, true);
+  assert.deepEqual([otherRoutine.cls, otherRoutine.text], ["msg-me", otherRoutineText], "non-scheduled routine messages remain unchanged");
+  const taskResult = drawBubble({ kind: "text", role: "assistant", source: "routine", text: "Synthetic result: the example routine completed." }, true) as Fake & { innerHTML?: string };
+  assert.deepEqual([taskResult.cls, taskResult.innerHTML], ["msg", "<p>Synthetic result: the example routine completed.</p>"], "task results remain ordinary assistant messages");
 });
 
 test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks retry, and sidebar previews pending + today counts (INV-2546)", async () => {

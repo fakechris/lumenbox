@@ -30,6 +30,7 @@ import { SERVER_ERRORS } from "./server-errors.ts";
 import { UI_NEXT } from "./ui-next.ts"; import { UI_NEXT_LINE } from "./ui-next-line.ts"; import { UI_NEXT_PRESS } from "./ui-next-press.ts"; import { UI_NEXT_NEW_AGENT } from "./ui-next-new-agent.ts";
 import { UI_NEXT_UNREAD } from "./ui-next-unread.ts";
 import { UI_NEXT_STOP } from "./ui-next-stop.ts";
+import { UI_NEXT_QUOTE } from "./ui-next-quote.ts";
 import { UI_NEXT_ASK } from "./ui-next-ask.ts";
 import { UI_NEXT_PLAIN } from "./ui-next-plain.ts";
 import { UI_PERSONAL_COMPUTERS } from "./ui-personal-computers.ts"; import { UI_AUDIT } from "./ui-audit.ts"; import { UI_FIRST_SCREEN } from "./ui-first-screen.ts"; import { UI_DIRECTORY } from "./ui-directory.ts"; import { UI_ORG_SKILLS } from "./ui-org-skills.ts"; import { UI_PHONES } from "./ui-phones.ts";
@@ -54,6 +55,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_APP,
   ...UI_TASK_FOCUS, ...UI_WORK_MANAGEMENT,
   ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, ...UI_NEXT_NEW_AGENT, ...UI_NEXT_UNREAD, ...UI_NEXT_STOP, ...UI_NEXT_PLAIN, ...UI_NEXT_ASK, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
+  ...UI_NEXT_QUOTE,
   ...UI_PERSONAL_COMPUTERS, ...UI_AUDIT, ...UI_DIRECTORY, // the organisation's directory and activation (INV-2202)
   ...UI_ORG_SKILLS, // the organisation's skill library (INV-2222)
   ...UI_FIRST_SCREEN, // the first screen and Settings → Organisation (INV-2311)

@@ -10,7 +10,7 @@
 export const NEXT_STOP_JS = `
 /** Whether the send button is Stop now: the agent is working here and there is nothing to send — no words, no files (INV-2492). */
 function stopShown() {
-  return !!chat.live && !!chat.agentId && !watchOnly() && !$("composer-text").value.trim() && !attachCount();
+  return !!chat.live && !!chat.agentId && !watchOnly() && !$("composer-text").value.trim() && !chatComposer.quotes.has(chatComposer.key) && !attachCount();
 }
 
 function renderStopSend() {
@@ -25,7 +25,7 @@ function renderStopSend() {
   button.replaceChildren();
   if (stop && !pressed) button.appendChild(el("span", "square"));
   button.appendChild(document.createTextNode(t(!stop ? "ui.next.act.send" : pressed ? "ui.next.chat.stopping" : "ui.next.chat.stop")));
-  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && input.value.trim() && !watchOnly()
+  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && (input.value.trim() || chatComposer.quotes.has(chatComposer.key)) && !watchOnly()
     ? t("ui.next.chat.sendNowHint", { shortcut: isMac ? "⌘+Enter" : "Ctrl+Enter" }) : "";
   if (pressed) button.disabled = true;
 }
@@ -43,6 +43,7 @@ function composerEscape() {
   var menu = $("composer-menu");
   if (!menu.hidden) { menu.hidden = true; return true; } // INV-2490
   if (stopReplying()) return true;
+  if (clearMessageQuote()) return true;
   if (!stopShown()) return false;
   stopNow(); return true;
 }

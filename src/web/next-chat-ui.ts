@@ -13,7 +13,7 @@ var chat = { sent: [], agentId: "", conversation: "main", conversations: [], pla
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
-var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
+var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
@@ -146,39 +146,88 @@ function messageTools(entry) {
   function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
   tool(t("ui.next.msg.quote"), function () {
-    var input = $("composer-text"), quoted = entry.text.split(String.fromCharCode(10)).slice(0, 6).map(function (line) { return "> " + line; }).join(String.fromCharCode(10));
-    input.value = quoted + String.fromCharCode(10, 10) + input.value; input.focus();
+    selectMessageQuote(entry); $("composer-text").focus();
   });
   if (entry.role === "user") tool(t("ui.next.msg.again"), function () { $("composer-text").value = entry.text; $("composer-text").focus(); });
   return bar;
 }
 
+function messageQuoteBody(quote, text) {
+  var quoted = quote.text.split(String.fromCharCode(10)).slice(0, 6).map(function (line) { return "> " + line; }).join(String.fromCharCode(10));
+  return quoted + (text ? String.fromCharCode(10, 10) + text : "");
+}
+
+function renderMessageQuote(key) {
+  var preview = $("composer-quote");
+  if (!preview) return;
+  var target = key || chatComposer.key, quote = chatComposer.quotes.get(target);
+  preview.hidden = target !== chatComposer.key || !quote;
+  if (!quote || target !== chatComposer.key) return;
+  $("composer-quote-author").textContent = quote.author;
+  $("composer-quote-text").textContent = quote.text.split(String.fromCharCode(10)).slice(0, 6).join(String.fromCharCode(10));
+}
+
+function selectMessageQuote(entry) {
+  var agent = next.agents[chat.agentId] || {};
+  var text = typeof entry.text === "string" ? entry.text : "";
+  chatComposer.quotes.set(chatTarget(), {
+    author: entry.role === "user" ? t("ui.next.chat.you") : agent.name || t("ui.next.msg.agent"),
+    text: text.split(String.fromCharCode(10)).slice(0, 6).join(String.fromCharCode(10))
+  });
+  renderMessageQuote(chatComposer.key); renderChatSend();
+}
+
+function clearMessageQuote(key) {
+  var target = key || chatComposer.key;
+  if (!target || !chatComposer.quotes.delete(target)) return false;
+  if (target === chatComposer.key) {
+    renderMessageQuote(target); renderChatSend(); $("composer-text").focus();
+  }
+  return true;
+}
+
 function bubble(entry, bare) {
   if (entry.aside && !entry.live) return el("div", "aside", entry.text);
   var isLong = entry.role === "user" && typeof entry.text === "string" && (entry.text.length > 500 || entry.text.split("\\n").length > 8);
-  var msgKey = isLong ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
+  var isRoutineBrief = entry.role === "user" && entry.source === "routine" && typeof entry.text === "string" && entry.text.startsWith("[scheduled]");
+  var isFoldable = isLong || isRoutineBrief;
+  var msgKey = isFoldable ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
   var expandedMap = typeof chat !== "undefined" && chat.expandedMsgs ? chat.expandedMsgs : null;
-  var isExpanded = !!(isLong && expandedMap && expandedMap[msgKey]);
-  var baseCls = entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
-  var node = el("div", isLong && !isExpanded ? baseCls + " msg-folded" : baseCls);
+  var isExpanded = !!(isFoldable && expandedMap && expandedMap[msgKey]);
+  var baseCls = isRoutineBrief ? "msg-scheduled-hint" : entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
+  var node = el("div", isFoldable && !isExpanded ? baseCls + " msg-folded" : baseCls);
+  var pathContent = node;
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
   if (entry.role === "user") {
-    if (isLong) {
+    if (isFoldable) {
+      var summary = isRoutineBrief ? el("span", "msg-routine-summary", t("ui.next.chat.scheduledInstructions")) : null;
       var body = el("div", "msg-body", entry.text);
+      pathContent = body;
+      if (summary) {
+        summary.hidden = isExpanded;
+        body.hidden = !isExpanded;
+        node.appendChild(summary);
+      }
       var toggle = el("button", "msg-more", t(isExpanded ? "ui.next.chat.readLess" : "ui.next.chat.readMore"));
       toggle.type = "button";
       toggle.setAttribute("aria-expanded", String(isExpanded));
       toggle.addEventListener("click", function () {
         var nowOpen = !(expandedMap && expandedMap[msgKey]);
         if (expandedMap) expandedMap[msgKey] = nowOpen;
+        if (summary) summary.hidden = nowOpen;
+        if (isRoutineBrief) body.hidden = !nowOpen;
         if (node.classList && node.classList.toggle) node.classList.toggle("msg-folded", !nowOpen);
         toggle.textContent = t(nowOpen ? "ui.next.chat.readLess" : "ui.next.chat.readMore");
         toggle.setAttribute("aria-expanded", String(nowOpen));
       });
-      node.appendChild(body); node.appendChild(toggle);
+      if (isRoutineBrief) node.appendChild(toggle);
+      node.appendChild(body);
+      if (!isRoutineBrief) node.appendChild(toggle);
     } else node.textContent = entry.text;
   } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[chat.agentId] : null;
+  if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId);
   if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
   // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
   if (entry.answers) {
@@ -190,7 +239,7 @@ function bubble(entry, bare) {
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
   // Where a request came from when it was not typed here: the chat it arrived through, or a routine.
-  if (entry.source) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
+  if (entry.source && !isRoutineBrief) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
   // What a Tell carried (INV-1853): each file a card that downloads it, from the box or from the task's kept copy.
   (entry.files || []).forEach(function (file) {
     var card = el("a", "file", file.name);
@@ -595,6 +644,7 @@ function syncChatComposer(key) {
     setChatDraft(key, draft);
     $("composer-menu").hidden = true;
   }
+  renderMessageQuote(key);
   renderChatSend();
 }
 
@@ -607,24 +657,26 @@ function renderChatSend() {
 }
 
 async function sendMessage(now) {
-  var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), files = attachCount() ? attachReady() : null;
-  if ((!text && !files) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
+  var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), quote = chatComposer.quotes.get(key) || null, files = attachCount() ? attachReady() : null;
+  if ((!text && !files && !quote) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
   // Files go with the message once each is up; until then, or while one failed, the message waits and says why (INV-2492).
   if (files && files.wait) { chatComposer.notices.set(key, files.wait); renderChatSend(); return; }
   // Files were put in this agent's sandbox for this conversation: "@Bob" with them stays here.
   var to = files ? null : addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
+  var said = quote ? messageQuoteBody(quote, to ? to.text : text) : to ? to.text : text;
+  if (!said && !files) return;
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
   chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend();
   try {
     if (navigator.onLine !== false && !await composerCanSend(agent)) return;
-    if (!stillHere() || watchOnly() || chatDraft(key) !== draft) return;
+    if (!stillHere() || watchOnly() || chatDraft(key) !== draft || (chatComposer.quotes.get(key) || null) !== quote) return;
     if (navigator.onLine === false) { chatComposer.notices.set(key, t("ui.next.chat.sendOffline")); return; }
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;
     try {
-      var reply = !to && sendReply(text, files && files.ids), messageId = newMessageId(), said = to ? to.text : text; // files go with a reply too
+      var reply = !to && sendReply(said, files && files.ids), messageId = newMessageId(); // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
-      if (now && chat.live && text && !to) body.sendNow = true;
+      if (now && chat.live && said && !to) body.sendNow = true;
       await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
       if (files) attachSent(files.ids);
@@ -636,8 +688,9 @@ async function sendMessage(now) {
       return;
     }
     if (reply && need.replying === replying) need.replying = ""; // one reply per press of Reply
-    if (chatDraft(key) === draft) {
+    if (chatDraft(key) === draft && (chatComposer.quotes.get(key) || null) === quote) {
       setChatDraft(key, "");
+      if (quote) clearMessageQuote(key);
       if (stillHere() && to) openChat(agent);
     }
     if (typeof clearChatJump === "function") clearChatJump();
@@ -693,6 +746,7 @@ function chatImeActive(event) {
 function chatStart() {
   var input = $("composer-text");
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
+  $("composer-quote-clear").addEventListener("click", function () { clearMessageQuote(); });
   input.addEventListener("compositionstart", function () { chatComposing = true; });
   input.addEventListener("compositionend", function () { chatComposing = false; chatCompositionEndedAt = Date.now(); });
   input.addEventListener("keydown", function (event) {
