@@ -71,13 +71,12 @@ test("switching conversations rejects the old response even on the same agent", 
   assert.deepEqual(f.words(), ["right conversation"]);
 });
 
-test("snapshot replay coalesces lifecycle reads without dropping later buffered events", async () => {
+test("an overlapping history read retries after the active snapshot and preserves buffered text", async () => {
   const f = fixture(); f.c.loadThread();
   f.c.loadThread(); // Earlier history was requested while this window was still loading.
-  f.event(2, { type: "steered" });
   f.event(3, { type: "text", delta: "B", textStart: 0, textEnd: 1 });
   await f.snapshot(1, [text("A"), user], 0);
-  assert.equal(f.reads.length, 1);
+  assert.equal(f.reads.length, 1, "the overlapping request starts another read without a steering event");
   await f.snapshot(3, [text("A"), user], 0, true, "B");
   assert.deepEqual(f.words(), ["A", "P", "B"]);
 });

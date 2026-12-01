@@ -40,6 +40,14 @@ test("a delivered Tell survives snapshots before its slow tool batch has results
     assert.deepEqual(result.filter(e => e.kind === "text").map(e => e.kind === "text" && e.text), ["A", "B", "P"], withResults ? "results keep the Tell ahead of a later message at the same time" : "the call anchor keeps a Tell ahead before results arrive");
   }
 
+  const laterDelivery = [
+    { role: "user", text: "A", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:00Z" },
+    { role: "assistant", kind: "blocks", turnId: "turn", at: "2026-12-01T00:00:01Z", blocks: [{ type: "tool_use", id: "success", name: "Tell", input: { text: "B" } }] },
+    { role: "user", text: "P", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:02Z" },
+  ];
+  const delayed = toDisplayEntries(laterDelivery, [], undefined, undefined, undefined, () => [{ ...said()[0]!, callId: "success", at: "2026-12-01T00:00:03Z" }]);
+  assert.deepEqual(delayed.filter(e => e.kind === "text").map(e => e.kind === "text" && e.text), ["A", "P", "B"], "a delivery later than the person's message remains after it");
+
   const backgroundRaw = [
     { role: "user", text: "[from the host (host:audit)] Audit task t1: inspect.", host: true, turnId: "background", at: "2026-12-01T00:00:00Z" },
     { role: "assistant", kind: "blocks", turnId: "background", at: "2026-12-01T00:00:01Z", blocks: [{ type: "tool_use", id: "tell", name: "Tell", input: { text: "B" } }] },
