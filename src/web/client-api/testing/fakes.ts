@@ -12,7 +12,7 @@ import { BOXD_PROTOCOL } from "../../../protocol/index.ts";
 export async function fakeBox(t: TestContext) {
   const uploads = new Map<string, Buffer>();
   const clipboard = { calls: [] as { path: string; body: unknown }[], text: "From the desktop", fail: false };
-  const desktop = { running: true, started: 0 };
+  const desktop = { running: true, started: 0, onList: async () => {} };
   const parts = new Map<string, { size: number; sha256: string; largest: number }>(), writing = new Map<string, { size: number; hash: ReturnType<typeof createHash>; largest: number }>();
   const daemon = createServer(async (req, res) => {
     let raw = "";
@@ -21,6 +21,7 @@ export async function fakeBox(t: TestContext) {
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
     if (req.url === "/displays") {
+      try { await desktop.onList(); } catch { res.writeHead(500).end("{}"); return; }
       res.end(JSON.stringify(desktop.running ? Array.from({ length: 12 }, (_, index) => ({ index })) : []));
       return;
     }

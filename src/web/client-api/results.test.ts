@@ -212,6 +212,18 @@ test("paired desktop clipboard uses the agent's display and checks scope, box me
   const missingScope = await box.call("desktopClipboard", { token: viewerToken.token, id: box.writer.id, body: {} });
   assert.equal(missingScope.status, 403);
   assert.equal((await missingScope.json() as { code: string }).code, "api-scope-needed");
+  const ownBox = box.registry.boxOf(box.writer.id);
+  const updateMembers = (members: typeof ownBox.members) => fetch(`${box.base()}/api/boxes/update`, {
+    method: "POST", headers: box.operator, body: JSON.stringify({ name: ownBox.name, members }),
+  });
+  let update: Response | undefined;
+  box.box.desktop.onList = async () => { update = await updateMembers(["pat"]); };
+  const removedFromBox = await box.call("desktopClipboard", { token, id: box.writer.id, body: paste });
+  assert.equal(update?.status, 200, await update?.text() ?? "membership update did not run");
+  assert.equal(removedFromBox.status, 404, "membership is checked again after looking up running displays");
+  assert.equal((await removedFromBox.json() as { code: string }).code, "api-not-found");
+  box.box.desktop.onList = async () => {};
+  assert.equal((await updateMembers(ownBox.members)).status, 200);
   const { Principals } = await import("../../host/principals.ts");
   const people = new Principals();
   people.save(people.list().map(person => person.id === "dee" ? { ...person, role: "viewer" } : person));

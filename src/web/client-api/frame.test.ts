@@ -33,7 +33,7 @@ const OPS: Operation[] = [
 ];
 
 async function frame(t: TestContext, handlers: Record<string, Handler>, clock: { ms: number } = { ms: Date.now() }, auth = {
-  used: () => {}, revoked: false, role: "driver" as "driver" | "viewer",
+  used: () => {}, refusal: undefined as "removed" | "expired" | undefined, role: "driver" as "admin" | "driver" | "viewer",
 }) {
   const logs: string[] = [];
   const api = clientApi({
@@ -41,7 +41,7 @@ async function frame(t: TestContext, handlers: Record<string, Handler>, clock: {
       changes: { latest: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {} },
     tokens: { clientFor: presented => {
       auth.used();
-      return presented !== "lbxp_good" ? { refused: "invalid" } : auth.revoked ? { refused: "removed" } : { credential };
+      return presented !== "lbxp_good" ? { refused: "invalid" } : auth.refusal !== undefined ? { refused: auth.refusal } : { credential };
     }, touch: () => "2026-11-28T00:00:00.000Z" },
     person: id => (id === "dee" ? { id, name: "Dee", role: auth.role } : undefined),
     installationMode: () => "organisation", version: "0.0.0", homeAgentOf: () => undefined,
@@ -55,21 +55,26 @@ async function frame(t: TestContext, handlers: Record<string, Handler>, clock: {
   return { base, auth: { authorization: "Bearer lbxp_good" }, logs };
 }
 
-test("resource authorization sees revocation and demotion while a POST body is still arriving", async t => {
+test("resource authorization uses fresh credentials and roles after the body and after a handler waits", async t => {
   let authenticated = () => {};
-  const auth = { used: () => authenticated(), revoked: false, role: "driver" as "driver" | "viewer" };
-  const box = await frame(t, { makeThing: Object.assign(() => assert.fail("the mutation must not run"), {
-    authorize: ({ caller }: Parameters<Handler>[0]) => { if (caller?.person.role !== "driver") refuse("desktop-clipboard-refused"); },
+  let whileWaiting = () => {};
+  const auth = { used: () => authenticated(), refusal: undefined as "removed" | "expired" | undefined, role: "admin" as "admin" | "driver" | "viewer" };
+  const box = await frame(t, { makeThing: Object.assign(async (call: Parameters<Handler>[0]) => {
+    await Promise.resolve().then(whileWaiting);
+    call.reauthorize();
+    return { role: call.caller?.person.role };
+  }, {
+    authorize: ({ caller }: Parameters<Handler>[0]) => { if (caller?.person.role === "viewer") refuse("desktop-clipboard-refused"); },
   }) }, undefined, auth);
-  async function post(change: () => void): Promise<{ status: number | undefined; code: string }> {
+  async function post(change: () => void): Promise<{ status: number | undefined; body: { code?: string; role?: string } }> {
     const initial = new Promise<void>(resolve => { authenticated = resolve; });
     const body = '{"refreshToken":"body"}';
     let sendRest = () => {};
-    const promise = new Promise<{ status: number | undefined; code: string }>((resolve, reject) => {
+    const promise = new Promise<{ status: number | undefined; body: { code?: string; role?: string } }>((resolve, reject) => {
       const req = request(`${box.base}/things`, { method: "POST", headers: { ...box.auth, "content-length": body.length } }, res => {
         let raw = "";
         res.on("data", chunk => { raw += chunk; });
-        res.on("end", () => resolve({ status: res.statusCode, code: JSON.parse(raw).code }));
+        res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(raw) }));
         res.on("error", reject);
       });
       req.on("error", reject);
@@ -81,9 +86,21 @@ test("resource authorization sees revocation and demotion while a POST body is s
     sendRest();
     return promise;
   }
-  assert.deepEqual(await post(() => { auth.role = "viewer"; }), { status: 403, code: "desktop-clipboard-refused" });
+  const viewer = await post(() => { auth.role = "viewer"; });
+  assert.equal(viewer.status, 403);
+  assert.equal(viewer.body.code, "desktop-clipboard-refused");
   auth.role = "driver";
-  assert.deepEqual(await post(() => { auth.revoked = true; }), { status: 401, code: "access-removed" });
+  const revoked = await post(() => { auth.refusal = "removed"; });
+  assert.equal(revoked.status, 401);
+  assert.equal(revoked.body.code, "access-removed");
+  auth.refusal = undefined;
+  auth.role = "admin";
+  whileWaiting = () => { auth.role = "driver"; };
+  assert.deepEqual(await post(() => {}), { status: 200, body: { role: "driver" } });
+  whileWaiting = () => { auth.refusal = "expired"; };
+  const expired = await post(() => {});
+  assert.equal(expired.status, 401);
+  assert.equal(expired.body.code, "api-credential-expired");
 });
 
 test("the route table is pure and denies by default: an unlisted path, an unlisted method and a malformed segment are refused before anything runs", () => {
