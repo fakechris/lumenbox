@@ -78,6 +78,7 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.security.signedOut": ["登录已失效，请重新登录后查看安全概览。", "Your sign-in has expired. Sign in again to view the security overview."],
   "ui.org.security.error": ["无法加载安全概览，请重试。", "The security overview could not be loaded. Try again."],
   "ui.org.security.retry": ["重试", "Retry"],
+  "ui.org.security.refresh": ["刷新", "Refresh"],
   "ui.org.movedHere": ["公开地址在 设置 → 本组织。", "The public address is in Settings → Organisation."],
   "ui.org.open": ["打开 设置 → 本组织", "Open Settings → Organisation"],
   // Settings → Team → People: which edition this installation is, and why (INV-2423).

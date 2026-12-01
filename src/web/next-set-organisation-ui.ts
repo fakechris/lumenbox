@@ -12,8 +12,9 @@ export const NEXT_SET_ORGANISATION_CSS = `
 `;
 
 export const NEXT_SET_ORGANISATION_JS = `
-var organisationSecurity = { loading: false, loaded: false, tokens: null, audit: null, tokenError: "", auditError: "" };
+var organisationSecurity = { loading: false, loaded: false, tokens: null, audit: null, tokenError: "", auditError: "", signedOut: false, identity: "" };
 var organisationPendingTarget = "";
+var organisationFocusGuardInstalled = false, organisationFocusingTarget = false;
 
 function openOrganisationTarget(pane, target) {
   if (!canOperateInstallation() || !isOrganisation()) return;
@@ -26,8 +27,18 @@ function focusOrganisationTarget(view) {
   var target = view.querySelector("#" + organisationPendingTarget);
   if (!target) return;
   if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
-  if (typeof target.focus === "function") target.focus({ preventScroll: true });
-  organisationPendingTarget = "";
+  if (!organisationFocusGuardInstalled && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("pointerdown", function () { organisationPendingTarget = ""; }, true);
+    document.addEventListener("keydown", function () { organisationPendingTarget = ""; }, true);
+    document.addEventListener("focusin", function (event) {
+      if (organisationFocusingTarget || event.target === document.body) return;
+      organisationPendingTarget = "";
+    }, true);
+    organisationFocusGuardInstalled = true;
+  }
+  if (typeof target.focus === "function") {
+    organisationFocusingTarget = true; target.focus({ preventScroll: true }); organisationFocusingTarget = false;
+  }
 }
 
 function organisationAdminBlock() {
@@ -53,33 +64,54 @@ function organisationAdminBlock() {
   return section;
 }
 
-function organisationDate(value) {
+function organisationSecurityIdentity() {
+  var current = typeof settings === "undefined" ? {} : settings;
+  var me = current.me || {}, setup = current.setup || {};
+  return JSON.stringify([me.id || "", me.name || "", me.role || "", setup.edition || "", setup.mode || "", isOrganisation()]);
+}
+
+function resetOrganisationSecurity(identity) {
+  organisationSecurity = { loading: false, loaded: false, tokens: null, audit: null, tokenError: "", auditError: "", signedOut: false, identity: identity };
+}
+
+function syncOrganisationSecurityIdentity() {
+  var identity = organisationSecurityIdentity();
+  if (identity !== organisationSecurity.identity) resetOrganisationSecurity(identity);
+}
+
+function organisationDate(value, dateOnly) {
   if (value === undefined || value === null || value === "") return "";
   var date = new Date(value);
-  return isNaN(date.getTime()) ? "" : date.toLocaleString();
+  return isNaN(date.getTime()) ? "" : dateOnly ? date.toLocaleDateString() : date.toLocaleString();
 }
 
-function organisationSecurityError(error) {
-  var message = error && error.message ? String(error.message) : String(error || "");
-  return /401|unauthori[sz]ed|unauthenticated|authentication[-_ ]required|sign[-_ ]?in/i.test(message)
-    ? t("ui.org.security.signedOut") : t("ui.org.security.error");
+function organisationSecuritySignedOut(error) {
+  var status = error && Number(error.status), code = error && error.data && error.data.code;
+  return status === 401 || code === "not-signed-in" || code === "authentication-required" || code === "unauthenticated";
 }
 
-function loadOrganisationSecurity() {
-  if (organisationSecurity.loading) return;
+function loadOrganisationSecurity(force) {
+  if (organisationSecurity.loading || (organisationSecurity.loaded && !force)) return;
+  var identity = organisationSecurity.identity;
   organisationSecurity.loading = true;
-  organisationSecurity.tokenError = ""; organisationSecurity.auditError = "";
+  organisationSecurity.loaded = false; organisationSecurity.tokens = null; organisationSecurity.audit = null;
+  organisationSecurity.tokenError = ""; organisationSecurity.auditError = ""; organisationSecurity.signedOut = false;
   var tokens = Promise.resolve().then(function () { return getJson("/api/client-tokens"); }).then(function (got) {
-    organisationSecurity.tokens = got && Array.isArray(got.tokens) ? got.tokens : [];
+    if (identity === organisationSecurity.identity && !organisationSecurity.signedOut) organisationSecurity.tokens = got && Array.isArray(got.tokens) ? got.tokens : [];
   }, function (error) {
-    organisationSecurity.tokens = []; organisationSecurity.tokenError = organisationSecurityError(error);
+    if (identity !== organisationSecurity.identity) return;
+    if (organisationSecuritySignedOut(error)) { organisationSecurity.signedOut = true; organisationSecurity.tokens = null; organisationSecurity.audit = null; }
+    else { organisationSecurity.tokens = []; organisationSecurity.tokenError = t("ui.org.security.error"); }
   });
   var audit = Promise.resolve().then(function () { return getJson("/api/audit?limit=5"); }).then(function (got) {
-    organisationSecurity.audit = got && Array.isArray(got.rows) ? got.rows.slice(0, 5) : [];
+    if (identity === organisationSecurity.identity && !organisationSecurity.signedOut) organisationSecurity.audit = got && Array.isArray(got.rows) ? got.rows.slice(0, 5) : [];
   }, function (error) {
-    organisationSecurity.audit = []; organisationSecurity.auditError = organisationSecurityError(error);
+    if (identity !== organisationSecurity.identity) return;
+    if (organisationSecuritySignedOut(error)) { organisationSecurity.signedOut = true; organisationSecurity.tokens = null; organisationSecurity.audit = null; }
+    else { organisationSecurity.audit = []; organisationSecurity.auditError = t("ui.org.security.error"); }
   });
   Promise.all([tokens, audit]).then(function () {
+    if (identity !== organisationSecurity.identity) return;
     organisationSecurity.loading = false; organisationSecurity.loaded = true;
     if (next.view === "settings" && settings.pane === "organisation") render();
   });
@@ -89,10 +121,15 @@ function organisationTokenSummary(token) {
   var scopes = (token.scopes || []).map(function (scope) {
     return typeof clientScopeWords === "function" ? clientScopeWords(scope) : t("ui.next.apitok.scope." + scope);
   }).join(t("ui.next.apitok.and"));
-  var expires = organisationDate(token.expiresAt), lastUsed = token.lastUsedAt ? organisationDate(token.lastUsedAt) : "";
+  var created = organisationDate(token.createdAt, true), expiresAt = organisationDate(token.expiresAt, true);
+  var expires = expiresAt ? t(Date.parse(token.expiresAt) <= Date.now() ? "ui.next.apitok.expired" : "ui.next.apitok.expires", { when: expiresAt }) : "";
+  var lastUsed = token.lastUsedAt ? organisationDate(token.lastUsedAt) : "";
+  var view = token.view && typeof clientViewWords === "function" ? clientViewWords(token.view) : "";
   var details = [
     scopes,
-    expires ? t("ui.next.apitok.expires", { when: expires }) : "",
+    view,
+    created ? t("ui.next.apitok.created", { when: created }) : "",
+    expires,
     lastUsed ? t("ui.next.mine.lastUsed", { when: lastUsed }) : t("ui.next.apitok.neverUsed"),
   ].filter(Boolean).join(" · ");
   var line = el("div", "fact");
@@ -103,8 +140,10 @@ function organisationTokenSummary(token) {
 
 function organisationAuditSummary(row) {
   var action = typeof auditActWords === "function" ? auditActWords(row.act) : t("ui.next.audit.act." + row.act);
-  var line = el("div", "fact"), who = row.who || "";
-  line.appendChild(el("div", "title", [who, action].filter(Boolean).join(" · ")));
+  var line = el("div", "fact"), who = row.byName || row.by || t("ui.next.audit.nobody");
+  var subject = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
+    row.items ? t("ui.next.audit.items", { n: row.items.length }) : ""].filter(Boolean).join(" · ");
+  line.appendChild(el("div", "title", [who, action, subject].filter(Boolean).join(" · ")));
   var at = organisationDate(row.at);
   if (at) line.appendChild(el("div", "why", at));
   return line;
@@ -121,22 +160,26 @@ function organisationSecurityList(title, rows, error, empty, renderRow) {
 }
 
 function retryOrganisationSecurity() {
-  organisationSecurity.loaded = false; organisationSecurity.tokens = null; organisationSecurity.audit = null;
-  loadOrganisationSecurity();
+  loadOrganisationSecurity(true);
   render();
 }
 
 function organisationSecurityBlock() {
   if (!organisationSecurity.loading && !organisationSecurity.loaded) loadOrganisationSecurity();
-  var section = el("section", "setting"), retry = el("button", "act", t("ui.org.security.retry"));
+  var section = el("section", "setting");
   section.appendChild(el("h2", "group", t("ui.org.security.title")));
   section.appendChild(el("p", "why", t("ui.org.security.about")));
+  if (organisationSecurity.signedOut) {
+    section.appendChild(signInAgainNotice(t("ui.org.security.signedOut")));
+    return section;
+  }
   if (organisationSecurity.loading) section.appendChild(el("p", "empty", t("ui.org.security.loading")));
   section.appendChild(organisationSecurityList(t("ui.org.security.tokens"), organisationSecurity.tokens || [], organisationSecurity.tokenError, t("ui.org.security.tokensEmpty"), organisationTokenSummary));
   section.appendChild(organisationSecurityList(t("ui.org.security.audit"), organisationSecurity.audit || [], organisationSecurity.auditError, t("ui.org.security.auditEmpty"), organisationAuditSummary));
-  if (organisationSecurity.tokenError || organisationSecurity.auditError) {
-    retry.addEventListener("click", retryOrganisationSecurity);
-    section.appendChild(retry);
+  if (organisationSecurity.loaded) {
+    var action = el("button", "act", t(organisationSecurity.tokenError || organisationSecurity.auditError ? "ui.org.security.retry" : "ui.org.security.refresh"));
+    action.addEventListener("click", retryOrganisationSecurity);
+    section.appendChild(action);
   }
   return section;
 }
@@ -190,6 +233,7 @@ function appConnected(data, record) {
 }
 
 function renderOrganisationPane(view) {
+  if (typeof syncOrganisationSecurityIdentity === "function") syncOrganisationSecurityIdentity();
   if (!canOperateInstallation() || !isOrganisation()) return;
   if (typeof organisationAdminBlock === "function") view.appendChild(organisationAdminBlock());
   if (typeof organisationSecurityBlock === "function") view.appendChild(organisationSecurityBlock());

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { tr } from "../i18n/messages.ts";
+import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
+import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
+import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
 
 class Node {
@@ -10,6 +13,7 @@ class Node {
   attributes = new Map<string, string>();
   classList = { add() {} };
   id = "";
+  href = "";
   scrolled = false;
   focused = false;
   constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
@@ -25,13 +29,20 @@ class Node {
   }
   querySelector(selector: string): Node | null { return this.all().find(node => "#" + node.id === selector) || null; }
   scrollIntoView() { this.scrolled = true; }
-  focus() { this.focused = true; }
+  focus() { this.focused = true; activeElement = this; }
 }
 
+let activeElement: Node | null = null;
 const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
+const emptyTokens = { tokens: [], scopes: [], serviceScopes: [], maxDays: 365 };
+const emptyAudit = { rows: [], kinds: [] };
 
 function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, auditResponse: unknown, organisation = true) {
-  const reads: string[] = [], opened: string[] = [];
+  const reads: string[] = [], opened: string[] = [], documentListeners = new Map<string, ((event: { target: Node }) => void)[]>();
+  const document = { body: new Node("body"), addEventListener(name: string, handler: (event: { target: Node }) => void) {
+    documentListeners.set(name, [...(documentListeners.get(name) || []), handler]);
+  } };
+  activeElement = document.body;
   const answer = (path: string): Promise<unknown> => {
     reads.push(path);
     const response = path === "/api/client-tokens" ? tokenResponse : path === "/api/audit?limit=5" ? auditResponse : new Error("unexpected request");
@@ -44,7 +55,8 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     canOperateInstallation: () => role === "admin",
     isOrganisation: () => organisation,
     openSettingsPane: (pane: string) => opened.push(pane),
-    settings: { pane: "organisation" },
+    settings: { pane: "organisation", me: { id: "admin-a", name: "Synthetic admin", role }, setup: { edition: organisation ? "organisation" : "personal" } },
+    document,
     next: { view: "settings" },
     doors: { data: { records: [], channels: [], publicUrl: "" }, error: "" },
     directory: { data: {} },
@@ -52,7 +64,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     publicUrlBlock: () => new Node("div"),
     render() {},
   });
-  vm.runInContext(NEXT_SET_ORGANISATION_JS, context);
+  vm.runInContext(NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
   const draw = () => {
     const view = new Node("main");
     context.view = view;
@@ -60,11 +72,11 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     return view;
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { reads, opened, draw, settle, context };
+  return { reads, opened, draw, settle, context, document, documentListeners };
 }
 
 test("the organisation hub is admin-only and its links open the existing panes and team sections", async () => {
-  const admin = page("admin", { tokens: [] }, { rows: [] });
+  const admin = page("admin", emptyTokens, emptyAudit);
   let view = admin.draw();
   await admin.settle();
   view = admin.draw();
@@ -81,59 +93,111 @@ test("the organisation hub is admin-only and its links open the existing panes a
   assert.equal(target.focused, true);
 
   for (const role of ["driver", "viewer"] as const) {
-    const member = page(role, { tokens: [] }, { rows: [] });
+    const member = page(role, emptyTokens, emptyAudit);
     assert.equal(member.draw().text(), "");
     await member.settle();
     assert.deepEqual(member.reads, []);
   }
-  const personal = page("admin", { tokens: [] }, { rows: [] }, false);
+  const personal = page("admin", emptyTokens, emptyAudit, false);
   assert.equal(personal.draw().text(), "");
   await personal.settle();
   assert.deepEqual(personal.reads, []);
 });
 
-test("the security overview reads only token metadata and five audit rows, never displaying secret fields", async () => {
-  const auditRows = Array.from({ length: 6 }, (_, index) => ({
-    who: "Synthetic actor " + (index + 1), act: "settings.changed", at: "2026-12-01T12:00:00Z", secret: "synthetic-audit-secret",
+test("the organisation jump restores focus after asynchronous Team rerenders until the user acts", async () => {
+  const admin = page("admin", emptyTokens, emptyAudit);
+  vm.runInContext('organisationPendingTarget = "org-admin-people"', admin.context);
+  const firstView = new Node("main"), firstTarget = new Node("section");
+  firstTarget.id = "org-admin-people"; firstView.appendChild(firstTarget); admin.context.view = firstView;
+  vm.runInContext("focusOrganisationTarget(view)", admin.context);
+  assert.equal(activeElement, firstTarget);
+
+  activeElement = admin.document.body;
+  await admin.settle();
+  const loadedView = new Node("main"), loadedTarget = new Node("section");
+  loadedTarget.id = "org-admin-people"; loadedView.appendChild(loadedTarget); admin.context.view = loadedView;
+  vm.runInContext("focusOrganisationTarget(view)", admin.context);
+  assert.equal(activeElement, loadedTarget, "async Team redraw restores focus from BODY");
+
+  for (const handler of admin.documentListeners.get("pointerdown") || []) handler({ target: admin.document.body });
+  activeElement = admin.document.body;
+  const laterView = new Node("main"), laterTarget = new Node("section");
+  laterTarget.id = "org-admin-people"; laterView.appendChild(laterTarget); admin.context.view = laterView;
+  vm.runInContext("focusOrganisationTarget(view)", admin.context);
+  assert.equal(activeElement, admin.document.body, "ordinary interaction ends the handoff");
+});
+
+test("the security overview reads public token metadata and API-shaped audit rows", async () => {
+  const auditRows = Array.from({ length: 5 }, (_, index) => ({
+    key: "admin:" + index, ledger: "admin", by: index === 4 ? "synthetic-admin-fallback" : "synthetic-admin",
+    byName: index === 4 ? undefined : "Synthetic actor " + (index + 1),
+    person: "synthetic-person", personName: "Synthetic person", subject: "Synthetic subject " + (index + 1),
+    act: "people.role", at: "2026-12-01T12:00:00Z",
   }));
   const admin = page("admin", {
     tokens: [{
-      kind: "service", label: "Synthetic monitor", scopes: ["agents:read"],
-      expiresAt: "2099-01-01T00:00:00Z", lastUsedAt: null,
-      token: "synthetic-token-secret", secretHash: "synthetic-token-hash",
-    }],
-  }, { rows: auditRows });
+      id: "synthetic-token-id", kind: "service", principalId: "synthetic-admin", label: "Synthetic monitor",
+      mine: true, scopes: ["agents:read"], createdAt: "2026-11-01T12:00:00Z", expiresAt: "2099-01-01T00:00:00Z",
+      view: { allAgents: true, agentIds: [], allWork: true, workIds: [], conversationText: false },
+    }], scopes: ["agents:read"], serviceScopes: ["agents:read"], maxDays: 365,
+  }, { rows: auditRows, kinds: ["people"] });
   admin.draw();
   await admin.settle();
   const rendered = admin.draw().text();
 
   assert.deepEqual(admin.reads, ["/api/client-tokens", "/api/audit?limit=5"]);
   assert.match(rendered, /Synthetic monitor/);
-  assert.match(rendered, /Synthetic actor 5/);
-  assert.doesNotMatch(rendered, /Synthetic actor 6/);
-  assert.doesNotMatch(rendered, /synthetic-(?:audit-secret|token-secret|token-hash)/);
+  assert.match(rendered, /Synthetic actor 4/);
+  assert.match(rendered, /Synthetic subject 5/);
+  assert.match(rendered, /synthetic-admin-fallback/);
+  assert.doesNotMatch(rendered, /synthetic-token-id|secretHash|token value/i);
+  assert.ok(rendered.includes(vm.runInContext('auditActWords("people.role")', admin.context)));
+  assert.ok(rendered.includes(tr("ui.next.apitok.view.allAgents", "en")));
+  assert.ok(rendered.includes(tr("ui.next.apitok.view.allWork", "en")));
   assert.match(rendered, /Never used/i);
+
+  const refresh = admin.draw().button(tr("ui.org.security.refresh", "en"));
+  refresh.handlers.get("click")!();
+  await admin.settle();
+  assert.equal(admin.reads.length, 4, "Refresh performs only the same two read-only requests again");
+
+  admin.context.settings.me = { id: "admin-b", name: "Another synthetic admin", role: "admin" };
+  const switched = admin.draw();
+  assert.doesNotMatch(switched.text(), /Synthetic monitor|Synthetic actor/);
+  assert.match(switched.text(), /Loading the security overview/);
+  await admin.settle();
+  assert.equal(admin.reads.length, 6, "a changed identity discards the old view and reloads it");
 });
 
-test("empty, failed, and signed-out overview reads have localized states and a retry", async () => {
-  const empty = page("admin", { tokens: [] }, { rows: [] });
+test("empty, failed, and signed-out overview reads have distinct retry and sign-in actions", async () => {
+  const empty = page("admin", emptyTokens, emptyAudit);
   empty.draw();
   await empty.settle();
   const emptyText = empty.draw().text();
   assert.match(emptyText, /No organisation tokens/);
   assert.match(emptyText, /No audit entries/);
+  const refresh = empty.draw().button(tr("ui.org.security.refresh", "en"));
+  refresh.handlers.get("click")!();
+  await empty.settle();
+  assert.equal(empty.reads.length, 4);
 
-  const failed = page("admin", new Error("offline"), new Error("offline"));
+  const forbiddenError = Object.assign(new Error("Forbidden"), { status: 403, data: { code: "not-authorized", error: "Forbidden" } });
+  const failed = page("admin", forbiddenError, new Error("offline"));
   failed.draw();
   await failed.settle();
   const failedView = failed.draw();
   assert.match(failedView.text(), /could not be loaded/i);
   assert.ok(failedView.button(tr("ui.org.security.retry", "en")));
+  assert.equal(failedView.all().some(node => node.tag === "a"), false);
 
-  const signedOut = page("admin", new Error("401"), new Error("unauthorized"));
+  const expiredSession = Object.assign(new Error("Not signed in"), { status: 401, data: { code: "not-signed-in", error: "Not signed in" } });
+  const signedOut = page("admin", expiredSession, expiredSession);
   signedOut.draw();
   await signedOut.settle();
-  assert.match(signedOut.draw().text(), /sign-in has expired/i);
+  const signedOutView = signedOut.draw();
+  assert.match(signedOutView.text(), /sign-in has expired/i);
+  assert.equal(signedOutView.all().find(node => node.tag === "a")?.href, "/login");
+  assert.equal(signedOutView.all().some(node => node.tag === "button" && node.text().includes("Retry")), false);
 });
 
 test("the new organisation labels have Chinese and English wording", () => {
