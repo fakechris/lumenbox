@@ -51,4 +51,5 @@ export const UI_CLIENT_TOKENS: Record<string, readonly [string, string]> = {
   "ui.next.apitok.scope.devices:manage": ["管理你的设备", "Manage your devices"],
   "ui.next.apitok.scope.desktop:view": ["观看智能体的桌面", "Watch an agent's desktop"],
   "ui.next.apitok.scope.desktop:control": ["操作智能体的桌面", "Drive an agent's desktop"],
+  "ui.next.apitok.scope.desktop:clipboard": ["使用智能体的桌面剪贴板", "Use an agent's desktop clipboard"],
 };

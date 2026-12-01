@@ -35,7 +35,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
-    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", setDevicePush: "connId",
+    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId",
   };
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
   const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
@@ -117,6 +117,15 @@ test("every error the document lists for an operation is provoked on it, and an 
       "desktop-control-refused": () => box.call(box.op("issueDesktopTicket"), { token: dee, body: { mode: "control" } }),
       // Pat's own sandbox is attached with no address: nothing to watch there now.
       "desktop-unavailable": async () => box.call(box.op("issueDesktopTicket"), { token: (await box.mint({ principalId: "pat", label: "p", scopes: SCOPE_NAMES })).token, id: box.ids.patBot, body: { mode: "view" } }),
+    },
+    desktopClipboard: {
+      "desktop-clipboard-refused": () => box.call(box.op("desktopClipboard"), { token: viewer, body: {} }),
+      "desktop-unavailable": async () => box.call(box.op("desktopClipboard"), { token: (await box.mint({ principalId: "pat", label: "p", scopes: SCOPE_NAMES })).token, id: box.ids.patBot, body: {} }),
+      "desktop-clipboard-failed": async () => {
+        box.sandbox.clipboard.fail = true;
+        try { return await box.call(box.op("desktopClipboard"), { token: dee, body: {} }); }
+        finally { box.sandbox.clipboard.fail = false; }
+      },
     },
     getNotification: {
       "api-not-found": () => box.call(box.op("getNotification"), { token: dee, id: "999999999" }),
@@ -207,6 +216,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     // Each answered on the operation it belongs to (`special`, above).
     "api-role-needed": undefined, "approval-always-refused": undefined, "step-up-required": undefined, "step-up-invalid": undefined, "inbox-answer-invalid": undefined, "decision-refused": undefined,
     "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined,
+    "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
     // No card is drawn under this name: the press does nothing and makes no work.
     "surface-work-unavailable": () => box.call(box.op("sendCardAction"), { token: dee, body: WELL_FORMED.sendCardAction }),

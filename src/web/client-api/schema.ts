@@ -16,42 +16,15 @@
  */
 
 import { ERRORS, type ApiErrorCode } from "./errors.ts";
+import { type Schema, flag, known, list, ref, text, time } from "./schema-types.ts";
+
+export type { Schema } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 8;
+export const API_REVISION = 9;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
-// --- the JSON Schema subset this file writes --------------------------------------------------
-
-/** The part of JSON Schema 2020-12 (and so OpenAPI 3.1) the client API uses, and nothing more. */
-export interface Schema {
-  type?: "object" | "array" | "string" | "integer" | "boolean";
-  $ref?: string;
-  description?: string;
-  format?: "date-time" | "int64";
-  properties?: Record<string, Schema>;
-  required?: string[];
-  items?: Schema;
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  maxLength?: number;
-  pattern?: string;
-  /** Known values of an open enumeration: a reader treats any other value as "other". */
-  "x-extensible-enum"?: string[];
-  /** On a request body only: a field it does not declare is refused (`api-param-unknown`). Answers stay open. */
-  additionalProperties?: false;
-}
-
-const text = (description: string, extra: Partial<Schema> = {}): Schema => ({ type: "string", description, ...extra });
-/** A time: RFC 3339 in UTC to the second, with no fraction — what every generator's default date decoder reads. */
-const time = (description: string): Schema => ({ type: "string", format: "date-time", description });
-const flag = (description: string): Schema => ({ type: "boolean", description });
-const known = (description: string, values: readonly string[]): Schema => ({ type: "string", description, "x-extensible-enum": [...values] });
-const list = (items: Schema, description: string): Schema => ({ type: "array", items, description });
-/** A resource declared in `SCHEMAS`; the OpenAPI builder refuses a name that is not there. */
-const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
 /** An object: `fields` in order, `required` the ones always present. Every other field may be absent. */
 const object = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({
   type: "object", description, properties: fields, required: [...required],
@@ -71,6 +44,7 @@ export const SCOPES = {
   "files:read": "Read deliverables.",
   "devices:manage": "List and remove the person's own devices.",
   "desktop:view": "Watch an agent's desktop.",
+  "desktop:clipboard": "Read, write, and paste an agent's desktop clipboard.",
   "desktop:control": "Drive an agent's desktop.",
 } as const;
 export type Scope = keyof typeof SCOPES;
@@ -601,6 +575,14 @@ export const SCHEMAS = {
     expiresInSeconds: { type: "integer", description: "Seconds it is good for, from when it was issued." },
     expiresAt: time("When it can no longer be used."),
   }, ["ticket", "path", "relayPath", "mode", "expiresInSeconds", "expiresAt"]),
+  DesktopClipboardRequest: request("Omit text to read the desktop clipboard. An empty string clears it.", {
+    text: text("Text to put on the desktop clipboard."),
+    paste: flag("When writing text, also paste into the active window."),
+  }, []),
+  DesktopClipboardResult: object("The desktop clipboard after the operation.", {
+    text: text("Clipboard text, which may be empty."),
+    pasted: flag("Present and true only when direct paste happened."),
+  }, ["text"]),
   DeviceEnded: object("A device signed out: its tokens stopped working, its open streams closed. Calling with them now answers `access-removed`.", {
     id: text("The device."),
     endedAt: time("When."),
@@ -992,6 +974,14 @@ export const OPERATIONS = [
       "For an agent the caller may reach: a ticket good for one use within 60 seconds, for this person, this credential, this desktop, read-only. Opening it is",
       "recorded in `desktop-sessions.jsonl` with the device. `control` is refused: v1 watches and does not drive.",
     ].join(" "),
+  },
+  {
+    operationId: "desktopClipboard", method: "POST", path: "/desktops/{agentId}/clipboard", auth: "credential", scope: "desktop:clipboard", tier: "stable",
+    response: "DesktopClipboardResult", requestBody: "DesktopClipboardRequest", secret: true,
+    pathParams: [{ name: "agentId", description: "The agent whose desktop clipboard to use.", schema: { type: "string", maxLength: 200 } }],
+    errors: ["api-not-found", "desktop-clipboard-refused", "desktop-unavailable", "desktop-clipboard-failed"],
+    summary: "Read or write an agent's desktop clipboard",
+    description: "Requires box membership and a driver or admin role. Paste is optional and does not grant control of the desktop stream.",
   },
 ] as const satisfies readonly Operation[];
 export type OperationId = (typeof OPERATIONS)[number]["operationId"];

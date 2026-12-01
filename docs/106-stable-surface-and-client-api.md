@@ -111,6 +111,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |
 | Desktop | `POST /desktops/{agentId}/tickets` → a link valid for one use within 60 s, `view` (`control` is refused in v1: §8.1, `src/web/client-api/desktops.ts`) | `desktop:view` |
+| Desktop clipboard | `POST /desktops/{agentId}/clipboard` → with no text, read; with text, write and optionally paste into the active window. Requires box membership and a driver or Admin; does not enable desktop control. | `desktop:clipboard` |
 
 Not in v1, on purpose: administration (people, quotas, settings, provider keys), skills and
 routines authoring, anything about the box itself, and standing (`"always"`) approval grants from a
@@ -430,7 +431,7 @@ that §4 and docs/110 left open:
   thirty days from its issue, and never past a year from the device's sign-in. **One family per
   device sign-in**: a family revoked is the device ended. Stored as SHA-256 only (`devices.json`,
   docs/05). A device's scopes are fixed, not chosen by the app: everything but `desktop:control`
-  (docs/110 §4: v1 watches, it does not drive).
+  (docs/110 §4: desktop streams are view-only; clipboard access is separate).
 - **The 30-second window** (docs/110 §4) is not a second live token: a spent refresh token presented
   within 30 seconds answers `409 refresh-superseded` and ends nothing — the device's other process
   holds the new pair — and a retry with the first request's `Idempotency-Key` within those 30 seconds
@@ -631,9 +632,12 @@ the socket's gate is the server's upgrade handler calling the API's (`clientDesk
   the page shows inline (never HTML or SVG), a copy that no longer matches its digest refused (`deliverable-missing`).
 - **A desktop ticket** is for one person, one credential, one desktop, one use within 60 seconds, and read-only:
   the socket is joined to the sandbox's view-only stream (`/vnc-ro/`) whatever is asked or sent. `control` is refused
-  for every v1 credential (`desktop-control-refused`): v1 watches. The ticket answer is `secret` (memory-only
+  for every v1 credential (`desktop-control-refused`). The ticket answer is `secret` (memory-only
   replay, `no-store`). Over HTTPS the socket is `/desktop/[b/<box>/]<n>/websockify?ticket=`; through the relay it is
   `/vnc-ro/<n>/websockify?ticket=` on the relay's socket.
+- **Desktop clipboard** requires no socket or ticket. The device bearer works over HTTPS or the encrypted relay.
+  An empty string clears the clipboard; `pasted: true` confirms direct paste. Clipboard text is `no-store`, with a
+  30-second in-memory idempotency window. Use a new key for each intentional read or write.
 - **The relay is held to a ticket at every level.** A relay socket never looks like this machine, but at the local
   level the page's own sockets need none; so any socket the relay carries (`relay:<device>`) goes to the client
   gate, is refused without a ticket (`ticket-missing`), and a ticket opens it only for the device it was issued to.

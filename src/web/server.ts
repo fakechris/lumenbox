@@ -3108,7 +3108,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       }),
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
-      record: entry => recordSent(messages, entry) }, desktopReady: id => orchestrator.boxClient(id) !== undefined, // and which device sent it; desktops (INV-2214)
+      record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), // and which device sent it; desktops (INV-2214)
     deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)), pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
     appRedirects: appRedirects() }); // the https app links a sign-in's code may go to (INV-2332)
   tellClients = v1.live;

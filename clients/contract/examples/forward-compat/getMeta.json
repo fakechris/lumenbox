@@ -1,6 +1,6 @@
 {
-  "api": "1.8",
-  "server": "0.4.18",
+  "api": "1.9",
+  "server": "0.4.19",
   "installation": {
     "mode": "added-later",
     "fieldAddedLater": {
@@ -43,7 +43,8 @@
     "uploadFile",
     "getDeliverable",
     "downloadDeliverable",
-    "issueDesktopTicket"
+    "issueDesktopTicket",
+    "desktopClipboard"
   ],
   "preview": [],
   "fieldAddedLater": {

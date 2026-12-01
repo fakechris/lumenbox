@@ -13,6 +13,8 @@ import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.ConversationPage
 import com.lumenopen.lumenbox.generated.models.DecisionAck
 import com.lumenopen.lumenbox.generated.models.Deliverable
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
+import com.lumenopen.lumenbox.generated.models.DesktopClipboardResult
 import com.lumenopen.lumenbox.generated.models.DesktopTicket
 import com.lumenopen.lumenbox.generated.models.DeviceEnded
 import com.lumenopen.lumenbox.generated.models.DevicePage
@@ -60,6 +62,8 @@ class ForwardCompatibilityTest {
         "ConversationPage" to ConversationPage.serializer(),
         "DecisionAck" to DecisionAck.serializer(),
         "Deliverable" to Deliverable.serializer(),
+        "DesktopClipboardRequest" to DesktopClipboardRequest.serializer(),
+        "DesktopClipboardResult" to DesktopClipboardResult.serializer(),
         "DesktopTicket" to DesktopTicket.serializer(),
         "DeviceEnded" to DeviceEnded.serializer(),
         "DevicePage" to DevicePage.serializer(),
