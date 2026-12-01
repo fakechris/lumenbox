@@ -260,6 +260,7 @@ class Run {
     this.container = `lumenbox-onboard-${stamp.slice(5, 19).replace(/[-T]/g, "").toLowerCase()}-${randomBytes(2).toString("hex")}`;
     this.steps = [];
     this.activeApps = new Set();
+    this.interrupted = false;
     this.manifest = {
       createdAt: new Date().toISOString(), version: options.version, runDir: this.dir,
       box: boxResources(this.container), boxCleanedUp: false, image: `${IMAGE_REPO}:${options.version}`,
@@ -352,6 +353,7 @@ class App {
   }
 
   start() {
+    if (this.run.interrupted) throw new Error("run interrupted");
     const { options } = this.run;
     const binary = join(this.appRoot, "LumenBox.app", "Contents", "MacOS", "LumenBox");
     const env = appEnv(process.env, { home: this.home, logs: this.logs, container: this.run.container, port: options.port }, this.extraEnv);
@@ -770,13 +772,14 @@ async function main() {
     console.log("Preflight failed; nothing was started.");
     return 1;
   }
-  let interrupted = false;
   const onSignal = async signal => {
-    if (interrupted) return;
-    interrupted = true;
+    if (run.interrupted) return;
+    run.interrupted = true;
     process.stderr.write(`\nReceived ${signal}; stopping apps and cleaning up box resources…\n`);
-    for (const app of [...run.activeApps]) {
-      try { await app.stop(); } catch {}
+    while (run.activeApps.size > 0) {
+      for (const app of [...run.activeApps]) {
+        try { await app.stop(); } catch {}
+      }
     }
     if (!options.keepBox) {
       try {
@@ -805,7 +808,7 @@ async function main() {
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
-    if (!interrupted) {
+    if (!run.interrupted) {
       if (options.keepBox) {
         run.note("cleanup", `kept box resources (--keep-box); remove with --cleanup ${run.dir} --yes`);
       } else {
