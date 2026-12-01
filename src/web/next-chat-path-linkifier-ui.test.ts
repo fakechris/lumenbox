@@ -65,7 +65,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test("links only the active box workspace in prose and inline code, leaving links, fences and other roots alone", async () => {
   const requests: string[] = [], opened: string[] = [];
-  const roots: Record<string, string> = { personal: "/home/box/work", host: "/home/box/work/examples" };
+  const roots: Record<string, string> = { personal: "/home/box/work", host: "/home/box/work/examples", short: "/work" };
   const context = vm.createContext({
     document: {
       createDocumentFragment: () => new FakeNode("#fragment"),
@@ -73,7 +73,7 @@ test("links only the active box workspace in prose and inline code, leaving link
       createElement: (tag: string) => new FakeNode(tag),
     },
     getJson: (url: string) => { requests.push(url); const box = new URLSearchParams(url.slice(url.indexOf("?") + 1)).get("boxId") ?? ""; return Promise.resolve({ root: roots[box] }); },
-    next: { agents: { ada: { boxId: "personal" }, host: { boxId: "host" } } },
+    next: { agents: { ada: { boxId: "personal" }, host: { boxId: "host" }, short: { boxId: "short" } } },
     chat: { agentId: "ada" },
     openSandboxFile: (path: string) => { opened.push(path); return true; },
   });
@@ -84,6 +84,12 @@ test("links only the active box workspace in prose and inline code, leaving link
   await settle();
   assert.deepEqual(requests, [], "ordinary chat text does not request a workspace root");
 
+  const leadingSpace = element("div", element("code", text("/work/ report.md")));
+  vm.runInContext("chat.agentId = 'short'; linkifyWorkspacePaths(leadingSpace, 'short')", Object.assign(context, { leadingSpace }));
+  await settle();
+  assert.deepEqual(descendants(leadingSpace).filter(node => node.className === "workspace-file-path").map(node => node.textContent), ["/work/ report.md"]);
+  vm.runInContext("chat.agentId = 'ada'", context);
+
   const external = element("a", text("https://example.test/report"));
   external.href = "https://example.test/report";
   const spacedPath = "/home/box/work/examples/demo/annual.v2 report (draft 47).md";
@@ -93,6 +99,8 @@ test("links only the active box workspace in prose and inline code, leaving link
     text(" Inline `/home/box/work/examples/demo/report.md`, fenced:\n```\n/home/box/work/examples/demo/report.md\n```\n"),
     text(" Rejected: /home/box/work/../outside.md, /home/box/work//../outside.md, /home/box/work/examples/./demo/report.md, /home/box/work/examples//demo/report.md."),
     element("code", text("/home/box/work/examples/demo/report.md")),
+    element("code", text("cat /home/box/work/a.md | head")),
+    element("code", text("/home/box/work/a.md /outside/file")),
     element("code", text(sameRootPaths)),
     element("code", text(spacedPath)),
     external,
@@ -107,6 +115,8 @@ test("links only the active box workspace in prose and inline code, leaving link
     "/home/box/work/examples/demo/summary.md",
     "/home/box/work/examples/demo/report.md",
     "/home/box/work/examples/demo/report.md",
+    "/home/box/work/a.md",
+    "/home/box/work/a.md",
     "/home/box/work/README",
     "/home/box/work/LICENSE",
     spacedPath,
@@ -115,11 +125,13 @@ test("links only the active box workspace in prose and inline code, leaving link
   assert.ok(target.textContent.includes("```\n/home/box/work/examples/demo/report.md\n```"));
   assert.equal(descendants(target).find(node => node.tagName === "A" && node.href === "https://example.test/report")?.textContent, "https://example.test/report");
   assert.equal(descendants(target).filter(node => node.tagName === "PRE").flatMap(descendants).some(node => node.className === "workspace-file-path"), false);
-  assert.deepEqual(requests, ["/api/files?boxId=personal"]);
+  assert.deepEqual(requests.sort(), ["/api/files?boxId=personal", "/api/files?boxId=short"]);
   assert.equal(paths[0]!.click(), true);
-  assert.equal(paths[4]!.click(), true);
-  assert.equal(paths[5]!.click(), true);
+  assert.ok(target.textContent.includes("| head"));
+  assert.ok(target.textContent.includes("/outside/file"));
   assert.equal(paths[6]!.click(), true);
+  assert.equal(paths[7]!.click(), true);
+  assert.equal(paths[8]!.click(), true);
   assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", "/home/box/work/README", "/home/box/work/LICENSE", spacedPath]);
 });
 

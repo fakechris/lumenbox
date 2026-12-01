@@ -63,8 +63,10 @@ function workspacePathCandidate(text) {
     var before = start > 0 ? text.charAt(start - 1) : "";
     if (before && !workspacePathBoundary(before)) continue;
     var slash = text.indexOf("/", start + 1);
-    if (slash <= start + 1 || slash + 1 >= text.length) continue;
-    if (text.charAt(slash + 1) !== "/" && !/\\s/.test(text.charAt(slash + 1))) return true;
+    if (slash <= start + 1) continue;
+    var body = slash + 1;
+    while (body < text.length && /\\s/.test(text.charAt(body))) body++;
+    if (body < text.length) return true;
   }
   return false;
 }
@@ -122,11 +124,13 @@ function workspacePathMatches(text, root, inlineCode) {
         if (inlineCode) {
           var next = end;
           while (next < text.length && /\\s/.test(text.charAt(next))) next++;
-          if (text.slice(next, next + prefix.length) === prefix) break;
+          var nextCharacter = text.charAt(next);
+          if (nextCharacter === "/" || nextCharacter === "|" || nextCharacter === ";" || nextCharacter === "<" || nextCharacter === ">" || (nextCharacter === "&" && text.charAt(next + 1) === "&")) break;
         }
         if (parentheses > 0 || inlineCode) { end++; continue; }
         break;
       }
+      if (inlineCode && (character === "|" || (character === "&" && text.charAt(end + 1) === "&"))) break;
       if (workspacePathDelimiter(character)) break;
       end++;
     }
