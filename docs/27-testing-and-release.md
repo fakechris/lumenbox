@@ -110,9 +110,9 @@ In the same Actions settings, use **Variables → New repository variable** for 
 versions going into the release image: `OPENCODE_VERSION` (`opencode-ai`),
 `CLAUDE_CODE_VERSION` (`@anthropic-ai/claude-code`), `PI_VERSION`
 (`@earendil-works/pi-coding-agent`), and `MCODE_VERSION` (`@minimax-ai/code`). Update the pins
-before dispatch. No GitHub token needs to be added: GitHub provides one, with release write
-access scoped to the final job. Reduced-engine images for separate tags or repositories still
-use the fallback procedure.
+before dispatch. No GitHub token needs to be added: GitHub provides one, with write access
+limited to preflight (to see drafts) and the final release job. Reduced-engine images for
+separate tags or repositories still use the fallback procedure.
 
 ### Release order and local fallback
 
