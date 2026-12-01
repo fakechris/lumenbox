@@ -49,8 +49,8 @@ function organisationAdminBlock() {
     { title: t("ui.org.admin.people"), about: t("ui.org.admin.people.about"), pane: "team", target: "org-admin-people" },
     { title: t("ui.org.admin.skills"), about: t("ui.org.admin.skills.about"), pane: "team", target: "org-admin-skills" },
     { title: t("ui.org.admin.tokens"), about: t("ui.org.admin.tokens.about"), pane: "team", target: "org-admin-tokens" },
-    { title: t("ui.org.admin.boxes"), about: t("ui.org.admin.boxes.about"), pane: "boxes" },
-    { title: t("ui.org.admin.audit"), about: t("ui.org.admin.audit.about"), pane: "audit" },
+    { title: t("ui.org.admin.boxes"), about: t("ui.org.admin.boxes.about"), pane: "boxes", target: "org-admin-boxes" },
+    { title: t("ui.org.admin.audit"), about: t("ui.org.admin.audit.about"), pane: "audit", target: "org-admin-audit" },
   ];
   section.appendChild(el("h2", "group", t("ui.org.admin.title")));
   section.appendChild(el("p", "why", t("ui.org.admin.about")));

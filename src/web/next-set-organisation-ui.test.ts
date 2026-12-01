@@ -3,6 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { tr } from "../i18n/messages.ts";
 import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
+import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
 import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
@@ -65,7 +66,7 @@ function page(role: "admin" | "driver" | "viewer", tokenResponse: unknown, audit
     publicUrlBlock: () => new Node("div"),
     render() {},
   });
-  vm.runInContext(NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
+  vm.runInContext(NEXT_SET_PHONES_JS + "\n" + NEXT_SET_CLIENT_TOKENS_JS + "\n" + NEXT_SET_BOXES_JS + "\n" + NEXT_SET_AUDIT_JS + "\n" + NEXT_SET_ORGANISATION_JS, context);
   const draw = () => {
     const view = new Node("main");
     context.view = view;
@@ -93,6 +94,15 @@ test("the organisation hub is admin-only and its links open the existing panes a
   assert.equal(target.scrolled, true);
   assert.equal(target.focused, true);
 
+  for (const [title, pane, targetId] of [
+    ["ui.org.admin.boxes", "boxes", "org-admin-boxes"],
+    ["ui.org.admin.audit", "audit", "org-admin-audit"],
+  ] as const) {
+    view.button(tr(title, "en")).handlers.get("click")!();
+    assert.equal(admin.opened[admin.opened.length - 1], pane);
+    assert.equal(vm.runInContext("organisationPendingTarget", admin.context), targetId);
+  }
+
   for (const role of ["driver", "viewer"] as const) {
     const member = page(role, emptyTokens, emptyAudit);
     assert.equal(member.draw().text(), "");
@@ -105,7 +115,7 @@ test("the organisation hub is admin-only and its links open the existing panes a
   assert.deepEqual(personal.reads, []);
 });
 
-test("the organisation jump restores focus after asynchronous Team rerenders until the user acts", async () => {
+test("organisation shortcuts restore focus after async Team, Boxes, and Audit rerenders until the user acts", async () => {
   const admin = page("admin", emptyTokens, emptyAudit);
   vm.runInContext('organisationPendingTarget = "org-admin-people"', admin.context);
   const firstView = new Node("main"), firstTarget = new Node("section");
@@ -119,6 +129,38 @@ test("the organisation jump restores focus after asynchronous Team rerenders unt
   loadedTarget.id = "org-admin-people"; loadedView.appendChild(loadedTarget); admin.context.view = loadedView;
   vm.runInContext("focusOrganisationTarget(view)", admin.context);
   assert.equal(activeElement, loadedTarget, "async Team redraw restores focus from BODY");
+
+  for (const [pane, targetId, renderPane] of [
+    ["boxes", "org-admin-boxes", "renderBoxesPane"],
+    ["audit", "org-admin-audit", "renderAuditPane"],
+  ] as const) {
+    vm.runInContext(`openOrganisationTarget("${pane}", "${targetId}")`, admin.context);
+    const pendingView = new Node("main"); admin.context.view = pendingView;
+    if (pane === "boxes") {
+      admin.context.boxSet.config = null;
+      admin.context.loadBoxSet = () => {};
+    } else {
+      admin.context.auditView.rows = [];
+    }
+    vm.runInContext(`${renderPane}(view)`, admin.context);
+    const pendingTarget = pendingView.querySelector("#" + targetId);
+    assert.ok(pendingTarget);
+    assert.equal(activeElement, pendingTarget, `${pane} shortcut focuses its destination`);
+
+    activeElement = admin.document.body;
+    const loadedView = new Node("main"); admin.context.view = loadedView;
+    if (pane === "boxes") {
+      admin.context.boxSet.config = {};
+      admin.context.boxSet.list = { backend: "kubernetes" };
+      for (const name of ["strandedBlock", "clusterBlock", "attachBlock", "quotaBlock", "browserSitesBlock", "nodesBlock", "diagnosticsBlock"]) {
+        admin.context[name] = () => new Node("section");
+      }
+    }
+    vm.runInContext(`${renderPane}(view)`, admin.context);
+    const loadedTarget = loadedView.querySelector("#" + targetId);
+    assert.ok(loadedTarget);
+    assert.equal(activeElement, loadedTarget, `async ${pane} redraw restores focus from BODY`);
+  }
 
   for (const handler of admin.documentListeners.get("pointerdown") || []) handler({ target: admin.document.body });
   activeElement = admin.document.body;
