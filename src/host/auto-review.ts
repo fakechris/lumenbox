@@ -78,6 +78,7 @@ const OUTBOUND_SHELL =
 export function needsReview(tool: string, input: Record<string, unknown>, work: string = DOCKER_WORK): string | undefined {
   switch (tool) {
     case "RunOnHost":
+    case "local_run":
       return "runs a command on the person's machine";
     case "Delegate":
       return "starts an autonomous run";

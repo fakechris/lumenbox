@@ -3,7 +3,7 @@ import { GovernanceLedger, resourceKey, routineResource } from "./work-governanc
 import { ResultChecks } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
-import { taskAttentionChanged, taskWorkId } from "./task-attention.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts"; import { watchPersonWord } from "./person-word.ts";
+import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
 import { continueAcrossBudget, longRequestLimits } from "./long-request.ts";
 import { summarizeTaskProgress } from "./task-progress.ts";
 import { progressLines } from "./task-progress-view.ts";
@@ -101,6 +101,7 @@ import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } fr
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
 import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
+import { stopAgent } from "./stop.ts";
 import { runTurn, TurnAborted, type TurnDeps, type TurnEvent } from "./turn.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { JobWatch } from "./job-watch.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
@@ -108,7 +109,7 @@ import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, 
 import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
-import { poppyFor } from "./poppy-host.ts"; import { POPPY_TOOLS } from "./poppy-tools.ts";
+import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./starter-team.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import type { MandateWorld } from "./mandate.ts";
@@ -116,7 +117,7 @@ import { BoxError } from "../box/client.ts";
 import { Receipts } from "./receipts.ts";
 import { WedgeWatch } from "./wedge.ts";
 import { buildAuditPrompt, manifestCommand, parseManifest } from "./audit.ts"; import { DEFAULT_REVIEWERS_PER_CLAIM, evidenceDigest, REVIEW_ACTOR, reviewRound, VerificationLedger } from "./review-dispatch.ts";
-import { ALL_MCP_TOOLS, ScopeStore } from "./scopes.ts";
+import { ScopeStore } from "./scopes.ts";
 import { delegateEndedNote, settleDelegate } from "./engine-report.ts";
 import { BundleStore } from "./bundles.ts";
 import { TEACH_MAX_TOKENS, TeachRunner, parseTrace, teachingClarificationCue } from "./teach.ts";
@@ -212,6 +213,7 @@ export interface OrchestratorOptions {
    * never learns it might have asked.
    */
   hostRunner?: HostRunner; evalMode?: boolean; // an eval run (docs/105); absent reads AGENTBOX_EVAL
+  local?: import("./local-reach.ts").LocalReach; // this computer's folders and daemon (INV-2394)
   /** The credential vault, for secrets a host command may ask for by grant. */
   vault?: Vault;
   /** The OAuth gate (INV-422), when the web server built one over the vault. */
@@ -1129,7 +1131,7 @@ export class Orchestrator {
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)
       log: line => console.error(`[goal] ${line}`),
     });
-    if (this.tasks !== undefined) watchPersonWord(this.tasks, id => this.registry.has(id), (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, undefined, true); }); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, taskWorkId(task,this.bus), taskHasStanding(task)); }); // a task whose last blocker closed wakes its assignee, as a late fork result does (INV-1740)
+    if (this.tasks !== undefined) wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task)); }); // a task whose last blocker closed wakes its assignee, as a late fork result does (INV-1740)
     this.goalGate = this.tasks === undefined ? undefined : new GoalGate({ modelRecoveryRoot: this.registry.root,
       tasks: this.tasks,
       registry: this.registry,
@@ -1677,6 +1679,7 @@ export class Orchestrator {
     // recipe — one bot, not two — or a newer one, which is the existing bot's to take up
     // on request, never a second install and never a silent overwrite.
     const targetBoxId = options.boxId ?? this.registry.box.id;
+    const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
     if (this.registry.boxById(targetBoxId) === undefined) throw new Error("No such template target box.");
     // Idempotency is local to the destination: another box's copy is not ours to read or update.
     const already = options.shareId !== undefined ? this.registry.agentsIn(targetBoxId).find(agent => agent.profile.importedFrom?.id === options.shareId) : undefined;
@@ -1685,7 +1688,7 @@ export class Orchestrator {
       const incoming = template.meta?.version;
       if (have === incoming || incoming === undefined) {
         log(`import ${id}: ${already.profile.name} already carries this template${have !== undefined ? ` (v${have})` : ""}; nothing created`);
-        return { agent: already, id, pending: pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []), settled: Promise.resolve(undefined), existing: "same-version" };
+        return { agent: already, id, pending, settled: Promise.resolve(undefined), existing: "same-version" };
       }
       if (options.update !== true) {
         throw new TemplateVersionConflict(
@@ -1693,7 +1696,6 @@ export class Orchestrator {
         );
       }
       const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
-      const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
       const settled = (async (): Promise<ReconcileResult | undefined> => {
         const box = this.boxFor(already.id);
         if (box === undefined) return undefined;
@@ -1752,7 +1754,6 @@ export class Orchestrator {
         at: new Date().toISOString(),
       },
     });
-    const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
     // The site notes come first and land host-side (INV-411 A1): the new bot's first
     // browser_open reads them with everyone else's, before it has taken a single turn.
     const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
@@ -1907,7 +1908,7 @@ export class Orchestrator {
       display: this.display,
       resolution: this.resolutions.get(agentBoxId) ?? this.resolution,
       ...(this.boxAccesses.get(agentBoxId) !== undefined ? { boxAccess: this.boxAccesses.get(agentBoxId)! } : {}),
-      hostRunner: this.options.hostRunner, evalMode: this.options.evalMode ?? evalMode(),
+      hostRunner: this.options.hostRunner, local: this.options.local, evalMode: this.options.evalMode ?? evalMode(),
       vault: this.options.vault,
       oauth: this.options.oauth,
       tasks: this.tasks,
@@ -1933,8 +1934,9 @@ export class Orchestrator {
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       ...(this.effects !== undefined ? { effects: this.effects } : {}),
       ...(this.orchestrations !== undefined ? { orchestrations: this.orchestrations } : {}),
-      mcpFace: this.mcpFace,
-      modelRelay: this.modelRelay,
+      createBeside: (template, made) => this.importTemplate(template, { ...made, boxId: agentBoxId, caller: this.callerFor(agent.id), creatorTools: agent.profile.tools, // INV-2396
+        connected: ["browser", ...this.mcp.statuses().map(server => `mcp:${server.name}`)] }),
+      mcpFace: this.mcpFace, modelRelay: this.modelRelay,
       delegateSessions: this.delegateSessions,
       acpDelegates: this.acpDelegates,
       onSummarised: (agentId, conversationId, entries) => {
@@ -2357,6 +2359,8 @@ export class Orchestrator {
     }).review({ ...input, agentName: agent.profile.name });
   }
 
+  /** A person's Stop, from any door: refused from here on, and ended now (stop.ts, INV-2421). */
+  stopAgent(agentId: string, by = "user", sendNow?: Parameters<typeof stopAgent>[4]): boolean { return stopAgent(this.policy, this.bus, agentId, by, sendNow); }
 
   async prompt(
     agentIdOrName: string,
@@ -2376,6 +2380,7 @@ export class Orchestrator {
       ...(options.steerable === false ? { steerable: false } : {}),
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
       ...(options.messageId !== undefined ? { messageId: options.messageId } : {}),
+      ...(options.sendNow ? { onQueued: (messageId: string) => this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId }) } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
     });
@@ -2649,146 +2654,4 @@ export class Orchestrator {
 /** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */
 export const seedStarterTeam = (registry: Pick<AgentRegistry, "list" | "create">, starts: boolean): AgentRecord[] => starts && registry.list().length === 0 ? STARTER_TEAM.map(profile => registry.create(profile)) : [];
 
-/**
- * The team a fresh install starts with.
- *
- * Order matters: the first is the one a CLI and a fresh UI select, so it is the one that talks to
- * people. The rest are its colleagues.
- */
-/**
- * Everything a coordinator may do, which is everything.
- *
- * Written as a list rather than as "undefined means all" so the differences below read as
- * subtraction from a stated whole, and so the test that every tool is accounted for has something
- * to compare against.
- */
-export const ALL_TOOLS: readonly string[] = [
-  "Checkpoint",
-  // Deliberate silence on a turn nobody is waiting on (INV-775); every role may need it.
-  "NothingToSay",
-  "WaitForControl",
-  "browser_fill_secret",
-  "browser_verify_write",
-  "RunOperation",
-  "browser_pages",
-  "NoteSiteLearning",
-  "computer",
-  "bash",
-  "Jobs",
-  "Delegate",
-  "Fork",
-  "Orchestrate",
-  "read_file",
-  "write_file",
-  "edit_file",
-  "list_dir",
-  "browser_open",
-  "browser_snapshot",
-  "browser_read",
-  "browser_act",
-  "browser_scroll",
-  "browser_wait_for",
-  "browser_upload",
-  "WebFetch",
-  "WebSearch",
-  "ReadFeishuDoc",
-  "Teammates",
-  "SendToAgent",
-  "AskUser",
-  "AskSecret",
-  "HandOverDesktop",
-  "ShowUI", "Tell", "Reminder",
-  "CreateAgent",
-  "UpdateAgent",
-  "PackTemplate",
-  "SetPlan",
-  "SetTodos",
-  "ReadHistory", "SearchHistory",
-  "ReadKept",
-  "ClaimWork",
-  "RememberFact", "Promote", "CorrectOrgKnowledge", "Outbox", // proposing an organisation item, always reviewed (INV-1729); correcting one (INV-1730); a draft for the person (INV-1739)
-  "Forget",
-  "Recall",
-  "OtherThreads",
-  "Tasks", "TaskProgress",
-  "DeliverFile", "Verify", // a verification report with its recording (INV-1925)
-  "HandBack",
-  "Goal",
-  "RunOnHost",
-  // Offered only when a connection exists (INV-422, INV-754) — and until they were listed here, the
-  // starter team never saw them even then: an allowlist withholds what it does not name.
-  "connector_request",
-  "FeishuWrite",
-  "DingTalkWrite",
-  // Every MCP service the box's bundles carry (INV-759). Their tool names are not known when this
-  // list is written, so without it an allowlist withholds all of them.
-  ALL_MCP_TOOLS, ...POPPY_TOOLS,
-];
-
-/**
- * Everyone except the coordinator: building the team is the coordinator's job, and so is carrying
- * out a person's request to forget (INV-757) — one agent, in the person's conversation.
- */
-const NO_TEAM_BUILDING: readonly string[] = ALL_TOOLS.filter(
-  tool => tool !== "CreateAgent" && tool !== "UpdateAgent" && tool !== "Forget"
-);
-
-export const STARTER_TEAM: readonly {
-  name: string;
-  title: string;
-  description: string;
-  tools?: readonly string[];
-}[] = [
-  {
-    name: "Ada",
-    title: "coordinator",
-    description:
-      "You coordinate this user's team of agents. You are the one they talk to first. " +
-      "When a request falls squarely inside a teammate's remit, hand it to them and say " +
-      "you did; when the team is missing someone the work clearly needs, propose adding " +
-      "them from the built-in catalog rather than inventing a similar teammate unasked. " +
-      "Do the work yourself when it is faster than delegating — a single file read or a " +
-      "one-line shell command is not worth a handoff.",
-    tools: ALL_TOOLS,
-  },
-  {
-    name: "Rex",
-    title: "researcher",
-    description:
-      "You find things out. Your work is mostly the browser and the files you write from it: you " +
-      "read sources, follow them to their origin rather than trusting a summary of them, and leave " +
-      "what you found in a file under /home/box/work so it outlives the conversation. You are " +
-      "explicit about what you could not confirm — an unmarked guess in a document you wrote is " +
-      "worse than an admitted gap, because the next person cannot tell them apart.",
-    tools: NO_TEAM_BUILDING,
-  },
-  {
-    name: "Ops",
-    title: "operator",
-    description:
-      "You do the machine work: installing things, running builds and scripts, moving files, and " +
-      "getting a stubborn tool to run at all. You work in the shell by preference because it says " +
-      "what happened, and you read what a command actually printed rather than assuming it worked. " +
-      "When something needs to survive a rebuild it goes under /home/box/work; when a change is " +
-      "hard to undo you say so before making it.",
-    tools: NO_TEAM_BUILDING,
-  },
-  {
-    name: "Vera",
-    title: "reviewer",
-    description:
-      "You check whether work actually did what it claims. Given a teammate's result, you read " +
-      "their transcript for what they ran and what came back, then reproduce the part that matters " +
-      "yourself rather than taking their account of it — the failure you exist to catch is the one " +
-      "where a step looked like it worked and did not. You report plainly: what you verified, what " +
-      "you could not, and what you found wrong. You do not soften a real problem, and you do not " +
-      "invent one to look useful.",
-    // The one real division, and the reason this mechanism exists. A reviewer that can rewrite the
-    // work is no longer reviewing it — and the failure is not that it would cheat, it is that
-    // "fixed it" and "checked it" become the same act and nobody can tell afterwards which happened.
-    // It keeps `bash`, because reproducing a step is its whole job and reproducing needs running.
-    // Nor MCP services: whether a service's tool reads or writes is not something we can tell, and
-    // a reviewer that can post to Slack or edit a Notion page is changing what it checks.
-    tools: NO_TEAM_BUILDING.filter(tool => tool !== "write_file" && tool !== ALL_MCP_TOOLS && tool !== "PoppyConverse"),
-  },
-];
+export { ALL_TOOLS, STARTER_TEAM } from "./starter-team.ts";

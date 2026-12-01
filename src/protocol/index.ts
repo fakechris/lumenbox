@@ -3,7 +3,7 @@
  *
  * Plain JSON over HTTP, not an RPC framework with generated schemas: that buys
  * wire compatibility across independently-versioned services, and here host and
- * box ship together from this repo — so the schema lives in one file and both
+ * box ship together from this repo — so the schema lives in this module and both
  * sides import it.
  */
 
@@ -377,29 +377,28 @@ export interface ExecRequest extends DisplayGuardProjection {
    */
   background?: boolean;
   /**
-   * Who asked for this, for the record — an agent id, or what the host was doing. A label, never a
-   * bypass: the token is the access control. It exists because host housekeeping and an agent's own
-   * shell arrive on this one endpoint looking identical, so `mkdir` for a starter skill and `rm -rf`
-   * typed by a model were the same line in the box's log. Untrusted by construction: evidence about
-   * *our* callers, not proof about a stranger's.
+   * Who asked, for the record — an agent id, or what the host was doing. A label, never a bypass: host
+   * housekeeping and an agent's own shell arrive here looking identical. Untrusted: evidence about callers.
    */
   actor?: string;
+  /** Narrows a confined box's roots for this command (INV-2394), never widens them. */
+  roots?: { path: string; mode: "ro" | "rw" }[];
   /**
    * Answer after this long with the command still running (INV-1461): it is adopted as a job, its
    * output so far comes back with the job's id, and `/jobs/*` says what became of it. The command is
-   * not killed; `timeout_ms` no longer applies to it. A turn that would otherwise hold for a build
-   * stays free for the person's next message.
+   * not killed; `timeout_ms` no longer applies to it.
    */
   foreground_ms?: number;
   /** A job id the caller minted (docs/32 slice two): `job-` plus 8–32 hex characters, so the host records the job before it exists and a repeated start returns the running job instead of a second one. */
   job_id?: string;
   /**
-   * The call this command runs for (INV-784, egress/call.ts): an opaque token the host
-   * minted naming the agent, turn and tool call. boxd puts it in the command's environment
-   * and vouches for it to the egress proxy, so the relay's network events say which call
-   * opened each connection. A label for the record, not a permission.
+   * The call this command runs for (INV-784, egress/call.ts): an opaque token naming the agent,
+   * turn and tool call, in the command's environment and vouched for to the egress proxy, so the
+   * relay says which call opened each connection. A label for the record, not a permission.
    */
   call?: string;
+  /** A name in `env` whose value is also written to the command's stdin, then closed (INV-2496): a `--…-stdin` flag without the value in argv. */
+  stdin_env?: string;
 }
 
 /** What starting a background job answers with, instead of its output. */
@@ -894,19 +893,7 @@ export interface RecordListResult {
   recordings: RecordingInfo[];
 }
 
-/** The box's clipboard. Text only, and bounded: this is not a file transfer. */
-export interface ClipboardReadRequest {
-  display?: number;
-}
-
-export interface ClipboardWriteRequest {
-  display?: number;
-  text: string;
-}
-
-export interface ClipboardResult {
-  text: string;
-}
+export type { ClipboardReadRequest, ClipboardWriteRequest, ClipboardResult } from "./clipboard.ts";
 
 /**
  * Driving the box's browser by name rather than by coordinate.

@@ -10,7 +10,7 @@ import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
 import { apiError } from "./api-error.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { holdsSeveralPeople, PersonalInstallationOnly } from "../host/installation.ts";
+import { editionEvidence, holdsSeveralPeople, PersonalInstallationOnly } from "../host/installation.ts";
 import type { Principals } from "../host/principals.ts";
 import { manualPage, PERSONAL_ONLY_PAGE } from "./manual-link.ts";
 import { confirmMerge, declineMerge, MergeRefused, mergePreview, type MergePaths } from "../host/self-merge.ts";
@@ -33,6 +33,7 @@ export function routeErrorReply(error: unknown, locale: Locale): { status?: numb
  *
  * INV-1706: `{ decline: true, digest }` is the person's "these are not all me" (`declineMerge`),
  * and the preview carries `severalPeople` (`holdsSeveralPeople`), which People shows as a notice.
+ * INV-2423: it carries `edition` too — which edition this is and why (`editionEvidence`) — which People says in one line.
  */
 export async function mergeRoute(route: string, deps: {
   paths: () => MergePaths; desktop: boolean; doorType: (door: string) => string | undefined;
@@ -43,7 +44,7 @@ export async function mergeRoute(route: string, deps: {
   if (route === "GET /api/installation/merge") {
     const paths = deps.paths();
     const roster: unknown = existsSync(paths.roster) ? JSON.parse(readFileSync(paths.roster, "utf8")) : undefined;
-    return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop) } };
+    return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop), edition: editionEvidence(roster, deps.desktop, paths.home) } };
   }
   const body = await deps.readJson();
   const declining = body.decline === true;

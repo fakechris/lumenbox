@@ -12,7 +12,7 @@
  * Pure: the environment is parsed once, the checks take a path and a mode.
  */
 
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
 export interface Repository {
@@ -35,19 +35,78 @@ export function parseRepositories(raw: string | undefined): Repository[] {
 }
 
 /**
+ * The roots from the environment, read again whenever they may have changed (INV-2393).
+ * `BOXD_REPOSITORIES_FILE` names a file holding the same JSON as `BOXD_REPOSITORIES`, which the
+ * desktop app rewrites when the person connects or disconnects a folder: the daemon sees it on the
+ * next call, without a restart. A file that cannot be read, or reads as no roots, falls back to the
+ * work directory alone — never to "unrestricted", which is what no roots means for a container.
+ */
+export function rootsFrom(env: { BOXD_REPOSITORIES?: string; BOXD_REPOSITORIES_FILE?: string; AGENTBOX_WORK_DIR?: string }): () => Roots {
+  const file = env.BOXD_REPOSITORIES_FILE;
+  if (file === undefined || file === "") {
+    const fixed = new Roots(parseRepositories(env.BOXD_REPOSITORIES));
+    return () => fixed;
+  }
+  const floor = (): Repository[] => [{ path: resolve(env.AGENTBOX_WORK_DIR || "/nonexistent-work-dir"), mode: "rw" }];
+  let seen = "";
+  let roots = new Roots(floor());
+  return () => {
+    let stamp = "missing";
+    try {
+      const stat = statSync(file);
+      stamp = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    } catch {
+      // Read as missing below.
+    }
+    if (stamp === seen) return roots;
+    seen = stamp;
+    let parsed: Repository[] = [];
+    try {
+      parsed = parseRepositories(readFileSync(file, "utf8"));
+    } catch {
+      parsed = [];
+    }
+    roots = new Roots(parsed.length > 0 ? parsed : floor());
+    return roots;
+  };
+}
+
+/**
  * The roots a box may touch. Empty means unrestricted — the Docker box, whose whole
  * filesystem is the agent's. `realpath` on both sides, because a symlink inside a root
  * that points out of it is the obvious way past a prefix check.
  */
 export class Roots {
-  constructor(private readonly repositories: readonly Repository[]) {}
+  /** `narrow`: made by `narrowed`, so restricted even when nothing is left — no roots there means none, never everything. */
+  constructor(private readonly repositories: readonly Repository[], private readonly narrow = false) {}
 
   get restricted(): boolean {
-    return this.repositories.length > 0;
+    return this.narrow || this.repositories.length > 0;
   }
 
   list(): Repository[] {
     return this.repositories.map(entry => ({ ...entry }));
+  }
+
+  /**
+   * These roots seen through what one call asks for (INV-2394): only the requested folders that sit
+   * inside a root, read-only unless both say rw. It only takes away — a folder no root holds is
+   * dropped, never added — so the host can confine one agent's command to that agent's own folders
+   * when the daemon holds every agent's.
+   */
+  narrowed(requested: readonly Repository[]): Roots {
+    if (!this.restricted) return new Roots(requested.map(entry => ({ path: resolve(entry.path), mode: entry.mode === "rw" ? "rw" : "ro" })), true);
+    const kept: Repository[] = [];
+    for (const entry of requested) {
+      if (typeof entry?.path !== "string" || entry.path === "") continue;
+      const target = realOrResolved(entry.path);
+      const holder = this.repositories.find(root => {
+        const base = realOrResolved(root.path);
+        return target === base || target.startsWith(base.endsWith(sep) ? base : `${base}${sep}`);
+      });
+      if (holder !== undefined) kept.push({ path: target, mode: entry.mode === "rw" && holder.mode === "rw" ? "rw" : "ro" });
+    }
+    return new Roots(kept, true);
   }
 
   /** Why a path may not be used this way, or undefined when it may. */
@@ -67,7 +126,8 @@ export class Roots {
   }
 }
 
-function realOrResolved(path: string): string {
+/** A path as the filesystem resolves it: the real path, or for one that does not exist yet its nearest existing ancestor's plus the rest. */
+export function realOrResolved(path: string): string {
   const absolute = resolve(path);
   try {
     return realpathSync(absolute);

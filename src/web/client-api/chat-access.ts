@@ -17,6 +17,7 @@ import type { BoxEntry } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
 import { chatFilesRoot } from "../../host/prompt.ts";
 import type { Messages } from "../../channels/messages.ts";
+import type { FileSource } from "../box-write.ts";
 import type { SendMessage, SendResult } from "../send-message.ts";
 import type { DisplayEntry } from "../transcript.ts";
 import type { ChangeLedger, ChangeLine } from "./change-ledger.ts";
@@ -27,15 +28,18 @@ export interface ChatWorld {
   send(input: SendMessage): Promise<SendResult>;
   /** The page's Stop for an agent's turn, recorded with who. */
   stop(agentId: string, by: string): void;
+  sendNow(agentId: string, conversation: string, messageId: string, personId: string): boolean;
   /** Whether the agent is in a turn in this conversation now. */
   active(agentId: string, conversation: string): boolean;
+  /** What a person sent that the agent has not taken in yet (agents/not-read-yet.ts). */
+  unread(agentId: string, conversation: string): readonly { messageId: string }[];
   /** What the page draws of a conversation (transcript.ts `toDisplayEntries`, as `GET /api/transcript` reads it). */
   display(agentId: string, conversation: string): readonly DisplayEntry[];
   /** The outside chat a conversation belongs to, when it belongs to one. */
   chatKeyFor(conversation: string): string | undefined;
   /** The box an agent's chat files are on, and a chat's way of putting files there (chat-files.ts). */
   boxOf(agentId: string): { client: BoxClient | undefined; box: BoxEntry };
-  receiveFiles(chatKey: string, files: { name: string; base64: string }[], agent?: string, identity?: string): Promise<string[] | undefined>;
+  receiveFiles(chatKey: string, files: ({ name: string } & FileSource)[], agent?: string, identity?: string): Promise<string[] | undefined>;
   /** The record of a message a person sent through the client API (`messages.jsonl`): with the device or token it came from. */
   record(entry: SentRecord): void;
 }
@@ -56,7 +60,7 @@ type PageEvent = { type: string; agentId?: string; conversation?: string; delta?
 
 const NOTE_MS = 2_000;
 /** Events after which a conversation's record may have grown. */
-const WRITES = new Set(["prompt", "turn_started", "turn_finished", "tool_end", "told", "aborted"]);
+const WRITES = new Set(["prompt", "steered", "turn_started", "turn_finished", "tool_end", "told", "aborted"]);
 
 export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore">, changes: ChangeLedger, log: (line: string) => void) {
   const watchers = new Map<string, Set<(event: LiveEvent) => void>>();
@@ -132,10 +136,12 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     firstLine: (agentId, conversation) => registry.conversationFirstLine(agentId, conversation),
     kindOf: conversation => (conversation === MAIN_CONVERSATION ? "main" : world.chatKeyFor(conversation) !== undefined ? "chat" : "other"),
     running: (agentId, conversation) => world.active(agentId, conversation),
+    unread: (agentId, conversation) => world.unread(agentId, conversation).map(row => row.messageId),
     display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
     send: input => world.send(input),
     record: entry => world.record(entry),
     stop: (agentId, by) => world.stop(agentId, by),
+    sendNow: (agentId, conversation, messageId, personId) => world.sendNow(agentId, conversation, messageId, personId),
     store: async (agentId, conversation, file, personId) => {
       const { client, box } = world.boxOf(agentId);
       if (client === undefined) return "no-box";

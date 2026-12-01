@@ -49,6 +49,8 @@ test("two lists, soonest first, and somebody else's items are not mine", () => {
       task({ id: "t-waiting", title: "supplier quote", waitingOn: "the supplier", assigneeId: "bot" }),
       task({ id: "t-hers", title: "Mia's task", requester: "p-mia" }),
       task({ id: "t-done", title: "finished", status: "done" }),
+      // The work the question was asked in: one thing to answer, listed once as the question, not again as its work.
+      task({ id: "t-asked", title: "pick a region", status: "doing", assigneeId: "a1", conversation: "feishu-oc_x" }),
     ],
     now: new Date(T0),
   });

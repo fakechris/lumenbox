@@ -253,7 +253,7 @@ function restoreEdits(view, kept) {
 
 function render() {
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
-  var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock"))] : null; // the card above the conversation holds fields too
+  var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock"))] : null; // the card below the conversation holds fields too
   next.drawn = drawing;
   try { renderView(view); } finally { if (kept) { restoreEdits(view, kept[0]); restoreEdits($("dock"), kept[1]); } }
 }
@@ -264,9 +264,9 @@ function renderView(view) {
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) next.view = "chat";
   document.body.dataset.view = next.view;
   $("agent-new").hidden = !canDriveAgents() || !boxesKnown().length;
-  renderSide();
+  renderSide(); memberTargetRedraw(false); // an open new-agent panel follows its sandbox starting (INV-2420)
   $("work-tools").hidden = next.view !== "work";
-  $("composer").hidden = true; placeDock(null); // the conversation puts back what waits above it
+  $("composer").hidden = true; placeDock(null); $("local-band").hidden = true; if ($("jump-bar")) $("jump-bar").hidden = true; // the conversation puts back what waits at its end, and its folders
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     if (button.dataset.nav === "settings") button.hidden = !canDriveAgents();
     button.setAttribute("aria-current", String(button.dataset.nav === next.view));
@@ -305,6 +305,7 @@ function refresh() {
     (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
     next.mine = got[1].mine || [];
     next.rows = got[2].tasks || [];
+    comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no
     // longer see is not where they are (INV-2064).
     if (chat.agentId && !next.agents[chat.agentId]) chat.agentId = "";
@@ -318,8 +319,15 @@ function refresh() {
   });
 }
 
-var refreshTimer = 0;
+var refreshTimer = 0, dueTimer = 0;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 400); }
+
+/** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
+function comeBackWhenDue() {
+  var waits = next.rows.map(function (row) { return Date.parse(row.snoozeUntil || "") - Date.now(); }).filter(function (ms) { return ms > 0; });
+  clearTimeout(dueTimer);
+  if (waits.length) dueTimer = setTimeout(refreshSoon, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
+}
 
 function writeViewAddress(view, pane) {
   var url = new URL(location.href), wasSettings = url.searchParams.get("view") === "settings";
@@ -389,12 +397,13 @@ function nextStart() {
   ["input", "change"].forEach(function (kind) {
     [$("view"), $("dock")].forEach(function (root) { root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
   });
+  dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
   chatStart();
   threadStart();
   screenStart();
   memberStart();
-  cardsStart();
+  cardsStart(); localStart(); attachStart();
   // Under the desktop app the header is also the window's title bar, and on a Mac its corner holds the window's buttons.
   if (navigator.userAgent.indexOf("Electron") >= 0) {
     document.body.classList.add("electron");
@@ -410,7 +419,7 @@ function nextStart() {
   events.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     var kind = event && event.type;
-    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon();
+    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
       readWorkFiles(workFiles.box, workFiles.dir); render();

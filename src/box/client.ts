@@ -4,13 +4,16 @@
  * Everything the agent does inside the box goes through here.
  */
 
+import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
 import { BOXD_PROTOCOL, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { parseSensitiveInput, type SensitiveInput } from "../protocol/sensitive-input.ts";
+import type { UploadPartRequest, UploadPartResult } from "../protocol/upload-part.ts";
 import type {
   BrowserRequest,
   BrowserResponse,
+  ClipboardReadRequest,
   ClipboardResult,
   ComputerAction,
   ComputerResult,
@@ -358,6 +361,12 @@ export class BoxClient {
       call?: string;
       /** Answer after this long with the command still running as a job (INV-1461). */
       foregroundMs?: number;
+      /** Variables for this command only, over the box's own (a granted secret, INV-2394). */
+      env?: Record<string, string>;
+      /** A name in `env` whose value is also the command's stdin (INV-2496). */
+      stdinEnv?: string;
+      /** On a confined box, the folders this one command may reach: narrows the box's roots, never widens them (INV-2394). */
+      roots?: { path: string; mode: "ro" | "rw" }[];
     } = {}
   ): Promise<ExecResult> {
     const commandTimeout = options.timeoutMs ?? 120_000;
@@ -373,6 +382,9 @@ export class BoxClient {
         owner: options.owner,
         actor: options.actor,
         call: options.call,
+        ...(options.env !== undefined ? { env: options.env } : {}),
+        ...(options.stdinEnv !== undefined ? { stdin_env: options.stdinEnv } : {}),
+        ...(options.roots !== undefined ? { roots: options.roots } : {}),
       },
       // Give the HTTP layer headroom over the command's own timeout, so a
       // command that times out reports its output instead of aborting the request.
@@ -445,13 +457,13 @@ export class BoxClient {
   }
 
   /** What is on a desktop's clipboard. Empty when nothing owns the selection. */
-  readClipboard(display?: number): Promise<ClipboardResult> {
-    return this.post<ClipboardResult>("/clipboard/read", { display });
+  readClipboard(display?: number, after?: ClipboardReadRequest["after"]): Promise<ClipboardResult> {
+    return this.post<ClipboardResult>("/clipboard/read", { display, after });
   }
 
   /** Puts text on a desktop's clipboard, ready for the user or agent to paste. */
-  writeClipboard(text: string, display?: number): Promise<ClipboardResult> {
-    return this.post<ClipboardResult>("/clipboard/write", { display, text });
+  writeClipboard(text: string, display?: number, paste?: boolean): Promise<ClipboardResult> {
+    return this.post<ClipboardResult>("/clipboard/write", { display, text, paste });
   }
 
   /** Starts recording a desktop. One recording per desktop at a time. */
@@ -505,12 +517,17 @@ export class BoxClient {
     return this.post<UploadFileResult>("/fs/upload", { path, base64 });
   }
 
+  /** One part of a file written in parts (protocol/upload-part.ts); a minute each, as a part may be 8 MB on a slow link. */
+  uploadPart(request: UploadPartRequest): Promise<UploadPartResult> {
+    return this.post<UploadPartResult>("/fs/upload-part", request, 60_000);
+  }
+
   /**
    * Drives the browser on a desktop. Longer than the default timeout because a page
    * that is slow to settle is normal, and the service already bounds its own waits.
    */
   browser(request: BrowserRequest): Promise<BrowserResponse> {
-    return this.post<BrowserResponse>("/browser", request, 120_000);
+    return this.post<BrowserResponse>("/browser", withBrowserSites(request), 120_000);
   }
 
   listDir(path: string, workOnly = false): Promise<ListDirResult> {

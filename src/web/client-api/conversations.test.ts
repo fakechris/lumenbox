@@ -11,7 +11,7 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
@@ -38,7 +38,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   new Principals().save([
     { id: "dee", name: "Dee", role: "driver", identities: ["ding:dee-staff"] },
     { id: "vic", name: "Vic", role: "viewer", identities: [] },
-    { id: "ann", name: "Ann", role: "admin", identities: [] },
+    { id: "ann", name: "Ann", role: "admin", identities: ["ding:ann-staff"] },
     { id: "pat", name: "Pat", role: "driver", identities: [] },
   ]);
   const registry = new AgentRegistry(join(home, "agents"));
@@ -59,7 +59,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   registry.appendTranscript(writer.id, { role: "user", kind: "results", at, blocks: [{ type: "tool_result", tool_use_id: "tu-1", content: "ok" }, { type: "tool_result", tool_use_id: "tu-2", content: "shown" }, { type: "tool_result", tool_use_id: "tu-3", content: "asked" }] });
   registry.appendTranscript(writer.id, { role: "assistant", text: "The blue cover is ready.", at });
   // The sandbox: a box daemon that keeps what is uploaded to it.
-  const { uploads, port } = await fakeBox(t);
+  const { uploads, parts, port } = await fakeBox(t);
   let base = "", stop: () => void = () => {};
   const operator = { authorization: "Bearer t0k", "content-type": "application/json" };
   t.after(async () => {
@@ -80,10 +80,11 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   };
   const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
   let from = 0;
-  const call = (operationId: string, init: { token: string; id?: string; query?: string; body?: unknown; bytes?: Buffer; type?: string; headers?: Record<string, string> }) => {
+  const call = (operationId: string, init: { token: string; id?: string; messageId?: string; query?: string; body?: unknown; bytes?: Buffer; type?: string; headers?: Record<string, string> }) => {
     const operation = op(operationId);
     from += 1;
-    return fetch(`${base}/api/v1${operation.path.replace("{id}", encodeURIComponent(init.id ?? ""))}${init.query ?? ""}`, {
+    const path = operation.path.replace("{id}", encodeURIComponent(init.id ?? "")).replace("{messageId}", encodeURIComponent(init.messageId ?? ""));
+    return fetch(`${base}/api/v1${path}${init.query ?? ""}`, {
       method: operation.method,
       headers: { authorization: `Bearer ${init.token}`, "x-forwarded-for": `198.51.100.${from % 250}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.type !== undefined ? { "content-type": init.type } : {}), ...init.headers },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : init.bytes !== undefined ? { body: new Uint8Array(init.bytes) } : {}),
@@ -117,7 +118,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
     }
   }
   const restart = async () => { await cancelAll(); stop(); stop = await start(); await pause(); };
-  return { home, base: () => base, writer, patBot, unset, mint, call, read, uploads, phone, restart, operator };
+  return { home, base: () => base, writer, patBot, unset, mint, call, read, uploads, parts, phone, restart, operator };
 }
 
 type Page<T> = { items: T[]; nextCursor?: string };
@@ -190,7 +191,7 @@ test("a message sent again — the same Idempotency-Key, the same clientMessageI
   assert.equal(stop.stopped, false, "nothing ran in it");
 });
 
-test("a file goes into the conversation's inbox in the agent's sandbox, checked by type and size, and a message names where it is", async t => {
+test("a file goes into the conversation's inbox in the agent's sandbox, checked by type and size, and a message names where it is — from a phone and from the page's composer alike (INV-2492)", async t => {
   const box = await server(t);
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const main = conversationIdOf(box.writer.id, "main");
@@ -211,11 +212,125 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   const sent = await box.read<{ messageId: string }>("sendMessage", { token: dee, id: main, body: { clientMessageId: "with-file-0001", text: "Use this one.", attachmentIds: [up.id] } });
   const board = readFileSync(join(box.home, "tasks.jsonl"), "utf8");
   assert.ok(board.includes(sent.messageId));
+  // A phone may send files alone too (INV-2492): `text` may be empty when `attachmentIds` names a file, and only then.
+  const second2 = await box.read<{ id: string }>("uploadFile", { token: dee, query: query("only.txt"), bytes: Buffer.from("only"), type: "text/plain" });
+  assert.ok((await box.read<{ messageId: string }>("sendMessage", { token: dee, id: main, body: { clientMessageId: "files-only-0001", text: "", attachmentIds: [second2.id] } })).messageId);
+  const empty = await box.call("sendMessage", { token: dee, id: main, body: { clientMessageId: "files-only-0002", text: "" } });
+  assert.deepEqual([empty.status, (await empty.json() as { code: string }).code], [400, "api-param-invalid"], "no words and no files is no message");
   const unknown = await box.call("sendMessage", { token: dee, id: main, body: { clientMessageId: "with-file-0002", text: "And this.", attachmentIds: ["up_nope"] } });
   assert.equal((await unknown.json() as { code: string }).code, "upload-unknown");
   const ann = await box.mint({ principalId: "ann", scopes: SCOPE_NAMES });
   const theirs = await box.call("sendMessage", { token: ann, id: main, body: { clientMessageId: "with-file-0003", text: "Mine now.", attachmentIds: [up.id] } });
   assert.equal((await theirs.json() as { code: string }).code, "upload-unknown", "an upload is its person's");
+  const queuedText = () => readFileSync(join(box.home, "inbox.jsonl"), "utf8");
+  assert.ok(queuedText().includes(`[随这条消息收到的文件: ${stored} (image/png, ${PNG.length} bytes)]`), "the agent is told where, what and how big");
+
+  // The page's composer (INV-2492): the same store under the same rules, as the person signed in on the page.
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const cookie = (identity: string) => `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, sessionKey("t0k"), 0, Math.floor(Date.now() / 1000)))}`;
+  const page = (path: string, init: { as?: string; type?: string; body?: string | Buffer } = {}) => fetch(`${box.base()}${path}`, {
+    method: init.body === undefined ? "GET" : "POST", headers: { cookie: cookie(init.as ?? "ding:dee-staff"), ...(init.type !== undefined ? { "content-type": init.type } : {}) },
+    ...(init.body !== undefined ? { body: typeof init.body === "string" ? init.body : new Uint8Array(init.body) } : {}),
+  });
+  const pageUp = (agent: string, name: string, body: string | Buffer, type = "text/plain", as?: string) =>
+    page(`/api/upload?agent=${agent}&conversation=main&name=${encodeURIComponent(name)}`, { body, type, ...(as !== undefined ? { as } : {}) });
+  const given = await pageUp(box.writer.id, "../.plan\u200B\u202Es.txt", "steps");
+  const file = await given.json() as { id: string; name: string; path: string; mimeType: string; sizeBytes: number };
+  assert.equal(given.status, 200, JSON.stringify(file));
+  assert.deepEqual([file.name, file.mimeType, file.sizeBytes], ["_.plans.txt", "text/plain", 5], "no path, no hidden name, no invisible characters; never another folder");
+  assert.ok(file.path.endsWith("/chats/main/inbox/_.plans.txt") && box.parts.get(file.path)?.size === 5, file.path);
+  assert.equal((await pageUp(box.patBot.id, "a.txt", "hi")).status, 403, "never into another member's sandbox");
+  assert.equal([...box.uploads.keys(), ...box.parts.keys()].some(path => path.includes("pat")), false, "nothing landed there");
+  // From the page any type is a file; something that claims to be a picture still has to be one.
+  assert.deepEqual(await (await pageUp(box.writer.id, "x.svg", "<svg/>", "image/svg+xml")).json().then(up => (up as { kind: string }).kind), "file");
+  assert.equal((await pageUp(box.writer.id, "x.png", "not a picture", "image/png")).status, 415, "a picture is what it says");
+  const prompt = (body: Record<string, unknown>, as?: string) => page("/api/prompt", { body: JSON.stringify({ agent: box.writer.id, conversation: "main", ...body }), type: "application/json", ...(as !== undefined ? { as } : {}) });
+  assert.equal((await prompt({ text: "", attachments: [file.id] }, "ding:ann-staff")).status, 400, "an upload is its person's, on the page too");
+  assert.equal((await prompt({ text: "", attachments: Array.from({ length: 11 }, () => file.id) })).status, 400, "at most ten with one message");
+  // Files and no words: a message, admitted as any other — the agent is paused, so it waits and is "not read yet" (INV-2386).
+  assert.equal((await prompt({ text: "", attachments: [file.id], messageId: "page-file-0001" })).status, 202);
+  assert.ok(queuedText().includes(`[随这条消息收到的文件: ${file.path} (text/plain, 5 bytes)]`), "the agent is told the file's path, type and size");
+  const thread = await (await page(`/api/transcript?unread=1&agent=${box.writer.id}`)).json() as { text: string; unread?: true; causedBy?: string[]; handed?: unknown[] }[];
+  const mine = thread.find(entry => entry.causedBy?.includes("page-file-0001"));
+  assert.deepEqual([mine?.unread, mine?.text, mine?.handed], [true, "", [{ path: file.path, name: "_.plans.txt", mimeType: "text/plain", sizeBytes: 5 }]], "the bubble draws the file, not the note");
+  // Reply on a card, with a file (INV-2492): the reply carries it, by the path a typed reply takes; another's upload does not go.
+  const card = await (await page("/api/tasks", { body: JSON.stringify({ title: "Send the binary", assigneeId: box.writer.id }), type: "application/json" })).json() as { task?: { id: string }; id?: string };
+  const cardId = card.task?.id ?? card.id ?? "";
+  const binary = await (await pageUp(box.writer.id, "aimdr", Buffer.from("\x7fELF"), "")).json() as { id: string; path: string };
+  const reply = (body: Record<string, unknown>, as?: string) => page("/api/tasks/update", { body: JSON.stringify({ id: cardId, note: "", conversation: "main", ...body }), type: "application/json", ...(as !== undefined ? { as } : {}) });
+  assert.equal((await reply({ attachments: [binary.id] }, "ding:ann-staff")).status, 400, "an upload is its person's");
+  const answered = await reply({ attachments: [binary.id] });
+  assert.equal(answered.status, 200, await answered.text());
+  const { TaskStore } = await import("../../host/tasks.ts");
+  const noted = new TaskStore(join(box.home, "tasks.jsonl")).get(cardId)?.history.at(-1)?.note ?? "";
+  assert.match(noted, new RegExp(`\\[随这条消息收到的文件: ${binary.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(application/octet-stream, 4 bytes\\)\\]`), noted);
+});
+
+// INV-2492: the owner wanted to hand an agent a Linux binary (`aimdr_0.2.0_linux_amd64`, a Go executable, no type, 30–100 MB)
+// and the page took 20 MB at most, held whole in memory. Any type, up to 200 MB, streamed through the host's disk.
+test("a 150 MB file of no type goes from the page into the sandbox in parts, through the host's disk and never whole in memory; over the cap, cancelled or done, nothing stays on the host", async t => {
+  const box = await server(t);
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const cookie = `${SESSION_COOKIE}=${encodeURIComponent(makeSession("ding:dee-staff", sessionKey("t0k"), 0, Math.floor(Date.now() / 1000)))}`;
+  const spool = join(box.home, "uploads");
+  const { request } = await import("node:http");
+  const { createHash } = await import("node:crypto");
+  /** A body of `size` bytes made as it is sent (never held): a 1 MB pattern, numbered so the digest catches a lost or doubled part. */
+  const send = (size: number, opts: { declare?: number; stopAt?: number } = {}) => new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+    const url = new URL(`${box.base()}/api/upload?agent=${box.writer.id}&conversation=main&name=aimdr_0.2.0_linux_amd64`);
+    const req = request(url, { method: "POST", headers: { cookie, "content-type": "application/octet-stream", ...(opts.declare !== undefined ? { "content-length": String(opts.declare) } : { "transfer-encoding": "chunked" }) } }, res => {
+      let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {} }));
+    });
+    req.on("error", error => (opts.stopAt !== undefined ? resolve({ status: 0, body: {} }) : reject(error)));
+    let sent = 0;
+    const pump = () => {
+      while (sent < size) {
+        if (opts.stopAt !== undefined && sent >= opts.stopAt) { req.destroy(); resolve({ status: 0, body: {} }); return; }
+        const n = Math.min(1024 * 1024, size - sent), part = Buffer.alloc(n, sent / (1024 * 1024) % 251);
+        hash.update(part); sent += n;
+        if (!req.write(part)) { req.once("drain", pump); return; }
+      }
+      req.end();
+    };
+    const hash = createHash("sha256");
+    (send as unknown as { last: typeof hash }).last = hash;
+    pump();
+  });
+  const SIZE = 150 * 1024 * 1024;
+  // What is still held while it goes, garbage collected first, against before: the body is 150 MB, the route holds a part at a
+  // time. (Sender, server and sandbox share this process, so what one part leaves behind is counted until it is collected.)
+  const { setFlagsFromString } = await import("node:v8"), { runInNewContext } = await import("node:vm");
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  const held = () => { gc(); const use = process.memoryUsage(); return use.arrayBuffers + use.heapUsed; };
+  const before = held();
+  let peak = before;
+  const sample = setInterval(() => { peak = Math.max(peak, held()); }, 100);
+  t.after(() => clearInterval(sample)); // and if the upload throws, the sampling stops with the test
+  const up = await send(SIZE, { declare: SIZE });
+  clearInterval(sample);
+  const digest = (send as unknown as { last: ReturnType<typeof createHash> }).last.digest("hex");
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.deepEqual([up.body.name, up.body.mimeType, up.body.kind, up.body.sizeBytes], ["aimdr_0.2.0_linux_amd64", "application/octet-stream", "file", SIZE], "any type is a file");
+  const landed = box.parts.get(String(up.body.path));
+  assert.ok(String(up.body.path).endsWith("/chats/main/inbox/aimdr_0.2.0_linux_amd64"), String(up.body.path));
+  assert.deepEqual([landed?.size, landed?.sha256], [SIZE, digest], "every byte, once, in order");
+  assert.ok(landed!.largest <= 8 * 1024 * 1024, `the sandbox was sent parts of at most 8 MB, not ${landed!.largest}`);
+  assert.ok(peak - before < 100 * 1024 * 1024, `memory held grew ${Math.round((peak - before) / 1048576)} MB for a 150 MB body: the route held it whole`);
+  assert.deepEqual(readdirSync(spool), [], "the host's copy is gone once the file is in the sandbox");
+  // Over the cap: refused before a byte is read when the length says so, and cut while streaming when it does not.
+  const declared = await send(1024, { declare: 200 * 1024 * 1024 + 1 });
+  assert.equal(declared.status, 413);
+  // Sent whole, with no length (a browser always sends one for a file): the server cuts it at 200 MB. Which refusal the sender then
+  // reads — 413, or its connection closed while it was still writing — is the platform's timing; that it is refused and
+  // nothing of it is kept, below, is the rule.
+  const undeclared = await send(201 * 1024 * 1024).catch(() => ({ status: 0 }));
+  assert.ok([0, 413].includes(undeclared.status), `refused at the cap: ${undeclared.status}`);
+  // Cancelled halfway: the partial copy goes.
+  await send(64 * 1024 * 1024, { declare: 64 * 1024 * 1024, stopAt: 20 * 1024 * 1024 });
+  for (let n = 0; n < 50 && readdirSync(spool).length > 0; n++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(readdirSync(spool), [], "nothing is left on the host after a cut or a cancel");
+  assert.equal([...box.parts.keys()].length, 1, "and nothing half-written was named in the sandbox");
 });
 
 test("the live stream says a message was taken, and ends when the device does; what changed is in /changes for those who may read it", async t => {
@@ -239,6 +354,23 @@ test("the live stream says a message was taken, and ends when the device does; w
   // The record of what was sent says which device sent it; the board and the transcript keep the person.
   const record = readFileSync(join(box.home, "messages.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.id === sent.messageId);
   assert.deepEqual([record?.channel, record?.identity, record?.channelMessageId, record?.via], ["client-api", "dee", "stream-0001", `device:${tokens.deviceId}`]);
+  // The agent is paused, so the message waits in its queue: the conversation says it has not been read (INV-2386).
+  const listed = await box.read<{ items: { id: string; unreadSentIds?: string[] }[] }>("listConversations", { token: tokens.accessToken });
+  assert.deepEqual(listed.items.find(item => item.id === main)?.unreadSentIds, [sent.messageId], "not read yet, by the id the message will be answered under");
+  const own = { token: tokens.accessToken, id: main, messageId: sent.messageId };
+  assert.deepEqual(await box.read("sendNow", own), { messageId: sent.messageId, conversationId: main });
+  const pat = await box.mint({ principalId: "pat", scopes: SCOPE_NAMES });
+  assert.equal((await box.call("sendNow", { ...own, token: pat })).status, 404, "someone else's queued message is not actionable");
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const webMessage = "queued-in-web";
+  const queued = await fetch(`${box.base()}/api/prompt`, {
+    method: "POST", headers: { cookie: `${SESSION_COOKIE}=${makeSession("ding:dee-staff", sessionKey("t0k"))}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: box.writer.id, text: "Read this too.", messageId: webMessage }),
+  });
+  assert.equal(queued.status, 202);
+  await queued.body?.cancel();
+  assert.deepEqual(await box.read("sendNow", { ...own, messageId: webMessage }), { messageId: webMessage, conversationId: main });
+  assert.equal((await box.call("sendNow", { ...own, messageId: webMessage, token: pat })).status, 404);
 
   const dee = await box.mint({ principalId: "dee", scopes: SCOPE_NAMES });
   const changes = await box.read<{ items: { type: string; id: string }[] }>("getChanges", { token: dee, query: "?since=0" });

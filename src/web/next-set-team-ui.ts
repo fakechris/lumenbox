@@ -192,6 +192,8 @@ function inviteForm(personal) {
 function peopleBlock() {
   var box = el("section", "setting"), personal = (team.installation || {}).mode === "single-machine";
   box.appendChild(el("h2", "group", t("ui.next.team.people")));
+  var edition = team.merge && team.merge.edition; // which edition this is and why (INV-2423)
+  if (edition) box.appendChild(el("p", "guidance", t("ui.next.team.edition." + (edition.why === "recorded" ? edition.mode : edition.why), { file: edition.trace || "" })));
   (team.people || []).forEach(function (person) { box.appendChild(personLine(person, personal)); });
   box.appendChild(inviteForm(personal));
   if (team.invite) box.appendChild(inviteCard(team.invite));
@@ -291,33 +293,98 @@ function scopesBlock() {
   return box;
 }
 
-/** Secrets lent to agents. What is listed is that one exists, who holds it and where it may be sent — never its value. */
+/** A grant's holder as a person reads it: an agent by its name, one not on this page's list by its id and so, anything else as written. */
+function secretHolder(holder) {
+  if (holder.indexOf("agent:") !== 0 || !next.agents) return holder;
+  var agent = next.agents[holder.slice(6)];
+  return agent ? agent.name : t("ui.next.team.agentGone", { who: holder.slice(6) });
+}
+
+/**
+ * The holders as typed: an agent by its name or id, a holder the secret already has as the list shows it, "agent:<id>",
+ * "principal:<id>" or "*". A name with a comma in it is matched as whole items, and refused when its parts also name holders, even ambiguously;
+ * anything naming no one, or more than one agent, is returned as unknown, never saved.
+ */
+function secretHoldersTyped(text, held) {
+  var agents = next.agents || {}, ids = Object.keys(agents), parts = listOf(text), got = { holders: [], unknown: [] };
+  var low = function (name) { return listOf(name).join(",").toLowerCase(); }, commaNamed = {};
+  ids.forEach(function (id) { var name = String(agents[id].name || ""); if (name.indexOf(",") >= 0) commaNamed[low(name)] = (commaNamed[low(name)] || []).concat([id]); });
+  var one = function (said) {
+    if (said === "*" || said.indexOf("agent:") === 0 || said.indexOf("principal:") === 0 || held.indexOf(said) >= 0) return said;
+    var had = held.filter(function (h) { return h === "agent:" + said || (!agents[h.slice(6)] && secretHolder(h).toLowerCase() === said.toLowerCase()); });
+    if (had.length === 1) return had[0];
+    var found = ids.filter(function (id) { return id.toLowerCase() === said.toLowerCase() || String(agents[id].name || "").toLowerCase() === said.toLowerCase(); });
+    return found.length === 1 ? "agent:" + found[0] : null;
+  };
+  var names = function (said) { return one(said) || ids.some(function (id) { return String(agents[id].name || "").toLowerCase() === said.toLowerCase(); }); };
+  for (var at = 0; at < parts.length;) {
+    var end = parts.length, named = null;
+    for (; end > at + 1; end--) { named = commaNamed[parts.slice(at, end).join(",").toLowerCase()]; if (named) break; }
+    if (named) {
+      var whole = parts.slice(at, end).join(", ");
+      if (named.length === 1 && !parts.slice(at, end).every(names)) got.holders.push("agent:" + named[0]); else got.unknown.push(whole);
+      at = end; continue;
+    }
+    var holder = one(parts[at]);
+    if (holder) got.holders.push(holder); else got.unknown.push(parts[at]);
+    at++;
+  }
+  return got;
+}
+
+/** Secrets lent to agents. What is listed is that one exists, who holds it, where each may use it and its last use — never its value. */
 function secretsBlock() {
   if (!team.vault) return null;
   var box = el("section", "setting"), needed = team.vault.neededBy || {};
+  // A change is made to the grants as they are now, not as this page last read them: a card may have granted since (INV-2496).
+  var fresh = function (id, then) { getJson("/api/vault").then(function (got) { team.vault = got; then(((got.secrets || []).filter(function (s) { return s.id === id; })[0] || {}).grants || []); }, failed); };
   var put = function (body, after) { postJson("/api/vault", body).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); after(); render(); }, failed); };
+  box.classList.add("secrets");
   box.appendChild(el("h2", "group", t("ui.next.team.secrets")));
   box.appendChild(el("p", "why", t("ui.next.team.secretsNote")));
   (team.vault.secrets || []).forEach(function (secret) {
-    var line = el("div", "fact"), holders = (secret.grants || []).map(function (grant) { return grant.holder; }).join(", "), remove = el("button", "act", t("ui.next.doors.remove"));
-    var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", (secret.domains || []).join(", "), (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
+    var line = el("div", "fact"), remove = el("button", "act", t("ui.next.doors.remove")), used = (team.vault.lastUsed || {})[secret.id];
+    // Who holds it and where each may use it (INV-2496): this computer only, or its sandbox too, changed in place.
+    var holders = (secret.grants || []).map(function (grant) { return t(grant.sandbox ? "ui.next.team.grantSandbox" : "ui.next.team.grantHost", { who: secretHolder(grant.holder) }); }).join(", ");
+    var last = used ? t("ui.next.team.lastUsed", { who: used.agentName || secretHolder("agent:" + used.agentId), where: t("ui.next.team.where." + used.where),
+      when: new Date(used.at).toLocaleString() }) : "";
+    var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", last, (secret.domains || []).join(", "),
+      (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
     var text = el("span", ""); text.appendChild(el("b", "", secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
+    (secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
+      var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
+      flip.addEventListener("click", function () {
+        fresh(secret.id, function (now) {
+          var grants = now.map(function (other) { if (other.holder !== grant.holder) return other; var next = Object.assign({}, other); if (grant.sandbox) delete next.sandbox; else next.sandbox = true; return next; });
+          put({ id: secret.id, grants: grants }, function () { toast(t("ui.next.settings.saved2")); });
+        });
+      });
+      text.appendChild(flip);
+    });
     remove.addEventListener("click", function () {
       var sure = el("button", "act-danger", t((needed[secret.id] || []).length ? "ui.next.team.removeNeeded" : "ui.next.doors.removeSure"));
       sure.addEventListener("click", function () { postJson("/api/vault/remove", { id: secret.id }).then(function (got) { team.vault = Object.assign({}, team.vault, { secrets: got.secrets || [] }); render(); }, failed); });
       remove.replaceWith(sure);
     });
-    line.appendChild(text); line.appendChild(remove); box.appendChild(line);
+    line.classList.add("secret-row"); line.appendChild(text); line.appendChild(remove); box.appendChild(line);
   });
   var id = el("input"), value = el("input"), holders2 = el("input"), sites = el("input"), save = el("button", "act", t("ui.next.team.saveSecret"));
   value.type = "password"; value.autocomplete = "off"; holders2.placeholder = t("ui.next.team.holdersPlaceholder"); sites.placeholder = t("ui.next.team.sitesPlaceholder");
   save.addEventListener("click", function () {
     if (!id.value.trim()) { id.focus(); return; }
-    var domains = listOf(sites.value), body = { id: id.value.trim(), grants: listOf(holders2.value).map(function (holder) { return { holder: holder }; }) };
+    // What was typed is read once, now: an edit while the vault is read does not change what this Save writes.
+    var domains = listOf(sites.value), body = { id: id.value.trim() }, had = ((team.vault.secrets || []).filter(function (s) { return s.id === body.id; })[0] || {}).grants || [];
+    var typed = secretHoldersTyped(holders2.value, had.map(function (grant) { return grant.holder; })), holders = typed.holders;
     // "git" among the sites means the secret is a git credential, as the classic field read it.
     body.kind = domains.indexOf("git") >= 0 ? "git" : null; body.domains = domains.filter(function (site) { return site !== "git"; });
     if (value.value) body.value = value.value;
-    put(body, function () { id.value = ""; value.value = ""; holders2.value = ""; sites.value = ""; toast(t("ui.next.settings.saved2")); });
+    if (typed.unknown.length) { holders2.focus(); toast(t("ui.next.team.holderUnknown", { who: typed.unknown.join(", ") })); return; }
+    fresh(body.id, function (now) {
+      // A holder it already had keeps where it may use it: replacing the value is not taking its sandbox away.
+      var had = {}; now.forEach(function (grant) { had[grant.holder] = grant; });
+      body.grants = holders.map(function (holder) { return had[holder] ? Object.assign({}, had[holder]) : { holder: holder }; });
+      put(body, function () { id.value = ""; value.value = ""; holders2.value = ""; sites.value = ""; toast(t("ui.next.settings.saved2")); });
+    });
   });
   [labelled(t("ui.next.team.secretId"), id), labelled(t("ui.next.team.secretValue"), value), labelled(t("ui.next.team.holders"), holders2), labelled(t("ui.next.team.sites"), sites), save]
     .forEach(function (node) { box.appendChild(node); });

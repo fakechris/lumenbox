@@ -6,7 +6,7 @@
  * anywhere, connect anywhere. This puts each under the OS sandbox the test runner already
  * uses (scripts/test-sandbox.mjs, INV-1238), with rules instead of a blanket deny:
  *
- *   - **reads** are allowed, as they are for the orchestrator itself;
+ *   - **reads** are allowed, as they are for the orchestrator itself (the native box's are not: `confineReads`);
  *   - **writes** only inside the working directory, the temp directory, and what the operator
  *     listed in `allowWrite` — and never into the places a credential or a hook lives, even
  *     when they are under the working directory (`.git/hooks`, `.git/config`) or the operator
@@ -40,6 +40,14 @@
  * of its own (`privateTmp`, INV-1724), so a socket the person opens in /tmp — before the command
  * started or after — is not in the command's /tmp. Only the egress bridges are bound in, read-only.
  *
+ * And it reads only what it was given (INV-2395, `confineReads`): its roots, its temp directories, the
+ * system's directories and the measured tool places of host-sandbox-reads.ts. Seatbelt denies file-read*
+ * and allows those back (with the metadata of the directories above them, so a path resolves); bubblewrap
+ * binds only those into an empty, read-only root. A `RunOnHost` command keeps the orchestrator's reads:
+ * a person approves each one, and it is being folded into the local run tool (INV-2394), which takes the
+ * rule then. A local MCP server keeps them too: it reads its own install (an npx cache, a venv, a server's
+ * configuration) wherever that is, and nobody has measured those yet.
+ *
  * The hook and startup-file denials here are the hard half of the run-later table (INV-1861):
  * what that table marks `hostDenied` cannot be written from this sandbox at all, and everything
  * else in it is a question the policy gate asks a person.
@@ -55,6 +63,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { RUN_LATER_UNDER_HOME, RUN_LATER_UNDER_REPO } from "./run-later-paths.ts";
+import { SYSTEM_READS_DARWIN, SYSTEM_READS_LINUX, TOKEN_FILES_UNDER_HOME, TOOL_READS_UNDER_HOME } from "./host-sandbox-reads.ts";
 
 export type SandboxMechanism = "sandbox-exec" | "bwrap";
 
@@ -80,6 +89,12 @@ export interface SandboxRules {
    */
   privateTmp?: string;
   /**
+   * Reads only under the writable and read-only roots, the temp directories, the system directories
+   * and the tool places of host-sandbox-reads.ts; never the token files there (INV-2395). Off for a
+   * `RunOnHost` command and a local MCP server, which read what the orchestrator reads.
+   */
+  confineReads?: boolean;
+  /**
    * Programs that may not be started at all (macOS only): where a node opened the machine's own
    * screen (INV-1707), the programs that capture it or drive it, so the shell cannot reach around
    * the computer tool's gates with the screen permission the node's app holds.
@@ -95,7 +110,8 @@ export interface SandboxRules {
   denyUserClients?: readonly string[];
 }
 
-type Refusals = Pick<SandboxRules, "denyExec" | "denyServices" | "denyUserClients">;
+type BwrapMore = { hidden?: readonly string[]; hideSecrets?: boolean; readOnly?: readonly string[]; privateTmp?: string; readable?: readonly string[] };
+type Refusals = Pick<SandboxRules, "denyExec" | "denyServices" | "denyUserClients"> & { readable?: readonly string[] };
 
 export interface WrappedCommand {
   command: string;
@@ -105,13 +121,15 @@ export interface WrappedCommand {
   mechanism: SandboxMechanism;
   /** The rules in force, in words, for the violations block and the log. */
   rules: string[];
+  /** With `confineReads`: every place a read is allowed under, resolved. */
+  readable?: string[];
 }
 
 /** Under the home directory, never writable: where credentials live, and the startup files the run-later table marks as refused here (run-later-paths.ts). */
 export const DENY_WRITE_UNDER_HOME: readonly string[] = [".ssh", ".gnupg", ".aws", ".config/gh", ".kube", ".docker/config.json", ".netrc", ...RUN_LATER_UNDER_HOME.filter(entry => entry.hostDenied === true).map(entry => entry.path)];
 /** Under the working directory, never writable: what turns a later command into this one's — the same table's entries for a project. */
 export const DENY_WRITE_UNDER_CWD: readonly string[] = RUN_LATER_UNDER_REPO.filter(entry => entry.hostDenied === true).map(entry => entry.path);
-/** Under the home directory: what a confined process may not even read. Shell rc files stay readable, a login shell needs them. */
+/** Under the home directory: what a confined process may not even read (with `confineReads` the shell rc files are not readable either: no command reads them, INV-2408). */
 export const CREDENTIAL_READS_UNDER_HOME = [".ssh", ".gnupg", ".aws", ".config/gh", ".kube", ".docker/config.json", ".netrc", "Library/Keychains", ".local/share/keyrings"] as const;
 /**
  * The Mach services a macOS process reads the Keychain through (INV-1711). `securityd`
@@ -241,12 +259,15 @@ export class HostSandbox {
     const hideSecrets = rules.hideCredentials === true;
     // The box's own places: a socket there is one the box made. The shared temp directories are not its own.
     const owned = writable.filter(path => path !== this.tmp && path !== this.systemTmp);
-    const hidden = hideSecrets ? this.hiddenPaths(owned) : [];
+    const confineReads = rules.confineReads === true;
+    const hidden = hideSecrets || confineReads ? this.hiddenPaths(owned, hideSecrets, confineReads) : [];
+    const readable = confineReads ? this.readablePaths([...writable, ...readOnly]) : undefined;
     // What is hidden is not writable either: a rw grant of a parent must not reopen it.
     const denied = [...this.deniedPaths(writable.filter(path => path !== this.tmp)), ...readOnly, ...hidden].filter((path, index, all) => all.indexOf(path) === index);
     const ports = [...new Set(rules.loopbackPorts ?? [])];
     const refused = [...(rules.denyServices ?? []), ...(rules.denyUserClients ?? [])];
     const words = [
+      ...(readable !== undefined ? [`reads only under ${this.shown([...writable, ...readOnly])}, the system directories and where common tools keep their configuration; nothing else in ~`] : []),
       `writes only under ${writable.join(", ")}`,
       `never under ${denied.map(path => path.replace(this.home, "~")).join(", ")}`,
       ...(hidden.length > 0 ? [`no reads at all under ${hidden.map(path => path.replace(this.home, "~")).join(", ")}`] : []),
@@ -261,9 +282,32 @@ export class HostSandbox {
         : []),
       ports.length > 0 ? `network only to loopback port${ports.length === 1 ? "" : "s"} ${ports.join(", ")} (the egress proxy, which applies the relay's allow list)` : "no network at all (no egress relay is configured for host processes)",
     ];
-    return this.mechanism === "sandbox-exec"
-      ? { command: "/usr/bin/sandbox-exec", args: ["-p", this.seatbelt(writable, denied, ports, hidden, hideSecrets, owned, rules), ...(hideSecrets ? ["/usr/bin/env", ...SOCKET_VARIABLES.flatMap(name => ["-u", name])] : []), command, ...args], env: {}, mechanism: "sandbox-exec", rules: words }
-      : { command: "bwrap", args: this.bwrap(real(rules.runIn ?? cwd), writable, denied, ports, command, args, hidden, hideSecrets, readOnly, rules.privateTmp === undefined ? undefined : real(rules.privateTmp)), env: {}, mechanism: "bwrap", rules: words };
+    const extra = readable === undefined ? {} : { readable };
+    if (this.mechanism === "sandbox-exec") {
+      const profile = this.seatbelt(writable, denied, ports, hidden, hideSecrets, owned, { ...rules, ...extra });
+      const unset = hideSecrets ? ["/usr/bin/env", ...SOCKET_VARIABLES.flatMap(name => ["-u", name])] : [];
+      return { command: "/usr/bin/sandbox-exec", args: ["-p", profile, ...unset, command, ...args], env: {}, mechanism: "sandbox-exec", rules: words, ...extra };
+    }
+    const privateTmp = rules.privateTmp === undefined ? undefined : real(rules.privateTmp);
+    const argv = this.bwrap(real(rules.runIn ?? cwd), writable, denied, ports, command, args, { hidden, hideSecrets, readOnly, ...(privateTmp === undefined ? {} : { privateTmp }), ...extra });
+    return { command: "bwrap", args: argv, env: {}, mechanism: "bwrap", rules: words, ...extra };
+  }
+
+  /** Paths for a person to read: the home as `~`. */
+  private shown(paths: readonly string[]): string {
+    return paths.map(path => (path === this.home ? "~" : path.startsWith(`${this.home}/`) ? `~${path.slice(this.home.length)}` : path)).join(", ");
+  }
+
+  /**
+   * Where a `confineReads` process may read (INV-2395): its own roots, the system directories and the
+   * tools' places under the home (host-sandbox-reads.ts), resolved, keeping only what exists.
+   */
+  private readablePaths(roots: readonly string[]): string[] {
+    const system = this.mechanism === "sandbox-exec" ? SYSTEM_READS_DARWIN : SYSTEM_READS_LINUX;
+    const tools = TOOL_READS_UNDER_HOME.map(name => join(this.home, name));
+    // Both spellings of a symlink: Seatbelt matches the target, bwrap binds the name (/bin → usr/bin, a dotfile kept elsewhere).
+    const candidates = [...system, ...tools].filter(path => existsSync(path)).flatMap(path => [resolve(path), real(path)]);
+    return [...roots, this.tmp, ...candidates].filter((path, index, all) => all.indexOf(path) === index);
   }
 
   /**
@@ -278,8 +322,10 @@ export class HostSandbox {
   }
 
   /** What `hideCredentials` hides, resolved, keeping only what exists. `owned` are the box's own places, never hidden. */
-  private hiddenPaths(owned: readonly string[]): string[] {
-    const candidates = [...CREDENTIAL_READS_UNDER_HOME, ...ENGINE_HOMES_UNDER_HOME, ...SOCKET_HOMES_UNDER_HOME]
+  private hiddenPaths(owned: readonly string[], hideSecrets = true, confineReads = false): string[] {
+    const names = [...(hideSecrets ? [...CREDENTIAL_READS_UNDER_HOME, ...ENGINE_HOMES_UNDER_HOME, ...SOCKET_HOMES_UNDER_HOME] : []), ...(confineReads ? TOKEN_FILES_UNDER_HOME : [])];
+    if (!hideSecrets) return names.map(name => join(this.home, name)).filter(path => existsSync(path)).map(real);
+    const candidates = names
       .map(name => join(this.home, name))
       .concat(agentboxHomes(this.home))
       .concat(this.agentSocket(owned))
@@ -301,7 +347,7 @@ export class HostSandbox {
   }
 
   private seatbelt(writable: readonly string[], denied: readonly string[], ports: readonly number[], hidden: readonly string[] = [], hideSecrets = false, owned: readonly string[] = [], refuse: Refusals = {}): string {
-    const { denyExec = [], denyServices = [], denyUserClients = [] } = refuse;
+    const { denyExec = [], denyServices = [], denyUserClients = [], readable } = refuse;
     // The Keychain is a service, not a file: without the Mach lookups nothing can ask securityd for an item (INV-1711).
     // The `security` binary is refused too, so the agent reads a plain "Operation not permitted"; a copy of it is stopped by the lookups.
     const keychain = [...KEYCHAIN_SERVICES.map(name => `(global-name ${sbplPath(name)})`), ...KEYCHAIN_SERVICE_PREFIXES.map(name => `(global-name-prefix ${sbplPath(name)})`)].join(" ");
@@ -309,6 +355,7 @@ export class HostSandbox {
     const lines = [
       "(version 1)",
       "(allow default)",
+      ...(readable === undefined ? [] : seatbeltReads(readable)),
       "(deny file-write*)",
       `(allow file-write* ${writable.map(path => `(subpath ${sbplPath(path)})`).join(" ")} (literal "/dev/null") (regex #"^/dev/tty") (regex #"^/dev/fd/"))`,
       ...(denied.length > 0 ? [`(deny file-write* ${denied.map(path => `(subpath ${sbplPath(path)})`).join(" ")})`] : []),
@@ -328,8 +375,11 @@ export class HostSandbox {
     return lines.join("");
   }
 
-  private bwrap(cwd: string, writable: readonly string[], denied: readonly string[], ports: readonly number[], command: string, args: readonly string[], hidden: readonly string[] = [], hideSecrets = false, readOnly: readonly string[] = [], privateTmp?: string): string[] {
-    const out = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
+  private bwrap(cwd: string, writable: readonly string[], denied: readonly string[], ports: readonly number[], command: string, args: readonly string[], more: BwrapMore = {}): string[] {
+    const { hidden = [], hideSecrets = false, readOnly = [], privateTmp, readable } = more;
+    // With confineReads the root is empty and only what may be read is bound into it, read-only (INV-2395); elsewhere
+    // the whole root is, read-only. Either way the writable places are bound back over it below.
+    const out = [...(readable === undefined ? ["--ro-bind", "/", "/"] : linuxReads(readable, writable)), "--dev", "/dev", "--proc", "/proc"];
     // A host command keeps the shared temp directory, bound back writable like every other allowed path. A confined
     // box gets its own (INV-1724): bubblewrap cannot refuse a connect(), so a socket the person opens in /tmp after
     // the command started would be reachable; a /tmp that is not the shared one has no such socket in it, ever.
@@ -341,7 +391,9 @@ export class HostSandbox {
     // Under the private /tmp only what is bound is there: a granted root under /tmp, bound after it, is; anything else is gone already.
     const isUnder = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
     const bound = [...writable.filter(path => !shared.includes(path)), ...readOnly];
-    const there = (path: string) => !shared.some(top => isUnder(path, top)) || bound.some(root => isUnder(path, root));
+    // With confineReads nothing outside `readable` exists in the namespace, so nothing there needs hiding.
+    const inside = (path: string) => readable === undefined || readable.some(root => isUnder(path, root));
+    const there = (path: string) => inside(path) && (!shared.some(top => isUnder(path, top)) || bound.some(root => isUnder(path, root)));
     // Roots under the shared temp directory come after it, so they are bound on top of the private one.
     for (const path of writable) if (!shared.includes(path)) out.push("--bind", path, path);
     // A denied path under a writable one is bound back read-only on top; order makes it win.
@@ -349,6 +401,11 @@ export class HostSandbox {
     // A hidden directory becomes an empty tmpfs, a hidden file /dev/null: last, so it covers any bind above.
     // The tmpfs is remounted read-only, so a write there fails as it does on macOS instead of vanishing on exit (INV-1710).
     for (const path of hidden.filter(there)) out.push(...(statSync(path).isDirectory() ? ["--tmpfs", path, "--remount-ro", path] : ["--ro-bind", "/dev/null", path]));
+    // A start directory outside what may be read is an empty one: it can be stood in, not looked at.
+    if (!inside(cwd)) out.push("--dir", cwd);
+    // The empty root, and the directories bwrap made in it to bind into, are read-only once everything is in place:
+    // a write outside fails as it does on macOS instead of landing in a tmpfs that vanishes on exit.
+    if (readable !== undefined) out.push("--remount-ro", "/");
     out.push("--unshare-net", "--unshare-pid", "--die-with-parent", "--chdir", cwd);
     // Inside the namespace there is only a fresh loopback. Each allowed port is bridged from a
     // Unix socket the host side listens on (host-egress.ts), so a client's 127.0.0.1:<port> lands there.
@@ -357,6 +414,33 @@ export class HostSandbox {
     out.push("--", "/bin/sh", "-c", `${unset}${bridges}exec "$0" "$@"`, command, ...args);
     return out;
   }
+}
+
+/**
+ * Reads denied but under `readable` (INV-2395). The metadata of every directory above one is allowed,
+ * so a path can be resolved and a working directory found; the directory's listing and its other
+ * entries are not.
+ */
+function seatbeltReads(readable: readonly string[]): string[] {
+  // macOS's /etc, /var and /tmp are symlinks into /private: every program reads the link before what it names.
+  const above = new Set<string>(["/", "/etc", "/var", "/tmp"]);
+  for (const path of readable) for (let dir = dirname(path); dir !== "/" && !above.has(dir); dir = dirname(dir)) above.add(dir);
+  return [
+    "(deny file-read*)",
+    `(allow file-read-metadata ${[...above].map(path => `(literal ${sbplPath(path)})`).join(" ")})`,
+    // The root's own listing: a program's start (env's exec of the command) reads it. Measured, 2026-11-30.
+    `(allow file-read* (literal "/") ${readable.map(path => `(subpath ${sbplPath(path)})`).join(" ")})`,
+  ];
+}
+
+/**
+ * The read-only binds of an otherwise empty root (INV-2395): what may be read, parents first, except
+ * what is under a writable place, which is bound writable after this.
+ */
+function linuxReads(readable: readonly string[], writable: readonly string[]): string[] {
+  const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+  const order = [...readable].filter(path => !writable.some(root => under(path, root))).sort((a, b) => a.length - b.length);
+  return order.flatMap(path => ["--ro-bind", path, path]);
 }
 
 /** Where the host side listens for a loopback port's traffic from inside a Linux namespace. */
@@ -379,9 +463,15 @@ function agentboxHomes(home: string): string[] {
  * (INV-1344): the rules in force, so the model reads "writes outside the working directory
  * are refused" instead of guessing at an EPERM. Nothing when the output shows no such sign.
  */
-export function sandboxViolations(wrapped: Pick<WrappedCommand, "rules" | "mechanism">, result: { code: number | null; stderr: string }, widen = "An operator widens the rules in Settings (hostExec.allowWrite) or the relay's allow list"): string | undefined {
+export function sandboxViolations(
+  wrapped: Pick<WrappedCommand, "rules" | "mechanism">,
+  result: { code: number | null; stderr: string },
+  widen = "An operator widens the rules in Settings (hostExec.allowWrite) or the relay's allow list",
+  /** The caller already knows a rule was hit: a read outside on Linux is a plain ENOENT (INV-2395). */
+  known = false
+): string | undefined {
   if (result.code === 0) return undefined;
   const signs = /operation not permitted|permission denied|read-only file system|network is unreachable|could not resolve|couldn't connect|connection refused|failed to connect|EPERM|EACCES|EROFS|ENETUNREACH|EAI_AGAIN/i;
-  if (!signs.test(result.stderr)) return undefined;
+  if (!known && !signs.test(result.stderr)) return undefined;
   return ["<sandbox_violations>", `This command ran under the host sandbox (${wrapped.mechanism}); the error above may be one of its rules:`, ...wrapped.rules.map(rule => `- ${rule}`), `${widen}; the sandbox itself is not something a command can leave.`, "</sandbox_violations>"].join("\n");
 }

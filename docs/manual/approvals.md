@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # Approvals
 
@@ -19,7 +19,14 @@ A **credential check** runs before work starts: if the work needs a secret or a 
 is not there, nothing starts and a card says what is missing.
 
 "Always" is not a blanket yes: it allows that one exact action, for that agent only, until you
-revoke it. Check Settings → Mine → Standing approvals.
+revoke it; anything else still asks. Check Settings → Mine → Standing approvals.
+
+A command on [this computer](this-computer.md) offers "always" in two kinds, chosen on its card:
+*this command* (its exact text), or *commands starting with* its program and subcommand (such as
+`npm test`), never one with `;`, `&&`, `|`, `$(…)` or a redirection. Both hold for that agent, in
+that folder, on that Mac. A folder can also be set to *run commands without asking*; the command
+still runs under the Mac's isolation and still shows in the conversation. A copy into a read-only
+folder and an overwrite are only ever allowed once.
 
 A write to a **file that is run later** always asks, whatever the agent's tool permissions: a
 git hook, a CI workflow, a script in `package.json`, a Makefile, a shell startup file, a
@@ -33,8 +40,9 @@ rule ([Rules reference](reference-rules.md)).
 ### In the app
 
 - **Answer a request:** the card in the chat says "Consent needed — <agent> is waiting", what
-  the action is, and what the agent says about it in its own words. Press *Allow once*, *This
-  session*, *Always* or *Refuse*.
+  the action is in one sentence ("Create the agent OpsOne"), and what the agent says about it in
+  its own words. *Exact action* opens the exact text you are allowing, which is what *Always*
+  covers. Press *Allow once*, *This session*, *Always* or *Refuse*.
 - **Set what an agent may use:** Configure → Tools. Click a tool to cycle allowed → ask me →
   off; an *off* tool is not offered to the agent at all. The row above sets a whole group —
   Desk, Web, Code, Team, Other — to *allow*, *ask me* or *off*. A dashed chip is one your
@@ -72,6 +80,11 @@ rule ([Rules reference](reference-rules.md)).
 
 ## Where to see the result
 
+- Once a request is answered, the conversation keeps one line where it was answered: "Allowed:
+  <the action, in one sentence> · this once · you · 10:42", or "Refused: …" with your reason. It says who answered
+  and where (in Feishu, on a phone), and also when nobody answered in time. Click the line to see
+  the exact text you allowed. It is still there after a reload, and everyone who can read the
+  conversation sees it. The phone app does not show it yet.
 - Each tool step in the chat carries a mark: `allowed`, `asked you`, `waiting for you` or
   `refused`. Click it to see which rule or setting decided.
 - Settings → Mine: your standing approvals, and *Would have asked (last 7 days)* — what

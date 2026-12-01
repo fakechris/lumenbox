@@ -30,26 +30,27 @@ this file and the headers disagree. Edit the header, not this table.
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
-| [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-11-29 |
+| [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-11-30 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-08-28 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-29 |
-| [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-11-28 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-11-30 |
+| [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-11-30 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-29 |
 | [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-11-28 |
-| [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-05 |
-| [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-11-20 |
-| [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-29 |
+| [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
+| [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-11-30 |
+| [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-30 |
 
 ## manual
 
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-29 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-30 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-11-29 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-11-06 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-11-29 |
+| [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |
 | [manual/memory](manual/memory.md) | Memory | current | 2026-11-29 |
 | [manual/README](manual/README.md) | The LumenBox manual | current | 2026-11-29 |
 | [manual/reference-commands](manual/reference-commands.md) | Reference: what you can say in a chat | current | generated |
@@ -59,19 +60,21 @@ this file and the headers disagree. Edit the header, not this table.
 | [manual/reference-skills](manual/reference-skills.md) | Reference: the skills that ship | current | generated |
 | [manual/reference-templates](manual/reference-templates.md) | Reference: the template shelf | current | generated |
 | [manual/reference-tools](manual/reference-tools.md) | Reference: the built-in tools | current | generated |
+| [manual/secrets](manual/secrets.md) | Giving an agent a key, a token or a setting | current | 2026-11-30 |
 | [manual/skills](manual/skills.md) | Skills | current | 2026-11-28 |
 | [manual/supervision](manual/supervision.md) | Supervision | current | 2026-11-06 |
-| [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-29 |
+| [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-30 |
 | [manual/teams/media-desk](manual/teams/media-desk.md) | Media desk: one source, three forms | current | 2026-11-06 |
 | [manual/teams/ship](manual/teams/ship.md) | Ship: a product, an engineer and a reviewer | current | 2026-11-06 |
 | [manual/teams/starter](manual/teams/starter.md) | The starter team: a coordinator on call, with a researcher, an operator and a reviewer | current | 2026-11-06 |
-| [manual/templates](manual/templates.md) | Templates | current | 2026-11-20 |
+| [manual/templates](manual/templates.md) | Templates | current | 2026-11-29 |
+| [manual/this-computer](manual/this-computer.md) | This computer | current | 2026-11-30 |
 
 ## guide
 
 | doc | title | status | updated |
 |---|---|---|---|
-| [06-deployment](06-deployment.md) | Deployment | current | 2026-11-28 |
+| [06-deployment](06-deployment.md) | Deployment | current | 2026-11-30 |
 | [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-11-21 |
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
@@ -81,7 +84,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
 | [19-pitfalls](19-pitfalls.md) | Pitfalls: remembering how things went wrong | current | 2026-08-28 |
 | [37-onboarding](37-onboarding.md) | Getting started, every way in | current | 2026-11-24 |
-| [38-operators-guide](38-operators-guide.md) | The operator's guide (what the README used to be) | current | 2026-11-20 |
+| [38-operators-guide](38-operators-guide.md) | The operator's guide (what the README used to be) | current | 2026-11-30 |
 | [55-external-desktops](55-external-desktops.md) | External browsers and desktop control | current | 2026-09-15 |
 | [56-teaching-upgrade](56-teaching-upgrade.md) | Teaching draft upgrade | current | 2026-09-15 |
 | [70-cua-linux-validation](70-cua-linux-validation.md) | Linux CUA 回归矩阵与状态验收 | current | 2026-09-22 |
@@ -160,9 +163,10 @@ this file and the headers disagree. Edit the header, not this table.
 | [89-thesis.zh](89-thesis.zh.md) | LumenBox 的设计：一支 agent 团队、一台台真机器、一套记录 | current | 2026-11-01 |
 | [90-outside-supervisor](90-outside-supervisor.md) | 外部监督者：一个委托人，不是一双手 | current | 2026-11-02 |
 | [95-two-installations](95-two-installations.md) | Two installations side by side: a personal one that is its Owner's alone, an organisation that is a server | current | 2026-11-06 |
-| [96-box-hosts](96-box-hosts.md) | Where a box runs is a second axis: personal machine, personal + organisation, organisation node | current | 2026-11-06 |
+| [96-box-hosts](96-box-hosts.md) | Where a box runs is a second axis: personal machine, personal + organisation, organisation node | current | 2026-11-30 |
 | [97-guest-turns](97-guest-turns.md) | A guest turn: what an organisation's agent may do for someone who is not on the roster | current | 2026-11-27 |
 | [98-company-brain](98-company-brain.md) | The organisation's knowledge: four layers, one item shape, written by promotion | current | 2026-11-07 |
+| [proposal-directory-templates](proposal-directory-templates.md) | Directory-based template format (lumenbox-template/2) | current | 2026-11-29 |
 
 ## handoff
 

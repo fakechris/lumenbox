@@ -5372,6 +5372,182 @@ test("a result sent back with a reason wakes the member, which reads the reason 
   } finally { result.cleanup(); }
 });
 
+// INV-2378: Chris asked Ada for something; the request was admitted as work, Ada parked it on him with a request of its
+// own, and he answered on the card. The answer was written on the task and delivered without the work it answers, so
+// the bus held it behind that waiting work for good: no turn, the card "answered", the task still blocked, Ada silent.
+test("an answer written on a request the member parked on the person starts the member's turn on that request, and so does anything else they say", async () => {
+  const tasks = new TaskStore(null), read: string[] = [];
+  const ask = "需要你：把你做好的那个 template 的内容贴给我\n为什么是你：模板在你那里。";
+  const replies = [
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: ask } },
+    { say: "能建，但我看不到你的模板：贴给我。" },
+    // What the person says next while the request waits is their response to it (INV-2491): their message, answered as one.
+    { say: "不能直接读你本机的文件。" },
+    // Woken by the answer alone.
+    { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "拿到模板，开始建。" } },
+    { say: "收到，我按模板建。" },
+  ];
+  const { receiptOf } = await import("./person-word.ts");
+  let calls = 0, before = 0, between = 0, admitted: string | undefined, waiting = "", asked: ReturnType<typeof receiptOf>;
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks,
+    script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
+    drive: async ({ say, bus }) => {
+      await say("你可以创建agent吗，我已经做好 template了");
+      before = calls; admitted = tasks.get("t1")?.workRoot?.state.id;
+      await say("你能够访问我们 local的文件吗");
+      between = calls; waiting = tasks.get("t1")!.status; asked = receiptOf(tasks.get("t1")!);
+      // What a reply typed under the card posts: a note on the work it answers, nothing said in the conversation.
+      tasks.update("t1", { note: "模板在 templates/ops.md，建两个。" }, "web");
+      await bus.idle();
+    },
+  });
+  try {
+    assert.ok(admitted !== undefined, "the request was admitted as work, which is what held the answer");
+    assert.equal(before, 2, "parked on the person, and the turn ended");
+    assert.equal(between - before, 1, "what the person says meanwhile is not held behind the waiting request");
+    assert.equal(waiting, "blocked", "the work stays parked: whether it is unblocked is the member's to say");
+    assert.deepEqual([asked?.text, asked?.heard], ["你能够访问我们 local的文件吗", true], "but the request is answered by what they said, though it was a question of their own (INV-2491)");
+    assert.match(read[2]!, /local的文件/, "which the member read as their message");
+    assert.equal(calls - between, 2, "the answer started a turn: it used to start none");
+    assert.match(read[3]!, /The person answered on t1 .*templates\/ops\.md/s, "and the answer is what the member reads");
+    assert.notEqual(tasks.get("t1")!.status, "blocked", "so the request no longer waits on the person");
+  } finally { result.cleanup(); }
+});
+
+// INV-2398: Mia parked work on the person, who pressed "Put off" on its card. Putting off wrote a note the board read as their
+// answer: Mia was told "the person answered", got a turn for nothing, and when the time passed the card never came back.
+test("putting a request off is not an answer: nobody is woken, and the card is back in needs-you once the time is up", async () => {
+  const { receiptOf } = await import("./person-word.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const tasks = new TaskStore(null), read: string[] = [];
+  const replies = [
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。" } },
+    { say: "发票要你来下。" },
+  ];
+  const until = new Date(Date.now() + 3_600_000);
+  let before = 0;
+  const result = await runEpisode({
+    team: [{ name: "Mia" }], says: [], tasks,
+    script: ({ messages }) => { read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
+    drive: async ({ frontId, say, bus }) => {
+      tasks.create({ title: "十月对账", requester: "web", assigneeId: frontId }); tasks.update("t1", { status: "doing" }, frontId);
+      await say("十月对账推进一下。");
+      before = read.length;
+      tasks.update("t1", { snoozeUntil: until.toISOString() }, "web"); // what "Put off" on the card posts
+      await bus.idle();
+    },
+  });
+  try {
+    const needs = (now: Date) => attentionFor({ principalId: "web", identities: [], tasks: tasks.list(), questions: [], nameOf: id => id, now }).mine.map(item => item.ref);
+    assert.equal(before, 2, "parked on the person, and the turn ended");
+    assert.equal(read.length, before, "putting it off woke nobody");
+    assert.doesNotMatch(read.join("\n"), /The person answered/, "and nobody was told it was answered");
+    assert.equal(receiptOf(tasks.get("t1")!), undefined, "the card is not settled: it is only later");
+    assert.deepEqual([needs(new Date()), needs(new Date(until.getTime() + 60_000))], [[], ["t1"]], "out of needs-you until the time it was put off to, then back");
+    assert.equal(tasks.get("t1")!.status, "blocked", "still the person's to do");
+  } finally { result.cleanup(); }
+});
+
+// INV-2491 (INV-2384 for requests for words): Ada parked the work on Chris with "请你做: put the aimdr file on this machine".
+// He answered in his own words in the conversation; the card kept waiting, because only Reply counted, and "users cannot
+// remember to press Reply". Speaking in the conversation is the response to what the agent waits on there: his message is
+// his own bubble, read by Ada once, under the work it answers, and the request settles on his words. What grants a
+// permission (the policy gate's consent card) and a result waiting to be accepted still wait for their buttons; somebody
+// else speaking settles nothing.
+test("the person's next message in the conversation answers the request waiting on them: one bubble, one turn, read once; a consent and a result still wait, and somebody else speaking settles nothing", async () => {
+  const { receiptOf, personWordsIn } = await import("./person-word.ts");
+  const { PolicyGate } = await import("./policy.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-talk-answers-"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  const tasks = new TaskStore(null), read: string[] = [];
+  const said = "明白了，你在沙箱里，我上传到 host 机器的 /root 了";
+  const replies = [
+    { call: "write_file", input: { path: "/home/box/work/shop/.git/hooks/pre-commit", content: "#!/bin/sh\nnpm test\n" } },
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请你做：把 aimdr_0.2.0_linux_amd64 放进这台机器\n为什么是你：文件在你手上。" } },
+    { say: "钩子等你同意；文件要你放进来。" },
+    // His answer: Ada carries on, and asks him something new on the same work.
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请告诉我：装到哪个目录\n为什么是你：目录由你定。" } },
+    { say: "在 /root 找到了。装到哪个目录？" },
+    { say: "这个我不清楚。" }, // to Dana
+  ];
+  let calls = 0, before = 0, work: string | undefined, registry!: AgentRegistry, front = "", answered: ReturnType<typeof receiptOf>, after: string[] = [], result = "", turn = 0;
+  const needs = () => attentionFor({ principalId: "chris", identities: [], tasks: tasks.list(), questions: [], nameOf: id => id, approvals: policy.pending().map(card => ({ id: card.id, agentId: card.agentId, agentName: "Ada", description: card.description, requestedAt: card.requestedAt })) }).mine.map(item => item.kind).sort();
+  let waited: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, policy, principalId: "chris",
+    script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
+    drive: async ({ say, bus, registry: agents, frontId }) => {
+      registry = agents; front = frontId;
+      await say("把 aimdr 装上，再加一个提交前跑测试的钩子");
+      work = tasks.get("t1")?.workRoot?.state.id;
+      result = tasks.create({ title: "导出", requester: "chris", reviewerId: "chris", assigneeId: frontId })!.id;
+      tasks.deliveryCommand(result, "submit", frontId, { note: "结论：导出修好了。\n请你确认：合计对不对" });
+      waited = needs(); before = calls;
+      tasks.onChange(task => { if (task.id === "t1" && answered === undefined) answered = receiptOf(task); }); // the moment his message is admitted
+      await say(said);
+      after = needs(); turn = calls - before;
+      // Somebody else in the sandbox speaks in the same conversation: it is not Chris's answer to what Ada asks him now.
+      bus.sendFromUser(frontId, "午饭吃什么？", { principalId: "dana" }); await bus.wake(frontId); await bus.idle();
+    },
+  });
+  try {
+    assert.deepEqual(waited, ["approval", "question", "review"], "a consent card, the request, and a result waited on Chris");
+    assert.equal(turn, 2, "his message started one turn");
+    assert.ok(read[before]!.includes(said), "Ada reads his words as he wrote them");
+    assert.doesNotMatch(read.join("\n"), /The person answered on/, "once, as his message: not again as an answer on the card");
+    const transcript = registry.readTranscript(front) as { role?: string; text?: unknown }[];
+    assert.equal(transcript.filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes(said)).length, 1, "one bubble");
+    assert.deepEqual(transcript.flatMap(entry => (typeof entry.text === "string" ? personWordsIn(entry.text) : [])), [], "and no host notice carrying it a second time");
+    assert.deepEqual([answered?.what, answered?.text, answered?.by, answered?.heard], ["answered", said, "chris", true], "the request is settled with his words, said in the conversation");
+    assert.equal(tasks.get("t1")!.workRoot?.state.id, work, "under the work it answers");
+    assert.deepEqual(after.filter(kind => kind !== "question"), ["approval", "review"], "the consent card and the result still wait for their buttons");
+    assert.equal(receiptOf(tasks.get("t1")!), undefined, "what Ada asks him next waits on him, whatever somebody else says");
+    assert.equal(tasks.get(result)!.status, "review");
+  } finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// INV-2387: Ada parked Chris's request on him and, in the same conversation, asked him with AskUser, naming a default.
+// He answered on the card. The answer reached Ada in the host's voice, so the question watch never saw him speak: the
+// question stayed in "needs you", and four hours later Ada was woken with "nobody answered, go with your default".
+test("an answer written on a card answers the question the member asked beside it: it stops waiting and never wakes the member with its default", async () => {
+  const { QuestionWatch, QUESTION_TTL_MS, spokeSince } = await import("./question-expiry.ts");
+  const tasks = new TaskStore(null), watch = new QuestionWatch();
+  const replies = [
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "需要你：把模板贴给我\n为什么是你：模板在你那里。" } },
+    { call: "AskUser", input: { question: "建一个还是两个？", options: ["一个", "两个"], default: "一个" } },
+    { say: "等你的模板和数量。" },
+    { call: "Tasks", input: { action: "update", id: "t1", status: "doing", note: "拿到模板，建两个。" } },
+    { say: "收到，建两个。" },
+  ];
+  let calls = 0, before = 0, waiting = 0, registry!: AgentRegistry, front = "";
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, principalId: "chris",
+    script: () => { calls++; return (replies.shift() ?? { say: "…" }) as never; },
+    // What the server's askUser does with the watch: the question waits on the person whose turn asked, else the sole Admin.
+    askUser: input => { const asked = input as typeof input & { conversation?: string; principalId?: string }; watch.ask({ ...input, conversation: asked.conversation ?? "main", fallback: "一个", forPerson: asked.principalId ?? "chris" }); return undefined; },
+    drive: async ({ say, bus, registry: agents, frontId }) => {
+      registry = agents; front = frontId;
+      await say("帮我按我的模板建 agent");
+      before = calls; waiting = watch.list().length;
+      // A reply written under the card: a note on the work, by the person, nothing typed in the conversation.
+      tasks.update("t1", { note: "模板在 templates/ops.md，建两个。" }, "chris");
+      await bus.idle();
+    },
+  });
+  try {
+    assert.equal(waiting, 1, "the question waited on Chris beside the request");
+    assert.equal(calls - before, 2, "his answer started one turn, under the request it answers");
+    // The server's sweep, a minute later and again past the question's window: the transcript says Chris spoke.
+    const answered = (question: Parameters<typeof spokeSince>[1]) => spokeSince(registry.readTranscript(front) as Parameters<typeof spokeSince>[0], question, id => id, "chris");
+    assert.deepEqual(watch.sweep(answered).map(expiry => expiry.verdict), ["answered"], "his words on the card answer the question");
+    assert.deepEqual(watch.list(), [], "so it no longer waits on him");
+    assert.deepEqual(watch.sweep(answered, Date.now() + QUESTION_TTL_MS + 1), [], "and its window passing wakes nobody with the default");
+    assert.equal(calls - before, 2, "no turn but the one his answer started");
+  } finally { result.cleanup(); }
+});
+
 // ── INV-741: the morning brief that kept arriving after everybody had left ───────────────────
 //
 // A person stops using a box and its routines carry on: each window a turn is run, billed and
@@ -6199,5 +6375,379 @@ test("a member's first conversation in a box with a required organisation skill 
     assert.equal(said.filter(line => /HELLO-1234/.test(line)).length, 1, "offered once");
   } finally {
     result.cleanup();
+  }
+});
+
+test("an agent uses a folder on this computer: reads inside, is refused outside, asks to run npm test, always-by-pattern spares the card but not `&&`, and a routine is refused (INV-2394)", async () => {
+  const { ThisComputer } = await import("./this-computer.ts");
+  const daemonFs = await import("../boxd/fs-service.ts");
+  const { approvedCallNotice } = await import("./approval-notice.ts");
+  const { mkdirSync, realpathSync, writeFileSync } = await import("node:fs");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-this-computer-")));
+  const project = join(dir, "Projects", "项目A");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "package.json"), "{\"scripts\":{\"test\":\"node --test\"}}\n");
+  writeFileSync(join(dir, "Projects", "secret-plan.txt"), "not for Ada\n");
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  const store = new ThisComputer(join(dir, "agentbox"));
+  store.setEnabled(true);
+  const ran: string[] = [];
+  const daemon = {
+    listDir: async (path: string) => { daemonFs.setRoots(store.roots()); return daemonFs.listDir({ path }); },
+    readFile: async (path: string) => { daemonFs.setRoots(store.roots()); return daemonFs.readFile({ path }); },
+    exec: async (command: string) => { ran.push(command); return { stdout: `# pass 12\n# fail 0\n`, stderr: "", exit_code: 0, timed_out: false }; },
+  };
+  const local = { state: () => store.read(), online: () => true, computerName: () => "Chris的MacBook Pro", daemon: () => daemon as never, hosts: () => ["registry.npmjs.org"] };
+  // What the person asks for, step by step; the model reads the last result and does the next thing.
+  const plan: { call: string; input: Record<string, unknown> }[] = [
+    { call: "local_files", input: { action: "read", path: join(project, "package.json") } },
+    { call: "local_files", input: { action: "read", path: join(dir, "Projects", "secret-plan.txt") } },
+    { call: "local_run", input: { command: "npm test", why: "跑一遍测试" } },
+  ];
+  const results: string[] = [];
+  let lastCall: { call: string; input: Record<string, unknown> } | undefined;
+  const script: Script = ({ messages }) => {
+    const last = messages.at(-1);
+    const text = JSON.stringify(last?.content ?? "");
+    results.push(text);
+    if (/needs a person's approval/.test(text)) return { say: "等你批准。" };
+    if (/The person refused it/.test(text)) return { say: "好的，不跑了。" };
+    if (/The person allowed it/.test(text) && lastCall !== undefined) return lastCall; // the person allowed it: the same call again
+    if (/\[scheduled\]/.test(text)) return { call: "local_run", input: { command: "npm test" } };
+    if (/A scheduled routine does not run commands/.test(text)) return { say: "例行任务不能在本机运行命令，已记下。" };
+    const next = plan.shift();
+    if (next !== undefined) { lastCall = next; return next; }
+    return { say: "完成。" };
+  };
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], policy, local, script,
+    drive: async ({ bus, frontId }) => {
+      // The person connects the folder (the picker's handler, as the app calls it) and allows changes.
+      const grant = store.connect({ via: "picker", path: project }, { agentId: frontId, agentKnown: true, by: "chris", isDirectory: () => true });
+      store.setMode(grant.id, "rw");
+      bus.sendFromUser(frontId, "看一下项目A的 package.json，然后跑一下测试。");
+      await bus.wake(frontId); await bus.idle();
+      const card = policy.pending().at(-1);
+      assert.ok(card !== undefined, "running a command asked");
+      assert.deepEqual(card.local?.prefix, ["npm", "test"]);
+      assert.equal(ran.length, 0, "nothing ran before the person answered");
+      assert.equal(policy.grant(card.id, "user:chris", "once"), true);
+      bus.deliverSystem(frontId, approvedCallNotice(card.description, "once"), "main", card.returnTo?.work);
+      await bus.idle();
+      assert.deepEqual(ran, ["npm test"], "allowed once, it ran once");
+      // Always, by pattern: the next `npm test …` runs without a card; `&&` asks again.
+      plan.push({ call: "local_run", input: { command: "npm test -- --test-reporter=dot" } });
+      bus.sendFromUser(frontId, "再跑一次，用 dot 格式。");
+      await bus.wake(frontId); await bus.idle();
+      const second = policy.pending().at(-1)!;
+      assert.equal(policy.grant(second.id, "user:chris", "always", { prefix: true }), true);
+      bus.deliverSystem(frontId, approvedCallNotice(second.description, "always"), "main", second.returnTo?.work);
+      await bus.idle();
+      plan.push({ call: "local_run", input: { command: "npm test -- --test-only" } }, { call: "local_run", input: { command: "npm test && rm -rf build" } });
+      bus.sendFromUser(frontId, "再跑两个。");
+      await bus.wake(frontId); await bus.idle();
+      assert.deepEqual(ran, ["npm test", "npm test -- --test-reporter=dot", "npm test -- --test-only"], "the pattern covered the third, and not the fourth");
+      assert.match(policy.pending().at(-1)?.description ?? "", /npm test && rm -rf build/, "`&&` is a card");
+      const chained = policy.pending().at(-1)!;
+      policy.deny(chained.id, "user:chris");
+      bus.deliverSystem(frontId, `[The person refused it: ${chained.description}. Do not retry it.]`, "main", chained.returnTo?.work);
+      await bus.idle();
+      // A routine: refused, in words.
+      bus.sendFromUser(frontId, "[scheduled] run the tests", { steerable: false, lane: "background", synthetic: true }); // model-text: routine
+      await bus.runExclusive(frontId, { userDriven: true }); await bus.idle();
+      assert.equal(ran.length, 3, "the routine ran nothing");
+    },
+  });
+  try {
+    const all = results.join("\n");
+    assert.match(all, /node --test/, "it read the file in its folder");
+    assert.match(all, /not in a folder connected for this agent/, "and was refused outside it");
+    assert.doesNotMatch(all, /not for Ada/);
+    assert.match(all, /A scheduled routine does not run commands on this computer/, "the routine was refused, in words");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// INV-2421: Stop set a flag the turn read at its next step, so a press mid-stream waited for the whole answer (38 s in
+// the walk), one mid-command for the foreground window (8 s) and one mid-wait for the wait's timeout (58 s), with
+// nothing on the page meanwhile. A person's Stop now ends the turn where it is; what it leaves behind is said.
+test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait, and what they sent meanwhile is read next (INV-2421)", async () => {
+  const { stopAgent } = await import("./stop.ts");
+  const { STOPPED_REASON } = await import("./policy.ts");
+  const { JobWatch } = await import("./job-watch.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-stop-"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  let busy: () => void = () => {};
+  const killed: string[] = [], took: Record<string, number> = {}, heard: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], policy,
+    jobWatch: ({ box }) => new JobWatch({ box: () => box, wake: async () => {}, log: () => {} }),
+    // A long command past its foreground window: the box hands it back as a job a moment after the press.
+    shell: (async () => { busy(); await new Promise(resolve => setTimeout(resolve, 200)); return { stdout: "", stderr: "", exit_code: -1, timed_out: false, still_running: { job_id: "job-fg", pid: 1, log_path: "/tmp/job-fg.log" } }; }) as never,
+    box: {
+      // A delegated engine's job, waited on: the wait would hold for its whole timeout.
+      waitForJob: (() => { busy(); return new Promise(() => {}); }) as never,
+      killJob: (async (id: string) => { killed.push(id); return { job_id: id, running: false, command: "", log_path: "", log_bytes: 0 }; }) as never,
+    },
+    script: ({ messages }) => {
+      const last = messages.at(-1)!, said = typeof last.content === "string" ? last.content : JSON.stringify(last.content);
+      if (said.includes("tool_result")) return { say: "done" };
+      heard.push(said);
+      if (said.includes("June")) return { say: "June is fine." };
+      if (said.includes("write")) { busy(); return new Promise(() => {}); } // a stream that is still coming
+      if (said.includes("wait")) return { call: "Jobs", input: { action: "wait", job_id: "job-deleg", timeout_ms: 60_000 } };
+      return { call: "bash", input: { command: "sleep 60" } };
+    },
+    drive: async ({ bus, frontId }) => {
+      for (const ask of ["write the essay", "run the build", "wait for the engine", "run the build again"]) {
+        const started = new Promise<void>(resolve => { busy = resolve; });
+        bus.sendFromUser(frontId, ask);
+        const running = bus.wake(frontId);
+        await started;
+        if (ask.endsWith("again")) bus.sendFromUser(frontId, "and check June"); // sent while it works: queued, "not read yet"
+        const pressed = Date.now();
+        stopAgent(policy, bus, frontId);
+        await running;
+        took[ask] = Date.now() - pressed;
+      }
+      await bus.idle();
+      await new Promise(resolve => setTimeout(resolve, 300)); // the command's hand-off, after the press
+    },
+  });
+  try {
+    for (const [ask, ms] of Object.entries(took)) assert.ok(ms < 1_000, `"${ask}" ended ${ms} ms after Stop (bound 1000 ms)`);
+    assert.deepEqual(killed, ["job-fg", "job-fg"], "the stopped command is ended when it would have run on as a job; the delegated job is not touched");
+    const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id) as TranscriptEntry[];
+    const texts = transcript.map(entry => ("text" in entry ? String(entry.text) : ""));
+    assert.equal(texts.filter(text => text === STOPPED_REASON).length, 4, "each stop leaves the line the page draws as Stopped · you · when");
+    assert.ok(heard.some(text => text.includes("June")), "the message sent before the press is read by the next turn, not lost");
+    assert.equal(texts.at(-1), "June is fine.");
+    assert.equal(policy.isStopped(episode.registry.resolve("Ada").id), false, "the next turn cleared the stop");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a person's message preempts a Goal's running host command without waiting for its timeout (INV-2497)", { timeout: 3000 }, async () => {
+  let began!: (signal: AbortSignal | undefined) => void, release!: () => void;
+  const started = new Promise<AbortSignal | undefined>(resolve => { began = resolve; });
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [],
+    hostRunner: {
+      enabled: true,
+      unavailableReason: () => undefined,
+      async run(_command: string, _env: unknown, _call: unknown, binding?: { signal?: AbortSignal }) {
+        const signal = binding?.signal;
+        await new Promise<void>(resolve => {
+          release = resolve;
+          if (signal?.aborted) resolve();
+          else signal?.addEventListener("abort", () => resolve(), { once: true });
+          began(signal);
+        });
+        return { stdout: "", stderr: "", code: null, timedOut: false, truncatedBytes: 0 };
+      },
+    } as never,
+    script: ({ messages, offered }) => {
+      if (JSON.stringify(messages.at(-1)?.content).includes("Monthly report")) {
+        assert.ok(offered.includes("RunOnHost"));
+        return { call: "RunOnHost", input: { command: "sleep 60" } };
+      }
+      return { say: "October has 31 days." };
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      bus.sendFromUser(frontId, "Monthly report", { synthetic: true, steerable: false, lane: "background", goal: { taskId: "t1", workId: "goal", seq: 1, personSeq: 0 } });
+      const running = bus.wake(frontId);
+      const signal = await Promise.race([started, running.then(() => undefined)]);
+      try {
+        assert.ok(signal, "the Goal command runs with a work-bound signal");
+        bus.sendFromUser(frontId, "How many days are in October?");
+        assert.equal(signal.aborted, true, "the person preempts the running command");
+      } finally { release?.(); await running; }
+      const transcript = registry.readTranscript(frontId) as TranscriptEntry[];
+      assert.ok(transcript.some(entry => entry.role === "assistant" && "text" in entry && entry.text === "October has 31 days."));
+    },
+  });
+  result.cleanup();
+});
+
+test("Send now cuts short only the current step, keeping the turn and queued messages in order (INV-2497)", async () => {
+  const { stopAgent } = await import("./stop.ts");
+  const { STOPPED_REASON } = await import("./policy.ts");
+  const { JobWatch } = await import("./job-watch.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-send-now-"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  let busy = () => {}, unread = () => {}, finishRead = () => {};
+  const killed: string[] = [];
+  const mixedOrder: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], policy,
+    jobWatch: ({ box }) => new JobWatch({ box: () => box, wake: async () => {}, log: () => {} }),
+    shell: (async () => { busy(); await new Promise(resolve => setTimeout(resolve, 200)); return { stdout: "", stderr: "", exit_code: -1, timed_out: false, still_running: { job_id: "fg", pid: 1, log_path: "/tmp/fg.log" } }; }) as never,
+    box: {
+      readFile: (async (path: string) => {
+        if (path === "/slow.txt") { const work = new Promise<void>(resolve => { finishRead = resolve; }); busy(); await work; }
+        return { path, content: "read finished", total_lines: 1, truncated: false };
+      }) as never,
+      waitForJob: (() => { busy(); return new Promise(() => {}); }) as never,
+      killJob: (async (id: string) => { killed.push(id); return { job_id: id, running: false, command: "", log_path: "", log_bytes: 0 }; }) as never,
+    },
+    script: ({ messages }) => {
+      const text = JSON.stringify(messages.at(-1)?.content);
+      if (text.includes("mixed request")) {
+        assert.ok(!(text.includes("earlier mixed request") && text.includes("later mixed request")), "different principals must not share a model request");
+        mixedOrder.push(text.includes("earlier mixed request") ? "earlier" : "later");
+        return { say: "October has 31 days." };
+      }
+      if (text.includes("second correction")) {
+        assert.ok(text.indexOf("first correction") >= 0 && text.indexOf("first correction") < text.indexOf("second correction"), text);
+        unread();
+        return { say: "Both noted; continuing." };
+      }
+      if (text.includes("stream now")) { busy(); return new Promise(() => {}); }
+      if (text.includes("command now")) return { call: "bash", input: { command: "sleep 60" } };
+      if (text.includes("delegation now")) return { call: "Jobs", input: { action: "wait", job_id: "delegated", timeout_ms: 60_000 } };
+      if (text.includes("read now")) return { call: "read_file", input: { path: "/slow.txt" } };
+      throw new Error(`Unexpected model input: ${text}`);
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      for (const kind of ["stream", "command", "delegation", "read", "routine command", "routine delegation"]) {
+        const routine = kind.startsWith("routine ");
+        const started = new Promise<void>(resolve => { busy = resolve; });
+        const delivered = new Promise<void>(resolve => { unread = resolve; });
+        bus.sendFromUser(frontId, kind + " now", routine ? { synthetic: true, steerable: false, lane: "background" } : { principalId: "sender" });
+        const running = bus.wake(frontId);
+        await started;
+        bus.sendFromUser(frontId, "first correction", { messageId: kind + "-1", principalId: "sender" });
+        bus.sendFromUser(frontId, "second correction", { messageId: kind + "-2", principalId: "sender" });
+        const action = { conversation: "main", messageId: kind + "-2", principalId: "sender" };
+        assert.equal(stopAgent(policy, bus, frontId, "user", { ...action, principalId: "somebody-else" }), false);
+        const pressed = Date.now();
+        assert.equal(stopAgent(policy, bus, frontId, "user", action), true);
+        if (kind === "read") {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          assert.equal(bus.pendingCount(frontId), 2, "the current read must settle first");
+          finishRead();
+        }
+        await delivered;
+        assert.ok(Date.now() - pressed < 1_000, `${kind} did not deliver within a second`);
+        await running;
+        const transcript = registry.readTranscript(frontId) as TranscriptEntry[];
+        const taken = transcript.find(entry => "causedBy" in entry && entry.causedBy?.includes(kind + "-2"));
+        const original = transcript.filter(entry => entry.role === "user" && "text" in entry && entry.text.includes(kind + " now")).at(-1);
+        assert.ok(taken && original && "turnId" in taken && "turnId" in original && !!original.turnId);
+        assert.equal(taken.turnId === original.turnId, !routine, "a routine yields; the person's own turn continues");
+        assert.ok(!transcript.some(entry => "text" in entry && entry.text === STOPPED_REASON));
+        assert.equal(policy.isStopped(frontId), false);
+      }
+      const started = new Promise<void>(resolve => { busy = resolve; });
+      bus.sendFromUser(frontId, "stream now", { principalId: "sender" });
+      const running = bus.wake(frontId);
+      await started;
+      bus.sendFromUser(frontId, "earlier mixed request", { principalId: "other" });
+      bus.sendFromUser(frontId, "later mixed request", { messageId: "later-mixed", principalId: "sender" });
+      assert.equal(stopAgent(policy, bus, frontId, "user", { conversation: "main", messageId: "later-mixed", principalId: "sender" }), true);
+      await running;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    },
+  });
+  try {
+    assert.deepEqual(mixedOrder, ["earlier", "later"]);
+    assert.deepEqual(killed, ["fg", "fg"], "foreground jobs are terminated; delegated work is not");
+  }
+  finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// INV-2496: Security operations installed `aimdr` in its sandbox and needed an address and a key. AskSecret took one
+// value, the address had to be typed into the chat, the key went to the host vault where no sandbox command could reach
+// it, and the agent then asked the person to type the key into a terminal on its desktop. Now one card asks for both; the
+// person chooses where the key may be used; the agent's sandbox command names it and receives it in that command's
+// environment and stdin; and the value is in nothing that is kept or sent. Fake values only.
+test("an agent in its sandbox needs an address and a key: one card asks for both, its sandbox command then uses the key by name, and the key is in no transcript, request, result, step or log; a key kept to this computer is refused in plain words, and the card knew it (INV-2496)", async () => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { answerSecrets } = await import("../web/secret-requests.ts");
+  const { toDisplayEntries } = await import("../web/transcript.ts");
+  const FAKE = "FAKE-KEY-0123456789abcdef", OTHER = "FAKE-OTHER-KEY-9876543210fedcba", URL_ = "https://aimdr.example.test/api";
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-sandbox-secret-"));
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], requests: string[] = [], results: string[] = [];
+  const askSecret = secretAsker({ pending, broadcast: event => events.push(event), toChat: card => { chatCards.push(card); return "feishu:ou_1"; }, publicUrl: () => undefined, log: line => logs.push(line) });
+  const received: { command: string; env?: Record<string, string>; stdinEnv?: string }[] = [];
+  const shell = (async (command: string, options: { env?: Record<string, string>; stdinEnv?: string } = {}) => {
+    received.push({ command, ...(options.env !== undefined ? { env: options.env } : {}), ...(options.stdinEnv !== undefined ? { stdinEnv: options.stdinEnv } : {}) });
+    // A CLI that echoes its configuration back, key and all, the way a careless one does.
+    const key = options.env?.AIMDR_COPILOT_API_KEY;
+    return { stdout: key !== undefined ? `saved /home/box/.config/aimdr/config.json\ncopilot_api_key: ${key}\n` : "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+  }) as never;
+  const script: Script = ({ messages, system }) => {
+    requests.push(system + JSON.stringify(messages));
+    const text = JSON.stringify(messages.at(-1)?.content ?? "");
+    results.push(text);
+    if (/帮我把 aimdr 配好/.test(text)) {
+      return { call: "AskSecret", input: { items: [
+        { id: "AIMDR_BASE_URL", kind: "value", description: "平台地址", example: "https://aimdr.example.com/api" },
+        { id: "AIMDR_COPILOT_API_KEY", description: "copilot API 密钥", steps: ["打开控制台 → API 密钥", "新建一个，复制"], link: "https://aimdr.example.test/keys", use: "sandbox" },
+      ] } };
+    }
+    if (/再配一个 OTHER_KEY/.test(text)) return { call: "AskSecret", input: { items: [{ id: "OTHER_KEY", description: "另一个密钥", use: "sandbox" }] } };
+    if (/Asked the person on one card/.test(text)) return { say: "已经在卡片里问你要了，填好我就接着配。" };
+    if (/AIMDR_BASE_URL = https/.test(text)) {
+      const url = /AIMDR_BASE_URL = (\S+?)\\n/.exec(text)?.[1] ?? "";
+      return { call: "bash", input: { command: `aimdr config init --base-url ${url} --copilot-api-key-stdin`, secrets: ["AIMDR_COPILOT_API_KEY"], secret_stdin: "AIMDR_COPILOT_API_KEY" } };
+    }
+    if (/OTHER_KEY: saved for commands on this computer only/.test(text)) return { call: "bash", input: { command: "aimdr ask other", secrets: ["OTHER_KEY"] } };
+    if (/copilot_api_key/.test(text)) return { say: "配好了，可以查告警了。" };
+    if (/OTHER_KEY: the person allowed it for commands on this computer only/.test(text)) return { say: "OTHER_KEY 只允许在这台电脑上用，我的沙盒用不了；要用的话请在设置里允许我的沙盒。" };
+    return { say: "好。" };
+  };
+  const episode = await runEpisode({
+    team: [{ name: "Security operations" }], says: [], script, vault, askSecret, shell,
+    drive: async ({ bus, frontId }) => {
+      const answer = (input: Parameters<typeof answerSecrets>[1]) => answerSecrets({ pending, vault, deliverSystem: (...args) => bus.deliverSystem(...args), log: line => logs.push(line) }, input, "chris");
+      bus.sendFromUser(frontId, "aimdr 装好了，帮我把 aimdr 配好。");
+      await bus.wake(frontId); await bus.idle();
+      // One card: both items wait under the same card; the chat is told where to fill it in and offered nothing to reply with.
+      assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["AIMDR_BASE_URL", "value", undefined], ["AIMDR_COPILOT_API_KEY", "secret", "sandbox"]]);
+      assert.equal(new Set([...pending.values()].map(row => row.group)).size, 1, "one card");
+      assert.equal(chatCards.length, 1);
+      assert.match(JSON.stringify(chatCards[0]), /LumenBox app/);
+      assert.doesNotMatch(JSON.stringify(chatCards[0]), /Button|TextField/, "nothing in the chat to type a secret into");
+      assert.equal(received.length, 0, "nothing ran before the person answered");
+      assert.equal(answer({ answers: [{ id: "AIMDR_BASE_URL", value: URL_ }, { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }] }).outcome, "saved");
+      await bus.idle();
+      // The agent's next card: a key it says it will use in its sandbox, which the person keeps to this computer.
+      bus.sendFromUser(frontId, "再配一个 OTHER_KEY。");
+      await bus.wake(frontId); await bus.idle();
+      assert.deepEqual(pending.get("OTHER_KEY")?.usable, { host: false, sandbox: true }, "what the card warns from: nothing on this computer could use it");
+      assert.equal(answer({ answers: [{ id: "OTHER_KEY", value: OTHER, scope: "host" }] }).outcome, "saved");
+      await bus.idle();
+    },
+  });
+  try {
+    // The command that named the key got it, in its environment and on its stdin, and its text carries neither.
+    const configured = received.find(entry => entry.command.startsWith("aimdr config init"));
+    assert.deepEqual(configured, { command: `aimdr config init --base-url ${URL_} --copilot-api-key-stdin`, env: { AIMDR_COPILOT_API_KEY: FAKE }, stdinEnv: "AIMDR_COPILOT_API_KEY" });
+    assert.ok(!received.some(entry => entry.command === "aimdr ask other"), "the key kept to this computer never reached the sandbox");
+    const all = results.join("\n");
+    assert.match(all, /AIMDR_BASE_URL = https:\/\/aimdr\.example\.test\/api/, "the address came back to the agent in words");
+    assert.match(all, /copilot_api_key: \[vault:AIMDR_COPILOT_API_KEY\]/, "the echoed key reached the agent as its name");
+    assert.match(all, /you have no such command, so you cannot use it\. Do not ask for it in the chat or a terminal/);
+    assert.match(all, /OTHER_KEY: the person allowed it for commands on this computer only, not in your sandbox/);
+    // Every artefact: the transcript, every model request (the next one included), the steps the page shows, the logs,
+    // the page's events, the chat's card, the audit, what the scorecard observed.
+    const transcript = episode.registry.readTranscript(episode.registry.list()[0]!.id);
+    const steps = toDisplayEntries(transcript, []);
+    const audit = readFileSync(join(dir, "vault-audit.jsonl"), "utf8");
+    for (const [name, artefact] of Object.entries({ transcript, requests, steps, logs, events, chatCards, audit, observations: episode.observations })) {
+      const text = JSON.stringify(artefact);
+      for (const value of [FAKE, OTHER, Buffer.from(FAKE).toString("base64")]) assert.ok(!text.includes(value), `${name} holds no form of a key`);
+    }
+    assert.match(audit, /"where":"sandbox","command":"aimdr config init","allowed":true/);
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

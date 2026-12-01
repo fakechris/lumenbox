@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, spokeSince } from "./question-expiry.ts";
+import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, speakersOf, spokeSince, UNSIGNED } from "./question-expiry.ts";
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 
@@ -81,12 +81,28 @@ test("only the person who was asked answers it (INV-533)", () => {
   assert.equal(spokeSince([{ role: "user", text: "go", at: at(1), fromPerson: true }], toDee, resolve, "dee"), true, "a message with nobody signed in is the sole Admin's");
   assert.equal(spokeSince([{ role: "user", text: "go", at: at(1), fromPerson: true }], toDee, resolve, "ann"), false);
   assert.equal(spokeSince([{ role: "user", text: "[host] carry on", at: at(1), host: true }], toDee, resolve, "dee"), false, "the host's words are nobody's answer");
+  // An answer written on a card reaches the agent in the host's voice, and is still its writer speaking (INV-2387): the
+  // entry it was heard under says whose words it carried, as a typed message's does. A press that said nothing names nobody.
+  const carried = (wordOf?: string) => [{ role: "user", text: "[The person answered on t1 …]", at: at(1), ...speakersOf([{ fromId: "system", ...(wordOf !== undefined ? { wordOf } : {}) }]) }];
+  assert.equal(spokeSince(carried("ding:dee-staff"), toDee, resolve, "ann"), true, "Dee's answer on the card answers Dee's question");
+  assert.equal(spokeSince(carried("ivy"), toDee, resolve, "ann"), false, "Ivy's answer on a card does not");
+  assert.equal(spokeSince(carried(), toDee, resolve, "dee"), false, "a wordless press is not speech");
+  assert.equal(spokeSince(carried(UNSIGNED), toDee, resolve, "dee"), true, "written with nobody signed in: the sole Admin's, as a typed message is");
+  assert.equal(spokeSince(carried(UNSIGNED), toDee, resolve, "ann"), false);
   assert.equal(spokeSince(ivySpoke, { askedAt: T0 }, resolve, "ann"), true, "a question put to nobody: anybody's words");
   assert.deepEqual(page.sweep(question => spokeSince(ivySpoke, question, resolve, "ann"), T0 + QUESTION_TTL_MS + 1).map(e => e.verdict), ["default"], "Ivy spoke; the agent still gets its default");
   const again = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", forPerson: "dee", now: T0 }).question;
   assert.deepEqual(page.noteReply("a1", "ivy", again.id, "main", T0 + 1), [], "Ivy cannot answer it from her inbox");
   assert.deepEqual(page.noteReply("a1", "dee", again.id, "main", T0 + 1).map(q => q.id), [again.id], "Dee can, from hers");
   assert.deepEqual(page.list(), []);
+  // INV-2398: typed on the page, the answer was left in "needs you" until the next sweep, up to a minute: it leaves when the
+  // message arrives, by the same rule — Ivy's message does not answer Dee's question, Dee's does, another conversation's nothing.
+  const typed = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", forPerson: "dee", now: T0 }).question;
+  page.noteSaid("a1", "main", "ivy", resolve, "ann", T0 + 1);
+  page.noteSaid("a1", "goal-3", "ding:dee-staff", resolve, "ann", T0 + 1);
+  assert.deepEqual(page.list().map(q => q.id), [typed.id]);
+  page.noteSaid("a1", "main", "ding:dee-staff", resolve, "ann", T0 + 2);
+  assert.deepEqual([page.list(), page.sweep(() => false, T0 + QUESTION_TTL_MS + 1).map(e => e.verdict)], [[], ["answered"]], "gone at once, and never its default");
 });
 
 test("an explicitly answered question cannot apply its default after restart before the sweep", () => {

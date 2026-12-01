@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: architecture
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # The whole system: who reaches what, what runs where, and where data lives
 
@@ -767,7 +767,7 @@ when the traffic that cooperates is decided and recorded and the rest is not.
 | Docker, relay named, `AGENTBOX_EGRESS_ENFORCE=off` | as above | leaves directly, unrecorded | observed |
 | Docker, relay named, orchestrator inside (`--with-host`) | as above | leaves directly: the orchestrator calls its model from the sandbox | observed |
 | Docker, no relay named (a personal installation as shipped) | there is no proxy | leaves directly, unrecorded | neither |
-| Kubernetes (organisation or control plane) | no egress relay is wired into a pod | leaves directly; the NetworkPolicy restricts ingress only (`src/control/kube-box.ts`) | neither |
+| Kubernetes (organisation or control plane) | no egress relay is wired into a pod | leaves directly, except to the inside: the NetworkPolicy's Egress allows DNS, the control plane's pods and the internet without the private, carrier and link-local ranges (`src/control/kube-box.ts`, INV-2368), where the CNI enforces it | enforced for the inside ranges, else neither |
 | An attached sandbox, a native environment | whatever that machine's network does | not this installation's to decide | neither |
 
 The row a sandbox is in is printed when it starts (`outbound: confined — …` / `outbound: NOT
@@ -778,6 +778,15 @@ port; root in the sandbox has no `NET_ADMIN`; frames to the gate's MAC for anoth
 not forwarded; a restart brings back the same network, so a gate that is down cuts the sandbox off
 rather than opening it. Not covered: a relay with an empty allow list still opens anywhere (recorded,
 with the two hard denials), and anything the relay itself may reach.
+
+The sandbox's browser is a row of its own in every one of these (INV-2368): its traffic goes to the
+browser's proxy in the sandbox by its launch flags, which a page cannot change, and each stream —
+redirect hops, subresources, a script's `fetch` and WebSockets included — is judged where its name
+resolves (the relay, or the sandbox when none is named) and the judged address is dialled. Inside
+addresses are refused except a private one — every one on a personal installation unless its Owner
+keeps to the list, otherwise one an Admin lists in Settings → Sandboxes → Private sites the browser may open — or the relay's allow list names; on Kubernetes the listed addresses are carried
+into a NetworkPolicy too (docs/06 §9). That boundary holds
+against a page; against the agent's own shell, the rows above are what holds.
 
 ### 6.3 Failure model
 

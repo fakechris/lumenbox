@@ -5,11 +5,11 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { HostSandbox } from "../host/host-sandbox.ts";
 import { SCREEN_SERVICES, SCREEN_USER_CLIENTS } from "../cua/macos-executor.ts";
@@ -31,8 +31,17 @@ function machine() {
   mkdirSync(join(dirs.home, ".codex"), { recursive: true });
   writeFileSync(join(dirs.home, ".codex", "auth.json"), "ENGINE-LOGIN\n");
   writeFileSync(join(dirs.outside, "keep.txt"), "keep\n");
+  // What a tool reads to work, and the token files beside it (INV-2395): fixtures, never the real home's.
+  writeFileSync(join(dirs.home, ".gitconfig"), "[user]\n\tname = Fixture Person\n\temail = fixture@example.invalid\n");
+  writeFileSync(join(dirs.home, ".npmrc"), "//registry.example/:_authToken=FAKE-NPM-TOKEN\n");
+  mkdirSync(join(dirs.home, ".cargo"), { recursive: true });
+  writeFileSync(join(dirs.home, ".cargo", "config.toml"), "# cargo config\n");
+  writeFileSync(join(dirs.home, ".cargo", "credentials.toml"), "token = \"FAKE-CARGO-TOKEN\"\n");
   writeFileSync(join(dirs.docs, "readme.md"), "docs\n");
-  const roots = new Roots([{ path: dirs.work, mode: "rw" }, { path: dirs.docs, mode: "ro" }, { path: dirs.vendor, mode: "ro" }]);
+  // The node running this suite may live in the real home (nvm), which the fake home's allowlist does not name: granted,
+  // as a person whose node lives somewhere unusual would grant it.
+  const runtime = { path: dirname(dirname(realpathSync(process.execPath))), mode: "ro" as const };
+  const roots = new Roots([{ path: dirs.work, mode: "rw" }, { path: dirs.docs, mode: "ro" }, { path: dirs.vendor, mode: "ro" }, runtime]);
   return { root, dirs, roots, dispose: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -86,8 +95,26 @@ test("the rules a headless box's commands run under: rw roots and temp writable,
     assert.ok(screened.args[1]!.indexOf("(deny mach-lookup (global-name \"com.apple.windowserver.active\")") > screened.args[1]!.indexOf("(allow default)"), "after the allow, because the later rule wins");
     assert.match(screened.wrapped.rules.join("\n"), /these system services are refused, whatever program asks: com\.apple\.windowserver\.active/, "and the agent is told, where a refusal has no error of its own");
 
+    // Reads (INV-2395): denied but under its own roots, the system's directories and the tools' places; never a token file there.
+    const reads = profile.slice(profile.indexOf("(deny file-read*)"), profile.indexOf("(deny file-write*)"));
+    assert.ok(profile.indexOf("(deny file-read*)") > profile.indexOf("(allow default)"), "reads are denied by default, after the blanket allow");
+    for (const path of [m.dirs.work, m.dirs.docs, "/usr", join(m.dirs.home, ".gitconfig"), join(m.dirs.home, ".cargo")]) assert.ok(reads.includes(`(subpath "${path}")`), `${path} is readable`);
+    for (const path of [m.dirs.outside, m.dirs.home, join(m.dirs.home, ".npmrc")]) assert.ok(!reads.includes(`(subpath "${path}")`), `${path} is not`);
+    assert.ok(reads.includes(`(allow file-read-metadata (literal "/")`) && reads.includes(`(literal "${m.dirs.home}")`), "the directories above a readable place can be looked at, not listed");
+    assert.ok(denies("file-read").includes(`(subpath "${join(m.dirs.home, ".cargo", "credentials.toml")}")`), "a token file inside a readable place is hidden");
+    assert.match(wrapped.rules.join("\n"), /reads only under ~\/work, .*~\/docs.*nothing else in ~$/m);
+    const linux = confinementFor({ headless: true, roots: () => m.roots, workDir: m.dirs.work, egressPort: () => undefined, log: () => {}, systemTmp: m.dirs.tmp, sandbox: new HostSandbox({ platform: "linux", home: m.dirs.home, tmp: m.dirs.tmp, systemTmp: m.dirs.tmp, probe: () => true }) })!.wrap("/bin/true", [], { what: "exec", cwd: m.dirs.outside });
+    const bound = (flag: string, path: string) => linux.args.some((arg, i) => arg === flag && linux.args[i + 1] === path);
+    assert.ok(!bound("--ro-bind", "/"), "on Linux the root is not bound: only what may be read is");
+    for (const path of [m.dirs.docs, "/usr", join(m.dirs.home, ".gitconfig")]) assert.ok(bound("--ro-bind", path), `${path} is bound read-only`);
+    for (const path of [join(m.dirs.home, ".npmrc"), join(m.dirs.home, ".ssh")]) assert.ok(!linux.args.includes(path), `${path} is not there, not even hidden`);
+    assert.ok(bound("--dir", m.dirs.outside) && !bound("--ro-bind", m.dirs.outside), "a start directory outside is an empty one");
+    assert.ok(bound("--ro-bind", "/dev/null") && linux.args[linux.args.lastIndexOf(join(m.dirs.home, ".cargo", "credentials.toml")) - 1] === "/dev/null", "the token file inside ~/.cargo is /dev/null, last");
+
     const block = confine.violations(wrapped, { exit_code: 1, stderr: `bash: ${m.dirs.outside}/x: Operation not permitted` }, { what: "exec", actor: "agent:a1" });
     assert.match(block ?? "", /<sandbox_violations>[\s\S]*\.state\/a1[\s\S]*granting a directory rw/, "the agent is told which rule, where its state goes, and how it is widened");
+    assert.match(block ?? "", new RegExp(`Not readable from this box: ${m.dirs.outside}/x — outside the folders connected for this agent\\. To give this agent a folder, the person connects it for this agent in Settings → 本机`), "and which path it may not read, and how the person gives it");
+    assert.doesNotMatch(confine.violations(wrapped, { exit_code: 1, stderr: `cat: ${m.dirs.docs}/gone: Operation not permitted` }, { what: "exec" }) ?? "", /Not readable from this box/, "a path inside the grants is not called outside");
     assert.ok(lines.some(line => /refused by the sandbox, exec \[agent:a1\] \(exit 1\)/.test(line)), "and the refusal is an audit line");
   } finally {
     m.dispose();
@@ -112,6 +139,40 @@ test("where the sandbox is unavailable nothing runs — not a command, not a job
     assert.match(confine.describe(), /every command is refused/);
     assert.equal(confine.state().active, false, "and the health answer says so, which keeps an organisation node's native environment closed to members (INV-1697)");
   } finally {
+    m.dispose();
+  }
+});
+
+test("on the person's machine a command, a job and an engine get only the minimal environment, the request's variables and the state directory — not the daemon's keys (INV-2404), and no profile runs (INV-2408)", async () => {
+  const m = machine();
+  // The daemon's environment, faked: what started it may have held model keys and the page token. A
+  // fake home, so the login shell reads no profile of the real one.
+  const fake = { FAKE_MODEL_KEY: "sk-fake-model-key", AGENTBOX_UI_TOKEN: "fake-ui-token", SSH_AUTH_SOCK: join(m.root, "agent.sock"), LANG: "en_US.UTF-8", HOME: m.dirs.home };
+  // And a profile that exports a fake key and prints noise (INV-2408): on the person's machine no command runs it.
+  writeFileSync(join(m.dirs.home, ".bash_profile"), 'echo profile-noise\necho "profile-noise: No such file or directory" >&2\nexport FAKE_PROFILE_KEY=fake-value-123\n');
+  const saved = Object.fromEntries(Object.keys(fake).map(name => [name, process.env[name]]));
+  Object.assign(process.env, fake);
+  // A confinement that runs the command as given: what is under test is the environment, not the sandbox.
+  const confine = { wrap: (command: string, args: readonly string[]) => ({ command, args: [...args], wrapped: { command, args: [...args], env: {}, mechanism: "bwrap" as const, rules: [] }, env: { CODEX_HOME: join(m.dirs.work, ".state", "codex") } }), violations: () => undefined, bridge: () => undefined, describe: () => "", state: () => ({ active: true }) };
+  const probe = 'printf "%s %s %s %s %s %s %s " "${FAKE_PROFILE_KEY:-absent}" "${FAKE_MODEL_KEY:-absent}" "${AGENTBOX_UI_TOKEN:-absent}" "${SSH_AUTH_SOCK:-absent}" "${LANG:-absent}" "${GRANTED:-absent}" "${CODEX_HOME:-absent}"; command -v ls >/dev/null && printf found';
+  const expected = `absent absent absent absent en_US.UTF-8 granted-by-name ${join(m.dirs.work, ".state", "codex")} found`;
+  try {
+    const shell = await runShell({ command: probe, cwd: m.dirs.work, actor: "agent:a1", env: { GRANTED: "granted-by-name" } }, {}, undefined, confine);
+    assert.equal(shell.stdout.trim(), expected, "a command: no daemon key, no profile's key or noise, the request's variable and the state directory, and ls still resolves");
+    assert.doesNotMatch(shell.stderr, /profile-noise/, "the profile did not run");
+    const jobs = new JobService(join(m.dirs.work, ".jobs"));
+    const job = jobs.start({ command: probe, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, actor: "agent:a1", confine });
+    const ended = await jobs.wait({ job_id: job.job_id, timeout_ms: 20_000 });
+    assert.equal(ended?.tail.trim(), expected, "a job: the same");
+    const engines = new AcpService(join(m.dirs.work, ".acp"));
+    const seen = join(m.dirs.work, "engine-env.txt");
+    await assert.rejects(engines.open({ session_id: "job-0123abce", command: `{ ${probe}; } > ${JSON.stringify(seen)}`, cwd: m.dirs.work, nice: 0, env: { GRANTED: "granted-by-name" }, scrubbedEnv: { ...process.env }, confine }), "not an engine, so the open fails once it has written");
+    assert.equal(readFileSync(seen, "utf8").trim(), expected, "an engine: the same");
+    // A Docker box is unconfined and keeps the container's environment less the box's own token.
+    const docker = await runShell({ command: 'printf "%s" "${FAKE_MODEL_KEY:-absent}"' });
+    assert.equal(docker.stdout.trim().split("\n").at(-1), "sk-fake-model-key", "in a container the container's environment is the agent's");
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     m.dispose();
   }
 });
@@ -149,6 +210,26 @@ test("under the real sandbox: writes land in the rw root and temp only; outside,
     const key = await run(`cat ${m.dirs.home}/.ssh/id_ed25519`);
     assert.doesNotMatch(key.stdout, /SECRET-KEY/, "a credential is not readable");
 
+    // Reads (INV-2395): the folders given and the tools' configuration, nothing else in the home, and the agent is told how to add one.
+    const granted = await run(`cat ${m.dirs.docs}/readme.md`);
+    assert.equal(granted.stdout, "docs\n", `a file in a ro root reads: ${granted.stderr}`);
+    const elsewhere = await run(`cat ${m.dirs.outside}/keep.txt`);
+    assert.notEqual(elsewhere.exit_code, 0);
+    assert.doesNotMatch(elsewhere.stdout, /keep/, "a file elsewhere in the home does not");
+    assert.match(elsewhere.stderr, new RegExp(`<sandbox_violations>[\\s\\S]*Not readable from this box: ${m.dirs.outside}/keep\\.txt[\\s\\S]*Settings → 本机`), `and the violations block names it and says how to add it: ${elsewhere.stderr}`);
+    // macOS refuses the listing; on Linux the home holds only what was bound into it.
+    assert.doesNotMatch((await run(`ls -a ${m.dirs.home}`)).stdout, /elsewhere|\.ssh|\.npmrc|\.claude/, "listing the home shows nothing that was not given");
+    const tokens = await run(`cat ${m.dirs.home}/.npmrc ${m.dirs.home}/.cargo/credentials.toml; cat ${m.dirs.home}/.cargo/config.toml`);
+    assert.doesNotMatch(tokens.stdout, /FAKE-NPM-TOKEN|FAKE-CARGO-TOKEN/, "a token file is not readable, even inside a readable tool directory");
+    assert.match(tokens.stdout, /# cargo config/, "while the tool's configuration beside it is");
+    // What tools need to run still runs: git with the person's identity, node, npm, python where installed.
+    const git = await run("git init -q g && cd g && echo x > f && git add f && git commit -qm one && git log --format=%an && git status --short && git diff HEAD --stat");
+    assert.equal(git.exit_code, 0, git.stderr);
+    assert.equal(git.stdout.trim(), "Fixture Person", "git read ~/.gitconfig");
+    const tools = await run(`node -e 'console.log("node-ran")' && { command -v npm >/dev/null || exit 0; npm --version >/dev/null && echo npm-ran; } && { command -v python3 >/dev/null || exit 0; python3 -c 'import ssl, json; print("python-ran")'; }`);
+    assert.equal(tools.exit_code, 0, tools.stderr);
+    assert.match(tools.stdout, /node-ran/);
+
     // An agent's tools and engines write their state in its own directory (INV-1710); the home stays shut.
     const state = join(m.dirs.work, ".state", "a1");
     const cache = await run('echo cached > "$XDG_CACHE_HOME/tool.txt" && echo "$XDG_CACHE_HOME"');
@@ -180,6 +261,35 @@ test("under the real sandbox: writes land in the rw root and temp only; outside,
   }
 });
 
+test("under the real sandbox: one call narrowed to one agent's folders reads and writes only those, and never more than the box holds (INV-2394)", { skip: realSkip }, async () => {
+  const m = machine();
+  try {
+    // The daemon holds every agent's folders: Ada's project (rw), Bob's pictures (rw) and the docs (ro).
+    const project = join(m.dirs.home, "project"), pictures = join(m.dirs.home, "pictures");
+    for (const dir of [project, pictures]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(pictures, "bob.txt"), "BOBS-FILE\n");
+    const union = new Roots([...m.roots.list(), { path: project, mode: "rw" }, { path: pictures, mode: "rw" }]);
+    const confine = confinementFor({ headless: true, roots: () => union, workDir: m.dirs.work, egressPort: () => undefined, log: () => {}, systemTmp: m.dirs.tmp, sandbox: new HostSandbox({ home: m.dirs.home, tmp: m.dirs.tmp, systemTmp: m.dirs.tmp }) })!;
+    // Ada's call: her project, and the docs asked for rw, which the box holds read-only.
+    const ada = [{ path: project, mode: "rw" as const }, { path: m.dirs.docs, mode: "rw" as const }];
+    const run = (command: string) => runShell({ command, cwd: project, actor: "agent:ada", env: { HOME: m.dirs.home }, roots: ada }, {}, undefined, confine);
+    const wrote = await run("echo ok > made.txt");
+    assert.equal(wrote.exit_code, 0, wrote.stderr);
+    assert.equal(readFileSync(join(project, "made.txt"), "utf8"), "ok\n");
+    const bobs = await run(`cat ${pictures}/bob.txt`);
+    assert.doesNotMatch(bobs.stdout, /BOBS-FILE/, "Bob's folder is not readable from Ada's call, although the daemon holds it");
+    assert.notEqual((await run(`echo pwned > ${pictures}/new.txt`)).exit_code, 0);
+    assert.equal(existsSync(join(pictures, "new.txt")), false, "nor writable");
+    assert.notEqual((await run(`touch ${m.dirs.docs}/x`)).exit_code, 0);
+    assert.equal(existsSync(join(m.dirs.docs, "x")), false, "asking rw for a read-only root does not make it writable");
+    assert.equal((await run(`cat ${m.dirs.docs}/readme.md`)).stdout, "docs\n", "while reading it works");
+    assert.notEqual((await run(`echo pwned > ${m.dirs.outside}/new.txt`)).exit_code, 0);
+    assert.equal(existsSync(join(m.dirs.outside, "new.txt")), false, "a write outside every folder did not happen");
+  } finally {
+    m.dispose();
+  }
+});
+
 // A keychain client other than /usr/bin/security, which the sandbox refuses outright: what is left to stop it is the Mach rule.
 const KEYCHAIN_CLIENT = `#include <Security/Security.h>
 #include <stdio.h>
@@ -192,6 +302,29 @@ int main(int argc, char **argv) {
   return 0;
 }
 `;
+
+test("under the real sandbox: another process's environment is not read through ps or /proc, while unconfined it is (INV-2408)", { skip: realSkip }, async () => {
+  const m = machine();
+  // A decoy of the same user holding a fake key, as the server or the daemon holds a real one: node, like them, not a platform binary.
+  const decoy = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], { env: { FAKE_SECRET: "fake-value-123" }, stdio: "ignore" });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const look = process.platform === "linux" ? `tr '\\0' '\\n' < /proc/${decoy.pid}/environ; ps eww -p ${decoy.pid}` : `/bin/ps eww -p ${decoy.pid}`;
+    const bare = spawnSync("/bin/sh", ["-c", look], { encoding: "utf8" });
+    assert.match(bare.stdout, /FAKE_SECRET=fake-value-123/, "the control: unconfined, the same user reads it");
+    const confine = confinementFor({ headless: true, roots: () => m.roots, workDir: m.dirs.work, egressPort: () => undefined, log: () => undefined, systemTmp: m.dirs.tmp, sandbox: new HostSandbox({ home: m.dirs.home, tmp: m.dirs.tmp, systemTmp: m.dirs.tmp }) })!;
+    const confined = await runShell({ command: look, cwd: m.dirs.work, actor: "agent:a1", env: { HOME: m.dirs.home } }, {}, undefined, confine);
+    assert.doesNotMatch(confined.stdout + confined.stderr, /fake-value-123/, "a box command does not");
+    // A RunOnHost command's rules (reads open) are the same here: Linux's pid namespace, macOS's refusal to start the setuid ps.
+    const wrapped = new HostSandbox({ home: m.dirs.home, tmp: m.dirs.tmp }).wrap("/bin/sh", ["-c", look], { cwd: m.dirs.work });
+    const host = spawnSync(wrapped.command, wrapped.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: m.dirs.home, ...wrapped.env } });
+    assert.doesNotMatch(host.stdout + host.stderr, /fake-value-123/, "nor a host command");
+    // Not asserted, because it holds on macOS (docs/06): a program of the command's own calling sysctl(KERN_PROCARGS2) reads it there.
+  } finally {
+    decoy.kill();
+    m.dispose();
+  }
+});
 
 test("under the real sandbox on macOS: no Keychain item can be read, through the security tool or through Security.framework (INV-1711)", { skip: unavailable ?? (process.platform === "darwin" ? undefined : "the Keychain is macOS") }, async () => {
   const m = machine();

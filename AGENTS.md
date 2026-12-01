@@ -147,6 +147,9 @@ Every file in `docs/` opens with a header block naming what it is:
 - **A conduct fix is not finished until the episode is a scenario.** `src/host/scenario.ts` runs
   a whole multi-agent episode on the real stack with a scripted model and scores it; add one to
   `scenario.test.ts` for every run that went wrong (docs/43).
+- **What the conversation page shows is walked, not imagined.** `npm run walk` (INV-2388, docs/27) drives a whole
+  conversation on the real page in both languages; a fix to the thread, the waiting entry or "Needs you" changes or adds
+  its step in `scripts/lib/walk-steps.mjs` instead of a one-off walk script, and a reported defect it sees is `known:`, never dropped.
 - **What is too big only shrinks.** `arch-baseline.json` (checked by `npm run arch`, part of
   `npm run check` and CI) lists every production file over 1000 lines at its current length and
   every file reading `process.env` outside `src/config.ts` / `src/cli.ts` / the daemons' `main.ts`.
@@ -174,9 +177,19 @@ Every file in `docs/` opens with a header block naming what it is:
   the stable surface of docs/106 §3, read off the code: the commands for running an installation and
   their flags, `config.json` keys, the variables `agentbox help` lists, the MCP side door's tools and
   fields, webhook headers, skill frontmatter keys, rule fields, the template format. An addition
-  fails until `node scripts/surface-ratchet.mjs --write-baseline` records it, and needs a line in
-  the release notes. A removal or a changed type fails unless `src/deprecations.ts` — the one
+  fails until `node scripts/surface-ratchet.mjs --write-baseline` records it, and needs a release
+  note. A removal or a changed type fails unless `src/deprecations.ts` — the one
   deprecation list — has the item and the release line has reached its `removableFrom`.
+- **A release note is one small file per pull request** (INV-2375). A change to what a user runs
+  (`src/` outside tests and fixtures, `electron/`, `docker/`, `deploy/`) adds
+  `docs/releases/next/<short-slug>.md`: first line `section: <name>` — one of the sections in
+  `scripts/release-notes.mjs` (Conversations, The work panel, …, Fixed, Security, Upgrading) — an
+  optional `inv: INV-<n>`, then the line(s) a user reads, in the house style of the notes. A change
+  with nothing a user would read says so in the diff: `section: none` and a one-line reason. Never
+  edit `docs/releases/v<next>.md`: two pull requests never write one file. CI's `check` job runs
+  `node scripts/release-notes.mjs --pr-check <base>` (run it locally against `origin/main`); the
+  version pull request runs `--assemble <version>`, which writes the notes and removes the fragments,
+  and `--missing v<previous>`, which lists merged commits that carried no note.
 - **A flaky fix is believed at 16 runs, 4 at a time.** A test that failed only sometimes was
   green for its author and red under the loaded suite; a fix for one is merged only with the
   output of `npm run flaky -- <file>` (16/16) in the PR. The script runs the file the way

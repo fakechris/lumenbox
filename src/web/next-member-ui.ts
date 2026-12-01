@@ -4,7 +4,7 @@
  * one is made. Opened from the agent's name; never part of the default surface.
  */
 export const NEXT_MEMBER_JS = `
-var member = { id: "", creating: false, boxId: "", paused: {}, allTools: [], open: "" };
+var member = { id: "", creating: false, way: "", boxId: "", paused: {}, allTools: [], open: "" };
 
 function field(labelText, value, multiline) {
   var label = el("label", "", labelText), input = el(multiline ? "textarea" : "input");
@@ -24,16 +24,57 @@ function toolPicker(selected) {
   return { node: box, value: function () { return boxes.filter(function (check) { return check.checked; }).map(function (check) { return check.value; }); } };
 }
 
-function memberBoxField() {
-  var label = el("label", "", t("ui.next.member.box")), pick = el("select"), choices = boxesKnown();
-  if (!choices.some(function (box) { return box.id === member.boxId; })) member.boxId = choices[0] ? choices[0].id : "";
-  choices.forEach(function (box) {
-    var option = el("option", "", box.name); option.value = box.id; pick.appendChild(option);
+/** The sandboxes a new agent may go in, as the sidebar has them, each with why it cannot take one now (agent-target.ts, INV-2420). */
+function targetChoices() {
+  return mySandboxes(boxesKnown()).filter(function (box) { return box.id; }).map(function (box) {
+    var row = { id: box.id, title: sandboxTitle(box), state: box.state, yours: box.yours, connected: box.state === "ready", box: box };
+    row.refused = targetRefusalOf(row, boxes.own);
+    return row;
   });
-  pick.value = member.boxId;
-  pick.addEventListener("change", function () { member.boxId = pick.value; });
-  label.appendChild(pick);
-  return label;
+}
+
+/**
+ * Where the new agent goes, on one line under the panel's title (INV-2420): the person's own sandbox, whatever agent is
+ * open, unless they choose another. More than one sandbox that can take it: a plain select, with the ones that cannot
+ * shown greyed with why. One: the line alone. The chosen one not running: said, with the button that starts it, and
+ * nothing is made until it runs (memberTargetReady).
+ */
+function memberTarget() {
+  var choices = targetChoices(), line = el("div", "member-target"), usable = choices.filter(function (row) { return !row.refused; });
+  var find = function () { return choices.filter(function (row) { return row.id === member.boxId && !row.refused; })[0]; }, chosen = find();
+  if (!chosen) { member.boxId = defaultTargetOf(choices, boxes.own); chosen = find(); }
+  line.dataset.key = JSON.stringify([member.boxId, boxes.starting, choices.map(function (row) { return row.id + row.state; })]);
+  if (!chosen) return line;
+  if (usable.length > 1) {
+    var label = el("label", "", t("ui.next.new.where")), pick = el("select");
+    choices.forEach(function (row) {
+      var option = el("option", "", row.refused ? t("ui.next.new.whereNot", { box: row.title, state: t("ui.first.state." + row.state) }) : row.title);
+      option.value = row.id; option.disabled = !!row.refused; pick.appendChild(option);
+    });
+    pick.value = member.boxId;
+    pick.addEventListener("change", function () { member.boxId = pick.value; memberTargetRedraw(true); });
+    label.appendChild(pick); line.appendChild(label);
+  } else line.appendChild(el("span", "", chosen.yours ? t("ui.next.new.inYours") : t("ui.next.new.in", { box: chosen.title })));
+  if (chosen.state !== "ready") {
+    var act = chosen.state === "preparing" ? undefined : sandboxActOf(chosen.box), why = el("div", "needbox", t("ui.next.new.notReady", { box: chosen.title, state: t("ui.first.state." + chosen.state) }));
+    if (act) {
+      var press = el("button", "act", t(act.words, act.vars));
+      press.disabled = !!boxes.starting; press.addEventListener("click", function () { goTo(act.to); });
+      why.appendChild(press);
+    }
+    line.appendChild(why);
+  }
+  return line;
+}
+/** Whether the chosen sandbox can take a new agent now: every create button in the panel waits for it. */
+function memberTargetReady() { return targetChoices().some(function (row) { return row.id === member.boxId && !row.refused && row.state === "ready"; }); }
+/** The target line drawn again when what it says changed (a sandbox started, another chosen), and the create buttons with it; the form is kept. */
+function memberTargetRedraw(force) {
+  var old = document.querySelector("#member-inner .member-target");
+  if (!old || $("member").hidden || !member.creating) return;
+  var fresh = memberTarget();
+  if (force || fresh.dataset.key !== old.dataset.key) old.replaceWith(fresh);
+  document.querySelectorAll("#member-inner [data-creates]").forEach(function (button) { button.disabled = !memberTargetReady(); });
 }
 
 function renderMember() {
@@ -41,11 +82,17 @@ function renderMember() {
   inner.replaceChildren();
   if (!agent) { closeMember(); return; }
   $("member-title").textContent = member.creating ? t("ui.next.member.new") : agent.name;
+  // A new agent starts with how it is made (INV-2370): blank, from a template, or a template file. Each way is its own page.
+  if (member.creating && shelf.made) { inner.appendChild(madeNotice()); return; } // what a create left waiting for a connector (INV-2397)
+  if (member.creating) inner.appendChild(memberTarget()); // where it goes, whichever way it is made (INV-2420)
+  if (member.creating && member.way === "") { inner.appendChild(newAgentChoices()); return; }
+  if (member.creating) inner.appendChild(newAgentBack());
+  if (member.creating && member.way !== "blank") { inner.appendChild(member.way === "import" ? importBlock() : templateList()); return; }
   var form = el("div", "setting"), name = field(t("ui.next.member.name"), agent.name), title = field(t("ui.next.member.role"), agent.title), persona = field(t("ui.next.member.persona"), agent.description, true);
   var tools = toolChoices(agent, member.creating), save = el("button", "act-primary", t(member.creating ? "ui.next.member.create" : "ui.next.settings.save"));
   agentConfigFor(member.creating ? "" : member.id);
   var extra = modelFields(agent), moreBox = el("details", "fold");
-  if (member.creating) { form.appendChild(memberBoxField()); save.disabled = !member.boxId; }
+  if (member.creating) { save.dataset.creates = "1"; save.disabled = !memberTargetReady(); }
   [name, title, persona].forEach(function (row) { form.appendChild(row.label); });
   moreBox.appendChild(el("summary", "", t("ui.next.config.modelAndTeams")));
   extra.nodes.forEach(function (node) { moreBox.appendChild(node); });
@@ -67,7 +114,7 @@ function renderMember() {
   });
   form.appendChild(save);
   inner.appendChild(form);
-  if (member.creating) { if (shelf.shared) inner.appendChild(sharedBlock()); inner.appendChild(shelfBlock()); return; }
+  if (member.creating) return;
   var kept = el("div", "setting");
   kept.appendChild(standingFold(agent)); kept.appendChild(historyFold(agent)); kept.appendChild(templateFold(agent));
   inner.appendChild(kept);
@@ -106,8 +153,9 @@ function loadPauses() {
 
 function openMember(agentId) {
   if (!canDriveAgents()) return;
-  member.id = agentId || ""; member.creating = !agentId; member.open = "";
-  member.boxId = chat.box;
+  member.id = agentId || ""; member.creating = !agentId; member.open = ""; shelf.made = null;
+  member.way = shelf.shared ? "import" : ""; // a shared link arrives at Import, already read
+  member.boxId = ""; // the person's own sandbox, not the open agent's (memberTarget, INV-2420)
   $("member").hidden = false; $("scrim").hidden = false;
   renderMember();
 }

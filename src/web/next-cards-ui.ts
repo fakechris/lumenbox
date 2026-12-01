@@ -1,21 +1,33 @@
 /**
  * What an agent puts in front of a person inside their conversation (INV-1825): a consent it needs,
- * a secret, its desktop handed over, credentials a job is missing, and the cards it draws itself.
+ * the secrets and settings it asked for (next-ask-ui.ts), its desktop handed over, credentials a job is missing, and the cards it draws itself.
  *
  * Each is something only the person can settle, shown where they are already talking to the agent
  * that asked. The state is read from the same endpoints the classic page polls, because two of
  * these — an approval answered in a chat, one that expired — end without any event.
  */
 export const NEXT_CARDS_JS = `
-var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, secretNodes: {}, vendor: "idle", waiting: [] };
+var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [] };
 
 function loadCards() {
   var none = function () { return {}; };
   Promise.all([getJson("/api/policy").catch(none), getJson("/api/secrets/requests").catch(none), getJson("/api/handover").catch(none)]).then(function (got) {
-    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers]);
-    cards.approvals = got[0].pending || []; cards.secrets = got[1].requests || []; cards.handovers = got[2].pending || [];
+    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers]), now = got[0].pending || [];
+    // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
+    var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
+    cards.approvals = now; cards.secrets = got[1].requests || []; cards.handovers = got[2].pending || [];
     if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers]) && next.view === "chat") render();
+    if (settled && next.view === "chat") loadThread();
   });
+  if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
+}
+
+/**
+ * A consent in one sentence, in the reader's language (INV-2398): "Create the agent OpsOne", not the raw call. A request from
+ * before the sentence existed says what the host wrote for it, else its exact text cut short.
+ */
+function consentWords(item) {
+  return (item.phrase && (item.phrase["{{@locale}}"] || item.phrase.en)) || item.action || clip(item.description || item.detail || "", 120);
 }
 
 function cardBox(tone, heading) {
@@ -25,12 +37,19 @@ function cardBox(tone, heading) {
 }
 
 function approvalCard(approval, agent) {
+  if (approval.local) return localCard(approval, agent); // about this computer: where, what, which sites (INV-2394)
   var box = cardBox("need", t("ui.next.card.consent", { name: agent.name })), acts = el("div", "acts");
+  box.dataset.held = approval.id;
   // A file that is run later says so in the reader's language, and who runs it (INV-1861); any other action is the host's phrase.
-  if (approval.runLater) box.appendChild(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) })));
-  else if (approval.action) box.appendChild(el("b", "", approval.action));
-  if (approval.why) box.appendChild(el("div", "why", t("ui.next.card.says", { name: agent.name, why: approval.why })));
-  box.appendChild(el("code", "card-code", approval.description));
+  // The action in one sentence is what is decided, so it stays on the folded card (INV-2422); the rest is one "Show more" away.
+  if (approval.runLater) box.appendChild(kept(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) }))));
+  else box.appendChild(kept(el("b", "", consentWords(approval))));
+  var more = cardMore(box);
+  if (approval.why) more.appendChild(el("div", "why", t("ui.next.card.says", { name: agent.name, why: approval.why })));
+  // The exact text is what is consented to, and what "always" covers: there on demand, as a message's details are.
+  var exact = el("details", "exact");
+  exact.appendChild(el("summary", "", t("ui.next.consent.exact"))); exact.appendChild(el("code", "card-code", approval.description));
+  more.appendChild(exact);
   var scopes = approval.onceOnly ? ["once"] : ["once", "session", "always"];
   scopes.forEach(function (scope, index) {
     var allow = el("button", index === 0 ? "act-primary" : "act", t("ui.next.card.allow." + scope));
@@ -45,40 +64,19 @@ function approvalCard(approval, agent) {
   });
   acts.appendChild(refuse);
   box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.card.scopeNote")));
-  return box;
-}
-
-/** Made once per request and kept: a redraw of the thread must not empty a field somebody is typing a secret into. */
-function secretCard(request, agent) {
-  if (cards.secretNodes[request.id]) return cards.secretNodes[request.id];
-  var box = cards.secretNodes[request.id] = cardBox("need", t("ui.next.card.secret", { name: agent.name, id: request.id })), acts = el("div", "acts"), input = el("input");
-  input.type = "password"; input.autocomplete = "off";
-  box.appendChild(el("div", "", request.description));
-  box.appendChild(input);
-  var save = el("button", "act-primary", t("ui.next.card.secretSave")), dismiss = el("button", "act", t("ui.next.card.dismiss"));
-  save.addEventListener("click", function () {
-    if (!input.value) { input.focus(); return; }
-    var value = input.value;
-    input.value = ""; // never left on the page once it is on its way
-    postJson("/api/secrets/requests/answer", { id: request.id, value: value }).then(function () { toast(t("ui.next.card.secretSaved")); loadCards(); }, failed);
-  });
-  dismiss.addEventListener("click", function () { postJson("/api/secrets/requests/dismiss", { id: request.id }).then(loadCards, failed); });
-  acts.appendChild(save); acts.appendChild(dismiss);
-  box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.card.secretNote", { name: agent.name })));
+  more.appendChild(el("div", "why", t("ui.next.card.scopeNote")));
   return box;
 }
 
 function handoverCard(handover, agent) {
   var box = cardBox("need", t("ui.next.card.handover", { name: agent.name, reason: handover.reason || "" })), acts = el("div", "acts");
-  box.appendChild(el("div", "", handover.instruction));
-  var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack"));
+  box.appendChild(kept(el("div", "", handover.instruction)));
+  var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack")), more = cardMore(box);
   open.href = handover.desktopPath || agent.desktopUrl || "#"; open.target = "_blank"; open.rel = "noopener";
   back.addEventListener("click", function () { postJson("/api/handover/back", { agent: agent.id }).then(function () { loadCards(); refreshSoon(); }, failed); });
   acts.appendChild(open); acts.appendChild(back);
   box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.card.handoverNote")));
+  more.appendChild(el("div", "why", t("ui.next.card.handoverNote")));
   return box;
 }
 
@@ -99,7 +97,7 @@ function credentialsCard(need, agent) {
 function pendingCards(agent) {
   var mine = function (row) { return row.agentId === agent.id; }, out = [];
   cards.approvals.filter(mine).forEach(function (row) { out.push(approvalCard(row, agent)); });
-  cards.secrets.filter(mine).forEach(function (row) { out.push(secretCard(row, agent)); });
+  secretAskCards(agent).forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
   cards.handovers.filter(mine).forEach(function (row) { out.push(handoverCard(row, agent)); });
   Object.keys(cards.credentials).forEach(function (key) { if (mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent)); });
   return out;

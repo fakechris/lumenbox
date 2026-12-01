@@ -9,7 +9,8 @@
 
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
-import { levelOfCurrentTask } from "./autonomy-level.ts";
+import { currentTaskOf, handsBack, keepsOwnWork } from "./autonomy-level.ts";
+import { memoryDir, orgSkillsDir, skillsDir, standingRoot, templatesDir, workDir } from "./box-paths.ts";
 import { splitWhy } from "./consent-case.ts";
 import type { PolicyRequest } from "./policy.ts";
 import { packageRunChanges, runLaterPath } from "./run-later-paths.ts";
@@ -22,7 +23,12 @@ import type { ToolContext } from "./tools.ts";
  */
 export function toolGateRequest(name: string, input: Record<string, unknown>, context: ToolContext): Extract<PolicyRequest, { kind: "tool" }> {
   const { input: asked, why } = splitWhy(input); // the agent's case rides beside the action, never inside it (INV-1651)
-  const level = levelOfCurrentTask(context); // the level of the task this turn is doing (INV-1650)
+  // The level of the task this turn is doing (INV-1650). A call that hands the result back carries none: a plan-level task must be able to hand its plan in.
+  const task = currentTaskOf(context) as { id?: string; level?: 1 | 2 | 3 | 4 | 5 } | undefined;
+  const box = { kind: context.boxKind, workDir: context.boxWorkDir };
+  // Nor does a note or a report kept in the work folder, away from the agent's own skills, routines and memory (INV-2407).
+  const own = { work: workDir(box), apart: [skillsDir(box), orgSkillsDir(box), memoryDir(box), standingRoot(box), templatesDir(box)], runsLater: (path: string) => runLaterPath(path) !== undefined };
+  const level = handsBack(name, asked, task?.id) || keepsOwnWork(name, asked, own) ? undefined : task?.level;
   return {
     kind: "tool",
     ...(context.work ? { returnTo: { work: context.work, conversation: context.conversation ?? MAIN_CONVERSATION } } : {}),

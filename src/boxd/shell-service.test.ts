@@ -14,6 +14,8 @@ import assert from "node:assert/strict";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -23,9 +25,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BoundedOutput, MAX_OUTPUT_BYTES, MAX_TIMEOUT_MS, runShell } from "./shell-service.ts";
+import { JobService } from "./job-service.ts";
 
 function cleanup(key: string): void {
-  for (const suffix of ["cwd", "env"]) {
+  for (const suffix of ["cwd", "vars"]) {
     rmSync(`/tmp/boxd-session-${key}.${suffix}`, { force: true });
   }
 }
@@ -288,6 +291,39 @@ test("a pinned per-call variable reaches the command and wins over the session, 
   assert.equal(second.stdout.trim(), "[tok_2]", "this call's token, not the one the session saved");
   const third = await runShell({ command: "echo \"[$AGENTBOX_CALL]\"", session });
   assert.equal(third.stdout.trim(), "[]", "a call token does not outlive its call");
+});
+
+// INV-2496: a secret the person let an agent's sandbox use reaches that one command — its environment, and its stdin when
+// asked — and nothing the box keeps afterwards: not the session's saved variables, not a job's record. A stale export of
+// the same name in the session does not replace it, and the script the shell runs carries only the name.
+test("a secret given to one command reaches it, on stdin too, and neither the session file nor a job's record keeps it (INV-2496)", async () => {
+  const FAKE = "FAKE-KEY-0123456789abcdef";
+  const session = `own-${Date.now()}`;
+  const files = () => readdirSync("/tmp").filter(name => name.startsWith(`boxd-session-${session.replace(/[^A-Za-z0-9_-]/g, "")}`)).map(name => join("/tmp", name));
+  try {
+    await runShell({ command: "export AIMDR_KEY=stale-from-before; export KEPT=yes", session });
+    const used = await runShell({ command: "echo \"[${#AIMDR_KEY}]\"; read -r line; echo \"[${#line}]\"; [ \"$line\" = \"$AIMDR_KEY\" ] && echo same", session, env: { AIMDR_KEY: FAKE }, stdin_env: "AIMDR_KEY" });
+    assert.equal(used.stdout.trim(), `[${FAKE.length}]\n[${FAKE.length}]\nsame`, "the value, not the stale export; and the same value on stdin");
+    const after = await runShell({ command: "echo \"[$AIMDR_KEY][$KEPT]\"", session });
+    assert.equal(after.stdout.trim(), "[][yes]", "the next command does not have it; the rest of the session is kept");
+    assert.ok(files().length > 0, "the session was saved");
+    for (const file of files()) assert.ok(!readFileSync(file, "utf8").includes(FAKE), `${file} never holds the value`);
+    // Without `stdin_env`, stdin ends at once: a reader sees what /dev/null would give it.
+    assert.equal((await runShell({ command: "cat; echo end", env: { AIMDR_KEY: FAKE } })).stdout.trim(), "end");
+    // A job: the value is in its environment while it runs, and in none of the files the job service writes.
+    const dir = mkdtempSync(join(tmpdir(), "boxd-jobs-secret-"));
+    try {
+      const jobs = new JobService(dir);
+      const started = jobs.start({ command: "test -n \"$AIMDR_KEY\" && echo has-it", env: { AIMDR_KEY: FAKE }, nice: 0, scrubbedEnv: {} });
+      const done = await jobs.wait({ job_id: started.job_id, timeout_ms: 10_000 });
+      assert.match(done?.tail ?? "", /has-it/);
+      for (const name of readdirSync(dir)) assert.ok(!readFileSync(join(dir, name), "utf8").includes(FAKE), `${name} never holds the value`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    for (const file of files()) rmSync(file, { force: true });
+  }
 });
 
 test("a command past its foreground window runs on as a job, with what it said so far and no kill (INV-1461)", async () => {

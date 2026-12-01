@@ -196,8 +196,8 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   /** An address nobody else in this file uses: a limit tripped from it trips nothing else. */
   const fresh = () => { address += 1; return `198.18.${Math.floor(address / 250)}.${(address % 250) + 1}`; };
   /** A request for an operation; `{id}` is an agent the caller reaches, or work they may read, unless `id` says which. */
-  const call = (operation: Operation, init: { token?: string; query?: string; headers?: Record<string, string>; from?: string; id?: string; body?: unknown } = {}) =>
-    fetch(`${base}/api/v1${operation.path.replace(/\{(id|seq|agentId)\}/, encodeURIComponent(init.id ?? defaultId(operation.path)))}${init.query ?? ""}`, { method: operation.method, headers: {
+  const call = (operation: Operation, init: { token?: string; query?: string; headers?: Record<string, string>; from?: string; id?: string; messageId?: string; body?: unknown } = {}) =>
+    fetch(`${base}/api/v1${operation.path.replace(/\{(id|seq|agentId)\}/, encodeURIComponent(init.id ?? defaultId(operation.path))).replace("{messageId}", encodeURIComponent(init.messageId ?? "not-queued"))}${init.query ?? ""}`, { method: operation.method, headers: {
       "x-forwarded-for": init.from ?? fresh(), ...(init.token !== undefined ? { authorization: `Bearer ${init.token}` } : {}), ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...init.headers,
     }, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) });
   const op = (id: string) => OPERATIONS.find(operation => operation.operationId === id) as Operation;
@@ -296,6 +296,14 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   answerInboxItem: (box, token) => box.call(box.op("answerInboxItem"), { token, id: `question:${box.questionId}`, body: { action: "answer", text: "The blue one." } }),
   decideWork: (box, token) => box.call(box.op("decideWork"), { token, body: { decision: "keep-open", note: "Not yet: the photographs are missing." } }),
   sendMessage: (box, token) => box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-sent-0001", text: "Please check the cover." } }),
+  sendNow: async (box, token) => {
+    await (await box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-hold-0001", text: "Hold the draft." } })).body?.cancel();
+    for (let tries = 0; tries < 100 && !box.model.requests.some(request => request.last.includes("Hold the draft.")); tries += 1) await new Promise(resolve => setTimeout(resolve, 25));
+    const queued = await box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-steer-0001", text: "Check the date, too." } });
+    const { messageId } = await queued.json() as { messageId: string };
+    assert.equal(queued.status, 200);
+    return box.call(box.op("sendNow"), { token, messageId });
+  },
   // A card drawn in a turn still open (the scripted model holds it): its press reaches that work.
   sendCardAction: async (box, token) => {
     await (await box.call(box.op("sendMessage"), { token, body: { clientMessageId: "contract-draw-0001", text: "Draw a card." } })).body?.cancel();

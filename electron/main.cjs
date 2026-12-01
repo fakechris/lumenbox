@@ -38,6 +38,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { desktopAuth } = require("./ui-auth.cjs");
+const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { dockSignals, shellWordsReader } = require("./dock-signals.cjs");
 const { syncLoginItem } = require("./login-item.cjs");
 const { windowOpenAction } = require("./external-links.cjs");
@@ -49,6 +50,7 @@ const { MachineUseRefused, machineUseCalls, machineUseStore, runsPersonalInstall
 const { JoinRefused, NODE_KEYCHAIN_SERVICE, NODE_REVOKED_EXIT, NodeRefused, organisationNode } = require("./organisation-node.cjs");
 const { createMobileSleepGuard } = require("./mobile-sleep.cjs");
 const { logsDir, serverLog } = require("./shell-logs.cjs");
+const { thisComputerCalls, thisComputerDaemon } = require("./this-computer.cjs");
 /**
  * The UI credential of the personal installation, made the first time it is needed — when the
  * personal installation starts — and not when the shell loads: desktopAuth writes
@@ -68,6 +70,8 @@ const PAGE = `http://127.0.0.1:${PORT}/`;
 /** Mirrors RESTART_EXIT_CODE in src/web/server.ts. */
 const RESTART_EXIT_CODE = 75;
 const REPO = path.join(__dirname, "..");
+/** What proves a request to the personal server is this app's main process (INV-2393): made at launch, handed to the server on a pipe, never to a page. */
+const SHELL_TOKEN = require("node:crypto").randomBytes(32).toString("hex");
 
 let serverChild = null;
 let mainWindow = null;
@@ -142,10 +146,12 @@ function startServer() {
     ["--experimental-transform-types", cli, "web", "--port", String(PORT), "--desktop"], // --desktop: this is the desktop app, so a first start makes the Owner (INV-1685)
     {
       cwd: REPO,
-      env: withToolPath({ ...process.env, ELECTRON_RUN_AS_NODE: "1", ...(uiAuth.token ? { AGENTBOX_UI_TOKEN: uiAuth.token } : {}) }),
-      stdio: ["ignore", "pipe", "pipe"],
+      // The shell token (INV-2393) goes on a pipe of its own, fd 3, which the server reads once: never in an environment a command could print.
+      env: withToolPath({ ...process.env, ELECTRON_RUN_AS_NODE: "1", AGENTBOX_SHELL_FD: "3", ...(uiAuth.token ? { AGENTBOX_UI_TOKEN: uiAuth.token } : {}) }),
+      stdio: ["ignore", "pipe", "pipe", "pipe"],
     }
   );
+  serverChild.stdio[3].end(`${SHELL_TOKEN}\n`);
 
   const remember = chunk => {
     const text = String(chunk);
@@ -180,7 +186,7 @@ function startServer() {
       updateTrayMenu();
       crashRestarts = 0;
       startServer();
-      whenServerReady(() => { mainWindow?.reload(); restartSupervision(); });
+      whenServerReady(() => { mainWindow?.reload(); restartSupervision(); void thisComputer.daemon.sync(); });
       return;
     }
 
@@ -501,6 +507,7 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") },
   });
   mainWindow.setMenuBarVisibility(false);
+  restrictClipboard(mainWindow.webContents.session, new URL(PAGE).origin);
   // The Manual link and any other off-origin link open in the system browser: not a bare
   // child window, and not in place of the app when a link has no target="_blank".
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
@@ -557,6 +564,14 @@ function startOrganisations(onConnectionsChanged) {
   return { store, windows };
 }
 
+/** Which of the app's pages sent a bridge call: the first-run page, the personal page in the main window, or "" for anything else. */
+function pageOf(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return "";
+  const url = event.senderFrame?.url ?? event.sender.getURL();
+  if (url.startsWith("data:text/html")) return "first-run";
+  try { return new URL(url).origin === new URL(PAGE).origin ? "personal" : ""; } catch { return ""; }
+}
+
 /**
  * What this machine is for (INV-1696, docs/96 §3), kept in userData/machine.json — the machine's,
  * not under ~/.agentbox, which an organisation node does not have. Answers the bridge's three
@@ -585,15 +600,8 @@ function startMachineUse() {
     log,
   });
   organisations = startOrganisations(() => calls.connectionsChanged());
-  const personalOrigin = new URL(PAGE).origin;
-  const from = event => {
-    if (!mainWindow || event.sender !== mainWindow.webContents) return "";
-    const url = event.senderFrame?.url ?? event.sender.getURL();
-    if (url.startsWith("data:text/html")) return "first-run";
-    try { return new URL(url).origin === personalOrigin ? "personal" : ""; } catch { return ""; }
-  };
   const reply = (pages, fn) => async (event, ...args) => {
-    if (!pages.includes(from(event))) return { error: "refused" };
+    if (!pages.includes(pageOf(event))) return { error: "refused" };
     try { return await fn(...args); }
     catch (error) {
       if (error instanceof MachineUseRefused || error instanceof NodeRefused || error instanceof JoinRefused) return { error: error.code };
@@ -741,6 +749,7 @@ if (!app.requestSingleInstanceLock()) {
     serverChild?.kill();
     supervisionChild?.kill();
     nodeChild?.kill();
+    thisComputer.daemon.stop(); // the native environment goes with the app (INV-2393)
   });
 }
 
@@ -780,5 +789,65 @@ function startPersonal() {
       });
     }, 8_000);
   });
-  whenServerReady(() => { watchEvents(); startSupervision(); });
+  whenServerReady(() => { watchEvents(); startSupervision(); thisComputer.handle(); void thisComputer.daemon.sync(); });
 }
+
+// ── this computer (本机) ─────────────────────────────────────────────────────────
+// The native-environment daemon, looked after while agents may use this computer, and the folder
+// picker that is the only way into the list of connected folders (INV-2393, this-computer.cjs).
+
+/** The personal server, called as this app: the UI token and the shell token no page holds. */
+async function asShell(method, route, body) {
+  const response = await fetch(`http://127.0.0.1:${PORT}${route}`, {
+    method,
+    headers: { ...uiAuth.headers, "x-lumenbox-shell": SHELL_TOKEN, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const reply = await response.json().catch(() => ({}));
+  return response.ok ? reply : { error: reply.code || `http-${response.status}`, message: reply.error };
+}
+
+/** The system's name for this computer ("Chris的MacBook Pro"), read once. */
+let computerNameValue = null;
+function computerName() {
+  if (computerNameValue !== null) return computerNameValue;
+  computerNameValue = os.hostname().replace(/\.local$/, "");
+  if (process.platform === "darwin") execFile("/usr/sbin/scutil", ["--get", "ComputerName"], { timeout: 5_000 }, (error, stdout) => { if (!error && String(stdout).trim()) computerNameValue = String(stdout).trim(); });
+  return computerNameValue;
+}
+
+const THIS_COMPUTER_LOG = path.join(LOG_DIR, "this-computer.log");
+const thisComputer = (() => {
+  const daemon = thisComputerDaemon({
+    call: (method, route, body) => asShell(method, route, body).catch(error => ({ error: "unreachable", message: error.message })),
+    spawn,
+    execPath: process.execPath,
+    computerName,
+    log,
+    output: text => { try { fs.mkdirSync(LOG_DIR, { recursive: true }); fs.appendFileSync(THIS_COMPUTER_LOG, text); } catch {} },
+  });
+  const pickFolder = async ({ message, button }) => {
+    const options = { message, buttonLabel: button || undefined, properties: ["openDirectory", "createDirectory"] };
+    const picked = await (mainWindow ? dialog.showOpenDialog(mainWindow, options) : dialog.showOpenDialog(options));
+    return picked.canceled || picked.filePaths.length === 0 ? undefined : picked.filePaths[0];
+  };
+  const calls = thisComputerCalls({ call: (method, route, body) => asShell(method, route, body).catch(() => ({ error: "unreachable" })), pickFolder, daemon });
+  let handled = false;
+  return {
+    daemon,
+    /** The page's bridge (preload `lumenboxShell.thisComputer`), answered only for the personal page in the main window. */
+    handle() {
+      if (handled) return;
+      handled = true;
+      const reply = fn => async (event, ...args) => (pageOf(event) === "personal" ? fn(...args) : { error: "refused" });
+      ipcMain.handle("this-computer:get", reply(() => calls.get()));
+      ipcMain.handle("this-computer:connect", reply((agentId, labels) => calls.connect(String(agentId ?? ""), labels && typeof labels === "object" ? labels : {})));
+      ipcMain.handle("this-computer:mode", reply((grantId, mode) => calls.setMode(grantId, mode)));
+      ipcMain.handle("this-computer:disconnect", reply(grantId => calls.disconnect(grantId)));
+      ipcMain.handle("this-computer:enabled", reply(enabled => calls.setEnabled(enabled === true)));
+      ipcMain.handle("this-computer:run-without-asking", reply((grantId, on) => calls.runWithoutAsking(grantId, on === true)));
+      ipcMain.handle("this-computer:hosts", reply(hosts => calls.setHosts(Array.isArray(hosts) ? hosts : [])));
+    },
+  };
+})();

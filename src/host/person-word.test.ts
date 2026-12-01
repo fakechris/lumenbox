@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
-import { personWordLine, receiptOf, watchPersonWord } from "./person-word.ts";
+import { answerTyped, personWordLine, personWordsIn, receiptOf, watchPersonWord } from "./person-word.ts";
+import { handedFilesNote } from "../channels/drop-files.ts";
 import { TaskStore } from "./tasks.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
@@ -74,6 +75,7 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   board.update(task.id, { status: "doing", note: "Add the price table." }, "web");
   assert.deepEqual([receiptOf(now(), isAgent)!.what, receiptOf(now(), isAgent)!.text], ["returned", "Add the price table."], "the newest answer wins");
   assert.match(personWordLine(now(), receiptOf(now(), isAgent)!), /sent it back to you, saying:\nAdd the price table\./);
+  assert.deepEqual(personWordsIn(personWordLine(now(), receiptOf(now(), isAgent)!)).map(said => [said.what, said.task, said.text]), [["returned", task.id, "Add the price table."]], "and read back as the person's words, for the conversation (INV-2379)");
   board.deliveryCommand(task.id, "submit", "mia", { note: "Result: table added.\nNot done or limits: none" });
   board.update(task.id, { status: "done" }, "web");
   assert.equal(receiptOf(now(), isAgent)!.what, "accepted");
@@ -83,13 +85,48 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   board.update(quiet.id, { status: "done", note: "ended: nothing waited on a look", closed: "delivery" }, "settle");
   assert.deepEqual([receiptOf(board.get(quiet.id)!, isAgent)!.what, receiptOf(board.get(quiet.id)!, isAgent)!.text], ["closed", undefined]);
   // A word is told once, and only a word that asks something of the member.
-  const heard: string[] = [];
+  const heard: string[] = [], spoke: (string | undefined)[] = [];
   const again = new TaskStore(null);
-  watchPersonWord(again, isAgent, (_task, text) => heard.push(text));
+  watchPersonWord(again, isAgent, (_task, text, by) => { heard.push(text); spoke.push(by); });
   const sent = again.create({ title: "Export", requester: "web", assigneeId: "mia" })!;
   again.deliveryCommand(sent.id, "submit", "mia", { note: "Result: fixed." });
   again.update(sent.id, { status: "doing" }, "web");
   again.update(sent.id, { snoozeUntil: null }, "web");
   assert.equal(heard.length, 1, "sent back without a reason is still told, once");
   assert.match(heard[0]!, /without saying why/);
+  // Who spoke, for a question asked beside the card (INV-2387): words are the person speaking; a press with none is nobody's.
+  again.deliveryCommand(sent.id, "submit", "mia", { note: "Result: fixed again." });
+  again.update(sent.id, { status: "doing", note: "Still off by one." }, "ann");
+  assert.deepEqual(spoke, [undefined, "ann"], "a send-back without a reason names nobody; one with a reason names who gave it");
+});
+
+// INV-2384, INV-2491: which request a typed message answers. The scenario proves the whole episode; this is the choice among several.
+test("a typed message answers the newest request waiting on whoever typed it, of any kind, and never a result or one put off", () => {
+  const board = new TaskStore(null), told: string[] = [];
+  watchPersonWord(board, () => false, (_task, text) => told.push(text));
+  const ask = (title: string, note: string, at: string) => { const task = board.create({ title, requester: "chris", assigneeId: "mia" })!; board.update(task.id, { status: "blocked", note }, "mia", undefined, new Date(at)); return task.id; };
+  const tell = ask("Name", "Please tell me: what to call it", "2026-11-30T09:00:00Z"), act = ask("Sign in", "请你做：登录供应商后台", "2026-11-30T10:00:00Z");
+  const go = ask("Send", "Please approve: send the notices", "2026-11-30T11:00:00Z"), check = ask("Header", "Please check: the invoice header", "2026-11-30T11:30:00Z");
+  const off = ask("Later", "Please tell me: the budget", "2026-11-30T12:00:00Z"); board.update(off, { snoozeUntil: "2999-01-01T00:00:00Z" }, "chris");
+  const result = board.create({ title: "Export", requester: "chris", assigneeId: "mia" })!.id;
+  board.deliveryCommand(result, "submit", "mia", { note: "Result: fixed.\nPlease check: the totals" });
+  const typed = (text: string, more: Record<string, unknown> = {}) => answerTyped(board, "mia", { id: text, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", principalId: "chris", ...more } as never);
+  const said = (id: string) => receiptOf(board.get(id)!)?.text;
+  typed("someone else speaking", { principalId: "dana" });
+  typed("a press on a card", { steerable: false });
+  typed("in another conversation", { conversation: "feishu-1" });
+  assert.deepEqual([tell, act, go, check].map(said), [undefined, undefined, undefined, undefined], "nobody it waits on typed here: nothing settled");
+  typed("the header is right");
+  assert.deepEqual([said(check), receiptOf(board.get(check)!)?.heard, said(go)], ["the header is right", true, undefined], "the newest request, and only it");
+  typed("go ahead");
+  typed("明白了，我上传到 /root 了");
+  typed("call it Lumen");
+  assert.deepEqual([go, act, tell].map(said), ["go ahead", "明白了，我上传到 /root 了", "call it Lumen"], "each next message answers the next newest: a go-ahead, a request to do something, a request for words");
+  // Files with no words are the person speaking too (INV-2492): the newest request is answered by what they handed over.
+  const binary = ask("Binary", "Please do: send me the aimdr binary", "2026-11-30T12:30:00Z");
+  typed(handedFilesNote("", [{ path: "/home/box/work/chats/main/inbox/aimdr_0.2.0_linux_amd64", mimeType: "application/octet-stream", sizeBytes: 83886080 }]).trim());
+  assert.match(said(binary) ?? "", /随这条消息收到的文件: \/home\/box\/work\/chats\/main\/inbox\/aimdr_0\.2\.0_linux_amd64/, "a message of files alone settles the request it answers");
+  typed("and one more thing");
+  assert.deepEqual([said(off), said(result)], [undefined, undefined], "one put off is not on show, and a result waiting to be accepted is accepted on its card");
+  assert.ok(!told.some(text => /header|go ahead|root|Lumen/.test(text)), "and the member is not told the typed words a second time");
 });

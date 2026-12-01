@@ -13,65 +13,18 @@
 
 ## 模板
 
-55 个现成模板（`lumenbox-template/1`，src/host/catalog-data/templates）：每个都是一个完整可用的智能体——人设、记忆、skill、例行任务、连接器。名称和说明来自目录，保持原文。
+8 个内置模板（src/host/catalog-data/templates）：每个都是一个完整可用的智能体——人设、记忆、skill、例行任务、连接器。移植来的旧模板在 `legacy/` 里，不在列表中，仍可按路径导入。
 
 | slug | 名称 | 标题 | skill | 例行任务 | 连接器 | 记忆 |
 |---|---|---|---|---|---|---|
-| `ad-spend-watch` | Ad Spend Watch | Ad Spend Watch | 12 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:datadog, mcp:sentry, mcp:figma, mcp:gmail, mcp:google-sheets | 9 |
-| `ai-search-visibility` | AI Search Visibility | AI Search Visibility | 10 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:google-sheets | 9 |
-| `alfred` | Alfred | Alfred | 6 | 3 | — | 15 |
-| `apple-search-ads-review` | Apple Search Ads Review | Apple Search Ads Review | 9 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 8 |
-| `bot-boss` | Bot Boss | Bot Boss | 0 | 3 | mcp:gmail, mcp:google-calendar, mcp:slack | 0 |
-| `call-follow-ups` | Call Follow-Ups | Call Follow-Ups | 10 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-calendar | 10 |
-| `chief-health` | Chief Health | Chief Health | 0 | 2 | — | 0 |
-| `clip-bot` | Clip Bot | Clip Bot | 8 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma | 7 |
-| `company-docs-q-a` | Company Docs Q&A | Company Docs Q&A | 0 | 0 | mcp:slack, mcp:notion | 6 |
-| `cooper` | Cooper | Cooper | 0 | 3 | mcp:slack | 8 |
-| `copy-humanizer` | Copy Humanizer | Copy Humanizer | 8 | 0 | mcp:notion, mcp:slack, mcp:figma, mcp:linear, mcp:gmail | 6 |
-| `credit-card-max` | Credit Card Max | Credit Card Max | 0 | 1 | — | 1 |
-| `critiquito-design-critique` | Critiquito: Design Critique | Critiquito: Design Critique | 8 | 0 | mcp:figma, mcp:slack, mcp:notion, mcp:linear | 6 |
-| `deal-hunting` | Deal Hunting | Deal Hunting | 0 | 2 | — | 2 |
-| `dr-eggbot` | dr eggbot | dr eggbot | 4 | 2 | — | 9 |
-| `event-producer` | Event Producer | Event Producer | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 7 |
-| `event-request-desk` | Event Request Desk | Event Request Desk | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-drive, mcp:google-sheets | 8 |
-| `figma-bro` | figma bro | figma bro | 10 | 0 | mcp:figma, mcp:notion, mcp:linear, mcp:slack | 6 |
-| `frank` | frank | frank | 0 | 4 | mcp:google-calendar, mcp:gmail, mcp:slack, mcp:notion, mcp:google-sheets | 14 |
-| `game-art-director` | Game Art Director | Game Art Director | 8 | 0 | mcp:figma, mcp:notion, mcp:slack, mcp:linear | 7 |
-| `gtm-loop-closer` | GTM Loop Closer | GTM Loop Closer | 6 | 0 | mcp:gmail, mcp:google-calendar, mcp:slack, mcp:notion, mcp:google-sheets | 23 |
-| `haggle-bot` | Haggle Bot | Haggle Bot | 6 | 2 | mcp:google-sheets, mcp:gmail, mcp:slack, mcp:notion, mcp:google-drive | 30 |
-| `imogen` | Imogen | Imogen | 0 | 0 | — | 2 |
-| `jev-router` | Jev router | Classification & Routing Specialist | 3 | 1 | — | 7 |
-| `last30days` | last30days | last30days | 1 | 0 | — | 8 |
-| `lead-pipeline-desk` | Lead Pipeline Desk | Lead Pipeline Desk | 9 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 10 |
-| `lingxi-s-engineer-bot` | Lingxi's Engineer Bot | Lingxi's Engineer Bot | 1 | 0 | mcp:notion | 24 |
-| `love` | Love ❤️ | Love ❤️ | 0 | 3 | mcp:google-calendar | 2 |
-| `lumenbox-bridge` | LumenBox Bridge | LumenBox Bridge | 0 | 1 | — | 2 |
-| `meeting-recap-deck` | Meeting Recap Deck | Meeting Recap Deck | 10 | 0 | mcp:figma, mcp:notion, mcp:slack, mcp:linear, mcp:gmail, mcp:google-calendar | 9 |
-| `nightly-audit-engineer` | Nightly Audit Engineer | Nightly Audit Engineer | 0 | 1 | — | 7 |
-| `office-ops-desk` | Office Ops Desk | Office Ops Desk | 10 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 7 |
-| `openseo` | OpenSEO | OpenSEO | 1 | 0 | browser | 2 |
-| `outbound-prospecting` | Outbound Prospecting | Outbound Prospecting | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 9 |
-| `overheard` | Overheard | Overheard | 0 | 1 | mcp:slack | 10 |
-| `paid-media-report-desk` | Paid Media Report Desk | Paid Media Report Desk | 9 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:gmail, mcp:google-sheets | 10 |
-| `pipeline-pulse` | Pipeline Pulse | Pipeline Pulse | 4 | 0 | mcp:gmail, mcp:slack, mcp:notion, mcp:google-sheets | 23 |
-| `product-idea-stress-test` | Product Idea Stress Test | Product Idea Stress Test | 3 | 0 | — | 12 |
-| `projects-manager` | Projects Manager | Projects Manager | 0 | 0 | mcp:notion, mcp:slack | 0 |
-| `recruiting-coordinator` | Recruiting Coordinator | Recruiting Coordinator | 15 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-calendar, mcp:google-sheets | 10 |
-| `researchy` | Researchy | Researchy | 1 | 0 | — | 5 |
-| `sales-call-coach` | Sales Call Coach | Sales Call Coach | 10 | 0 | mcp:notion, mcp:slack, mcp:linear, mcp:google-calendar | 8 |
-| `seo-aeo-desk` | SEO & AEO Desk | SEO & AEO Desk | 10 | 0 | mcp:notion, mcp:slack, mcp:linear, mcp:google-sheets | 8 |
-| `site-audit` | Site Audit | Site Audit | 0 | 2 | — | 1 |
-| `stills-clips-desk` | Stills & Clips Desk | Stills & Clips Desk | 7 | 0 | mcp:slack, mcp:notion, mcp:figma, mcp:linear | 6 |
-| `talent-discovery` | Talent Discovery | Talent Discovery | 11 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma, mcp:gmail, mcp:google-sheets | 10 |
-| `tech-demos` | Tech Demos | Tech Demos | 1 | 1 | — | 9 |
-| `tradbot` | Tradbot | Tradbot | 0 | 5 | mcp:gmail, mcp:google-calendar, mcp:slack | 9 |
-| `video-edit-desk` | Video Edit Desk | Video Edit Desk | 7 | 0 | mcp:slack, mcp:notion, mcp:linear, mcp:figma | 7 |
-| `webby` | Webby | Webby | 2 | 5 | — | 14 |
-| `writing-bot` | Writing Bot | Writing Bot | 1 | 0 | — | 0 |
-| `x-brief` | X Brief | X Brief | 8 | 0 | mcp:slack, mcp:notion, mcp:linear | 7 |
-| `x-ops-expert` | X Ops Expert | X Ops Expert | 1 | 0 | mcp:x | 3 |
-| `下载专家` | 下载专家 | 下载专家 | 3 | 0 | — | 1 |
-| `推特运营方法论` | 推特运营方法论 | 推特运营方法论 | 1 | 0 | mcp:x | 3 |
+| `copy-edit` | 改稿 | 把稿子改得像人写的 | 1 | 0 | — | 5 |
+| `daily-brief` | 每日简报 | 按你选的主题，每天一份简报 | 1 | 1 | — | 4 |
+| `meeting-follow-up` | 会议跟进 | 整理纪要，盯住每一项承诺 | 2 | 1 | — | 5 |
+| `mention-watch` | 提及监控 | 盯住公开网络上对你或你品牌的新提及 | 1 | 1 | — | 5 |
+| `nightly-code-audit` | 夜间代码审计 | 每晚为你的仓库做一处小而安全的整理 | 1 | 1 | — | 5 |
+| `personal-affairs` | 个人事务 | 表格、账单、回信，一件不漏 | 2 | 1 | mcp:mail, mcp:calendar | 5 |
+| `researcher` | 研究员 | 认真查证，每句话都有出处 | 2 | 0 | — | 5 |
+| `secops` | 安全运营 | 接入你的 MDR 平台的安全运营分析员 | 7 | 2 | — | 5 |
 
 ## 目录里的智能体
 
@@ -90,8 +43,12 @@
 
 | slug | 领域 | 名称 | 简介 | 智能体 |
 |---|---|---|---|---|
-| `ship` | engineering | 研发小队 | Product specifies, engineering builds, review is a different person. | mo, lin, heng |
-| `media-desk` | media | 内容小队 | One source, three forms: long article, Xiaohongshu note, short-video script. | jian, he, jing |
+| `ship` | engineering | 研发团队 | Product specifies, engineering builds, review is a different person. | mo, lin, heng |
+| `media-desk` | media | 内容团队 | One source, three forms: long article, Xiaohongshu note, short-video script. | jian, he, jing |
+| `sales-desk` | sales | 销售团队 | Each weekday morning, a brief on customers and leads in your chat; follow-ups drafted for you to send. | sales-brief, sales-follow-up |
+| `data-desk` | data | 数据团队 | Answers questions from your warehouse with read-only queries, checked by a second agent; refuses anything that writes. | data-analyst, data-checker |
+| `pm-desk` | product | 产品团队 | Reads the task board through the week and writes the product report each Friday. | pm-board, pm-report |
+| `review-desk` | media | 审核团队 | Takes content from draft to published: one prepares it, a reviewer must pass it, one publishes only what passed. | review-editor, review-gate, review-publisher |
 
 ## 连接器
 

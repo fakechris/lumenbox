@@ -12,8 +12,11 @@
  *   - **writes** only under the repositories granted rw, the work directory and the temp
  *     directories; a repository granted ro is read-only even when it sits under a rw one, and
  *     the credential and hook places are never writable;
- *   - **reads** of the credential places (`~/.ssh`, `~/.aws`, `~/.agentbox*`…) refused, because an
- *     agent living here is not asked before each command the way `RunOnHost` is;
+ *   - **reads** only under the granted repositories, the work and temp directories, the system's
+ *     directories and the places tools need to run (`confineReads`, INV-2395); the credential places
+ *     (`~/.ssh`, `~/.aws`, `~/.agentbox*`…) and token files refused even there, because an agent living
+ *     here is not asked before each command the way `RunOnHost` is. A refused read says which path and
+ *     how the person connects a folder (`refusedReads`);
  *   - **network** only to the box's egress proxy when a relay is configured, and none otherwise;
  *     no Unix socket but the box's own, so not the person's ssh-agent, docker or tmux (INV-1716);
  *   - on Linux, a private **tmp directory**, `<work>/.tmp` (INV-1724): bubblewrap cannot refuse a connect(),
@@ -34,11 +37,12 @@
  */
 
 import { mkdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { HostSandbox, sandboxViolations, type WrappedCommand } from "../host/host-sandbox.ts";
+import { HOW_TO_GRANT } from "../host/host-sandbox-reads.ts";
 import { mirrorOnUnixSocket } from "../host/host-egress.ts";
 import { STATE_VARIABLES, stateName } from "../host/box-paths.ts";
-import type { Roots } from "./headless.ts";
+import type { Repository, Roots } from "./headless.ts";
 import { SCREEN_PROGRAMS, SCREEN_SERVICES, SCREEN_USER_CLIENTS } from "../cua/macos-executor.ts";
 
 /** Refused before anything ran: the box answers 403, the host reads it as refused. */
@@ -65,6 +69,12 @@ export interface ConfineContext {
   actor?: string;
   /** What is being started, for the log line: `exec`, `job`, `acp`. */
   what: string;
+  /**
+   * The folders this one command may reach, when the host says (INV-2394): the box's roots narrowed
+   * to them (`Roots.narrowed`), so one agent's command on this computer reads and writes only that
+   * agent's folders although the daemon holds every agent's. Never wider than the box's roots.
+   */
+  roots?: readonly Repository[];
 }
 
 export interface Confine {
@@ -119,6 +129,33 @@ function real(path: string): string {
   }
 }
 
+/**
+ * The paths a failed command names that are outside what it may read (INV-2395), and how the person
+ * gives the agent one: a sentence the agent can pass on as it is. Nothing when none is named.
+ */
+export function refusedReads(wrapped: Pick<WrappedCommand, "readable" | "mechanism">, stderr: string): string {
+  if (wrapped.readable === undefined) return "";
+  // `cat: /x: Operation not permitted`; node's and python's `EPERM: …, open '/x'`. Seatbelt refuses with EPERM;
+  // in bubblewrap's namespace a path outside is simply not there, so on Linux "No such file" is the refusal.
+  const refusal = `Operation not permitted|Permission denied|EPERM|EACCES${wrapped.mechanism === "bwrap" ? "|No such file or directory|ENOENT" : ""}`;
+  const before = new RegExp(`(/[^\\s:'"\`,()]+)['"\`]?: (?:${refusal})`, "g");
+  const after = new RegExp(`(?:${refusal})[^'"\\n]*['"](/[^'"\\n]+)['"]`, "g");
+  const named = [...stderr.matchAll(before), ...stderr.matchAll(after)].map(match => match[1]!);
+  const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+  const readable = (path: string) => [path, resolvedParent(path)].some(spelling => wrapped.readable!.some(root => under(spelling, root)));
+  const outside = [...new Set(named)].filter(path => !readable(path));
+  if (outside.length === 0) return "";
+  return `Not readable from this box: ${outside.slice(0, 5).join(", ")} — outside the folders connected for this agent. ${HOW_TO_GRANT}. `;
+}
+
+/** The path with its nearest existing directory resolved (`/tmp/x/y` → `/private/tmp/x/y`), so a symlinked spelling matches. */
+function resolvedParent(path: string): string {
+  const parent = dirname(path);
+  if (parent === path) return path;
+  const resolved = real(parent);
+  return join(resolved === parent ? resolvedParent(parent) : resolved, basename(path));
+}
+
 /** The confinement for this daemon, or undefined where the box itself is the wall. */
 export function confinementFor(options: ConfinementOptions): Confine | undefined {
   if (!options.headless) return undefined;
@@ -132,8 +169,8 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return { privateTmp: dir };
   };
-  const rules = () => {
-    const repositories = options.roots().list();
+  const rules = (context?: ConfineContext) => {
+    const repositories = (context?.roots !== undefined ? options.roots().narrowed(context.roots) : options.roots()).list();
     const writable = repositories.filter(entry => entry.mode === "rw").map(entry => entry.path);
     const home = options.workDir !== undefined && options.workDir !== "" ? options.workDir : writable[0];
     const port = options.egressPort();
@@ -144,6 +181,7 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
       readOnly: repositories.filter(entry => entry.mode === "ro").map(entry => entry.path),
       loopbackPorts: port === undefined ? [] : [port],
       hideCredentials: true,
+      confineReads: true,
       ...(options.screenOpen === true ? SCREEN_WALL : {}),
       ...privateTmp(),
     };
@@ -164,13 +202,14 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
             "Nothing was started. The person can fix the sandbox on this machine; there is no way to run bare."
         );
       }
-      const wrapped = sandbox.wrap(command, args, { ...rules(), ...(context.cwd !== undefined ? { runIn: context.cwd } : {}) });
+      const wrapped = sandbox.wrap(command, args, { ...rules(context), ...(context.cwd !== undefined ? { runIn: context.cwd } : {}) });
       const env = stateEnvironment(join(stateRoot(), stateName(context.actor)));
       options.log(`confinement: ${who(context)} under ${wrapped.mechanism}`);
       return { command: wrapped.command, args: wrapped.args, wrapped, env };
     },
     violations(wrapped, result, context) {
-      const block = sandboxViolations(wrapped, { code: result.exit_code, stderr: result.stderr }, widen(context));
+      const reads = refusedReads(wrapped, result.stderr);
+      const block = sandboxViolations(wrapped, { code: result.exit_code, stderr: result.stderr }, `${reads}${widen(context)}`, reads !== "");
       if (block !== undefined) options.log(`confinement: refused by the sandbox, ${who(context)} (exit ${result.exit_code}): ${result.stderr.trim().split("\n").at(-1)?.slice(0, 200) ?? ""}`);
       return block;
     },

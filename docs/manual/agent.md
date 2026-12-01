@@ -25,12 +25,14 @@ Configure.
 ### In the app
 
 - **Make an agent:** press `+` on the first sandbox heading in the sidebar. Write one, or pick one *From
-  catalog*. To make one from a saved agent, use the sidebar *Templates* button.
+  catalog*. It is made in your sandbox, whichever agent is open; the panel says where, and lists any
+  other running sandbox you may choose instead. To make one from a saved agent, use the sidebar *Templates* button.
 - **Configure it:** pick the agent and press *Configure*. The *Settings* tab has its name, role
   label, Teams (comma separated), sandbox, persona, tools and standing files.
 - **See its versions:** Configure → *History*. Tick two versions and press *Compare ticked*, or
   press *Go back to this version*.
 - **Pause it:** Settings → Team → Agents → *Pause*. *Resume* lets it work again.
+- **Send now:** Press *Send now* on one of your unread messages, or type and press ⌘/Ctrl+Enter while the agent is busy; it reads the queue in order, cutting the current step short if possible and discarding any unfinished reply, just as Stop does.
 
 ### In a chat
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
+import { withDesktopClipboard } from "./desktop-clipboard.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
 import { tr } from "../i18n/messages.ts";
@@ -81,7 +82,7 @@ test("GitHub shows the installation callback and provider switching replaces the
   assert.equal(callback.hidden, true);
 });
 
-test("an offline local computer has in-panel recovery actions instead of desktop controls", () => {
+test("an offline local computer has in-panel recovery actions instead of desktop controls, on both tabs", () => {
   const body = el("div"), pane = el("aside"), toggle = el("button");
   const nodes = { "screen-body": body, screen: pane, "screen-toggle": toggle };
   const box = { id: "own", name: "My computer", connected: false };
@@ -90,18 +91,235 @@ test("an offline local computer has in-panel recovery actions instead of desktop
   const context = vm.createContext({
     el, t, $: (id: keyof typeof nodes) => nodes[id], document: { querySelectorAll: () => [] },
     chat: { agentId: "ada" }, next: { view: "chat", agents: { ada: agent } }, boxes: { own: "own" },
-    boxById: () => box, canOperateInstallation: () => true,
+    boxById: () => box, canOperateInstallation: () => true, getJson: () => { throw new Error("a stopped sandbox is not asked for its files"); },
     startBox: () => { starts++; }, navigateView: (key: string) => { view = key; },
   });
   vm.runInContext(NEXT_SCREEN_JS, context);
-  vm.runInContext("screen2.open = true; renderScreen()", context);
-  assert.equal(body.querySelector("h2")!.textContent, "Sandbox not connected");
-  assert.match(body.querySelector("p")!.textContent, /My computer/);
-  assert.equal(body.querySelector("iframe"), undefined);
-  assert.equal(body.querySelector(".desk"), undefined);
-  const [start, computers] = body.querySelector(".acts")!.children;
-  start!.handlers.get("click")!();
-  computers!.handlers.get("click")!();
-  assert.equal(starts, 1);
+  for (const tab of ["desktop", "files"]) {
+    vm.runInContext(`screen2.open = true; screen2.tab = "${tab}"; renderScreen()`, context);
+    assert.equal(body.querySelector("h2")!.textContent, "Sandbox not connected");
+    assert.match(body.querySelector("p")!.textContent, tab === "files" ? /Connect My computer to see its files/ : /Connect My computer to see its desktop/);
+    assert.equal(body.querySelector("iframe"), undefined);
+    assert.equal(body.querySelector(".desk"), undefined);
+    const [start, computers] = body.querySelector(".acts")!.children;
+    start!.handlers.get("click")!();
+    computers!.handlers.get("click")!();
+  }
+  assert.equal(starts, 2);
   assert.equal(view, "boxes");
+});
+
+test("the desktop page bridges text clipboard shortcuts and exposes touch controls without stealing terminal Ctrl+C", async () => {
+  type Handler = (event: Record<string, unknown>) => void;
+  const assertCapture = (name: string, handler: Handler, capture?: boolean) => {
+    if (name !== "blur") assert.equal(capture, true);
+    handlers.set(name, handler);
+  };
+  const handlers = new Map<string, Handler>(), copied: string[] = [];
+  const writes: unknown[] = [], timers: (() => void)[] = [];
+  let held = "already in the box", focused = true, terminal = false;
+  let reads = 0, gestureWrites = 0, rejectGesture = false;
+  class ClipboardItem {
+    constructor(readonly data: Record<string, Promise<Blob>>) {}
+  }
+  const navigator = { clipboard: { async writeText(text: string) {
+    if (!focused) throw new Error("Document is not focused");
+    copied.push(text);
+  }, async readText() { return "touch paste"; }, write([item]: ClipboardItem[]) {
+    gestureWrites++;
+    if (rejectGesture) throw new Error("Clipboard.write unavailable");
+    return item!.data["text/plain"]!.then(async blob => { copied.push(await blob.text()); });
+  } } };
+  const body = el("body"), status = () => body.children[0]!;
+  const document = { addEventListener: assertCapture, body, hasFocus: () => focused, createElement: (tag: string) => Object.assign(el(tag), { style: { cssText: "" }, onclick: () => {} }) };
+  const window = { addEventListener: assertCapture, parent: { navigator: { clipboard: {
+    async writeText(text: string) { copied.push(text); },
+  } } } };
+  const context = vm.createContext({
+    window, document, navigator, ClipboardItem, Blob, location: { pathname: "/desktop/b/another/3/vnc.html" },
+    matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }),
+    setTimeout: (fn: () => void, delay: number) => { assert.ok(delay > 0); return timers.push(fn); }, clearTimeout() {},
+    fetch: async (path: string, req: { method: string; body: string }) => {
+      assert.equal(path, "/desktop/b/another/3/clipboard");
+      assert.equal(req.method, "POST");
+      const body = JSON.parse(req.body);
+      if (body.text === undefined) {
+        reads++;
+        return { ok: true, json: () => ({ text: terminal && body.after === "ctrl+c" ? "" : held }) };
+      }
+      writes.push({ ...body });
+      if (body.text === "fail") return { ok: false, status: 503 };
+      held = body.text;
+      return { ok: true, json: () => body.text === "older box" ? { text: held } : { text: held, pasted: true } };
+    },
+  });
+  vm.runInContext(/<script>([\s\S]*)<\/script>/.exec(withDesktopClipboard("<html><body></body></html>", "zh"))![1]!, context);
+  const idle = () => new Promise(resolve => setImmediate(resolve));
+  let stopped = 0, prevented = 0;
+  const key = (key: string, modifiers: Record<string, boolean>) => handlers.get("keydown")!({
+    key, ...modifiers, stopImmediatePropagation: () => stopped++, preventDefault: () => prevented++,
+  });
+  const paste = (text: string) => handlers.get("paste")!({
+    clipboardData: { getData: (type: string) => { assert.equal(type, "text/plain"); return text; } },
+    preventDefault: () => prevented++,
+  });
+  const blur = () => handlers.get("blur")!({});
+  await idle();
+  blur();
+  await idle();
+  assert.deepEqual(copied, [], "opening the pane does not overwrite the local clipboard");
+  key("v", { ctrlKey: true, altKey: true });
+  key("V", { ctrlKey: true });
+  key("v", { metaKey: true });
+  assert.equal(stopped, 2);
+  assert.equal(prevented, 0, "the browser must still dispatch paste");
+  paste("");
+  paste("你好");
+  await idle();
+  assert.equal(prevented, 1);
+  assert.deepEqual(writes, [{ text: "你好", paste: true }]);
+  assert.equal(status().hidden, true, "confirmed paste does not show a toast");
+  blur();
+  await idle();
+  assert.deepEqual(copied, [], "the text just pasted is not echoed back");
+  held = "selected on the desktop";
+  const canvas = { closest: (selector: string) => selector === "#noVNC_container canvas" ? canvas : null };
+  handlers.get("pointerup")?.({ target: canvas });
+  handlers.get("keyup")?.({ target: canvas, key: "ArrowRight", shiftKey: true });
+  await idle();
+  assert.equal(timers.length, 0, "selecting replacement text does not schedule a copy");
+  assert.deepEqual(copied, []);
+  focused = false;
+  blur();
+  await idle();
+  assert.deepEqual(copied, [], "blur alone does not export a selection");
+  focused = true;
+  key("v", { ctrlKey: true });
+  paste("replacement text from the local clipboard");
+  await idle();
+  assert.deepEqual(writes.at(-1), { text: "replacement text from the local clipboard", paste: true });
+  key("c", { ctrlKey: true });
+  assert.equal(stopped, 3, "Ctrl+C still reaches the terminal");
+  timers.shift()!();
+  await idle();
+  assert.deepEqual(copied, [], "an unchanged clipboard is not exported");
+  terminal = true;
+  held = "selected in the terminal without copying";
+  key("c", { ctrlKey: true });
+  timers.shift()!();
+  await idle();
+  assert.deepEqual(copied, [], "a terminal interrupt does not export a changed selection");
+  terminal = false;
+  key("c", { ctrlKey: true });
+  held = "copied in the box";
+  assert.deepEqual(copied, [], "the sandbox gets time to handle the copy shortcut");
+  timers.shift()!();
+  await idle();
+  key("c", { metaKey: true });
+  timers.shift()!();
+  await idle();
+  assert.equal(stopped, 4, "Cmd+C is not sent to the Linux desktop");
+  assert.deepEqual(copied, [held], "Cmd+C does not export an unchanged selection either");
+  terminal = true;
+  for (const [keyName, modifiers] of [["C", { ctrlKey: true, shiftKey: true }], ["Insert", { ctrlKey: true }]] as const) {
+    key(keyName, modifiers);
+    held = "copied in a terminal with " + keyName;
+    timers.shift()!();
+    await idle();
+    assert.equal(copied.at(-1), held);
+    assert.equal(stopped, 4, "the terminal copy shortcut reaches the sandbox");
+  }
+  held = "new Cmd+C text";
+  const previousReads = reads;
+  key("c", { metaKey: true });
+  assert.equal(gestureWrites, 2, "the clipboard write starts inside each Cmd+C gesture, not the Linux shortcuts");
+  await idle();
+  assert.equal(reads, previousReads, "the sandbox clipboard is not read before the copy delay");
+  timers.shift()!();
+  await idle();
+  assert.equal(copied.at(-1), held);
+  rejectGesture = true;
+  held = "fallback when Clipboard.write throws";
+  key("c", { metaKey: true });
+  timers.shift()!();
+  await idle();
+  assert.equal(copied.at(-1), held);
+  rejectGesture = false;
+  context.ClipboardItem = undefined;
+  held = "fallback without ClipboardItem";
+  key("c", { metaKey: true });
+  timers.shift()!();
+  await idle();
+  assert.equal(copied.at(-1), held);
+  context.ClipboardItem = ClipboardItem;
+  terminal = false;
+  key("c", { ctrlKey: true });
+  held = "copied just before switching back";
+  focused = false;
+  blur();
+  timers.shift()!();
+  await idle();
+  assert.equal(copied.at(-1), held, "blur finishes an explicit copy in the app if possible");
+  focused = true;
+  terminal = true;
+  const [pasteButton, copyButton] = body.children[1]!.children as ReturnType<typeof document.createElement>[];
+  assert.deepEqual([pasteButton!.textContent, copyButton!.textContent], ["粘贴", "复制"]);
+  pasteButton!.onclick();
+  await idle();
+  assert.deepEqual(writes.at(-1), { text: "touch paste", paste: true });
+  copyButton!.onclick();
+  await idle();
+  assert.equal(copied.at(-1), "touch paste", "the Copy button exports even the last synchronized value");
+  held = "copied by touch";
+  copyButton!.onclick();
+  await idle();
+  assert.equal(copied.at(-1), held);
+  held = "";
+  copyButton!.onclick();
+  await idle();
+  assert.equal(copied.at(-1), "copied by touch", "an empty sandbox clipboard does not clear the local clipboard");
+  paste("older box");
+  await idle();
+  assert.equal(status().hidden, false);
+  assert.match(status().textContent, /沙盒的剪贴板.*Shift\+Insert.*粘贴/);
+  assert.match(status().textContent, /更新沙盒/);
+  paste("fail");
+  await idle();
+  assert.equal(status().hidden, false);
+  assert.match(status().textContent, /无法粘贴/);
+});
+
+test("the panel's Files tab reads the open agent's sandbox and says what it is, empty, or refused (INV-2493)", async () => {
+  const body = el("div"), nodes = { "screen-body": body, screen: el("aside"), "screen-toggle": el("button") };
+  const sandboxes = [{ id: "own", name: "Your sandbox", connected: true }, { id: "grok", name: "grok", connected: true }];
+  const asked: { path: string; answer: (got: unknown) => void; refuse: (error: Error) => void }[] = [];
+  const agents = { ada: { id: "ada", boxId: "own" }, sec: { id: "sec", boxId: "grok" } };
+  const context = vm.createContext({
+    el, t, $: (id: keyof typeof nodes) => nodes[id], document: { querySelectorAll: () => [] },
+    chat: { agentId: "sec" }, next: { view: "chat", agents }, boxes: { own: "own" },
+    boxById: (id: string) => sandboxes.find(box => box.id === id), bytes: (n: number) => `${n} B`,
+    getJson: (path: string) => new Promise((answer, refuse) => asked.push({ path, answer, refuse })),
+  });
+  vm.runInContext(NEXT_SCREEN_JS, context);
+  vm.runInContext(`screen2.open = true; screen2.tab = "files"; renderScreen()`, context);
+  assert.deepEqual(asked.map(row => row.path), ["/api/files?boxId=grok"], "the sandbox the Desktop tab shows, not the installation's own");
+  const text = () => JSON.stringify(body);
+  asked[0]!.answer({ root: "/w", path: "/w", entries: [{ name: "report.md", type: "file", size: 12 }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(text(), /Files in this sandbox's work folder.*report\.md/);
+  assert.doesNotMatch(text(), /Upload/, "an upload lands in the installation's own sandbox, so it is not offered beside another one's files");
+  vm.runInContext(`screen2.preview = "/w/report.md"; screen2.text = ""; renderScreen()`, context);
+  const links = body.children[0]!.querySelector(".acts")!.children.map(link => link.attributes.get("href") ?? (link as unknown as { href: string }).href);
+  assert.deepEqual(links, ["/api/file?boxId=grok&path=%2Fw%2Freport.md&download=0", "/api/file?boxId=grok&path=%2Fw%2Freport.md&download=1"]);
+  vm.runInContext(`screen2.preview = ""; chat.agentId = "ada"; renderScreen()`, context);
+  assert.equal(asked[1]!.path, "/api/files?boxId=own", "another agent brings its own sandbox");
+  asked[1]!.answer({ root: "/w", path: "/w", entries: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(text(), /No files here yet\. What the agent saves in its work folder appears here\./);
+  assert.match(text(), /Upload a file/);
+  vm.runInContext(`loadFiles("")`, context);
+  asked[2]!.refuse(new Error(tr("err.box-not-yours", "en")));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(text(), /open only to its members.*An admin can add you/);
+  assert.doesNotMatch(text(), /caller/);
 });

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: user-work
-     updated: 2026-11-20
+     updated: 2026-11-30
 -->
 # 99. A person's work: requests, work, and what happens inside it
 
@@ -198,50 +198,132 @@ their reading):
 
 | Part | What it says |
 |---|---|
-| Title | The action, as an imperative with its object. Its name says what is in the way: *Please do*, *Please approve*, *Please check* |
+| Title | The action, as an imperative with its object. Its name says what is in the way: *Please do*, *Please tell me*, *Please approve*, *Please check* |
 | What happened | Where the work got to |
 | Why you | Why it has to be this person |
 | How | The exact step, with a link or a location |
 | Meanwhile | What the agent keeps doing (§5, limit 4) |
-| Still yours to check | What was not verified; on a delivery this is the part the delivery order already requires ([delivery-report.ts](../src/host/delivery-report.ts)) |
+| Still yours to check | What was not verified; on a delivery this is the part the delivery order already requires ([delivery-report.ts](../src/host/delivery-report.ts)). A person is shown it as *Not verified* (*没有核实的*): the name the agent writes is its format, the plain fact is what is read (INV-2422) |
 
 It is written like a delivery: as labelled lines of the note on the task, read back on demand.
 Nothing is validated and nothing is refused. A note with no title line is not a request, and
 the fixed sentences of §4.1 and the plain note are shown, as before.
 
 **The names are how the agent writes, not what the person reads first.** At the default level
-(§6) the card is the action as its title, the agent's sentences as one running paragraph, what
-stays the person's to check set apart from it, and the buttons. The breakdown under the names is
-one click away, in the work's panel. A delivery that also asks is one card: the request's action
+(§6) the card is the action as its title and the buttons (INV-2422): the agent has just said the
+rest in the thread, and a card that said it again took two thirds of the conversation. One *Show
+more* away, in place, are the agent's sentences as one running paragraph and what it did not verify
+set apart from it. The breakdown under the names is in the work's panel. A delivery that also asks is one card: the request's action
 is its title and the delivery's short form says the rest, because the request's sentences and the
 delivery's parts tell the same facts; what was not done or not verified is on the card in every
 case. Files are one row of names. A chat is sent the same three things: the action, the running
 text, what stays theirs.
 
 **The buttons follow what is in the way, not the category.** Something only the person can do
-elsewhere: *I've done it / skip for now*. A go-ahead: the two outcomes in the agent's words
+elsewhere: *Done*. Words only the person can give (*Please tell me*:
+"paste the template", "which name?"): *Reply below* — no *Done*, since words are answered by
+replying (below). There is no *Skip* (INV-2491): it posted a canned sentence as the person's
+message and started a turn the agent spent deciding what a sentence nobody wrote meant. To have
+the agent go on without it, the person says so in the conversation, which answers the request;
+to set it aside quietly, *Remind me later*, which says nothing and starts nothing (INV-2398). A go-ahead: the two outcomes in the agent's words
 where it named them ("Send it" / "Don't send"), else *approve / refuse*; a refusal may carry a
 sentence of why and does not have to. A result to look at: *confirm and close / send back*, as
-§4 has it. Each can be put off to one of a few ready times, and is not asked about again until
-then. It grants nothing: what the policy gate holds is asked for by the gate, on its own card,
+§4 has it. Each can be put off (*Remind me later*) to one of a few ready times, and comes back
+then. Each button says in its title what follows; no paragraph under the buttons explains them, as a
+button that needs one is misnamed (INV-2422). It grants nothing: what the policy gate holds is asked for by the gate, on its own card,
 and no table of standing approvals is touched.
 
 **A person's word is written on the work it answers, and the agent hears it**
-(`src/host/person-word.ts`). A press, a reply typed while the card is on show (the box says
-"replying to: …", and one press detaches it), and a result sent back are each one write to the
-task. The host delivers it to the assignee in the conversation the work belongs to and starts
-its turn: the word of a person on waiting work, a reason for sending a result back included, is
-never left on the board for the agent to find. An acceptance, a drop, and what the host ends on
-its own start nothing.
+(`src/host/person-word.ts`). A press on the card, a reply written after pressing *Reply* on it,
+and a result sent back are each one write to the task. The host delivers it to the assignee in
+the conversation the work belongs to, under the work it answers, and starts its turn: the word
+of a person on waiting work, a reason for sending a result back included, is never left on the
+board for the agent to find (INV-2378). An acceptance, a drop, and what the host ends on its own
+start nothing.
 
-**What waits is one entry; what was settled is one line.** Everything an agent waits on the
-person for in a conversation — results, requests, a consent it holds — is one entry that stays
-above the conversation while the conversation scrolls under it: one card on show, "2 of 4", and
-the way to the next. It is redrawn in place as the work moves. Once answered, a card is one line
-among what was said — what was decided, by whom, when — read from the task's history wherever
-the answer was given, and the work's panel behind it holds everything the card said. Work the
-host ended with nobody's word has its line too. The line is about the newest wait: an agent that
-asks again has a card again. The inbox across agents stays the second way in.
+**Speaking in the conversation is the response to what the agent waits on there** (INV-2491;
+INV-2384 began it for requests for words). One rule, where there were three: a card answered only
+by its buttons or after *Reply*, a request for words answered by the next message, a question
+answered by the person speaking again. A person cannot keep three rules, and does not need to:
+in every chat product you answer by writing. On 2026-11-30 Chris answered a *Please do* request
+in his own words in the conversation and the card kept waiting, because he had not pressed
+*Reply* first.
+
+- **What is typed is the person's message, always** (INV-2379): their bubble in the thread,
+  delivered to the agent as they wrote it, once — never swallowed, never rerouted.
+- **It also settles the newest unanswered request** the agent wrote in that conversation, whatever
+  it asks — *Please do*, *Please tell me*, *Please approve*, *Please check* — when it waits on the
+  person who wrote (the person whose work it is, else whoever asked for the task; somebody else in
+  the sandbox speaking settles nothing, INV-2329/2340). It is written on the task as their word by
+  the same write a press on the card makes (`answerTyped`, `src/host/person-word.ts`), marked
+  `heard`, so the host does not deliver it a second time; the card becomes its answered line under
+  the bubble and leaves "needs you"; the agent's turn starts under the work the request is part of.
+  A message sent while the agent is busy settles it when it is admitted, before the agent reads it.
+  If the words did not settle the matter, the agent asks again, on a new card. Older requests keep
+  waiting; the agent may take them up in the same turn.
+- **Reply** on a card marks the box "replying to: …" for one message (× or Esc leaves it): the way
+  to answer one particular card among several, not a condition for being heard. On a request for
+  words its place is taken by *Reply below*, the card's first button, since the reply is all that
+  request can be answered with; on another request it is the one whose answer typing would not
+  reach.
+- **Never settled by typing**, because they are not answered with words: a result delivered for
+  acceptance (accepting ends a piece of work — *confirm and close*); and what is not a request on a
+  task at all — the policy gate's consent card and the local computer's command and write cards
+  (they grant a permission, which a sentence in passing must not), a secret asked for (it goes
+  into the vault, not the conversation), and a handover of the desktop. What the person says
+  beside them still reaches the agent; the cards stay. A request put off is not on show, and is
+  not settled by typing either; a message sent to other work in the conversation settles nothing.
+- A question an agent asked with `AskUser` follows the same rule: the person who was asked
+  speaking again in that conversation, typed or written on a card of the work it belongs to,
+  settles it; a wordless press or somebody else's words do not (`question-expiry.ts`, INV-2387).
+- In an outside chat a message reaches the agent as a chat task of its own, not as the next message
+  in the work the request is part of, so there a request is still settled by the agent moving it
+  on; the same rule there is separate work (INV-2402).
+
+**What waits is one entry; what was said on it is the person's message.** Everything an agent
+waits on the person for in a conversation — results, requests, a consent it holds — is one entry
+at the end of the conversation, directly above the box the person types in, where what an agent
+asks stands in any chat: one card on show, "2 of 4", and the way to the next. It is redrawn in
+place as the work moves. The thread scrolls above it and ends where it begins, so it covers no
+message and is always on screen; a person reading the end stays at the end when it appears or
+grows. Folded (INV-2422) it is the card's title (two lines at most), what that kind must always show
+— a consent's action, a command's text in two lines, a field being typed in — and one row of
+buttons: about a quarter of the window, never over 200px. *Show more* or Esc opens and folds the
+rest, which scrolls inside the entry with the buttons kept in view; the thread keeps at least half
+the window either way. Keys reach the thread, then the entry, then the box. Being always
+on screen, it needs no pointer at the top of the conversation (INV-2383). Once answered, what
+the person wrote is their bubble in the thread at the time they wrote it, quoting the work it
+answers (read from the record where the agent heard it, `transcript.ts`); a decision with no
+words — confirmed, dropped, or ended by the host with nobody's word — is one line there. The
+work's panel holds everything the card said, and its badge says the agent's move once answered.
+The inbox across agents stays the second way in.
+
+**What the agent has not read yet says so** (INV-2386). A message the person sends while the
+agent cannot take it — a turn running, a pause, a hold — is their bubble at once, quieter, with
+"not read yet" under it, until a turn takes it: as steering at a round boundary, or by opening the
+next turn. The bus's queue is the one record of it (`agents/not-read-yet.ts`), so a reload shows
+the same, and `/api/v1` lists the ids as `Conversation.unreadSentIds`. An idle agent takes a
+message before the request that sent it is answered, so it is never marked; one the queue let go
+unread is said not to have reached the agent. **A message keeps its place** (INV-2495): until the
+record holds it, it stands at the end, below what the agent is saying now; what the agent said
+before a step stays where it was said, live and in the record alike (`transcript.ts` `live`), so
+taking the message in, the turn ending or a reload never puts it above anything that was on
+screen above it when it was sent.
+
+**A consent answered is a line where it was decided** (INV-2385). The policy gate's card asks
+for one exact action; once it is answered — on the page, in a chat, from a phone — or ended by
+the host (nobody answered in time, or nothing waits on it any more), the conversation holds one
+line at the time of the answer: what was allowed or refused, in the words the card showed, the
+exact text it covered one press away; for how long (this once, for this session, always); who
+answered — "you" for the reader — and through which door; and when. A refusal with a reason
+shows the reason. The line is read from the gate's own record (`policy.jsonl`, through
+`src/host/consent-record.ts`) and placed among what was said by the transcript's merge
+(`src/web/sent-in-thread.ts`), so it is there after a reload and for every person who may read
+the conversation. It belongs to the conversation holding the step that waited on it; a consent
+no step waited on (an extension's confirmation, a draft) to the conversation its answer was
+taken back to. It grants and reveals nothing the card did not. `/api/v1` does not carry it yet:
+a v1 message's id is its place among the drawn entries, so a line set among them would move the
+ids of the messages after it; it needs a message kind of its own whose id does not take a place.
 
 The card carries what was handed over — the files by name, the conclusion of a check of the
 result — and a picture, a recording or a text opens where the card stands. When the work is

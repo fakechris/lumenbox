@@ -54,6 +54,7 @@ let schemas: [String: (Data) throws -> Any] = [
     "Meta": { try decode(Components.Schemas.Meta.self, $0) },
     "Notification": { try decode(Components.Schemas.Notification.self, $0) },
     "OAuthStarted": { try decode(Components.Schemas.OAuthStarted.self, $0) },
+    "SendNow": { try decode(Components.Schemas.SendNow.self, $0) },
     "TurnStop": { try decode(Components.Schemas.TurnStop.self, $0) },
     "Upload": { try decode(Components.Schemas.Upload.self, $0) },
     "Work": { try decode(Components.Schemas.Work.self, $0) },

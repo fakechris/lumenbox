@@ -5,7 +5,7 @@
  * anyway, so a path jail here would be theatre. The container is the boundary.
  */
 
-import { Roots, parseRepositories, type Repository } from "./headless.ts";
+import { Roots, rootsFrom, type Repository } from "./headless.ts";
 import {
   constants,
   readdir,
@@ -83,17 +83,18 @@ const MEDIA_TYPES: Record<string, string> = {
   ".zip": "application/zip",
 };
 
-/** The directories this box may touch (INV-438); unrestricted unless BOXD_REPOSITORIES says. */
-let roots = new Roots(parseRepositories(process.env.BOXD_REPOSITORIES));
+/** The directories this box may touch (INV-438); unrestricted unless BOXD_REPOSITORIES or BOXD_REPOSITORIES_FILE says (INV-2393). */
+let roots = rootsFrom(process.env);
 export function setRoots(repositories: readonly Repository[]): void {
-  roots = new Roots(repositories);
+  const fixed = new Roots(repositories);
+  roots = () => fixed;
 }
 export function currentRoots(): Roots {
-  return roots;
+  return roots();
 }
 
 function requireInside(path: string, mode: "ro" | "rw"): string {
-  const refusal = roots.refusal(path, mode);
+  const refusal = roots().refusal(path, mode);
   if (refusal !== undefined) throw new Error(refusal);
   return path;
 }
@@ -107,6 +108,18 @@ function requirePath(path: string | undefined, field = "path"): string {
 
 function withinDownloadRoot(real: string, root: string): boolean {
   return real === root || real.startsWith(`${root}/`);
+}
+
+/**
+ * May a file be handed over here: inside the download root, or — on a box whose roots are restricted,
+ * the person's own machine — inside a root that allows this (INV-2394). There a file is handed between
+ * this computer and an agent's sandbox, and the roots are what the person connected. A container's
+ * roots are unrestricted, so there only the work directory is.
+ */
+function transferable(real: string, root: string, mode: "ro" | "rw"): boolean {
+  if (withinDownloadRoot(real, root)) return true;
+  const current = roots();
+  return current.restricted && current.refusal(real, mode) === undefined;
 }
 
 /**
@@ -126,7 +139,7 @@ async function requireDownloadable(path: string | undefined, workRoot?: string):
     throw new Error(`${requested} does not exist`);
   }
   const root = workRoot ?? await realpath(DOWNLOAD_ROOT).catch(() => DOWNLOAD_ROOT);
-  if (!withinDownloadRoot(real, root)) {
+  if (!transferable(real, root, "ro")) {
     throw new Error(
       `${requested} is outside ${DOWNLOAD_ROOT}. Only files under that directory can be handed ` +
         `over, because it is the one a person is allowed to browse and the one that survives a rebuild.`
@@ -156,22 +169,17 @@ export async function downloadFile(request: DownloadFileRequest): Promise<Downlo
 }
 
 /**
- * Puts a file into the work directory, verbatim.
- *
- * The other half of handing work over: a person gives the agent a document to work on. Confined the
- * same way as download, and for the same reason — this one is reachable by anyone with a UI token,
- * and an unconfined write is worse than an unconfined read.
- *
- * `realpath` on the *parent*, not the file, since the file is usually about to be created.
+ * Where an upload to `path` lands, checked (`realpath` on the *parent*, not the file, since the file is usually about to be created): inside the work tree (or a root that allows writing), and through an in-tree
+ * symlink to its target. Shared by a whole upload and a chunked one (upload-part.ts), so the two cannot confine differently.
  */
-export async function uploadFile(request: UploadFileRequest): Promise<UploadFileResult> {
-  const requested = requirePath(request.path);
+export async function uploadTarget(path: string): Promise<{ requested: string; destination: string }> {
+  const requested = requirePath(path);
   const parent = dirname(requested);
   const root = await realpath(DOWNLOAD_ROOT).catch(() => DOWNLOAD_ROOT);
   const realParent = await realpath(parent).catch(() => {
     throw new Error(`${parent} does not exist`);
   });
-  if (realParent !== root && !realParent.startsWith(`${root}/`)) {
+  if (!transferable(realParent, root, "rw")) {
     throw new Error(`${requested} is outside ${DOWNLOAD_ROOT}; only that tree accepts uploads`);
   }
   // And the destination itself, not only its parent. `writeFile` follows a symlink, so a name inside
@@ -192,7 +200,7 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
           `different name; writing through it would create a file outside ${DOWNLOAD_ROOT}.`
       );
     }
-    if (target !== root && !target.startsWith(`${root}/`)) {
+    if (!transferable(target, root, "rw")) {
       throw new Error(
         `${requested} is a symlink to ${target}, which is outside ${DOWNLOAD_ROOT}. Writing to it ` +
           `would change a file outside the work directory, so it is refused.`
@@ -200,6 +208,24 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
     }
   }
 
+  // Through an in-tree symlink, the write goes to its *target* (validated above), the
+  // same place a direct write would have landed — renaming onto the link itself would
+  // quietly replace the link with a plain file, which is a different edit than asked for.
+  const destination = existing?.isSymbolicLink() === true ? await realpath(requested) : requested;
+  return { requested, destination };
+}
+
+/**
+ * Puts a file into the work directory, verbatim.
+ *
+ * The other half of handing work over: a person gives the agent a document to work on. Confined the
+ * same way as download, and for the same reason — this one is reachable by anyone with a UI token,
+ * and an unconfined write is worse than an unconfined read.
+ *
+ * `realpath` on the *parent*, not the file, since the file is usually about to be created.
+ */
+export async function uploadFile(request: UploadFileRequest): Promise<UploadFileResult> {
+  const { requested, destination } = await uploadTarget(request.path);
   const bytes = Buffer.from(request.base64, "base64");
   if (bytes.length > MAX_DOWNLOAD_BYTES) {
     throw new Error(`${bytes.length} bytes is over the ${MAX_DOWNLOAD_BYTES}-byte upload limit`);
@@ -208,12 +234,6 @@ export async function uploadFile(request: UploadFileRequest): Promise<UploadFile
   // under the final name, and a torn file *looks* delivered — the reader that finds it
   // has no way to know bytes are missing. So the bytes land under a temporary name and
   // take the final name in one rename, which the filesystem makes atomic.
-  //
-  // Through an in-tree symlink, the write goes to its *target* (validated above), the
-  // same place a direct write would have landed — renaming onto the link itself would
-  // quietly replace the link with a plain file, which is a different edit than asked for.
-  const destination =
-    existing?.isSymbolicLink() === true ? await realpath(requested) : requested;
   const partial = `${destination}.${randomBytes(4).toString("hex")}.part`;
   try {
     await fsWriteFile(partial, bytes);

@@ -42,8 +42,10 @@ export function startHostEgress(options: HostEgressOptions): Promise<HostEgress>
     const proxy = startEgressProxy({ relay: options.relay, token: options.token, port: 0, calls, log: line => log(`host egress: ${line}`) });
     proxy.once("error", reject);
     proxy.once("listening", () => {
+      proxy.unref(); // what keeps a server's process alive is the server, not the proxy its host processes use
       const port = (proxy.address() as { port: number }).port;
       const mirror = (options.mirror ?? process.platform === "linux") ? mirrorOnUnixSocket(port, options.tmp ?? tmpdir()) : undefined;
+      mirror?.unref();
       resolve({
         port,
         calls,

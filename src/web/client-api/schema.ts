@@ -2,8 +2,7 @@
  * The client API's one schema source (docs/106 §4.1, S10): every resource, operation, scope and
  * error of `/api/v1` is declared here once (the errors in `errors.ts`, re-exported here). The OpenAPI document (`openapi.ts`, written to
  * `docs/api/v1.openapi.json`), the route table and request validation (`routes.ts`), the surface
- * ratchet's items (`scripts/surface-ratchet.mjs`) and the contract tests all read this file and
- * nothing else; a handler builds the resource this file names and never returns an internal object.
+ * ratchet's items (`scripts/surface-ratchet.mjs`) and the contract tests all read this file and nothing else; a handler builds the resource this file names, never an internal object.
  *
  * Inside v1 this file changes by addition only: a new operation, a new optional field, a new known
  * value. Each addition raises `API_REVISION`, which `npm run arch` insists on. A removal or a changed
@@ -19,7 +18,7 @@
 import { ERRORS, type ApiErrorCode } from "./errors.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 7;
+export const API_REVISION = 8;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -475,6 +474,7 @@ export const SCHEMAS = {
     title: text("Its first line, or the agent's name for `main`."),
     updatedAt: time("When something was last written in it."),
     running: flag("Whether the agent is in a turn in it now."),
+    unreadSentIds: list(text("A `messageId`."), "What a person sent here that the agent has not read yet, oldest first: queued behind what it is doing, or held. Absent when there is none."),
     canWrite: flag("Whether the caller may send in it: a driver's credential with `chat:write`."),
   }, ["id", "agentId", "agentName", "kind", "title", "running", "canWrite"]),
   ConversationPage: object("Conversations, most recently written first.", {
@@ -519,7 +519,7 @@ export const SCHEMAS = {
   }, ["items"]),
   SendMessage: request("A person's message to the agent. Sent twice with one `clientMessageId` (or one `Idempotency-Key`) within 24 hours, it reaches the agent once.", {
     clientMessageId: text("The client's own id for this message, kept across retries: a UUID.", { pattern: "^[A-Za-z0-9_-]{8,128}$" }),
-    text: text("The words.", { minLength: 1, maxLength: 20_000 }),
+    text: text("The words: empty only when `attachmentIds` names a file — a message of files alone.", { maxLength: 20_000 }),
     attachmentIds: list(text("An `Upload.id`."), "Files uploaded to this conversation to send with it (`POST /uploads`), at most 10."),
   }, ["clientMessageId", "text"]),
   CardAction: request("A press on a card the agent drew (ShowUI): it reaches the agent as the page's press does, and continues the work the card was drawn for.", {
@@ -539,6 +539,10 @@ export const SCHEMAS = {
     stopped: flag("Whether a turn was running in it to stop."),
     at: time("When."),
   }, ["conversationId", "stopped", "at"]),
+  SendNow: object("The sender asked that the agent read a queued message now.", {
+    messageId: text("The id from MessageSent.messageId."),
+    conversationId: text("The conversation."),
+  }, ["messageId", "conversationId"]),
   Upload: object("A file put in the conversation's sandbox, to send with a message by `id` within 24 hours.", {
     id: text("What `SendMessage.attachmentIds` names."),
     conversationId: text("The conversation it was uploaded to: only a message there sends it."),
@@ -920,6 +924,13 @@ export const OPERATIONS = [
     ].join(" "),
   },
   {
+    operationId: "sendNow", method: "POST", path: "/conversations/{id}/messages/{messageId}/send-now",
+    auth: "credential", scope: "chat:write", tier: "stable", response: "SendNow",
+    pathParams: [conversationParam, { ...idParam("queued message"), name: "messageId" }], errors: ["api-not-found", "api-role-needed", "api-idempotency-conflict"],
+    summary: "Ask the agent to read the sender's queued message now",
+    description: "Interrupts only the current step if possible, or waits for that step. Messages are read in order. Only the sender can do this, while the message is still queued.",
+  },
+  {
     operationId: "sendCardAction", method: "POST", path: "/conversations/{id}/card-actions", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "CardAction",
     pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed", "model-not-configured", "surface-work-unavailable"],
     summary: "Press a card's action",
@@ -985,15 +996,4 @@ export const OPERATIONS = [
 ] as const satisfies readonly Operation[];
 export type OperationId = (typeof OPERATIONS)[number]["operationId"];
 
-/** The codes every operation may answer, by what it needs: what the frame itself refuses with. */
-export function commonErrors(operation: Operation): ApiErrorCode[] {
-  const codes: ApiErrorCode[] = [];
-  if (operation.auth === "credential") codes.push("api-credential-needed", "api-credential-invalid", "api-credential-expired", "access-removed", "sign-in-limited");
-  if (operation.scope !== undefined) codes.push("api-scope-needed");
-  // Every POST reads a body, and a body that is not a JSON object (or not JSON) is refused with this code.
-  if ((operation.query ?? []).length > 0 || (operation.pathParams ?? []).length > 0 || operation.method === "POST" || operation.requestBody !== undefined) codes.push("api-param-invalid");
-  codes.push("api-param-unknown", "api-rate-limited", "api-internal");
-  // A conflict is the same key on another body: an operation that takes no body cannot have one.
-  if (operation.method === "POST") codes.push("api-idempotency-key-invalid", ...(operation.requestBody !== undefined || operation.upload === true ? ["api-idempotency-conflict" as const] : []));
-  return [...codes, ...(operation.errors ?? [])];
-}
+export { commonErrors } from "./errors.ts";

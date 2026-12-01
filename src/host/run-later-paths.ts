@@ -23,6 +23,7 @@
 
 import { posix } from "node:path";
 import { engineToolNames } from "./engine-tools.ts";
+import { isHostCommand } from "./local-tool-names.ts";
 
 /** Who runs the file afterwards. The words a person reads for each are in src/i18n (`ui.consent.runLaterBy.*`). */
 export type RunLaterBy = "git" | "assistant" | "editor" | "shell" | "packages" | "build" | "ci" | "system";
@@ -301,7 +302,7 @@ export function runLaterShellWrite(command: string): RunLaterFinding | undefined
  */
 export function runLaterOf(tool: string, input: Record<string, unknown>): RunLaterFinding | undefined {
   const ours = tool.startsWith("engine:") ? engineToolNames(tool.slice("engine:".length)) ?? [] : [tool];
-  if (ours.includes("bash") || tool === "RunOnHost") return runLaterShellWrite(typeof input.command === "string" ? input.command : "");
+  if (ours.includes("bash") || isHostCommand(tool)) return runLaterShellWrite(typeof input.command === "string" ? input.command : "");
   if (!ours.includes("write_file") && !ours.includes("edit_file")) return undefined;
   const path = typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : "";
   const entry = runLaterPath(path);

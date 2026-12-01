@@ -37,7 +37,7 @@
 | 沙盒 | 设置 → 沙盒；沙盒栏里的 `+ box` | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | 沙盒在线 · 沙盒不可用 | [沙盒](box.zh.md) |
 | 智能体 | 侧栏 `+`；配置；设置 → 团队 → 智能体 | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | 运行中 · 等你处理 · 已暂停 | [智能体](agent.zh.md) |
 | 团队 | 配置 → 团队；侧栏里的 `teams` | `团队` | — | 在或不在某个智能体上 | [智能体](agent.zh.md) |
-| 小队 | 新建智能体 → 从目录添加 | — | — | 在目录中 · 已添加 | [模板](templates.zh.md) |
+| 团队模板 | 新建智能体 → 从模板新建 | — | — | 可选 · 已新建 | [模板](templates.zh.md) |
 | 模板 | 侧栏 模板 → 套用到 | — | `agentbox template import`, `share`, `download` | 已暂存 · 已套用 | [模板](templates.zh.md) |
 | 配置版本 | 配置 → 历史；`config vN` 标签 | — | — | 生效中 · 从下一轮起生效 | [智能体](agent.zh.md) |
 | 工具权限 | 配置 → 工具 标签 | — | — | 允许 · 先问我 · 关闭 | [确认](approvals.zh.md) |
@@ -53,6 +53,8 @@
 | 分工 | 任务详情 → 分工；分支挂在各自的线程下 | — | — | 已发出 · 已开始 · 已隔离 · 已汇报 · 已合并 · 已放弃 | [任务与记录](tasks-and-records.zh.md) |
 | 记录 | 工作面板的诊断标签页 | — | `agentbox usage`, `audit export`, `scan-records` | 只追加 | [任务与记录](tasks-and-records.zh.md) |
 | 确认 | 聊天里的确认卡片；设置 → 我的 | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | 等待中 · 已允许 · 已拒绝 · 已过期 | [确认](approvals.zh.md) |
+| 连接的文件夹（本机） | 设置 → 本机，只在那台Mac上的应用里 | — | `agentbox host up --repo`（单独的原生环境） | 只读 · 可修改；在线 · 不在线 | [本机](this-computer.zh.md) |
+| 要的密钥 / 设置 | 输入框上方智能体的那张卡片；设置 → 团队 → 密钥 | 一条指向应用的消息 | — | 只在本机上 · 也在它的沙盒里 · 先不给 | [密钥](secrets.zh.md) |
 | 凭据检查 | “开始前需要”卡片 | `… 开始前需要：` | — | 缺失 · 即将过期 · 已就位 | [确认](approvals.zh.md) |
 | 例行任务 | 自动化；设置 → 团队 → 例行任务 | `定时` | `agentbox routines runs <slug>` | 关闭 · 观察 · 自动；已暂停 | [自动化](automations.zh.md) |
 | 目标 | 设置 → 监督 | `/goal <text>` | MCP `goal_start` | 进行中 · 验证中 · 已暂停 · 已完成 · 已清除 | [监督](supervision.zh.md) |
@@ -79,7 +81,7 @@
 
 ## X 和 Y 有什么区别？
 
-**团队、小队和默认智能体。** *团队*是给同一个沙盒里的智能体贴的标签，让它们列在一起；一个智能体最多可以在 5 个团队里。*小队*是目录里的一个条目，一步添加多个智能体，作为一个团队。*默认智能体* 负责回答渠道里没有点名任何人的消息；你在设置 → 渠道里为每个渠道分别设置它。
+**团队、团队模板和默认智能体。** *团队*是给同一个沙盒里的智能体贴的标签，让它们列在一起；一个智能体最多可以在 5 个团队里。*团队模板*是一次新建多个智能体的模板，新建出来的是一个团队。*默认智能体* 负责回答渠道里没有点名任何人的消息；你在设置 → 渠道里为每个渠道分别设置它。
 
 **目标和任务。** *任务*是看板上的一项工作，有状态和历史。*目标*是处理一个任务的一种方式：`/goal <text>` 先起草一份检查清单，一轮接一轮地推进，到预算时暂停，检查通过时完成。每个目标都挂在一个任务上；大多数任务没有目标。
 
@@ -99,15 +101,15 @@
 
 | 团队 | 用来做什么 | 智能体 | 记录在案的成本 | 页面 |
 |---|---|---|---|---|
-| ship（研发小队） | 代码：一份规格、一次改动、一次由别人做的评审 | Mo, Lin, Heng | 一个评审者的几轮 | [ship](teams/ship.zh.md) |
-| media-desk（内容小队） | 内容：一份素材变成一篇文章、一条笔记和一份脚本 | Jian, He, Jing | 尚未测量 | [media desk](teams/media-desk.zh.md) |
+| ship（研发团队） | 代码：一份规格、一次改动、一次由别人做的评审 | Mo, Lin, Heng | 一个评审者的几轮 | [ship](teams/ship.zh.md) |
+| media-desk（内容团队） | 内容：一份素材变成一篇文章、一条笔记和一份脚本 | Jian, He, Jing | 尚未测量 | [media desk](teams/media-desk.zh.md) |
 | 入门团队 | 你的群的第一联系人、调研、机器操作和检查 | Ada, Rex, Ops, Vera | docs/83 测量过的几次运行 | [入门团队](teams/starter.zh.md) |
 
 ## 页面
 
 概念：[沙盒](box.zh.md) · [智能体](agent.zh.md) · [渠道](channels.zh.md) ·
 [模板](templates.zh.md) · [skill](skills.zh.md) · [记忆](memory.zh.md) ·
-[任务与记录](tasks-and-records.zh.md) · [确认](approvals.zh.md) ·
+[任务与记录](tasks-and-records.zh.md) · [确认](approvals.zh.md) · [密钥](secrets.zh.md) ·
 [自动化](automations.zh.md) · [监督](supervision.zh.md)。
 
 团队：[ship](teams/ship.zh.md) · [media desk](teams/media-desk.zh.md) · [入门团队](teams/starter.zh.md)。

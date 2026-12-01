@@ -47,7 +47,8 @@ export interface GoalTurnReport {
   conversation?: string;
   how: string;
   /** A bounded execution slice ending normally, distinct from an execution failure. */
-  stopReason?: "turn_budget" | "rounds" | "spend_limit";
+  stopReason?: "turn_budget" | "rounds" | "spend_limit" | "person";
+  yieldedToPerson?: true;
   /** Whether any tool outside the bookkeeping set ran. */
   worked: boolean;
   /** The turn's final text, when it had one. Delivered only for a finish-only turn. */
@@ -305,6 +306,13 @@ export class GoalLoop {
       return;
     }
 
+    if (report.yieldedToPerson) {
+      this.deps.tasks.setPursuit(task.id, current => ({
+        ...current, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
+      }), "continuation yielded to a person's Send now");
+      return;
+    }
+
     if (marker.finishOnly === true) {
       const reason = marker.reason ?? "continuations";
       this.deps.tasks.setPursuit(task.id, current => ({ ...current, status: "paused", pausedReason: reason, spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) } }), `paused: ${reason}, after a finish-only turn`);
@@ -320,6 +328,14 @@ export class GoalLoop {
       return;
     }
 
+    // A person pressed Stop (INV-2421): the request waits for them, not for a retry thirty seconds on.
+    if (report.stopReason === "person") {
+      this.deps.tasks.setPursuit(task.id, current => ({
+        ...current, status: "paused", pausedReason: "person",
+        spent: { ...current.spent, activeMs: current.spent.activeMs + elapsed, cost: Math.max(current.spent.cost, cost) },
+      }), "paused: a person pressed Stop");
+      return;
+    }
     const budgetSlice = report.how === "incomplete" && report.stopReason === "turn_budget";
     if (report.how !== "done" && report.how !== "silent" && !budgetSlice) {
       const failures = (pursuit.spent.errorStreak ?? 0) + 1;

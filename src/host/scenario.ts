@@ -1,6 +1,7 @@
 import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, continueAcrossBudget, longRequestLimits } from "./long-request.ts";
-import { taskAttentionChanged, taskWorkId } from "./task-attention.ts";
+import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
+import { workOf } from "./person-word.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
 /**
@@ -48,10 +49,10 @@ import { Rememberer, readsExternalContent, summariseExchange, turnReadOutside } 
 import { compileSurface, type SurfaceRecord } from "./show-ui.ts";
 import type { Skill } from "./skills.ts";
 import type { SpendLimits } from "./spend-limits.ts"; import type { PersonRecords } from "./person.ts";
-import type { TaskStore } from "./tasks.ts"; import { watchDependencies } from "./task-deps.ts"; import { watchPersonWord } from "./person-word.ts";
+import type { TaskStore } from "./tasks.ts"; import { watchDependencies } from "./task-deps.ts";
 import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { fakeModel } from "./testing/fake-model.ts";
-import { runTurn, type TurnEvent } from "./turn.ts";
+import { runTurn, TurnAborted, type TurnEvent } from "./turn.ts";
 import type { ToolPermissions } from "./tool-permissions.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import type { Vault } from "./vault.ts";
 
@@ -135,7 +136,7 @@ export interface EpisodeResult {
 }
 
 /** A box that keeps its files in a Map, so a scenario can assert on what landed. */
-function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void): BoxClient {
+function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void, shell?: BoxClient["exec"]): BoxClient {
   const box = {
     ...overrides,
     exec: async (command: string) => {
@@ -165,11 +166,11 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
       wrote?.(path, content); // after the write has landed: throwing here is an acknowledgement that never arrived
       return { path, bytes: content.length };
     },
-    readFile: async (path: string) => {
+    readFile: overrides.readFile ?? (async (path: string) => {
       const content = files.get(path);
       if (content === undefined) throw new Error(`${path} does not exist`);
       return { path, content, total_lines: content.split("\n").length, truncated: false };
-    },
+    }),
     // What delivery reads: the file exactly, so the delivery gate checks what a person would get.
     downloadFile: async (path: string) => {
       const content = files.get(path);
@@ -187,6 +188,7 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
         .filter(name => name.startsWith(path))
         .map(name => ({ name: name.slice(path.length).replace(/^\//, ""), type: "file", size: 0 })),
     }),
+    ...(shell !== undefined ? { exec: shell } : {}), // a shell that takes its time (INV-2421); `box.exec` stays the memory box's
   };
   return new Proxy(box, {
     get: (target, property) =>
@@ -335,6 +337,9 @@ export interface EpisodeOptions {
   provider?: ProviderProfile;
   /** A policy gate every tool call is checked against (INV-753); absent means allow, as before. */
   policy?: PolicyGate;
+  /** This computer's folders and a daemon (INV-2394), or one made for the front agent once it exists; absent: nothing on this computer is reachable. */
+  local?: import("./local-reach.ts").LocalReach | ((frontId: string) => import("./local-reach.ts").LocalReach);
+  hostRunner?: import("./host-runner.ts").HostRunner;
   claims?: import("./claims.ts").Claims;
   /** The kind of box the team lives in; `host` is the person's own machine (INV-438, INV-1700). */
   boxKind?: "docker" | "attached" | "host";
@@ -371,6 +376,8 @@ export interface EpisodeOptions {
   goalGate?: (context: { bus: AgentBus; registry: AgentRegistry; tasks: TaskStore | undefined; files: Map<string, string> }) => GoalGate;
   /** Files the box starts with. */
   files?: Record<string, string>;
+  /** The box's shell, instead of the memory box's: a command that takes its time (INV-2421). */
+  shell?: BoxClient["exec"];
   /** Stops an episode that will not settle. Default 200. */
   maxRounds?: number;
   /**
@@ -410,6 +417,8 @@ export interface EpisodeOptions {
    * `say` is one line of `says`, with the same after-turn bookkeeping, for a drive that
    * needs to change the world between turns.
    */
+  /** Where AskSecret goes: the server's own asker over the episode's vault (INV-2496); absent, nowhere to ask. */
+  askSecret?: import("./tools.ts").ToolContext["askSecret"];
   /** Where a question goes besides the page: a scenario with chat doors passes it to them (INV-2221). */
   askUser?: (input: { agentId: string; agentName: string; question: string }) => string | undefined;
   drive?: (context: { bus: AgentBus; registry: AgentRegistry; frontId: string; files: Map<string, string>; surfaces: ReadonlyMap<string, SurfaceRecord>; say: (line: string) => Promise<void> ; goalLoop?: GoalLoop }) => Promise<void>;
@@ -425,7 +434,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   const home = mkdtempSync(join(tmpdir(), "agentbox-scenario-"));
   const registry = new AgentRegistry(home);
   const files = new Map<string, string>(Object.entries(options.files ?? {}));
-  const box = memoryBox(files, options.box ?? {}, options.wrote);
+  const box = memoryBox(files, options.box ?? {}, options.wrote, options.shell);
   // The real mirror over the memory box, so the standing files (INV-777) land where the tools
   // and the prompt expect them, exactly as the orchestrator syncs them.
   const mirror = new MemoryMirror({ registry, box: () => box });
@@ -450,6 +459,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   // The agents' own ask-before settings (INV-1664), read from this episode's roster as the orchestrator reads its own.
   if (options.policy !== undefined && options.policy.agentPermissions === undefined) options.policy.agentPermissions = (agentId, turnId) => permissionsInEffect(registry, agentId, turnId); // held per turn (INV-1669)
   const front = registry.list()[0]!;
+  const local = typeof options.local === "function" ? options.local(front.id) : options.local;
   for (const entry of options.history ?? []) registry.appendTranscript(front.id, entry);
 
   // One responder for both wires: the turn loop streams, the summariser and the memory
@@ -529,8 +539,9 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     await runTurn(record, inbound, signal, {
       client,
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
-      ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}),
+      ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
+      hostRunner: options.hostRunner,
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
       ...(options.turns !== undefined ? { turns: options.turns } : {}),
       ...(options.usage !== undefined ? { usage: options.usage } : {}),
@@ -548,7 +559,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       resolution: undefined,
       ...(options.selectMemory !== undefined ? { selectMemory: options.selectMemory } : {}),
       ...(options.display !== undefined ? { displayIndex: options.display } : {}),
-      ...(options.vault !== undefined ? { vault: options.vault } : {}),
+      ...(options.vault !== undefined ? { vault: options.vault } : {}), ...(options.askSecret !== undefined ? { askSecret: options.askSecret } : {}),
       ...(options.skills !== undefined ? { skills: typeof options.skills === "function" ? options.skills() : options.skills } : {}),
       conversation,
       syncStanding: (agentId: string) => mirror.sync(agentId),
@@ -576,7 +587,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       },
       continueAcrossBudget: (slice: BudgetSlice) => options.tasks !== undefined && goalLoop !== undefined && continueAcrossBudget(options.tasks, slice, longRequestLimits(options.longWork)),
       ...(goalGate !== undefined ? { goalGate } : {}),
-    } as never);
+    } as never).catch(error => { if (!(error instanceof TurnAborted)) throw error; }); // an outcome, as the orchestrator has it
   }, event => {
     options.onBusEvent?.(event);
     if (event.type === "turn_finished") goalLoop?.onTurnFinished(event.agentId);
@@ -597,9 +608,9 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         })
       : undefined;
   // A task whose last blocker closed wakes its assignee (INV-1740), wired as the orchestrator wires it.
-  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", taskWorkId(task,bus)); });
+  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", workOf(task)); });
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
-  if (options.tasks !== undefined) watchPersonWord(options.tasks, id => registry.has(id), (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", undefined, true); });
+  if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
   options.tasks?.onChange(task => taskAttentionChanged(bus, task));
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.

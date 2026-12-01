@@ -75,6 +75,7 @@ function sentRow(entry) {
 
 /** Whether the newest thing in the thread is the person's own request: then what runs now is theirs to watch. */
 function ownTurn() {
+  if ((chat.unread || []).some(function (entry) { return entry.sending; })) return true; // just sent here, and not in the record yet (INV-2367)
   for (var i = chat.entries.length - 1; i >= 0; i--) {
     var entry = chat.entries[i];
     if (entry.kind === "background") return false;
@@ -96,7 +97,7 @@ function planIsMine() {
 /** Work nobody asked for in this conversation, as one line: how much there was, and the way into it. */
 function backgroundRow(entry, conversation) {
   var box = el("details", "fold"), body = el("ul"), when = entry.to || entry.from;
-  box.appendChild(el("summary", "", t("ui.next.chat.background", { turns: entry.turns, steps: entry.steps }) + (when ? " · " + agoText(when) : "")));
+  box.appendChild(el("summary", "", t("ui.next.chat.background", { turns: tCount("ui.next.diag.turns", entry.turns), steps: tCount("ui.next.chat.steps", entry.steps) }) + (when ? " · " + agoText(when) : "")));
   box.appendChild(el("div", "why", t("ui.next.chat.backgroundWhy")));
   box.appendChild(body);
   box.addEventListener("toggle", function () {
@@ -119,6 +120,13 @@ function backgroundRow(entry, conversation) {
 
 /** How a turn ended when the agent did not end it: stopped by the person, or out of its allowance. The host's own words are behind the line. */
 function statusRow(entry) {
+  // Stopped (INV-2421) is a settled line like a consent's: what happened · who · when. The text is the host's note to the agent.
+  if (entry.what === "stopped") {
+    var line = el("div", "receipt");
+    line.appendChild(el("span", "mark-off", "■")); line.appendChild(el("span", "what", t("ui.next.chat.ended.stopped")));
+    line.appendChild(el("span", "why", t("ui.next.consent.you") + (entry.at ? " · " + agoText(entry.at) : "")));
+    return line;
+  }
   var box = el("details", "fold");
   box.appendChild(el("summary", "", t("ui.next.chat.ended." + entry.what)));
   box.appendChild(rich(entry.text, "report"));
@@ -177,35 +185,41 @@ function reportBlock(report, keys) {
  * Where the agent wrote what it needs (person-ask.ts), its action is the title and the delivery says the rest: the
  * request's own sentences are not stacked on the delivery's parts, which tell the same facts, and stand in the work's
  * panel. A result with no delivery to read shows those sentences instead. Where the agent wrote neither, the card is the
- * fixed line, why it waits and the note, as before. What was not done or not verified is on the card in every case.
+ * fixed line, why it waits and the note, as before. What was not done or not verified is on the card in every case, one
+ * "Show more" away where the card waits above the box you type in (INV-2422): folded, it is the title and the decision.
  */
 function resultCard(row) {
   var card = el("div", "card-plain"), files = row.deliverables || [], report = row.report, maker = agentName(row.assigneeId), ask = row.ask;
   card.dataset.result = row.id;
   card.appendChild(el("div", "card-head", ask ? ask.title : t("ui.next.chat.review")));
-  if (!ask) signOffLines(row).forEach(function (line) { card.appendChild(line); });
-  card.appendChild(el("div", "why", row.title + " · " + originOf(row)));
-  if (report && report.parts) card.appendChild(reportBlock(report, REPORT_BRIEF));
+  var more = cardMore(card), open = el("button", "elsewhere", row.title + " · " + originOf(row));
+  if (!ask) signOffLines(row).forEach(function (line) { more.appendChild(line); });
+  // Which work this is, and the way into everything the card leaves out: the work's panel.
+  open.addEventListener("click", function () { openPanel(row.id); });
+  more.appendChild(open);
+  if (report && report.parts) more.appendChild(reportBlock(report, REPORT_BRIEF));
   else {
-    if (ask) askBrief(card, ask);
+    if (ask) askBrief(more, ask);
     if (report && report.note) {
-      if (!ask) card.appendChild(el("div", "why", t("ui.next.chat.reported", { name: agentName(report.by) || maker, when: agoText(report.at) })));
-      card.appendChild(reportBlock(report, REPORT_BRIEF));
+      if (!ask) more.appendChild(el("div", "why", t("ui.next.chat.reported", { name: agentName(report.by) || maker, when: agoText(report.at) })));
+      more.appendChild(reportBlock(report, REPORT_BRIEF));
     }
   }
-  embedInto(card, row);
-  if (files.length === 0 && !(report && (report.note || report.parts)) && !ask) card.appendChild(el("div", "why", t("ui.next.chat.noReport")));
-  resultActs(card, row);
+  embedInto(more, row);
+  if (files.length === 0 && !(report && (report.note || report.parts)) && !ask) more.appendChild(el("div", "why", t("ui.next.chat.noReport")));
+  resultActs(card, row, true);
   return card;
 }
 
 /**
- * Confirm, send back with a note, the details, put off; and the line saying what each leads to. The card and the inbox
- * row draw them from here (INV-2189). \`box\` carries data-result, which is how sending back finds its field again.
+ * Confirm, send back with a note, put off, each saying in its title what follows; the inbox row also has the details, which
+ * the card reaches through the work's name. The card and the inbox row draw them from here (INV-2189). \`box\` carries
+ * data-result, which is how sending back finds its field again.
  */
-function resultActs(box, row) {
+function resultActs(box, row, card) {
   var acts = el("div", "acts"), maker = agentName(row.assigneeId);
   var accept = el("button", "act-primary", t("ui.next.act.accept")), changes = el("button", "act", t("ui.next.act.changes")), open = el("button", "act", t("ui.next.act.details"));
+  accept.title = t("ui.next.need.title.accept"); changes.title = t("ui.next.need.title.changes", { name: maker });
   box.dataset.result = row.id;
   accept.addEventListener("click", function () {
     postJson("/api/tasks/update", { id: row.id, status: "done" }).then(function () { toast(t("ui.next.done.accepted")); refreshSoon(); }, failed);
@@ -224,7 +238,7 @@ function resultActs(box, row) {
     return;
   }
   changes.addEventListener("click", function () { chat.changing = row.id; render(); var field = document.querySelector("[data-result='" + row.id + "'] textarea"); if (field) field.focus(); });
-  acts.appendChild(accept); acts.appendChild(changes); acts.appendChild(open); acts.appendChild(laterButton(row.id, refreshSoon)); box.appendChild(acts);
-  box.appendChild(el("div", "why", t("ui.next.chat.reviewHint", { name: maker }) + " " + t("ui.next.need.hint.later"))); // what each press leads to, said, not a tooltip
+  acts.appendChild(accept); acts.appendChild(changes); if (!card) acts.appendChild(open);
+  acts.appendChild(laterButton(row.id, refreshSoon)); box.appendChild(acts);
 }
 `;

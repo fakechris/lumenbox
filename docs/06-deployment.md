@@ -2,7 +2,7 @@
      title: Deployment
      family: guide
      status: current
-     updated: 2026-11-28
+     updated: 2026-11-30
 -->
 # Deployment
 
@@ -27,10 +27,13 @@ sizing across Kubernetes clusters, box desktops and the Electron desktop app, se
 | 7777 | 0.0.0.0 in the container | `127.0.0.1:7777`, only with `--with-host` | The web UI |
 | 5900+N | container loopback | no | x11vnc per desktop |
 | 6080+N | container loopback | no | noVNC per desktop, proxied through 1337 |
-| 8791 | container loopback | no | The egress proxy |
+| 8791 | container loopback | no | The egress proxy for an agent's commands, when a relay is named |
+| 8792 | container loopback | no | The browser's egress proxy, on every box with a desktop: all of the browser's traffic, judged (§9) |
+| 9222+N | container loopback | no | A desktop browser's debugging port; boxd only, never the browser's own pages (§9) |
 | 8790 | the operator's machine | n/a | The egress relay |
 | 1337, 8790, 7777 | the gate container of a confined box | 1337 to `127.0.0.1`, ephemeral | Forwarding only: the daemon inwards, the relay and the web port outwards (§3.4) |
 | 7766 | the operator's tailnet IPv4 | n/a | The tailmsg door (docs/82), only when a `tailmsg` channel record exists |
+| 13386 | `127.0.0.1` on the Mac | n/a | This computer's native environment, started by the desktop app while "Let agents use this computer" is on (docs/96 §9) |
 
 Only 1337 and, in the self-contained shape, 7777 leave the container. Everything per-desktop is
 proxied, so adding a desktop does not need a port mapping decided at create time.
@@ -277,6 +280,39 @@ State it plainly, because a deployment decision depends on it.
   and one more when it closes (bytes each way, duration); the file rotates at 20 MB keeping one
   previous generation. The relay is a tunnel, so an HTTPS request's method and status are not
   seen there — only what crossed.
+- **The sandbox's browser is held to more, in every topology** (INV-2368). box-chrome sends all of
+  its traffic, loopback included, to a proxy boxd runs on `127.0.0.1:8792`, relay or not; WebRTC
+  may not send UDP around it. Each stream — a navigation, every redirect hop, a subresource, a
+  script's `fetch` or WebSocket — is judged by `browserDenied` (`src/egress/hard-deny.ts`) where its
+  name resolves: by the relay (the stream says `Class: browser`) when one is named, in the sandbox
+  when not. Refused: every address `forbiddenAddress` calls inside (this machine, private, carrier,
+  link-local and metadata, unspecified, in every spelling) and the host's names on every port, with
+  no channel exception — except private and carrier-internal addresses on a **personal**
+  installation: there the default is to open them (owner's decision, 2026-11-30), unless the Owner
+  turns on "Only open private sites I list" (`onlyListed` in `browser-sites.json`, ledger act
+  `box.browser-private`). The edition is `installation.mode` (`src/host/installation.ts`); anything
+  not positively `single-machine` is an organisation and lists. The host decides and sends the
+  result with each browser action (`0.0.0.0/0` and `::/0` ahead of the list, `privateRule` in
+  `src/host/browser-sites-store.ts`); the sandbox never decides, and the never-rules below hold in
+  both editions. **Private sites the browser may open** (Settings → Sandboxes, Admin only,
+  `<home>/browser-sites.json`, `src/egress/browser-sites.ts`) is the way through, relay or not: exact
+  host names, addresses and CIDRs, empty by default; each change is a `box.browser-sites` line in the
+  administration ledger. A listed name admits the private addresses it resolves to on that
+  connection (still pinned, so rebinding gains nothing); a listed address or CIDR the addresses in it.
+  The host sends the list with every browser action and boxd holds it in memory only — nothing on
+  the sandbox's disk, which an agent can write, decides it — so a change applies from the next
+  browser action, and a restarted daemon opens no private address until then. Through a relay the
+  list rides the stream (`Sites:`), and a private address the relay's own allow list names
+  explicitly (not `*`) is let through as well. No list reaches loopback, link-local and metadata,
+  the sandbox's gateway, the cluster's API server (`KUBERNETES_SERVICE_HOST`), its control ports
+  or the host's names — not even `0.0.0.0/0`.
+  The sandbox's own `localhost` is opened in the sandbox, except its daemon, 7777, the browsers'
+  debugging ports (9222+), VNC (5900+) and noVNC (6080+) and the proxies. The agent's result says
+  what was not opened and why. The agent's own commands keep the relay's ordinary rules above.
+  The host's `guardUrl` check before `browser_open` stays as the early refusal; a name the host
+  cannot resolve is passed on to be judged in the sandbox. Not covered: a browser registered from
+  outside (`BOXD_CDP_DISPLAY_<N>`, a controller's endpoint) is not box-chrome and uses its own
+  network; a relay older than this release ignores `Class: browser` and applies its ordinary rules.
 
 ### The host-side sandbox (INV-1344)
 
@@ -288,7 +324,7 @@ built in `src/host/host-sandbox.ts`:
   (`bwrap --ro-bind / /`, the writable paths bound back in, `--unshare-net --unshare-pid`),
   with `socat` bridging the allowed loopback port from a Unix socket into the namespace.
   Where neither can be applied the process is **refused with the reason**, never run bare.
-- **Rules.** Reads allowed. Writes only under the working directory (`hostExec.cwd`; an MCP
+- **Rules.** Reads allowed (for these two; the native environment box's are not, below). Writes only under the working directory (`hostExec.cwd`; an MCP
   server gets its own directory under the temp directory), the temp directory and
   `hostExec.allowWrite` / `mcpServers.<name>.allowWrite`. Never writable, even under a
   writable parent: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.kube`, `~/.netrc`,
@@ -298,8 +334,62 @@ built in `src/host/host-sandbox.ts`:
   speaks to the relay named by `AGENTBOX_EGRESS_RELAY` / `AGENTBOX_EGRESS_TOKEN` — the same two
   variables the box is handed — and so applies the relay's allow list, hard denials and
   resolved-address check to host commands too. A `RunOnHost` command's connections carry its
-  call token, so its refusals come back on the result (INV-1345). No relay configured means
-  **no network** for host processes; the rules say so.
+  call token, so its refusals come back on the result (INV-1345). With no relay configured, the
+  **desktop app runs its own** (INV-2391, `src/host/local-egress.ts`): the same relay in the server
+  process, on loopback, whose one box `this-computer` reaches the list of sites in Settings → 本机
+  — the `egressHosts` of the bundle named `this-computer`, `DEFAULT_HOSTS` (the npm and Python
+  registries and GitHub) until edited; an emptied list reaches nothing. Host commands, stdio MCP
+  servers and this computer's native environment (its daemon is handed the relay) all go through
+  it. Anywhere else with no relay configured, host processes have **no network**; the rules say so.
+- **Environment (INV-2404).** Built, not inherited: the server's own environment holds the model
+  keys, `AGENTBOX_UI_TOKEN` and whatever the shell that started it exported, and an approved
+  `env` would hand them to the model. A `RunOnHost` command, a stdio MCP server, and every
+  command, job and engine of this computer's native environment get `minimalEnv`
+  (`src/host/minimal-env.ts`): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`,
+  `TMPDIR`, `TZ`, `DISPLAY`/`WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR`, the proxy variables and the CA-bundle paths — then
+  what the caller adds on purpose: the egress proxy and the sandbox's variables, an agent's state
+  directories (native environment), the secrets the person granted for the call (`RunOnHost`'s
+  `secretEnv`), a server's `env` block (MCP; a value may be `${NAME}` to pass one variable of the
+  server's by name). A Docker box's processes keep the container's environment, which holds only
+  what `docker.ts` passed by name, less `SCRUBBED_ENV`.
+  **No login shell (INV-2408).** Commands used to start through a login shell (`sh -lc`,
+  `bash -lc`), which ran the person's profile files on every command: a key a profile `export`ed
+  was in the command's environment, and what it printed was in the output. Now the server (for
+  `RunOnHost`) and whatever starts the native environment's daemon (the app, `host up`, `node run`)
+  run the person's login shell **once**, interactive like their terminal, with its output captured,
+  and keep only `PATH`, read between two markers (`src/host/agent-shell.ts`, `loginPath`); nothing
+  else it printed or exported is kept or logged. Commands, jobs and engines then run in a plain
+  `bash -c` — no startup file read — over `minimalEnv` with that `PATH`, so `git`, `node`,
+  Homebrew's tools, nvm's and `pi`/`claude` still resolve. A Docker box keeps `bash -lc`: its
+  profile is the image's. With `confineReads` the shell startup files are no longer readable at
+  all. A `PATH` the profile sets later (a new terminal tab after an edit) is seen on the next start.
+- **Hooks (INV-2408).** A lifecycle hook (`~/.agentbox/hooks.json`) is the person's own command,
+  but its answer reaches the model (a block reason). It runs with `minimalEnv` of the server's,
+  `CLAUDE_PROJECT_DIR`, and the variables it names in `passEnv` (`{"type": "command",
+  "command": "…", "passEnv": ["GITHUB_TOKEN"]}`), not the server's whole environment. Hooks are not
+  part of the stable surface (docs/106 §3), so this changed without a deprecation; the release
+  note's Upgrading line says what a hook that read an inherited variable does now.
+- **Other processes' environments (INV-2408).** Measured 2026-11-30 with a throwaway node process
+  holding a fake key. **Linux:** bubblewrap's `--unshare-pid` with a fresh `/proc` shows a command
+  only its own processes: `/proc/<pid>/environ` of anything outside does not exist, `ps` lists
+  none — for a `RunOnHost` command and the native environment alike. **macOS:** `ps eww` and
+  `ps -E` are refused under Seatbelt (it will not start the setuid `ps`), but a program the command
+  builds itself reads another process's environment with `sysctl(KERN_PROCARGS2)`, and no Seatbelt
+  rule stops that: `(deny sysctl-read)` (which refuses `kern.ostype`), `(deny process-info*)`,
+  `mach-task-name` and `mach-priv-task-port` all leave it readable. The kernel withholds the
+  environment only of Apple's own platform binaries. So on macOS a confined command can read the
+  environment any process of the person's was **started** with — the server's, the app's, the
+  daemon's, their terminal's. What is done: the daemon starts from `minimalEnv` and its own
+  variables only (`headlessBoxdEnv`; the app no longer hands it its own environment), so its
+  environment holds no model key or `AGENTBOX_UI_TOKEN`; it does hold its own token, its relay's
+  token and its roots, which a confined command cannot use: its network is the egress proxy only,
+  never the daemon's port. What remains on macOS: the server's own start environment (from a
+  terminal it is that terminal's, keys included; from the app it holds `AGENTBOX_UI_TOKEN`, which
+  needs the loopback port a confined command cannot reach), and any other process of the person's.
+  Keys belong in Settings or the vault, not in the environment the server is started from.
+  **With the sandbox off** (`hostExec.sandbox: "off"`) nothing of this holds on either platform:
+  a command reads every same-user process's environment (`ps eww`, `/proc/<pid>/environ`); it
+  still does not inherit the server's, and runs no profile.
 - **What the model sees.** A failed command whose output looks like a refusal (EPERM, read-only
   file system, network unreachable…) gets a `<sandbox_violations>` block listing the rules in
   force, so `claude` failing to write `~/.claude` reads as "add it to `hostExec.allowWrite`"
@@ -308,6 +398,25 @@ built in `src/host/host-sandbox.ts`:
   `config.json` — the same class of decision as `hostExec.enabled`, and not one the Settings
   form offers. The form's `enabled`/`cwd` save merges into `hostExec` and no longer erases
   hand-written keys.
+- **The native environment box reads only what it was given (INV-2395).** The same sandbox runs
+  every command of a `kind: "host"` box (`agentbox host up`, `src/boxd/confinement.ts`) with
+  `confineReads`: reads only under its granted folders (ro and rw), its work, state and temp
+  directories, the system's directories and a measured list of places tools need to run
+  (`src/host/host-sandbox-reads.ts`: `~/.gitconfig`, `~/.nvm`, `~/.cargo`, bash's startup
+  files…), and never a token file there (`~/.npmrc`, `~/.cargo/credentials.toml`…) nor a
+  credential place. Seatbelt denies `file-read*` and allows those back; bubblewrap binds only
+  those into an empty read-only root instead of `--ro-bind / /`. A refused read carries the
+  `<sandbox_violations>` block naming the path and saying how the person adds the folder (Settings
+  → 本机, or `agentbox host up <name> --repo <folder>:ro`). `RunOnHost` and local MCP servers keep
+  the orchestrator's reads: each `RunOnHost` command is approved; an MCP server reads its own
+  install wherever it is.
+- **One agent's command reaches one agent's folders (INV-2394).** The desktop app's daemon holds
+  every agent's connected folders, so `local_run` sends, with each command, the folders connected
+  for the agent that asked (`ExecRequest.roots`); the daemon narrows its own roots to them
+  (`Roots.narrowed`), never widening — a folder it holds read-only stays read-only. Before the call
+  reaches the daemon the host has decided it (`localAccess`, then the policy gate with a `LocalAsk`).
+  `RunOnHost` from an agent with a folder is answered as `local_run`; `hostExec.cwd` was moved, once,
+  into a folder the default agent may change (docs/96 §10).
 - **Known gaps.** A hard link made outside the rules; on Linux the deny list covers only paths
   that exist when the process starts; the Seatbelt profile matches real paths, so every path is
   resolved before it is written into the profile (a `/var/folders` rule would silently miss
@@ -322,8 +431,9 @@ directly — measured 2026-11-19 on OrbStack: `curl` without the proxy variables
 for an internet name, an internet address, 169.254.169.254 and a loopback-bound port on this
 machine, with and without `sudo`.
 
-The relay decides only for traffic sent through it (the box's browser, and whatever an agent
-points at the proxy). A command in the box that connects directly is decided by the container
+The relay decides only for traffic sent through it (whatever an agent points at the proxy). The
+box's browser is judged in every row of the table below by its own proxy (§9, INV-2368); what the
+table measures is a command that connects directly. A command in the box that connects directly is decided by the container
 network alone, and that differs by platform. Probed from inside the running box with
 `curl -m 3` (exit 28 = timed out, 1 = connected to a non-HTTP service):
 

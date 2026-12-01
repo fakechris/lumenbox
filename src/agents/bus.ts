@@ -22,6 +22,9 @@ import { randomUUID } from "node:crypto";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
 import { readPause } from "./pause.ts";
+import { SEND_NOW, TurnInterrupt } from "./step-interrupt.ts";
+import type { BusEvent, PausedChain } from "./bus-event.ts";
+export type { BusEvent, PausedChain } from "./bus-event.ts";
 import {
   AgentNotFoundError,
   clampMessage,
@@ -43,16 +46,6 @@ export const DUPLICATE_SEND_WINDOW_MS = 10 * 60_000;
 export function teammateHopBudget(): number {
   const raw = Number(process.env.AGENTBOX_TEAMMATE_HOPS ?? 3);
   return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 3;
-}
-
-/** A chain the bus stopped: who was about to message whom, how deep, and when. */
-export interface PausedChain {
-  fromId: string;
-  fromName: string;
-  toId: string;
-  toName: string;
-  hops: number;
-  at: string;
 }
 
 /** Prefix that marks a turn as woken by a teammate rather than the user. */
@@ -97,7 +90,7 @@ export type TurnRunner = (
 interface ActiveTurn {
   workId?: string;
   principalId?: string;
-  controller: AbortController;
+  controller: TurnInterrupt;
   /** True while the running turn was started by the user, not by a wake. */
   userDriven: boolean;
   /** A person's work is moving in this turn — their message, or the host continuing it: side work yields (INV-1824). */
@@ -376,7 +369,7 @@ export class AgentBus {
   }
 
   /** Queues an inbound message and interrupts the recipient if it is priority. */
-  private enqueue(agentId: string, message: InboundMessage): number | undefined {
+  private enqueue(agentId: string, message: InboundMessage, onQueued?: (id: string) => void): number | undefined {
     // Recorded before it is queued, and before the sender is told anything. The other order would
     // acknowledge work that is not yet written down, which is the whole failure being fixed.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
@@ -398,6 +391,7 @@ export class AgentBus {
       }
     }
 
+    if (onQueued) { onQueued(message.id); return admission; }
     if (!message.priority && !personMessage(message)) return admission;
     if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return admission;
 
@@ -409,7 +403,7 @@ export class AgentBus {
     const running = this.active.get(key);
     if (running && !running.userDriven) {
       this.onEvent({ type: "turn_interrupted", agentId, reason: "priority_message" });
-      running.controller.abort();
+      running.controller.preempt();
     }
     return admission;
   }
@@ -483,6 +477,7 @@ export class AgentBus {
       goal?: GoalMarker;
       taskBinding?: TaskBinding;
       principalId?: string;
+      onQueued?: (id: string) => void;
       resumeOf?: ResumeMarker;
       work?: WorkStamp; workRelation?: "new" | "continue";
       audit?: import("../host/audit-context.ts").AuditContext;
@@ -507,7 +502,7 @@ export class AgentBus {
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
-    });
+    }, options.onQueued);
   }
 
   /**
@@ -599,7 +594,7 @@ export class AgentBus {
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
     else this.pending.set(agentId, left);
-    this.inbox?.start(taken.map(message => message.admission));
+    this.inbox?.start(taken.map(message => message.admission)); this.onEvent({ type: "steered", agentId, conversation, messageIds: taken.map(message => message.id) }); // read now (INV-2386)
     return taken;
   }
 
@@ -639,7 +634,7 @@ export class AgentBus {
    * so it opens a turn of its own once the conversation is free, where the agent reads it
    * as what it is: a late report, not an instruction.
    */
-  deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean): number | undefined {
+  deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string): number | undefined {
     const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // Retain a late result for diagnosis, consume it once, and never reinterpret it as new work.
@@ -655,6 +650,7 @@ export class AgentBus {
       priority: false,
       receivedAt: new Date().toISOString(),
       ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}), ...(asked === true ? { asked: true as const } : {}), // the card's standing (INV-1844)
+      ...(wordOf !== undefined ? { wordOf } : {}), // whose words these are, when a person's (INV-2387)
     });
     void this.wake(agentId);
     return seq;
@@ -749,6 +745,22 @@ export class AgentBus {
     }
     return [...stopped];
   }
+
+  sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined, principalOf?: (id: string) => string): boolean {
+    const messages = this.pending.get(agentId)?.filter(row => personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation) ?? [];
+    const message = messages.find(row => row.id === messageId && (row.principalId === principalId ||
+      (principalId !== undefined && row.principalId !== undefined && principalOf !== undefined && principalOf(row.principalId) === principalOf(principalId))));
+    const eligible = (row: InboundMessage) => this.workAttention?.eligible(agentId, conversation, row) !== false;
+    if (!message || !eligible(message)) return false;
+    const running = this.active.get(workerKey(agentId, conversation));
+    if (running?.controller.canSendNow) {
+      const steer = running.userDriven && messages.filter(eligible).every(row => isSteering(row) && row.principalId === running.principalId &&
+        (!this.userWork || row.work?.id === running.workId));
+      running.controller.abort(steer ? "steer" : "yield");
+      this.onEvent({ type: "step_interrupted", agentId, conversation, reason: SEND_NOW });
+    }
+    return true;
+  }
   workQueue(workId: string): {id:string;agentId:string}[] {
     return [...this.pending.entries()].flatMap(([agentId,rows])=>rows.filter(message=>messageWorkId(message)===workId).map(message=>({id:message.id,agentId})));
   }
@@ -800,7 +812,7 @@ export class AgentBus {
       await previous;
       if (this.pauseOf(agentId) !== undefined) return; // paused: its messages stay queued until a person resumes it (INV-1554)
 
-      const controller = new AbortController();
+      const controller = new TurnInterrupt();
       this.active.set(key, {
         controller,
         userDriven: options.userDriven ?? false,
@@ -966,32 +978,3 @@ export class AgentBus {
     return total;
   }
 }
-
-export type BusEvent =
-  | {
-      type: "message_sent";
-      fromId: string;
-      fromName: string;
-      toId: string;
-      toName: string;
-      priority: boolean;
-      text: string;
-    }
-  | { type: "turn_started"; agentId: string; conversation?: string; inboundCount: number }
-  | { type: "turn_finished"; agentId: string; conversation?: string }
-  | {
-      type: "turn_failed";
-      agentId: string;
-      error: string;
-      /**
-       * Messages still queued for this agent, which the failure did not consume.
-       *
-       * Reported because they are kept rather than discarded, and a queue nobody mentions is
-       * indistinguishable from work that was silently thrown away.
-       */
-      waiting: number;
-    }
-  | { type: "turn_interrupted"; agentId: string; reason: string }
-  | { type: "boundary_probe"; agentId: string; kind: string; detail: string }
-  /** The teammate chain budget stopped a send (INV-1277); the attention panel shows the pair. */
-  | ({ type: "chain_paused" } & PausedChain);

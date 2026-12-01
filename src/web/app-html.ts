@@ -4735,8 +4735,7 @@ document.getElementById("stop").addEventListener("click", function () {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ agent: current })
   }).then(function () {
-    // It takes effect at the next round boundary, not instantly — aborting mid-request would leave
-    // a tool call with no result. Said here so the delay does not read as the button not working.
+    // Now (INV-2421): the stream is cut and a wait ends; a step that cannot be cut short finishes first.
     feed("{{ui.app.stopping-2}} " + esc(nameOf(current)) + " {{ui.app.at-the-end-of-this}}", "warn");
   }).finally(function () { $("stop").disabled = false; });
 });

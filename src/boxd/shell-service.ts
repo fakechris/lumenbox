@@ -16,6 +16,8 @@ import { JobLimitError } from "./job-limits.ts";
 import { killTree } from "./process-tree.ts";
 import type { Confine } from "./confinement.ts";
 import type { WrappedCommand } from "../host/host-sandbox.ts";
+import { minimalEnv } from "../host/minimal-env.ts";
+import { agentShell } from "../host/agent-shell.ts";
 import { DURABLE_RESULT_CHARS, type ExecRequest, type ExecResult, type JobStartedResult } from "../protocol/index.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -302,6 +304,20 @@ export function withoutBoxToken(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
+ * The environment a command, job or engine an agent starts here begins from, before the request's
+ * own variables and the confinement's state directories go over it.
+ *
+ * In a container, the container's environment less the credentials below: the container is the
+ * wall, and it holds only what docker.ts passed it by name. On the person's own machine (`confine`
+ * set: the native environment, INV-1700) the daemon inherited whatever started it — the app's or a
+ * terminal's environment, keys included — so a command gets only `minimalEnv` of it (INV-2404), the
+ * rule `RunOnHost` follows. What an engine needs arrives in the request, by name (its relay variables).
+ */
+export function agentEnvironment(parent: NodeJS.ProcessEnv, confine: Confine | undefined): NodeJS.ProcessEnv {
+  return confine === undefined ? withoutBoxToken(parent) : minimalEnv(parent);
+}
+
+/**
  * Credentials no agent shell has a reason to see.
  *
  * The model API keys matter once the orchestrator runs inside the box: they would
@@ -336,9 +352,19 @@ export const SCRUBBED_ENV = [
   "AGENTBOX_TOKEN",
 ];
 
-function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}): string {
+/** A name a shell may export: what `own` below may name in a script, and nothing that could break out of it. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * `own` is the request's per-command variables (a granted secret, INV-2394/INV-2496), by name only: their values are in
+ * the process environment, never in the script. The saved state is restored around them (so a stale export of the same
+ * name cannot replace the value) and they are unset before the save, so the session file never holds one.
+ */
+function wrapForSession(command: string, key: string, explicitCwd?: string, pinned: Record<string, string> = {}, own: readonly string[] = []): string {
   const cwdFile = `/tmp/boxd-session-${key}.cwd`;
-  const envFile = `/tmp/boxd-session-${key}.env`;
+  // `.vars`, not the `.env` a daemon before INV-2404 saved (the daemon's whole environment) nor the `.exports` one
+  // before INV-2408 saved (what a login shell's profile exported): restoring either would hand a key back.
+  const envFile = `/tmp/boxd-session-${key}.vars`;
   // Per-call variables (INV-784) are set again after the saved environment is restored,
   // and left out of the save: the session remembers `cd` and `export`, not which tool
   // call ran last, and a call token that outlived its call would be a wrong record.
@@ -348,12 +374,15 @@ function wrapForSession(command: string, key: string, explicitCwd?: string, pinn
       ? `export -p > '${envFile}' 2>/dev/null`
       : `export -p 2>/dev/null | grep -Ev '^declare -x (${pinnedNames.join("|")})=' > '${envFile}' 2>/dev/null`;
 
+  const names = own.filter(name => ENV_NAME.test(name) && !pinnedNames.includes(name));
   return [
-    `__bs_save() { pwd > '${cwdFile}' 2>/dev/null; ${save}; }`,
+    `__bs_save() { pwd > '${cwdFile}' 2>/dev/null; ${names.length > 0 ? `unset -v ${names.join(" ")}; ` : ""}${save}; }`,
     `trap __bs_save EXIT`,
+    ...names.map((name, index) => `__bs_own${index}="$${name}"`),
     // Restore the environment before the directory, so a saved PWD cannot fight
     // the cd below.
     `[ -f '${envFile}' ] && . '${envFile}' 2>/dev/null`,
+    ...names.map((name, index) => `export ${name}="$__bs_own${index}"; unset -v __bs_own${index}`),
     ...pinnedNames.map(name => `export ${name}=${shellQuote(pinned[name] ?? "")}`),
     // An explicit cwd on the request wins over the remembered one.
     explicitCwd
@@ -391,10 +420,13 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
   );
 
   const key = sessionKey(request.session);
-  const script = key ? wrapForSession(command, key, request.cwd, pinned) : command;
+  const script = key ? wrapForSession(command, key, request.cwd, pinned, Object.keys(request.env ?? {})) : command;
+  const stdinValue = request.stdin_env !== undefined ? request.env?.[request.stdin_env] : undefined;
   const startIn = key ? undefined : (request.cwd ?? process.env.HOME ?? "/home/box");
-  const context = { what: "exec", ...(startIn !== undefined ? { cwd: startIn } : {}), ...(request.actor !== undefined ? { actor: request.actor } : {}) };
-  let argv: { command: string; args: string[]; wrapped?: WrappedCommand; env?: Record<string, string> } = { command: "nice", args: ["-n", String(AGENT_NICE), "/bin/bash", "-lc", script] };
+  const context = { what: "exec", ...(startIn !== undefined ? { cwd: startIn } : {}), ...(request.actor !== undefined ? { actor: request.actor } : {}), ...(Array.isArray(request.roots) ? { roots: request.roots } : {}) };
+  // A login shell in a container (the image's profile); on the person's machine not (INV-2408, agent-shell.ts).
+  const bash = agentShell(script, confine === undefined);
+  let argv: { command: string; args: string[]; wrapped?: WrappedCommand; env?: Record<string, string> } = { command: "nice", args: ["-n", String(AGENT_NICE), bash.command, ...bash.args] };
   try {
     if (confine !== undefined) argv = confine.wrap(argv.command, argv.args, context);
   } catch (error) {
@@ -416,7 +448,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
       // With a session the script does its own cd; without one, honour the request.
       cwd: startIn,
       env: {
-        ...withoutBoxToken(process.env),
+        ...agentEnvironment(process.env, confine),
         // A GUI launched from the shell must land on the agent's own desktop, not
         // on whichever one the daemon happens to default to.
         ...(request.display ? { DISPLAY: `:${request.display}` } : {}),
@@ -425,7 +457,8 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
         // The native box's state directory (INV-1710) wins: elsewhere the sandbox refuses the write.
         ...argv.env,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      // stdin is a pipe that ends at once, which a reader sees as /dev/null; with `stdin_env` it carries that value first.
+      stdio: ["pipe", "pipe", "pipe"],
       // New process group, so a timeout kills the whole tree rather than
       // leaving orphaned children holding the display or a port.
       detached: true,
@@ -441,6 +474,8 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
 
     child.stdout.on("data", chunk => stdout.push(chunk as Buffer));
     child.stderr.on("data", chunk => stderr.push(chunk as Buffer));
+    // The value on stdin, then end of input (INV-2496); a command that never reads it is not an error.
+    child.stdin.on("error", () => undefined); child.stdin.end(stdinValue ?? "");
 
     // How long to wait, after killing, for the pipes to close on their own.
     //

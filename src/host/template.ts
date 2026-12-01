@@ -13,6 +13,7 @@
  */
 
 import { MAX_LEARNING_CHARS, appendLearning, hostOf, readLearnings } from "./learnings.ts";
+import { notConnectedCue } from "./template-needs.ts";
 import { type CatalogExpert, CODE_TOOLS, DESK_TOOLS, WEB_TOOLS } from "./catalog.ts";
 import type { MemoryRecord } from "./memory.ts";
 import { scanText } from "./secret-scan.ts"; import { type BoxPlace, templatesDir } from "./box-paths.ts";
@@ -827,9 +828,7 @@ export function templateSetupCue(input: {
     (deferred.length > 0
       ? `Leave ${deferred.join(", ")} empty: every routine starts paused, and the person picks the chat when they turn it on in Automations. `
       : "") +
-    (pending.connectors.length > 0
-      ? `Not connected here, and not yours to ask about: ${pending.connectors.join(", ")} — mention it in one clause only if a routine depends on it. `
-      : "") +
+    notConnectedCue(template, pending.connectors) +
     // A bundle is a person's grant, never the template's: the bot says exactly what is
     // missing, points at Settings, and does not work around it with another tool.
     ((pending.bundles ?? []).length > 0

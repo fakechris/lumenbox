@@ -1,0 +1,131 @@
+/**
+ * Where an agent's AskSecret lands on this server, and how the page answers it (moved out of server.ts, INV-2496).
+ *
+ * - The ask: each item waits under its name (secret-requests.ts), the page and the classic page are told one event per
+ *   item, and the chat the agent was driven from is told what is asked and where to fill it in — as words, with no field
+ *   and no button, because a secret is never collected in a chat (a card whose reply could carry a value would invite
+ *   one). A setting is pointed to the same place: one card, one place to answer it.
+ * - The answer: `POST /api/secrets/requests/answer` takes one item (`{id, value}`, as before) or a card (`{answers:
+ *   [{id, value, scope}], skip: [id], note}`). Each saved secret is an administration act, named with where it may be
+ *   used — never with its value.
+ */
+
+import { type A2uiMessage, SHOW_UI_CATALOG_ID } from "../host/show-ui-catalog.ts";
+import type { AskSecretCall } from "../host/ask-secret-tool.ts";
+import type { SecretUse } from "../host/vault.ts";
+import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, answerSecrets, dismissSecret, withdrawSecrets } from "./secret-requests.ts";
+
+export interface SecretAskerDeps {
+  pending: Map<string, SecretRequest>;
+  broadcast(event: { type: "secret_requested"; agentId: string; agentName: string; id: string; description: string }): void;
+  /** The chat door that drove the agent, when there is one; undefined when nobody is there. */
+  toChat?(input: { agentId: string; agentName: string; conversation?: string; principalId?: string; surfaceId: string; title: string; messages: A2uiMessage[] }): string | undefined;
+  publicUrl(): string | undefined;
+  log(line: string): void;
+}
+
+/** The chat's copy of the card: what is asked, how to get it, and that it is filled in in the app — nothing to answer with. */
+export function chatNotice(agentName: string, items: readonly SecretRequest[], publicUrl: string | undefined): { title: string; messages: A2uiMessage[] } {
+  const lines: string[] = [];
+  for (const item of items) {
+    lines.push(`${item.id} — ${item.description}${item.kind === "value" ? "" : "（密钥 · secret）"}`);
+    for (const [index, step] of (item.steps ?? []).entries()) lines.push(`  ${index + 1}. ${step}`);
+    if (item.link !== undefined) lines.push(`  ${item.link}`);
+  }
+  const where = publicUrl !== undefined && publicUrl !== "" ? ` ${publicUrl}` : "";
+  lines.push(
+    `请在 LumenBox 应用里填写（“需要你”）${where}。密钥不要发在聊天里，这里也不会收。`,
+    `Fill this in in the LumenBox app (Needs you)${where}. Never send a secret in this chat; it is not collected here.`,
+  );
+  const components = [
+    { id: "root", component: "Column", children: lines.map((_, index) => `l${index}`) },
+    ...lines.map((line, index) => ({ id: `l${index}`, component: "Text", text: line })),
+  ];
+  return {
+    title: `${agentName} 需要 / needs: ${items.map(item => item.id).join(", ")}`,
+    messages: [
+      { version: "v0.9", createSurface: { surfaceId: "ask", catalogId: SHOW_UI_CATALOG_ID } },
+      { version: "v0.9", updateComponents: { surfaceId: "ask", components } },
+    ],
+  };
+}
+
+/** The host's side of AskSecret: shows a card, or takes back what is waiting. */
+export function secretAsker(deps: SecretAskerDeps): (input: AskSecretCall) => string | undefined {
+  return input => {
+    if ("withdraw" in input) {
+      // No event: `secret_requested` draws a card on the classic page. Both pages read the list every few seconds, and a
+      // withdrawn item is gone from it, so its field goes with the next read.
+      return withdrawSecrets(deps, input.agentId, input.withdraw).join(",");
+    }
+    const at = new Date().toISOString();
+    const rows: SecretRequest[] = input.items.map(item => ({
+      ...item, agentId: input.agentId, agentName: input.agentName, group: input.group, at,
+      ...(input.work !== undefined ? { work: input.work } : {}),
+      ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
+    }));
+    for (const row of rows) {
+      deps.pending.set(row.id, row); // the same agent asking for the same name again replaces what was waiting
+      deps.broadcast({ type: "secret_requested", agentId: row.agentId, agentName: row.agentName, id: row.id, description: row.description });
+    }
+    const notice = chatNotice(input.agentName, rows, deps.publicUrl());
+    const chat = deps.toChat?.({ agentId: input.agentId, agentName: input.agentName, ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
+      ...(input.principalId !== undefined ? { principalId: input.principalId } : {}), surfaceId: `ask-${input.group}`, ...notice });
+    if (chat !== undefined) deps.log(`asks ${rows.map(row => row.id).join(", ")} of ${input.agentName} pointed to the app in ${chat}`);
+    return chat !== undefined ? "in the app, and the chat was told where" : "in the app";
+  };
+}
+
+export interface SecretRouteContext {
+  route: string;
+  body(): Promise<Record<string, unknown>>;
+  send(status: number, body: unknown): void;
+  refusedAdmin(): boolean;
+  mayReadAgent(agentId: string): boolean;
+  /** Records an administration act first; true when it could not be, and the request was answered. */
+  actRefused(...acts: { act: string; subject: string; after?: string }[]): boolean;
+  by: string;
+  notPending(id: string): unknown;
+  valueRequired(): unknown;
+}
+
+const scopeOf = (raw: unknown): SecretUse | undefined => (raw === "sandbox" || raw === "host" ? raw : undefined);
+
+/** The routes; false when `route` is none of them. */
+export async function secretRequestRoute(deps: SecretAnswerDeps, context: SecretRouteContext): Promise<boolean> {
+  const { route } = context;
+  if (route === "GET /api/secrets/requests") {
+    context.send(200, { requests: [...deps.pending.values()].filter(entry => context.mayReadAgent(entry.agentId)) });
+    return true;
+  }
+  if (route !== "POST /api/secrets/requests/answer" && route !== "POST /api/secrets/requests/dismiss") return false;
+  if (context.refusedAdmin()) return true;
+  const body = await context.body();
+  if (route === "POST /api/secrets/requests/dismiss") {
+    context.send(200, { dismissed: dismissSecret(deps, String(body.id ?? ""), context.by) });
+    return true;
+  }
+  const answerOf = (raw: Record<string, unknown> | undefined): SecretAnswer => {
+    const scope = scopeOf(raw?.scope);
+    return { id: String(raw?.id ?? ""), value: typeof raw?.value === "string" ? raw.value : "", ...(scope !== undefined ? { scope } : {}) };
+  };
+  const answers: SecretAnswer[] = Array.isArray(body.answers) ? (body.answers as Record<string, unknown>[]).map(answerOf) : body.id !== undefined ? [answerOf(body)] : [];
+  const skipped = Array.isArray(body.skip) ? body.skip.map(String) : [];
+  const first = answers[0]?.id ?? skipped[0] ?? "";
+  if (answers.length === 0 && skipped.length === 0) { context.send(400, context.valueRequired()); return true; }
+  if (answers.some(answer => answer.value === "")) { context.send(400, context.valueRequired()); return true; }
+  // The act first, for every value that would go to the vault (an unknown name too: a refusal after a written line is
+  // safe, a store before one is not); named with where it may be used, never with the value.
+  const acts = answers
+    .filter(answer => deps.pending.get(answer.id)?.kind !== "value")
+    .map(answer => {
+      const row = deps.pending.get(answer.id), where = answer.scope ?? "host";
+      return { act: "vault.answer", subject: answer.id, ...(row !== undefined ? { after: `agent:${row.agentId} · ${where === "sandbox" ? "this computer and its sandbox" : "this computer"}` } : {}) };
+    });
+  if (acts.length > 0 && context.actRefused(...acts)) return true;
+  const answered = answerSecrets(deps, { answers, skipped, ...(typeof body.note === "string" ? { note: body.note } : {}) }, context.by);
+  if (answered.outcome === "saved") context.send(200, { saved: true, items: answered.saved });
+  else if (answered.outcome === "unknown") context.send(404, context.notPending(first));
+  else context.send(400, context.valueRequired());
+  return true;
+}

@@ -34,8 +34,8 @@ import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLater
 import { SENSITIVE_INPUT_TTL_MS, type SensitiveInput } from "../protocol/sensitive-input.ts";
 import { classifyShell } from "./shell-readonly.ts";
 import { envNumber } from "../config.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { appendLine, appendLineDurably, archiveSettled, type LedgerKind } from "./jsonl.ts";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { COMPACT_AT, compactPolicyLog } from "./policy-compact.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -44,7 +44,12 @@ import { agentRulesFor, type ToolPermissions } from "./tool-permissions.ts";
 import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import type { PolicyLimits } from "./policy-limits.ts";
 import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
-import { approvalReason, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";
+import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
+import { describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
+import { isHostCommand } from "./local-tool-names.ts";
+
+/** What a stopped turn says in the agent's place (INV-2421): the page draws it as "Stopped · you · when" (transcript.ts). */
+export const STOPPED_REASON = "A person stopped this turn. Do not continue, retry, or start related work; report where you got to and end the turn.";
 
 export { describeRequest, fingerprintOf, MAX_APPROVABLE_DESCRIPTION, tooLargeToApprove } from "./policy-describe.ts"; export type { PolicyLimits } from "./policy-limits.ts";
 
@@ -109,6 +114,8 @@ export type PolicyRequest =
       onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding; // runLater (INV-1861): a file that is run later, found by its contents (a package.json's scripts); set by dispatch — a path alone is judged here
       /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
       turnId?: string; reviewAsks?: string; // reviewAsks (INV-1773): what an auto-review that may not refuse alone found; asks a person. Set by dispatch
+      /** A change on this computer (INV-2394): always asks unless a standing rule covers it, and the card shows it. Set by the local tools, never by the model. */
+      local?: LocalAsk;
       /** The model's tool_use id this check is for (INV-1664): ties the verdict to the step the chat draws. Set by dispatch. */
       callId?: string;
       /** Trusted box observation plus host execution identity, never model input (INV-955). */
@@ -146,7 +153,9 @@ export interface PendingApproval {
    * machine". Shown above the verbatim description, never inside it — the fingerprint covers the
    * description, and a grant must not change meaning because a phrase was reworded.
    */
-  action?: string;
+  action?: string; phrase?: Phrase; // the card's one sentence in both languages (INV-2398); the description stays what is consented to
+  /** What a card about this computer shows beside the exact text (INV-2394). */
+  local?: LocalAsk;
   requestedAt: string;
   /**
    * Set when the harness itself continues once this is answered (INV-861): an extension asked
@@ -221,56 +230,7 @@ const SHADOW_KEEP = 2_000;
 
 // ── the record ────────────────────────────────────────────────────────────────────────
 
-/** One line of the policy log. Append-only, replayed to derive current state. */
-type PolicyEvent =
-  | {
-      at: string;
-      kind: "checked";
-      request: string;
-      agentId: string;
-      allowed: boolean;
-      reason?: string;
-      rule?: string;
-      /** A tool call's side-effect tier (INV-691). */
-      tier?: SideEffectTier;
-      /** Allowed, but the tier gate would have asked a person had it been enforcing. The tool is named for the summary. */
-      wouldAsk?: string;
-      /** The step this check was for, and its verdict as the chat shows it (INV-1664). */
-      callId?: string;
-      gate?: GateVerdict;
-    }
-  | { at: string; kind: "rules-loaded"; hash: string; ids: string[]; problems: { id: string; problem: string }[] }
-  | { at: string; kind: "stop"; agentId: string; by: string }
-  | { at: string; kind: "mandate-stale"; taskId: string; by: string; reasons: string[] } // A wake the task's mandate refused (INV-1457).
-  | { at: string; kind: "reply-refused"; purpose: string; chatKey: string; reason: string } // A host push whose purpose's claim did not hold (INV-1459).
-  | { at: string; kind: "observed"; slug: string; would: string } // A routine in observe mode was triggered and did not run (INV-1458).
-  | { at: string; kind: "resume"; agentId: string; by: string }
-  | { at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string; action?: string; runLater?: RunLaterFinding; harnessResumes?: boolean; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; tier?: SideEffectTier } // why/taskLevel: the card's background survives a restart (INV-1651)
-  | { at: string; kind: "approval-granted"; id: string; by: string }
-  | { at: string; kind: "approval-granted-session"; id: string; by: string }
-  | {
-      at: string;
-      kind: "approval-granted-always";
-      id: string;
-      by: string;
-      // Carried in full, not looked up by id: a standing grant must survive the
-      // request event it answered falling off the compacted log.
-      fingerprint: string;
-      description: string;
-      agentId: string;
-    }
-  | { at: string; kind: "approval-revoked"; fingerprint: string; by: string }
-  | { at: string; kind: "approval-denied" | "approval-expired"; id: string; by: string; reason?: string } // expired: nothing waited on it any more, or it waited a day (INV-1622)
-  | { at: string; kind: "approval-used"; id: string };
-
-/** A grant that outlives the moment: same agent, same exact action, until revoked. */
-export interface StandingGrant {
-  fingerprint: string;
-  description: string;
-  agentId: string;
-  grantedAt: string;
-  id: string;
-}
+export type { PolicyEvent, StandingGrant } from "./policy-events.ts"; import type { PolicyEvent, StandingGrant } from "./policy-events.ts";
 
 /**
  * A decision, plus the one row that records what the decision set in motion.
@@ -334,7 +294,7 @@ export interface PolicyGateOptions {
  * order they happened in.
  */
 export class PolicyGate {
-  private readonly path: string;
+  readonly path: string;
   private readonly limits: PolicyLimits;
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
@@ -479,12 +439,7 @@ export class PolicyGate {
     // call that happened to come next.
     if (this.stopped.has(request.agentId)) {
       return {
-        decision: {
-          allow: false,
-          reason:
-            "A person stopped this turn. Do not continue, retry, or start related work; " +
-            "report where you got to and end the turn.",
-        },
+        decision: { allow: false, reason: STOPPED_REASON },
       };
     }
 
@@ -642,10 +597,10 @@ export class PolicyGate {
     const tierWouldAsk = gate !== "off" && tierAsks(tier); const byLevel = request.taskLevel !== undefined ? levelAllows(request.taskLevel, tier) : "allow"; /* the task's own level (INV-1650): a refusal says where the task stops; an ask joins the card below */ if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
-    const mustAsk = request.tool === "RunOnHost" || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
+    const mustAsk = isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
     const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
-    this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: request.tool === "RunOnHost", ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
-      approvalList: this.needsApproval({ ...request, irreversible: undefined }) && request.tool !== "RunOnHost", ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });
+    this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
+      approvalList: this.needsApproval({ ...request, irreversible: undefined }) && !isHostCommand(request.tool), ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });
     if (!asks) {
       // Shadow: allowed as before, and the row says a person would have been asked.
       this.lastWouldAsk = gate === "shadow" && tierWouldAsk && rule?.effect !== "allow";
@@ -710,6 +665,13 @@ export class PolicyGate {
         consequence: { at: this.now().toISOString(), kind: "approval-used", id: standing.id },
       };
     }
+    // A rule about this computer (INV-2394): this agent, this folder, a prefix or any command. Not on a tainted turn, whose answer is only ever "once".
+    const localAsk = request.local, localCommand = String(request.input.command ?? "");
+    const localRule = localAsk === undefined || this.lastTaint !== undefined ? undefined
+      : [...this.always.values()].find(entry => entry.rule !== undefined && entry.agentId === request.agentId && localRuleCovers(entry.rule, localAsk, localCommand));
+    if (localRule !== undefined) {
+      return { decision: { allow: true }, inputGrant, consequence: { at: this.now().toISOString(), kind: "approval-used", id: localRule.id, rule: localRule.description } };
+    }
     const sessionGrant = this.session.get(actionFingerprint);
     if (sessionGrant !== undefined) {
       return {
@@ -748,8 +710,9 @@ export class PolicyGate {
       agentName: request.agentName, ...(request.returnTo ? {returnTo:request.returnTo,grantFingerprint:actionFingerprint} : {}),
       description,
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
-      requestedAt: this.now().toISOString(), tier, ...(request.why !== undefined ? { why: request.why } : {}), ...(request.taskLevel !== undefined ? { taskLevel: request.taskLevel } : {}),
-      ...(this.lastTaint !== undefined ? { onceOnly: true as const } : {}),
+      requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local }),
+      // A write on this computer is answered once (INV-2394), like a tainted turn's call.
+      ...(this.lastTaint !== undefined || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
     };
     this.awaiting.set(fingerprint, approval);
     this.log(`waiting for a person to approve: ${description}`);
@@ -767,7 +730,7 @@ export class PolicyGate {
         fingerprint,
         agentId: approval.agentId, ...(approval.returnTo ? {returnTo:approval.returnTo,grantFingerprint:approval.grantFingerprint} : {}),
         description, ...(approval.runLater !== undefined ? { runLater: approval.runLater } : {}), ...(approval.tier !== undefined ? { tier: approval.tier } : {}),
-        ...(approval.action !== undefined ? { action: approval.action } : {}), ...(approval.why !== undefined ? { why: approval.why } : {}), ...(approval.taskLevel !== undefined ? { taskLevel: approval.taskLevel } : {}),
+        ...cardOf(approval),
       },
     };
   }
@@ -779,7 +742,7 @@ export class PolicyGate {
    * agent, continues once it is answered (`harnessResumes`). Asking twice for the same text
    * returns the one already waiting.
    */
-  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5 }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
+  requestConfirmation(input: { returnTo?: WorkReturn; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval { // why/taskLevel: an Outbox draft's case and its task (INV-1739)
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
     const fingerprint = fingerprintOf(this.subjectOf(input.agentId), `extension-confirmation\0${input.description}${input.returnTo ? "\0" + JSON.stringify(input.returnTo) : ""}`);
@@ -791,7 +754,7 @@ export class PolicyGate {
       agentId: input.agentId,
       agentName: input.agentName,
       description: input.description,
-      ...(input.action !== undefined ? { action: input.action } : {}), ...(input.why !== undefined ? { why: input.why } : {}), ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}),
+      ...cardOf(input),
       requestedAt: this.now().toISOString(),
       harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
     };
@@ -803,7 +766,7 @@ export class PolicyGate {
       fingerprint,
       agentId: approval.agentId,
       description: approval.description,
-      ...(approval.action !== undefined ? { action: approval.action } : {}), ...(approval.why !== undefined ? { why: approval.why } : {}), ...(approval.taskLevel !== undefined ? { taskLevel: approval.taskLevel } : {}),
+      ...cardOf(approval),
       harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
     });
     this.log(`waiting for a person to confirm: ${input.description}`);
@@ -819,7 +782,7 @@ export class PolicyGate {
     // Host execution always asks, by construction rather than by configuration: it is
     // the one tool that runs outside the box, and an operator turning it off is done
     // by not enabling it at all, not by trusting an empty approval list.
-    if (request.tool === "RunOnHost") return true;
+    if (isHostCommand(request.tool)) return true;
     // The box saw a payment, a publish, a delete, an authorisation. Not configurable off:
     // the operator's lists say which tools always ask; this says this call must.
     if (request.irreversible !== undefined) return true;
@@ -893,9 +856,17 @@ export class PolicyGate {
    * Returns false for an unknown or already-answered id rather than throwing: the usual cause is a
    * second click or a stale page, and neither deserves an error.
    */
-  grant(id: string, by = "user", scope: "once" | "session" | "always" = "once"): boolean {
+  grant(id: string, by = "user", scope: "once" | "session" | "always" = "once", as: { prefix?: boolean; note?: string } = {}): boolean {
     const found = [...this.awaiting.values()].find(approval => approval.id === id);
     if (found === undefined) return false;
+    // "Always" by pattern (INV-2394): the words the card offered, never wider; the person chose it on the card.
+    const words = as.prefix === true && scope === "always" && found.onceOnly !== true && found.local?.kind === "run" ? found.local.prefix : undefined;
+    if (words !== undefined) {
+      this.awaiting.delete(found.fingerprint);
+      this.setLocalRule(found.agentId, found.agentName, { kind: "prefix", folder: found.local!.folder, words }, by, id);
+      this.settled(found, "allowed");
+      return true;
+    }
     this.awaiting.delete(found.fingerprint);
     const at = this.now().toISOString();
     if (found.onceOnly === true && scope !== "once") {
@@ -935,7 +906,7 @@ export class PolicyGate {
     }
 
     this.granted.set(found.fingerprint, found);
-    this.append({ at, kind: "approval-granted", id, by });
+    this.append({ at, kind: "approval-granted", id, by, ...(as.note !== undefined ? { note: as.note } : {}) });
     this.log(`${by} approved: ${found.description}`);
     this.settled(found, "allowed");
     return true;
@@ -954,6 +925,26 @@ export class PolicyGate {
   /** The standing grants, for showing a person what holds and letting them end it. */
   standingGrants(): StandingGrant[] {
     return [...this.always.values()].sort((a, b) => a.grantedAt.localeCompare(b.grantedAt));
+  }
+
+  /**
+   * A standing rule about this computer (INV-2394): commands with these first words, or any command,
+   * in one connected folder, for one agent. Kept and replayed like every standing grant.
+   */
+  setLocalRule(agentId: string, agentName: string, rule: LocalRule, by = "user", id: string = randomUUID()): StandingGrant {
+    const grant: StandingGrant = { fingerprint: localRuleFingerprint(agentId, rule), description: describeLocalRule(agentName, rule), agentId, grantedAt: this.now().toISOString(), id, rule };
+    this.always.set(grant.fingerprint, grant);
+    this.append({ at: grant.grantedAt, kind: "approval-granted-always", id, by, fingerprint: grant.fingerprint, description: grant.description, agentId, rule });
+    this.log(`${by} set a standing rule: ${grant.description}`);
+    return grant;
+  }
+
+  /** Ends every standing rule and exact grant about one connected folder for one agent: the folder was disconnected (INV-2394). */
+  revokeLocal(agentId: string, folder: string, by = "user"): number {
+    const about = (grant: StandingGrant) => grant.rule?.folder === folder || grant.description.endsWith(` (in ${folder})`) || grant.description.includes(` (in ${folder}/`);
+    const ended = [...this.always.values()].filter(grant => grant.agentId === agentId && about(grant));
+    for (const grant of ended) this.revokeStanding(grant.fingerprint, by);
+    return ended.length;
   }
 
   /** Ends a standing grant. The next identical action asks again. */
@@ -1044,7 +1035,7 @@ export class PolicyGate {
             agentId: event.agentId, ...(event.returnTo ? {returnTo:event.returnTo,grantFingerprint:event.grantFingerprint} : {}),
             agentName: "",
             description: event.description, ...(event.runLater !== undefined ? { runLater: event.runLater } : {}), ...(event.tier !== undefined ? { tier: event.tier } : {}),
-            ...(event.action !== undefined ? { action: event.action } : {}), ...(event.why !== undefined ? { why: event.why } : {}), ...(event.taskLevel !== undefined ? { taskLevel: event.taskLevel } : {}),
+            ...cardOf(event),
             ...(event.harnessResumes === true ? { harnessResumes: true } : {}),
             requestedAt: event.at,
           };
@@ -1068,17 +1059,13 @@ export class PolicyGate {
           if (approval !== undefined) this.awaiting.delete(approval.fingerprint);
           break;
         }
-        case "approval-granted-always":
+        case "approval-granted-always": {
           this.verdicts.settle(event.id, "allowed");
           this.awaiting.delete(byId.get(event.id)?.fingerprint ?? event.fingerprint);
-          this.always.set(event.fingerprint, {
-            fingerprint: event.fingerprint,
-            description: event.description,
-            agentId: event.agentId,
-            grantedAt: event.at,
-            id: event.id,
-          });
+          const rule = event.rule === undefined ? undefined : localRuleOf(event.rule);
+          this.always.set(event.fingerprint, { fingerprint: event.fingerprint, description: event.description, agentId: event.agentId, grantedAt: event.at, id: event.id, ...(rule !== undefined ? { rule } : {}) });
           break;
+        }
         case "approval-revoked":
           this.always.delete(event.fingerprint);
           break;
@@ -1102,56 +1089,8 @@ export class PolicyGate {
           `${this.stopped.size} agent(s) stopped`
       );
     }
-    if (lines.length > COMPACT_AT) this.compact(lines);
-  }
-
-  /** Rewrites the log with what still matters, so it does not grow without bound. */
-  private compact(lines: readonly string[]): void {
-    try {
-      // Standing grants are re-stated ahead of the tail: a grant given months ago is
-      // still in force, and a compaction that keeps only recent events must not
-      // silently turn "always" back into "ask me every time".
-      const standing = this.standingGrants().map(grant =>
-        JSON.stringify({
-          at: grant.grantedAt,
-          kind: "approval-granted-always",
-          id: grant.id,
-          by: "compaction",
-          fingerprint: grant.fingerprint,
-          description: grant.description,
-          agentId: grant.agentId,
-        } satisfies PolicyEvent)
-      );
-      const kept = [...standing, ...lines.slice(-KEEP_ON_COMPACT)];
-      // What leaves the live file goes to the archive first: moved, never lost. Except the
-      // grants an earlier compaction re-stated: each is a copy of a line already archived or
-      // still live, and archiving it would put the same grant in the record once per compaction.
-      archiveSettled(
-        this.path,
-        lines.slice(0, Math.max(0, lines.length - KEEP_ON_COMPACT)).filter(line => !isRestatement(line))
-      );
-      const temp = `${this.path}.${process.pid}.tmp`;
-      writeFileSync(temp, `${kept.join("\n")}\n`, "utf8");
-      renameSync(temp, this.path);
-      this.log(`policy: compacted the log to its last ${kept.length} events`);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      this.log(`policy: cannot compact ${this.path} (${detail})`);
-    }
+    if (lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log);
   }
 }
-
-/** A standing grant written back by compaction rather than by a person. */
-function isRestatement(line: string): boolean {
-  try {
-    const event = JSON.parse(line) as { kind?: unknown; by?: unknown };
-    return event.kind === "approval-granted-always" && event.by === "compaction";
-  } catch {
-    return false;
-  }
-}
-
-const COMPACT_AT = envNumber("AGENTBOX_POLICY_COMPACT_AT", 20_000);
-const KEEP_ON_COMPACT = envNumber("AGENTBOX_POLICY_KEEP", 5_000);
 
 // ── describing and binding ────────────────────────────────────────────────────────────

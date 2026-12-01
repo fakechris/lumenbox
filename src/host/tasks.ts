@@ -31,6 +31,7 @@ import { applyRevalidation, applyWithdrawal, grantMandate, type Mandate, type Ma
 import { Receipts } from "./receipts.ts";
 import { deliverTask, type DeliveryAction, type DeliveryOptions, type DeliveryRecord, type DeliveryResult } from "./task-delivery.ts";
 import { clampDescription, dueOf, type TaskContract } from "./task-fields.ts";
+import { describeAge, fingerprint } from "./task-close-words.ts";
 import { refuseUnknownAgents, type TaskAgents } from "./task-agents.ts"; import { notReady, openBlockers, PLAN_ACTOR, refuseBlockers } from "./task-deps.ts"; import { inferLevel, type Level } from "./autonomy-level.ts"; import type { Discovery } from "./discovery.ts";
 
 import { alignTaskProgress, type TaskProgressState, TaskProgressReceiver } from "./task-progress.ts";
@@ -80,6 +81,8 @@ export interface TaskChange {
   /** The turn (run) an agent made this change in, when it was an agent. */
   run?: string; reply?: true; // reply: the note is the agent's final reply to a side-door task (INV-1676), task-reply.ts
   closed?: "delivery" | "lapsed"; decide?: true; // INV-1904, review-settle.ts: ended without a person's word (never an acceptance); a check that could not settle it, so a person decides
+  heard?: true; // the note is what the person typed in the conversation: the member has it (INV-2384)
+  putOff?: true; // the person put the work off until later (snoozeUntil): a decision about when, never an answer (INV-2398)
   /**
    * The review gate redirected this move: the assignee tried to accept its own work.
    *
@@ -200,16 +203,6 @@ export const AGING_ACTOR = "aging";
 
 /** How long a task must have existed before its assignee may put a close clock on it. */
 export const CLOSE_PROPOSAL_MIN_AGE_MS = 24 * 3_600_000;
-
-/** What a close proposal was about: the fields whose change makes it a different question. */
-function fingerprint(task: Task): string {
-  return [task.title, task.status, task.due ?? "", task.assigneeId ?? "", task.reviewerId ?? "", task.description ?? ""].join("\u0000");
-}
-
-function describeAge(ms: number): string {
-  const hours = Math.round(ms / 3_600_000);
-  return hours < 2 ? `${Math.max(1, Math.round(ms / 60_000))} minutes` : `${hours} hours`;
-}
 
 /**
  * Actors that are the harness rather than a person, moving work on the assignee's behalf.
@@ -511,7 +504,7 @@ export class TaskStore {
       /** What it is waiting for outside this box, or null to say it no longer is. */
       waitingOn?: string | null; blockedBy?: string[]; // what it waits on, the whole set (INV-1740); empty clears it
       /** Leave it alone until this date or instant, or null to look again now. */
-      snoozeUntil?: string | null; closed?: TaskChange["closed"]; decide?: true; signOff?: boolean;
+      snoozeUntil?: string | null; closed?: TaskChange["closed"]; decide?: true; signOff?: boolean; heard?: true;
     },
     by: string,
     run?: string,
@@ -628,6 +621,7 @@ export class TaskStore {
         ? { checked: changes.checked.map(line => line.slice(0, 120)).slice(0, 12) }
         : {}),
       ...(run !== undefined ? { run } : {}), ...(status === "done" && changes.closed !== undefined ? { closed: changes.closed } : {}), ...(changes.decide ? { decide: true as const } : {}),
+      ...(changes.heard ? { heard: true as const } : {}), ...(changes.snoozeUntil ? { putOff: true as const } : {}),
     };
     if (change.note === undefined) {
       // A snooze or a waiting-on with nothing else said is still a decision about the

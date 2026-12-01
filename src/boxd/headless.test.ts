@@ -4,10 +4,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Roots, headlessRefusal, parseRepositories } from "./headless.ts";
+import { Roots, headlessRefusal, parseRepositories, rootsFrom } from "./headless.ts";
 
 test("repositories come from JSON in the environment; anything malformed is no restriction", () => {
   assert.deepEqual(parseRepositories(undefined), []);
@@ -48,5 +48,33 @@ test("a headless box refuses the desktop routes with a sentence and serves the r
   }
   for (const route of ["POST /exec", "POST /fs/read", "POST /fs/write", "POST /fs/list", "POST /jobs", "POST /jobs/wait", "GET /health"]) {
     assert.equal(headlessRefusal(route), undefined, route);
+  }
+});
+
+test("the app's daemon reads its roots from a file and sees a change on the next call; an unreadable or empty file is the work directory alone, never unrestricted", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-roots-file-")));
+  try {
+    const work = join(dir, "work"), ada = join(dir, "ada"), file = join(dir, "roots.json");
+    for (const d of [work, ada]) mkdirSync(d);
+    const roots = rootsFrom({ BOXD_REPOSITORIES: "[]", BOXD_REPOSITORIES_FILE: file, AGENTBOX_WORK_DIR: work });
+    assert.match(roots().refusal(join(ada, "a"), "ro") ?? "", /outside/, "no file yet: only the work directory");
+    assert.equal(roots().refusal(join(work, "a"), "rw"), undefined);
+    writeFileSync(file, JSON.stringify([{ path: work, mode: "rw" }, { path: ada, mode: "ro" }]));
+    assert.equal(roots().refusal(join(ada, "a"), "ro"), undefined, "a folder connected later is seen without a restart");
+    assert.match(roots().refusal(join(ada, "a"), "rw") ?? "", /may only read/);
+    writeFileSync(file, "[]");
+    utimesSync(file, new Date(), new Date(Date.now() + 5000));
+    assert.equal(roots().restricted, true, "an empty list is not \"unrestricted\"");
+    assert.match(roots().refusal(join(ada, "a"), "ro") ?? "", /outside/, "disconnected: refused on the next call");
+    assert.deepEqual(rootsFrom({ BOXD_REPOSITORIES: JSON.stringify([{ path: ada, mode: "ro" }]) })().list(), [{ path: ada, mode: "ro" }], "without a file, the environment's list as before");
+    // One call narrowed to one agent's folders (INV-2394): only what the box holds, never wider, and nothing left is nothing.
+    writeFileSync(file, JSON.stringify([{ path: work, mode: "rw" }, { path: ada, mode: "ro" }]));
+    utimesSync(file, new Date(), new Date(Date.now() + 10_000));
+    assert.deepEqual(roots().narrowed([{ path: ada, mode: "rw" }, { path: join(dir, "elsewhere"), mode: "rw" }]).list(), [{ path: ada, mode: "ro" }]);
+    const none = roots().narrowed([]);
+    assert.equal(none.restricted, true, "narrowed to nothing is not unrestricted");
+    assert.match(none.refusal(join(work, "a"), "ro") ?? "", /outside/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

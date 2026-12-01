@@ -68,7 +68,7 @@ const CODE_CALLS = new Set([
   "WebSocket", "EventSource", "URL", "URLSearchParams", "append", "open", "importScripts", "require", "assign",
   "setProperty", "getPropertyValue", "trace", "log", "warn", "error", "debug", "info", "keys", "escape", "Blob",
   "createObjectURL", "download", "attr", "data", "on", "off", "once", "emit", "subscribe", "watch", "load", "listen",
-  "svg", "icon", "dot", "kind", "badge", "t", "tr", "matchMedia", "showTab", "openSettings", "savePreference", "openTaskCard",
+  "svg", "icon", "dot", "kind", "badge", "t", "tCount", "tr", "matchMedia", "showTab", "openSettings", "savePreference", "openTaskCard",
 ]);
 
 /** Calls with some arguments that are ids or classes and others that may be prose: which are code. */

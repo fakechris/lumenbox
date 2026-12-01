@@ -105,6 +105,10 @@ function hostBlock() {
   if (!(settings.me && settings.me.role === "admin")) return null;
   var on = el("input"), onLabel = el("label", "tool"), cwd = el("input"), startup = el("input"), startupLabel = el("label", "tool"), image = el("input"), save = el("button", "act-primary", t("ui.next.settings.save"));
   box.appendChild(el("h2", "group", t("ui.next.boxset.host")));
+  // The old door folded into this computer's folders (INV-2394): said where it went, with the way there.
+  var moved = el("p", "tc-note", t("ui.tc.hostMoved")), go = el("button", "act", t("ui.tc.openMachine"));
+  go.addEventListener("click", function () { openSettingsPane("machine"); });
+  box.appendChild(moved); box.appendChild(go);
   on.type = "checkbox"; on.checked = !!host.enabled; onLabel.appendChild(on); onLabel.appendChild(document.createTextNode(" " + t("ui.next.boxset.hostOn")));
   cwd.value = host.cwd || ""; cwd.placeholder = t("ui.next.boxset.hostDir");
   startup.type = "checkbox"; startup.checked = !!saved.startupItem; startupLabel.appendChild(startup); startupLabel.appendChild(document.createTextNode(" " + t("ui.next.boxset.startup")));
@@ -253,6 +257,6 @@ function renderBoxesPane(view) {
   if (boxSet.error) view.appendChild(el("p", "why", boxSet.error));
   var backend = boxSet.list && boxSet.list.backend;
   var blocks = backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), imageBlock(), limitsAndResetBlock(), hostBlock()] : [];
-  blocks.concat([attachBlock(), quotaBlock(), nodesBlock(), diagnosticsBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
+  blocks.concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

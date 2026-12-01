@@ -8,6 +8,7 @@
  * so the two pages can be switched between at will. It is the page a person gets; the classic one
  * is a link away at the foot of the side column.
  */
+import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
@@ -41,16 +42,20 @@ import { NEXT_SET_BOXES_MORE_JS } from "./next-set-boxes-more-ui.ts";
 import { NEXT_SET_MEMORY_JS } from "./next-set-memory-ui.ts";
 import { NEXT_SET_SUPERVISION_JS } from "./next-set-supervision-ui.ts"; import { NEXT_CALIBRATION_JS } from "./next-calibration-ui.ts";
 import { NEXT_SET_GUESTS_JS } from "./next-set-guests-ui.ts"; import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
-import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
+import { NEXT_LOCAL_CSS, NEXT_LOCAL_JS } from "./next-local-ui.ts";
+import { NEXT_SET_SHELL_JS } from "./next-set-shell-ui.ts"; import { NEXT_SET_THIS_COMPUTER_CSS, NEXT_SET_THIS_COMPUTER_JS } from "./next-set-this-computer-ui.ts"; import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_CSS, NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { NEXT_SPEND_JS } from "./next-spend-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { NEXT_STOP_JS } from "./next-stop-ui.ts";
+import { NEXT_ATTACH_CSS, NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_MEMBER_JS } from "./next-member-ui.ts";
 import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG_JS } from "./personal-box-dialog-ui.ts";
 import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
+import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
-import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
+import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
@@ -147,6 +152,10 @@ h2.group:first-child { margin-top: 0; }
 .msg, .msg-me { max-width: 82%; padding: 9px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); overflow-wrap: anywhere; align-self: flex-start; }
 .msg-me .why { color: inherit; opacity: .7; font-size: 12px; }
 .msg-me { align-self: flex-end; background: var(--text); color: var(--bg); border-color: var(--text); white-space: pre-wrap; }
+.msg-me.unread { position: relative; opacity: .6; margin-bottom: 18px; } /* room for its mark: two in a row never touch (INV-2398) */
+.unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
+.send-now { margin-inline-start: 4px; min-height: 24px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
+.send-now:disabled { color: var(--muted); text-decoration: none; cursor: default; }
 .msg p { margin: 0 0 8px; } .msg p:last-child { margin-bottom: 0; }
 .msg pre { background: var(--bg); padding: 8px 10px; border-radius: 8px; overflow: auto; font-size: 12.5px; }
 .msg code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12.5px; }
@@ -158,7 +167,7 @@ h2.group:first-child { margin-top: 0; }
 .fold li { padding: 2px 0; overflow-wrap: anywhere; }
 .fold li.bad { color: var(--bad); }
 .fold b { color: var(--soft); font-weight: 500; }
-.livebar { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; align-self: flex-start; }
+.livebar { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; align-self: flex-start; padding-inline: 8px; }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
@@ -188,6 +197,7 @@ header.bar { position: relative; }
 .menu { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
 .menu[hidden], .find[hidden], .picker[hidden] { display: none; }
 .composer { position: relative; }
+#composer-send.stop { display: inline-flex; align-items: center; gap: 7px; } #composer-send .square { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .picker { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 32px)); display: flex; flex-direction: column; padding: 4px; }
 .picker { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.1); max-height: 280px; overflow: auto; }
 .picker button { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 13px; }
@@ -255,9 +265,18 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .preview img, .preview video { max-width: 100%; max-height: 420px; border-radius: 6px; align-self: flex-start; } .preview pre { margin: 0; overflow: auto; max-height: 320px; font-size: 12.5px; }
 .preview .report { max-height: 320px; overflow: auto; } .needbox .parts { margin: 8px 0; } .needbox input { width: 100%; margin-top: 10px; }
 .card-plain .why, .panel .why { white-space: normal; }
-/* What waits on the person: one entry that stays at the top while the conversation scrolls under it (next-dock-ui.ts). */
-.dockbar { flex: none; padding: 14px 24px 10px; border-bottom: 1px solid var(--border); background: var(--bg); } .dockbar[hidden] { display: none; }
-.needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; max-height: 56vh; overflow: auto; }
+/* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it.
+   Its height and what it folds: NEXT_DOCK_CSS in next-dock-ui.ts. */
+.jumpbar { height: 0; position: relative; z-index: 3; flex: none; padding: 0 24px; pointer-events: none; } .jumpbar[hidden] { display: none; }
+.jumpbar .inner { max-width: 780px; margin: 0 auto; position: relative; }
+.jump-btn { position: absolute; bottom: 8px; left: 0; pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; }
+.jump-btn { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
+.jump-btn { font-size: 12.5px; font-weight: 500; box-shadow: 0 4px 14px rgba(0, 0, 0, .1); }
+.jump-btn:hover { background: var(--rail); border-color: var(--soft); }
+.jump-btn[data-fresh="1"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
+.dockbar { flex: none; padding: 10px 24px 0; border-top: 1px solid var(--border); background: var(--bg); } .dockbar[hidden] { display: none; }
+.needdock { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; overflow: auto; }
 .needdock > .card-need, .needdock > .card-plain, .needdock > .card-stuck { max-width: none; align-self: stretch; }
 .pager { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .pager span { margin-right: 4px; } .pager .act { padding: 3px 10px; font-size: 12px; }
@@ -268,6 +287,9 @@ button.file { width: 100%; text-align: left; background: none; cursor: pointer; 
 .chip-file { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } button.chip-file[aria-expanded="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .receipt { align-self: flex-start; max-width: 100%; display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--soft); text-align: left; }
 .receipt .mark { color: var(--ok); flex: none; } .receipt .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .receipt .why { flex: none; font-size: 12px; }
+.receipt .what-said { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.consent { align-self: flex-start; max-width: 100%; display: flex; flex-direction: column; gap: 4px; } .consent > .why { padding-left: 20px; font-size: 12px; color: var(--soft); } .receipt .mark-off { color: var(--soft); flex: none; }
+.msg-me .quote { display: block; margin: 0 0 4px; padding: 0 0 0 8px; border: 0; border-left: 2px solid currentColor; background: none; color: inherit; opacity: .75; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .reply-to { max-width: 780px; margin: 0 auto 6px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .reply-to span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .reply-to button { flex: none; width: 20px; height: 20px; border-radius: 6px; color: var(--muted); }
 .panel .report { margin-bottom: 12px; }
@@ -299,6 +321,20 @@ button.fact { width: 100%; text-align: left; }
 .teams { display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; } .teams[hidden] { display: none; }
 .teams select, .teams input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
 .teams button { font-size: 12px; color: var(--muted); }
+/* The plus sits at the right of the row under it (first-screen-ui.ts .side-add); the team picker leaves it that room (INV-2370). */
+.teams:not([hidden]) { padding-right: 34px; }
+/* Making an agent (INV-2370): the three ways, then the templates, each row saying what it brings. */
+.ways { display: flex; flex-direction: column; gap: 10px; }
+.way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
+.way:hover { border-color: var(--text); } .way b { font-size: 15px; } .way .why { white-space: normal; }
+.member-target { display: flex; flex-direction: column; gap: 6px; margin: -6px 0 12px; color: var(--muted); font-size: 13px; } .member-target select { margin-left: 6px; }
+.way-back { align-self: flex-start; color: var(--muted); font-size: 13px; padding: 2px 0 8px; } .way-back:hover { color: var(--text); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; } button.chip.on { background: var(--text); color: var(--bg); }
+.setting #template-find { width: 100%; box-sizing: border-box; }
+.template { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.template .about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.template .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; } .template .why { white-space: normal; }
+.template .act { flex: none; }
 #panel-inner .fold-body label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--soft); }
 #panel-inner .fold-body select, #panel-inner .fold-body input { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .fact .bad { color: var(--bad); } .fact .warn { color: var(--warn); } .fact code { font-size: 12px; overflow-wrap: anywhere; text-align: right; }
@@ -364,12 +400,18 @@ body.electron-mac .side { padding-top: 40px; }
   body[data-open="1"] .side { display: none; }
   .screen { position: fixed; inset: 0; width: auto; z-index: 2; }
   body:not([data-open="1"]) main { display: none; }
-  header.bar { padding: 8px 14px; flex-wrap: wrap; } .view { padding: 14px; } .composer { padding: 8px 14px 12px; }
+  header.bar { padding: 8px 14px; flex-wrap: wrap; } .view { padding: 14px 14px 44px; } .composer { padding: 8px 14px 12px; }
   .row { flex-wrap: wrap; } .when { display: none; }
   .board { grid-template-columns: 1fr; }
   .panel { inset: 0; width: auto; border-radius: 0; }
-  .dockbar { padding: 10px 14px 8px; } .needdock { max-height: 60vh; } .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
+  .jumpbar { padding: 0 14px; } .dockbar { padding: 8px 14px 0; }
+  .receipt { flex-wrap: wrap; } .receipt .what { flex: 1; white-space: normal; } .receipt .why { flex-basis: 100%; padding-left: 20px; }
   .back { display: inline-flex !important; }
+}
+@media (max-width: 400px) {
+  .thread { container-type: inline-size; }
+  .msg-me.unread { margin-bottom: 30px; }
+  .unread-mark { width: max-content; max-width: calc(100cqw - 4px); white-space: normal; text-align: right; }
 }
 .back { display: none; padding: 4px 8px; border-radius: 8px; color: var(--muted); }
 `;
@@ -383,7 +425,8 @@ export const NEXT_HTML = `<!doctype html>
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
-<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}</style>
+<style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
+${NEXT_DOCK_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
 </head>
 <body>
 <script>
@@ -432,19 +475,25 @@ export const NEXT_HTML = `<!doctype html>
       <button class="seg" data-layout="board" aria-pressed="false">{{ui.next.view.board}}</button>
     </div>
   </header>
+  <div class="localband" id="local-band" hidden></div>
   <div class="find" id="find" hidden>
     <input id="find-text" placeholder="{{ui.next.thread.findPlaceholder}}" aria-label="{{ui.next.thread.find}}">
     <span class="why" id="find-count"></span>
     <button id="find-close" aria-label="{{ui.next.card.dismiss}}">×</button>
   </div>
-  <div class="dockbar" id="dock" hidden></div>
   <section class="view" id="view"></section>
+  <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
+  <div class="dockbar" id="dock" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
     <div class="why" id="composer-watch" role="status" hidden></div>
     <div class="reply-to" id="composer-send-status" role="status" hidden></div>
-    <form id="composer-form"><textarea id="composer-text" rows="1"></textarea><button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button></form>
+    <div class="plusmenu" id="plus-menu" hidden></div>
+    <div class="attachnote" id="attach-note" role="status" hidden></div>
+    <div class="attachrow" id="attach-row" role="list" aria-label="{{ui.attach.list}}" hidden></div><input type="file" id="attach-input" multiple hidden>
+    <form id="composer-form"><button type="button" class="plus" id="composer-plus" aria-label="{{ui.local.plus}}" title="{{ui.local.plus}}" hidden>+</button>
+      <textarea id="composer-text" rows="1"></textarea><button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button></form>
   </div>
 </main>
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
@@ -468,6 +517,11 @@ var MSG = {{@messages}};
 function t(key, vars) {
   var text = MSG[key] === undefined ? key : MSG[key];
   return fillWords(text, vars);
+}
+/** A count in words: the key's \`One\` form when there is one of it and the language says one differently ("1 step"), else the key. */
+function tCount(key, n, vars) {
+  var vals = { n: n }; for (var name in vars || {}) vals[name] = vars[name];
+  return t(n === 1 && MSG[key + "One"] !== undefined ? key + "One" : key, vals);
 }
 ${FILL_WORDS_JS}
 function $(id) { return document.getElementById(id); }
@@ -501,6 +555,7 @@ function toast(text) {
 function failed(error) { toast(t("ui.next.failed", { error: error && error.message ? error.message : String(error) })); }
 ${NEXT_LOGIC_JS}
 ${FIRST_SCREEN_LOGIC_JS}
+${AGENT_TARGET_LOGIC_JS}
 ${NEXT_VIEWS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}
@@ -513,6 +568,8 @@ ${NEXT_AUTO_JS}
 ${NEXT_REMINDER_JS}
 ${NEXT_THREAD_JS}
 ${NEXT_RESULT_JS}
+${NEXT_STOP_JS}
+${NEXT_ATTACH_JS}
 ${NEXT_TOPICS_JS}
 ${NEXT_AGENT_CONFIG_JS}
 ${NEXT_AGENT_TOOLS_JS}
@@ -541,11 +598,14 @@ ${NEXT_CALIBRATION_JS}
 ${NEXT_SET_GUESTS_JS}
 ${NEXT_SET_ORGANISATION_JS}
 ${NEXT_SET_SHELL_JS}
+${NEXT_SET_THIS_COMPUTER_JS}
 ${NEXT_SPEND_JS}
 ${NEXT_COMPOSER_JS}
 ${NEXT_MEMBER_JS}
 ${PERSONAL_BOX_DIALOG_JS}${NEXT_BOXES_JS}
 ${NEXT_CARDS_JS}
+${NEXT_ASK_JS}
+${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_LINE_JS}

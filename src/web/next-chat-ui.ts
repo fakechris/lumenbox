@@ -8,7 +8,8 @@
  */
 export const NEXT_CHAT_JS = `
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
-  topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "" };
+  topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
+  unread: [] }; // what the server's queue says the agent has not read yet (INV-2386)
 var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
@@ -17,7 +18,7 @@ function agentsHere() {
 }
 /** The sandboxes to choose between: the ones the server lists, else the ones the agents name. */
 function boxesKnown() {
-  if (boxes.list.length) return boxes.list.map(function (box) { return { id: box.id, name: box.name, kind: box.kind, connected: box.connected !== false, personal: !!box.personal, yours: !!box.yours }; });
+  if (boxes.list.length) return boxes.list.map(function (box) { return { id: box.id, name: box.name, kind: box.kind, connected: box.connected !== false, personal: !!box.personal, yours: !!box.yours, members: box.members }; });
   var seen = {}, list = [];
   Object.keys(next.agents).forEach(function (id) {
     var agent = next.agents[id];
@@ -55,8 +56,8 @@ function agentRow(agent) {
 
 /**
  * The sidebar (docs/112 §4): a heading per sandbox this person may use — "Your sandbox · Ready" for theirs — with the agents
- * in it under it, and why one is not ready with the button that works (first-screen-ui.ts). The one pressed is where a new
- * agent goes and what the team chips narrow.
+ * in it under it, and why one is not ready with the button that works (first-screen-ui.ts). The one pressed is what the team
+ * chips narrow; a new agent goes in the person's own sandbox unless they choose another (memberTarget, INV-2420).
  */
 function renderSide() {
   var known = boxesKnown(), sandboxes = mySandboxes(known), list = $("agents");
@@ -84,7 +85,7 @@ function renderSide() {
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; }
+  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; if (typeof clearChatJump === "function") clearChatJump(); }
   chat.agentId = agentId;
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
@@ -134,12 +135,19 @@ function messageTools(entry) {
 }
 
 function bubble(entry, bare) {
-  if (entry.aside) return el("div", "aside", entry.text);
-  var node = el("div", entry.role === "user" ? "msg-me" : "msg");
+  if (entry.aside && !entry.live) return el("div", "aside", entry.text);
+  var node = el("div", entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg");
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
   if (entry.role === "user") node.textContent = entry.text;
   else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
+  // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
+  if (entry.answers) {
+    var quote = el("button", "quote", t("ui.next.chat." + (entry.answers.what === "returned" ? "returnedOn" : "answeredOn"), { title: clip(entry.answers.title, 80) }));
+    quote.addEventListener("click", function () { openPanel(entry.answers.task); });
+    node.insertBefore(quote, node.firstChild);
+  }
   node.querySelectorAll("a").forEach(function (link) { link.target = "_blank"; link.rel = "noopener noreferrer"; });
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
@@ -152,7 +160,36 @@ function bubble(entry, bare) {
     node.appendChild(card);
   });
   if (!bare) node.appendChild(messageTools(entry));
+  if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   return node;
+}
+
+/** What the person sent that the agent has not taken in yet (INV-2386): at the end, just above what it is doing now, quieter, and saying so. */
+function unreadBubbles(thread, agent) {
+  var action = chat.unread.filter(function (entry) { return entry.unread; }).length > 1 ? "ui.next.chat.sendAllNow" : "ui.next.chat.sendNow";
+  chat.unread.forEach(function (entry) {
+    var said = bubble(entry);
+    if (entry.unread) {
+      var mark = el("div", "unread-mark", agent && agent.running ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
+      if (entry.canSendNow && !watchOnly()) {
+        var send = el("button", "send-now", t(action));
+        send.type = "button"; send.disabled = !chat.live || chat.live.stopping || chat.live.interrupting;
+        send.addEventListener("click", function () { sendQueuedNow(entry.causedBy[0]); });
+        mark.appendChild(send);
+      }
+      said.appendChild(mark);
+    }
+    thread.appendChild(said);
+  });
+}
+function sendQueuedNow(messageId) {
+  var live = chat.live;
+  if (!live || live.stopping || live.interrupting || watchOnly()) return;
+  live.interrupting = true; render();
+  postJson("/api/send-now", { agent: chat.agentId, conversation: chat.conversation, messageId: messageId }).catch(function (error) {
+    if (chat.live === live) { live.interrupting = false; render(); loadThread(); }
+    if (error.status !== 404) failed(error);
+  });
 }
 function fold(summary, lines) {
   var box = el("details", "fold"), list = el("ul");
@@ -178,6 +215,11 @@ function askCard(tool, agent) {
   if (acts.childNodes.length) card.appendChild(acts);
   if (tool.question.fallback) card.appendChild(el("div", "why", t("ui.next.chat.fallback", { text: tool.question.fallback })));
   return card;
+}
+
+/** Whether this agent's question in this conversation still waits on the person: the inbox lists it until it is answered or lapses. */
+function questionWaits() {
+  return next.mine.some(function (item) { return item.kind === "question" && item.agentId === chat.agentId && ((item.answer || {}).conversation || "main") === chat.conversation; });
 }
 
 /** The agent's own plan for what it is doing here, when it keeps one. */
@@ -219,7 +261,7 @@ function drawEntries(target, entries, between, conversation) {
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "";
   function flush(until) {
     if (steps.length === 0) return;
-    var summary = workedFor(since, until || lastAt) || t("ui.next.chat.steps", { n: steps.length });
+    var summary = workedFor(since, until || lastAt) || tCount("ui.next.chat.steps", steps.length);
     target.appendChild(fold(summary, steps.map(function (tool) { return { head: (tool.phrase && tool.phrase["{{@locale}}"]) || tool.name, text: clip(tool.detail, 160), bad: tool.isError }; })));
     steps = [];
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
@@ -229,7 +271,9 @@ function drawEntries(target, entries, between, conversation) {
     if (before.length) { flush(); before.forEach(function (node) { target.appendChild(node); }); }
     if (entry.at) lastAt = entry.at;
     if (entry.kind === "tools") {
-      (entry.tools || []).forEach(function (tool) { if (tool.question && tool.result === undefined) lastAsk = tool; });
+      // A question it put to the person (AskUser, INV-2382). The record holds its delivery as the call's result, so "no result yet" never
+      // held after the turn, and the card never showed: whether it still waits is the inbox's to say (renderThread).
+      (entry.tools || []).forEach(function (tool) { if (tool.question && !tool.isError) lastAsk = tool; });
       // A colleague asked for a result is a line of its own, not a folded step: whom it waits on, and whether they answered.
       (entry.tools || []).forEach(function (tool) {
         if (!tool.delegate || tool.isError) return;
@@ -245,12 +289,13 @@ function drawEntries(target, entries, between, conversation) {
       return;
     }
     if (entry.kind === "text" && entry.role === "user") lastAsk = null; // answered by what was said next
-    if (entry.kind === "text" && entry.aside) return; // commentary beside steps: the fold's, not the thread's
+    if (entry.kind === "text" && entry.aside && !entry.live) return; // commentary nobody was shown: the fold's, not the thread's
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
     if (entry.kind === "text") { var said = bubble(entry); said.dataset.entry = index; target.appendChild(said); }
     else if (entry.kind === "peer") target.appendChild(fold(withMembers(entry.messages || []), (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; })));
     else if (entry.kind === "sent") target.appendChild(sentRow(entry));
+    else if (entry.kind === "consent") target.appendChild(consentLine(entry));
     else if (entry.kind === "background") target.appendChild(backgroundRow(entry, conversation));
     else if (entry.kind === "status") target.appendChild(statusRow(entry));
     else if (entry.kind === "trigger" && entry.skipped) target.appendChild(earlierRow(entry, conversation));
@@ -280,13 +325,13 @@ function renderThread(view) {
   if (chat.find) {
     var found = conversationEntries().filter(function (entry) { return threadFinds(entry, chat.find); });
     found.forEach(function (entry) { thread.appendChild(bubble(entry)); });
-    renderThreadTools(found.length); view.appendChild(thread);
+    renderThreadTools(found.length); view.appendChild(thread); if (typeof renderChatJump === "function") renderChatJump(view);
     return;
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
   var mine = next.rows.filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
-  // All of it is one entry that stays above the conversation, and what was settled is a line among what was said (next-dock-ui.ts).
+  // All of it is one entry at the end of the conversation, and what was settled is a line among what was said (next-dock-ui.ts).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null);
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body");
@@ -307,23 +352,28 @@ function renderThread(view) {
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
   if (lastAsk && chat.expired[lastAsk.question.question]) thread.appendChild(el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
-  else if (lastAsk && !chat.live) thread.appendChild(askCard(lastAsk, agent));
+  else if (lastAsk && !chat.live && questionWaits()) thread.appendChild(askCard(lastAsk, agent));
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
     if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
-    var bar = el("div", "livebar"), stop = el("button", "act", t("ui.next.chat.stop"));
+    unreadBubbles(thread, agent);
+    // Stop is the composer's button (next-stop-ui.ts); this line says what it is doing, and once pressed, what it waits on.
+    var bar = el("div", "livebar"), name = agent ? agent.name : "";
     bar.appendChild(el("span", "dot"));
-    bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: agent ? agent.name : "" }) : t("ui.next.chat.busyElsewhere", { name: agent ? agent.name : "" })));
-    stop.addEventListener("click", function () { postJson("/api/stop", { agent: chat.agentId }).catch(failed); });
-    bar.appendChild(stop); thread.appendChild(bar);
-  }
+    if (chat.live.stopping) bar.appendChild(el("span", "", stoppingLine()));
+    else if (chat.live.interrupting) bar.appendChild(el("span", "", chat.live.doing
+      ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing }) : t("ui.next.chat.interrupting")));
+    else bar.appendChild(el("span", "", own ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name })));
+    thread.appendChild(bar);
+  } else unreadBubbles(thread, agent);
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
   if (focusTopic(view)) return;
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
   if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
   chat.jump = false;
+  if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
 }
 
 function renderChat(view) {
@@ -332,6 +382,7 @@ function renderChat(view) {
   $("view-title").textContent = agent ? agent.name : t("ui.next.nav.chat"); $("view-title").title = agent ? t("ui.next.thread.agent") : "";
   $("view-hint").textContent = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
+  $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
   $("composer-text").placeholder = agent ? t("ui.next.chat.placeholder", { name: agent.name }) : "";
@@ -379,18 +430,23 @@ function chatVisible() {
  * ("busy with other work") and the person's own words were gone until it ended. Each message is kept by its id until
  * an entry it caused is in the record, and shown after what the record holds of the same agent and conversation.
  */
-function withSent(entries, sent, agentId, conversation) {
-  var recorded = {};
-  entries.forEach(function (entry) { (entry.causedBy || []).forEach(function (id) { recorded[id] = true; }); });
-  var left = sent.filter(function (row) { return !recorded[row.messageId]; });
-  var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation; });
-  return { entries: entries.concat(here.map(function (row) { return { kind: "text", role: "user", text: row.text, at: row.at, sending: true }; })), sent: left };
+function withSent(entries, sent, agentId, conversation, busy) {
+  var recorded = {}, unread = {};
+  entries.forEach(function (entry) { (entry.causedBy || []).forEach(function (id) { (entry.unread ? unread : recorded)[id] = true; }); });
+  // Not read yet is the queue's to say (INV-2386): such a message is drawn from the server's entry, and remembered as queued.
+  var left = sent.filter(function (row) { return !recorded[row.messageId]; }).map(function (row) { return unread[row.messageId] ? Object.assign({}, row, { queued: true }) : row; });
+  var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation && !unread[row.messageId]; });
+  // Queued once, now neither queued nor in the record, and no turn running that could be writing it: the bus let it go.
+  return { entries: entries.concat(here.map(function (row) {
+    return Object.assign({ kind: "text", role: "user", text: row.text, at: row.at, sending: true }, row.handed ? { handed: row.handed } : {}, row.queued && !busy ? { lost: true } : {});
+  })), sent: left };
 }
 
 /** Holds a sent message until the record has it: from this page's own send, or from the queue's "prompt" event for any of the person's pages. */
-function noteSent(agentId, conversation, messageId, text) {
-  if (!agentId || !messageId || !text || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
-  chat.sent = chat.sent.concat([{ agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text, at: new Date().toISOString() }]);
+function noteSent(agentId, conversation, messageId, text, handed) {
+  if (!agentId || !messageId || (!text && !(handed && handed.length)) || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
+  var row = { agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text || "", at: new Date().toISOString() };
+  chat.sent = chat.sent.concat([handed && handed.length ? Object.assign(row, { handed: handed }) : row]);
 }
 
 /** An id for a message this page sends, so the record's copy of it can be recognised (INV-2367). */
@@ -403,17 +459,25 @@ function loadThread() {
   var id = chat.agentId, request = ++chat.request;
   if (!id) return;
   chat.loading = id;
-  getJson("/api/transcript?sent=1&requests=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
+  getJson("/api/transcript?sent=1&requests=1&unread=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
     if (chat.agentId !== id || request !== chat.request) return; // a newer read is on its way
-    if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: "" } : null; }
-    var merged = withSent(entries, chat.sent, id, chat.conversation); chat.sent = merged.sent; // INV-2367
-    chat.entries = merged.entries; chat.loadedFor = id; chat.loading = "";
+    if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: doingNow(next.agents[id]) } : null; }
+    var merged = withSent(entries, chat.sent, id, chat.conversation, next.agents[id] && next.agents[id].running); chat.sent = merged.sent; // INV-2367
+    // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
+    chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
+    chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
     loadConversations(id, 0);
   }, function (error) { if (request === chat.request) chat.loading = ""; failed(error); });
+}
+
+/** The step a running turn is on, as the live line said it before a reload (INV-2398): "" until the first step, as live. */
+function doingNow(agent) {
+  var doing = agent.facts && agent.facts.doing;
+  return doing && doing.conversation === chat.conversation ? doing.phrase["{{@locale}}"] || doing.phrase.en : "";
 }
 
 /** "@Bob …" typed to Ada is said to Bob: the agent whose name leads the message, when it is another one. */
@@ -441,6 +505,7 @@ function setChatDraft(key, value) {
   if (key === chatComposer.key) {
     var input = $("composer-text");
     input.value = value; sizeChatComposer(input);
+    $("composer-menu").hidden = true; // set, not typed: no input event closes it (INV-2490: it stayed over a sent message)
   } else if (value) chatComposer.drafts.set(key, value);
   else chatComposer.drafts.delete(key);
 }
@@ -461,12 +526,16 @@ function renderChatSend() {
   status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || "";
   status.hidden = !status.textContent;
   $("composer-send").disabled = watchOnly() || pending;
+  renderAttach(); renderStopSend();
 }
 
-async function sendMessage() {
-  var key = chatTarget(), draft = chatDraft(key), text = draft.trim();
-  if (!text || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
-  var to = addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
+async function sendMessage(now) {
+  var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), files = attachCount() ? attachReady() : null;
+  if ((!text && !files) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
+  // Files go with the message once each is up; until then, or while one failed, the message waits and says why (INV-2492).
+  if (files && files.wait) { chatComposer.notices.set(key, files.wait); renderChatSend(); return; }
+  // Files were put in this agent's sandbox for this conversation: "@Bob" with them stays here.
+  var to = files ? null : addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
   chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend();
   try {
@@ -474,11 +543,14 @@ async function sendMessage() {
     if (!stillHere() || watchOnly() || chatDraft(key) !== draft) return;
     if (navigator.onLine === false) { chatComposer.notices.set(key, t("ui.next.chat.sendOffline")); return; }
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
-    var detached = need.detached;
+    var replying = need.replying;
     try {
-      var reply = !to && sendReply(text), messageId = newMessageId(), said = to ? to.text : text;
-      await (reply || postJson("/api/prompt", { agent: agent, conversation: conversation, text: said, messageId: messageId }));
-      if (!reply) noteSent(agent, conversation, messageId, said); // shown at once, not when the turn gets round to writing it (INV-2367)
+      var reply = !to && sendReply(text, files && files.ids), messageId = newMessageId(), said = to ? to.text : text; // files go with a reply too
+      var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
+      if (now && chat.live && text && !to) body.sendNow = true;
+      await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
+      if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
+      if (files) attachSent(files.ids);
     } catch (error) {
       // A lost response is not proof that the server never got the message.
       var refused = error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -486,11 +558,12 @@ async function sendMessage() {
       if (refused) rereadRole();
       return;
     }
-    if (!to && !reply && stillHere() && need.detached === detached) need.detached = "";
+    if (reply && need.replying === replying) need.replying = ""; // one reply per press of Reply
     if (chatDraft(key) === draft) {
       setChatDraft(key, "");
       if (stillHere() && to) openChat(agent);
     }
+    if (typeof clearChatJump === "function") clearChatJump();
     if (!reply && stillHere()) { chat.jump = true; loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
@@ -500,9 +573,16 @@ async function sendMessage() {
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function chatEvent(event) {
   if (!event || event.agentId !== chat.agentId || next.view !== "chat") return;
-  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text); // from another page of the person's too
+  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
-  if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); }
+  if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
+  else if (event.type === "steered") {
+    if (chat.live && chat.live.interrupting) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
+    loadThread();
+  }
+  else if (event.type === "step_interrupted" && chat.live) {
+    chat.live.interrupting = true; chat.live.text = ""; render();
+  }
   else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text += event.delta; render(); }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.
   else if (event.type === "interim" && typeof event.text === "string" && ownTurn()) {
@@ -510,13 +590,19 @@ function chatEvent(event) {
   }
   // One thing told mid-turn stays said too, with its files, and the turn goes on below it (INV-1853).
   else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [] }]); render(); }
-  else if (event.type === "tool_start") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text = ""; chat.live.doing = event.phrase || event.tool || ""; render(); }
+  else if (event.type === "tool_start") {
+    chat.live = chat.live || { text: "", doing: "" };
+    // What it said before the step stays where it was said (INV-2380): the record already holds it there, as it is drawn (INV-2495).
+    if (chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text.trim(), aside: true, live: true }]);
+    chat.live.text = ""; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render();
+  }
   else if (event.type === "retrying" && chat.live) {
     if (event.discardPartial) chat.live.text = "";
     chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt }); render();
   }
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); render(); }
   else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); render(); }
+  else if (event.type === "turn_interrupted" && chat.live && chat.live.stopping) render(); // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") { chat.live = null; chat.liveSurfaces = {}; loadThread(); }
   else if (event.type === "question_expired") { chat.expired[event.question] = true; render(); }
   else if (event.type === "prompt" || event.type === "reset") loadThread();
@@ -525,8 +611,12 @@ function chatEvent(event) {
 function chatStart() {
   var input = $("composer-text");
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
-  input.addEventListener("keydown", function (event) { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(); } });
-  input.addEventListener("input", function () { sizeChatComposer(input); });
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(event.metaKey || event.ctrlKey); }
+    else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // the skill menu, a reply to a card, then Stop (next-stop-ui.ts)
+  });
+  input.addEventListener("input", function () { sizeChatComposer(input); renderStopSend(); });
+  stopStart();
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { next.view = "chat"; delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");

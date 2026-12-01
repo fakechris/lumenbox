@@ -14,6 +14,7 @@
  * ask for routine work; it cannot lift the sandbox.
  */
 
+import { attachedBox, type BoxEntry } from "../box/boxes.ts";
 import type { BundleStore, Repository } from "./bundles.ts";
 import { classifyShell } from "./shell-readonly.ts";
 import { isComputerWrite } from "../cua/execution.ts";
@@ -47,7 +48,9 @@ function describeInput(action: { action?: unknown; coordinate?: unknown; text?: 
 
 /** What `agentbox host up` promises, and what the daemon and the gate do. */
 export const HOST_BOX_PROMISE =
-  "Every command runs under the OS sandbox: writes only inside the rw roots, the work directory and the temp directories, credential directories unreadable, network only through the egress relay; where the sandbox is unavailable nothing runs. Files outside the roots are refused by the daemon, and every write asks you first.";
+  "Every command runs under the OS sandbox: reads only inside the roots, the work and temp directories, the system and the tools' own configuration " +
+  "(never a credential); writes only inside the rw roots, the work and temp directories; network only through the egress relay; where the sandbox " +
+  "is unavailable nothing runs. To let it read another folder, add it with --repo <folder>:ro. Every write asks you first.";
 
 /** What the agent is told where a node opened the machine's own screen (INV-1707). */
 export const HOST_BOX_SCREEN =
@@ -55,7 +58,9 @@ export const HOST_BOX_SCREEN =
 
 /** What the agent on a host box is told, in its bundle's instructions. */
 export const HOST_BOX_INSTRUCTION =
-  "Your shell runs under the OS sandbox: a write outside those directories is refused by the operating system, not by a rule you can argue with. Every write here asks the person first; say what you are about to change before you change it.";
+  "Your shell runs under the OS sandbox: a read or write outside those directories (besides the system's and the tools' own) is refused by the " +
+  "operating system, not by a rule you can argue with; to reach another folder, ask the person to connect it. Every write here asks the person first; " +
+  "say what you are about to change before you change it.";
 
 /**
  * Records what a native-environment box may reach as the bundle attached to it (`host-<name>`):
@@ -70,4 +75,21 @@ export function recordHostBoxBundle(bundles: BundleStore, box: string, repositor
   file.bundles = [...file.bundles.filter(b => b.id !== id), { id, name: `Host box ${box}`, secretIds: [], repositories: repositories.map(r => ({ ...r })), instructions: `You are on ${box}, ${whose}, ${screen ? HOST_BOX_SCREEN : "with no desktop"}. You may read and write only under: ${roots}. ${HOST_BOX_INSTRUCTION}` }];
   file.boxes = { ...file.boxes, [box]: [...new Set([...(file.boxes[box] ?? []), id])] };
   bundles.save(file);
+}
+
+/**
+ * The box record of a native environment on this machine, one home for `agentbox host up` and the
+ * desktop app (INV-2393): a new `host` box, or the new address of the one already there. Refused
+ * when the name is taken by a box of another kind.
+ */
+export function hostBoxChange(
+  existing: BoxEntry | undefined,
+  input: { name: string; baseUrl: string; tokenFile: string; workDir: string; members?: BoxEntry["members"] }
+): { create: BoxEntry } | { update: { endpoint: { baseUrl: string; tokenFile: string } } } | { refused: string } {
+  if (existing !== undefined && existing.kind !== "host") return { refused: `${input.name} is a ${existing.kind} box already. Pick another name.` };
+  if (existing === undefined) {
+    const members = input.members !== undefined ? { members: input.members } : {};
+    return { create: attachedBox({ name: input.name, baseUrl: input.baseUrl, tokenFile: input.tokenFile, kind: "host", displayFloor: 1, workDir: input.workDir, ...members }) };
+  }
+  return { update: { endpoint: { baseUrl: input.baseUrl, tokenFile: input.tokenFile } } };
 }

@@ -43,7 +43,7 @@ function usageBlock(task) {
   var report = diag.usage;
   if (!report || !report.records) return null; // nothing metered is nothing to show
   var totals = report.totals || {};
-  box.appendChild(el("div", "ids", t("ui.next.diag.turns", { n: report.turns }) + " · " + t("ui.next.diag.tokens", { input: totals.inputTokens || 0, output: totals.outputTokens || 0, cache: totals.cacheReadTokens || 0 })));
+  box.appendChild(el("div", "ids", tCount("ui.next.diag.turns", report.turns) + " · " + t("ui.next.diag.tokens", { input: totals.inputTokens || 0, output: totals.outputTokens || 0, cache: totals.cacheReadTokens || 0 })));
   if (typeof report.money === "number") box.appendChild(el("div", "ids", "$" + report.money.toFixed(2)));
   else if ((report.unpriced || []).length) box.appendChild(el("div", "why", t("ui.next.diag.unpriced")));
   return box;

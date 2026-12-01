@@ -22,8 +22,10 @@ import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
 import { ModelRetries } from "./model-retries.ts";
 import { watchModelStream, waitForRetry } from "./model-stream.ts";
+import { SEND_NOW, stepInterrupt } from "../agents/step-interrupt.ts";
+import { runToolBatch } from "./tool-batch.ts";
 import { hostBoxWrite } from "./host-box.ts"; import { workDir } from "./box-paths.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { buildInfo } from "./build-info.ts";
 import { envNumber, hostTokens } from "../config.ts";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -33,7 +35,7 @@ import type { BoxClient } from "../box/client.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
-import type { PolicyGate } from "./policy.ts";
+import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
 import type { FileVersions } from "./files.ts";
 import type { StepLedger, TurnLedger, ResumeMarker } from "./resume.ts";
@@ -165,6 +167,7 @@ import { executionTarget, lookupPair, splitRoster } from "./tool-roster.ts";
 import { narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
+import { type LocalReach, offersLocal } from "./local-reach.ts";
 
 /**
  * Round cap.
@@ -530,6 +533,7 @@ export interface TurnDeps {
   claims?: Claims;
   /** The door out of the box, when an operator built one. Absent means no host tool. */
   hostRunner?: HostRunner; evalMode?: boolean; // a missing tool is routed around, not a stop (host/missing-tools.ts)
+  local?: LocalReach; // this computer's folders (INV-2394)
   /** The credential vault, for secrets a host command asks for by grant. */
   vault?: Vault;
   /** The OAuth gate (INV-422): which connected services this agent may call, and their bearers. */
@@ -618,7 +622,7 @@ export interface TurnDeps {
   /** Acts on the effects a tool result asks for (INV-861). Absent means results are text only. */
   effects?: Effects;
   /** Runs fan-out plans (INV-862). */
-  orchestrations?: Orchestrations;
+  orchestrations?: Orchestrations; /** For CreateAgent. */ createBeside?: ToolContext["createBeside"];
   /** The MCP face (docs/33), for Delegate. */
   mcpFace?: McpFace;
   modelRelay?: ModelRelay;
@@ -1429,6 +1433,7 @@ export async function runTurn(
 }
 
 async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessage[], signal: AbortSignal, deps: TurnDeps): Promise<void> {
+  const step = stepInterrupt(signal);
   if (inbound.length === 0) return;
 
   const { bus, box } = deps; let { client } = deps; // reassigned when a fallback provider takes a round (INV-1578)
@@ -1488,6 +1493,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
   const workId = deps.resumeOf?.workId ?? goal?.workId ?? work?.id ?? (taskBinding?.role === "executor" ? taskBinding.progressAdmission?.rootWorkId : undefined) ?? randomUUID();
   const executionId = randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
+  // A person's Stop aborts the signal right after it sets the flag (orchestrator.stopAgent): noted at that instant,
+  // because a stop pressed while the turn was opening is cleared from the flag by resume() below (INV-2421).
+  let personStopped = false;
+  signal.addEventListener("abort", () => { personStopped ||= deps.policy?.isStopped(agent.id) === true; }, { once: true });
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
     throw new Error("The admitted task binding is no longer valid; no task tool was dispatched.");
   const progressAccess = { agent: (id: string) => registry.has(id) && registry.boxOf(id).id === registry.boxOf(agent.id).id, box: (id: string) => id === registry.boxOf(agent.id).id };
@@ -1554,7 +1563,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   /** The quote gate fires at most once: it is a check, not a negotiation. */
   let quotesChecked = false;
 
-  let ended = false, endedHow: string | undefined;
+  let ended = false, endedHow: string | undefined, yieldedToPerson = false;
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
@@ -1569,6 +1578,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     if (ended) return;
     ended = true;
     endedHow = how;
+    yieldedToPerson = category === SEND_NOW;
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
       // A request the host carried across budgets is over when this turn answers (INV-1823): its own
       // pursuit, which the loop closes just after, is not something the work still waits on.
@@ -1576,7 +1586,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       const unfinished = registry.readDurableState(agent.id, conversation).todos?.some(item => item.status !== "done") || !answering && taskHoldsAttention(deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
       const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
       const pendingPeers = (deps.policy?.pending().filter(item=>item.returnTo?.work.id===work.id).length??0) + (bus.workAttention.byId(work.id)?.awaiting.length ?? 0) + bus.relatedPending(agent.id, work) + (deps.pendingWork?.open().filter(item => item.workId === workId && item.kind !== "reminder" && item.kind !== "command").length ?? 0);
-      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
+      const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : stoppedBy === "person" ? "done" : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
       bus.workAttention.settle(work, wait === undefined ? "answered" : "waiting", reason, wait);
       // A request answered in its own turn closes its card (INV-1822): the board's own rule for a turn
       // ending, which the chat door applied and the web door never reached. A turn that put up a card
@@ -2038,7 +2048,7 @@ ${outcome.text}`;
     box !== undefined,
     provider.vision,
     effectiveTools,
-    deps.hostRunner?.enabled === true,
+    { legacy: deps.hostRunner?.enabled === true, folders: isForkConversation(conversation) ? [] : offersLocal(deps.local, agent.id) }, // the old door, or this computer (INV-2394)
     // The desktop is offered only in the main conversation: an agent has one screen, the operator is watching
     // the team room's, and a side chat driving it would fight for pixels with the room. Side conversations keep
     // shell, files and the rest and do their work headless — which is what lets them run at the same time as
@@ -2236,11 +2246,17 @@ ${outcome.text}`;
     const openWrite = writePaths.incomplete(writePathKey(agent.id, conversation)); if (openWrite !== undefined) emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite }); // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
+    // Said where the person pressed it, as the refused model call says it: the page draws "Stopped · you · when".
+    if (error instanceof TurnAborted && personStopped) {
+      stoppedBy = "person";
+      const at = new Date().toISOString();
+      registry.appendTranscript(agent.id, { role: "assistant", text: STOPPED_REASON, at, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+    }
     // An end either way. A turn that failed or was aborted is over, and leaving it open would have
     // the next startup try to resume something that already reported itself.
     finish(
       error instanceof TurnAborted ? "aborted" : "failed",
-      error instanceof TurnAborted ? undefined : noteFailureClass(error)
+      error instanceof TurnAborted ? (personStopped ? "person" : undefined) : noteFailureClass(error)
     );
     throw error;
   } finally {
@@ -2250,6 +2266,7 @@ ${outcome.text}`;
         turnId,
         conversation,
         how: endedHow === "waiting_confirmation" && !questionDelivered ? "empty_output" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
+        ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
         worked: [...toolsUsedThisTurn].some(isWorkingTool),
         cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
@@ -2310,10 +2327,13 @@ ${outcome.text}`;
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
   for (let round = 0; round < MAX_ROUNDS; round++) {
+    if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
     if (signal.aborted) {
       emit({ type: "aborted", agentId: agent.id });
       throw new TurnAborted();
     }
+    const sendingNow = step.pending === "steer";
+    if (sendingNow) { finishing = false; step.clear(); }
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
@@ -2355,10 +2375,10 @@ ${outcome.text}`;
     const steered = finishing ? [] : deps.bus.takeSteering(agent.id, conversation, messages => {
       // The transcript takes custody before inbox.start. Startup reconciles causedBy
       // against this open turn, including a crash between the two writes.
-      registry.appendTranscript(agent.id, {
-        role: "user", text: buildTurnPrompt(messages), at: new Date().toISOString(),
-        causedBy: messages.map(message => message.id),
-        ...(messages.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(messages),
+      for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
+        role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
+        causedBy: batch.map(message => message.id),
+        ...(batch.some(message => message.fromId === "user" && message.synthetic !== true) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
       } satisfies TranscriptEntry, conversation);
     });
@@ -2502,7 +2522,9 @@ ${outcome.text}`;
       { traceId: turnId }
     );
     roundStartedAt = new Date().toISOString();
-    const deadline = watchModelStream(attemptControl, signal);
+    const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
+    const modelSignal = AbortSignal.any([signal, stepSignal]);
+    const deadline = watchModelStream(attemptControl, modelSignal);
     let response: Anthropic.Message;
     try {
     const stream = client.messages.stream(
@@ -2549,6 +2571,7 @@ ${outcome.text}`;
       }
       // The outer abort is the only one that means "a person stopped this"; our own deadline abort
       // must not be mistaken for it.
+      if (step.pending) { round -= 1; continue; }
       if (signal.aborted) {
         emit({ type: "aborted", agentId: agent.id });
         throw new TurnAborted();
@@ -2614,7 +2637,8 @@ ${outcome.text}`;
           discardPartial: outputProduced,
           detail,
         });
-        await waitForRetry(retry.delayMs, signal);
+        await waitForRetry(retry.delayMs, modelSignal);
+        if (step.pending) { round -= 1; continue; }
         if (signal.aborted) {
           emit({ type: "aborted", agentId: agent.id });
           throw new TurnAborted();
@@ -3285,6 +3309,7 @@ ${outcome.text}`;
         if (hook.blocked) hookBlock = hook.reason ?? "blocked by a PreToolUse hook";
       }
 
+      if (step.pending) return skippedTool(toolUse);
       if (signal.aborted || work && !bus.workAttention!.valid(work, agent.id)) throw new TurnAborted();
       let outcome: ToolOutcome;
       if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
@@ -3329,7 +3354,7 @@ ${outcome.text}`;
             agent,
             registry,
             bus,
-            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal,
+            box: workBox(box, work, agent.id, conversation, bus, deps.pendingWork), signal: calledTool === "RunOnHost" ? modelSignal : stepSignal,
             files: deps.files,
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
@@ -3342,7 +3367,9 @@ ${outcome.text}`;
             boxOwner: deps.boxOwner,
             // A fork gets no host runner and no MCP client (docs/32 §2): a forged call for
             // either lands on "unknown tool" rather than on a person or a credential.
-            hostRunner: isForkConversation(conversation) ? undefined : deps.hostRunner,
+            hostRunner: isForkConversation(conversation) ? undefined : deps.hostRunner, local: isForkConversation(conversation) ? undefined : deps.local,
+            // A routine's or a webhook's run, which nobody watches: no command on this computer (INV-2394).
+            unattended: !personOpened && inbound.length > 0 && inbound.every(message => message.fromId === "user" && message.synthetic === true && laneOf(message) === "background"),
             vault: deps.vault,
             oauth: isForkConversation(conversation) ? undefined : deps.oauth,
             tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
@@ -3358,9 +3385,9 @@ ${outcome.text}`;
             ...(deps.webFetch !== undefined ? { webFetch: deps.webFetch } : {}), ...(deps.poppyManager !== undefined ? { poppyManager: deps.poppyManager } : {}),
             skillProvenance: deps.skillProvenance, jobWatch: deps.jobWatch, verifications: deps.verifications,
             workId,
-            ...(deps.pendingWork !== undefined ? { pendingWork: deps.pendingWork } : {}),
-            ...(deps.orchestrations !== undefined ? { orchestrations: deps.orchestrations } : {}),
-            ...(deps.mcpFace !== undefined ? { mcpFace: deps.mcpFace } : {}),
+            pendingWork: deps.pendingWork,
+            orchestrations: deps.orchestrations, createBeside: deps.createBeside,
+            mcpFace: deps.mcpFace,
             ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
@@ -3477,38 +3504,14 @@ ${outcome.text}`;
       };
     };
 
-    // Reads run side by side, everything else alone, all in the model's order (docs/31
-    // layer 1c). Three searches asked for together used to cost three round-trips of wall
-    // time; the results still land in the order the calls were made, so nothing downstream
-    // can tell the difference except the clock.
-    const done: (Awaited<ReturnType<typeof runOne>> | undefined)[] = toolUses.map(() => undefined);
-    let at = 0;
-    while (at < toolUses.length) {
-      const first = toolUses[at]!;
-      if (!PARALLEL_SAFE_TOOLS.has(first.name)) {
-        done[at] = await runOne(first);
-        at += 1;
-        continue;
-      }
-      let until = at;
-      while (
-        until < toolUses.length &&
-        until - at < PARALLEL_TOOL_LIMIT &&
-        PARALLEL_SAFE_TOOLS.has(toolUses[until]!.name)
-      ) {
-        until += 1;
-      }
-      const batch = await Promise.all(toolUses.slice(at, until).map(use => runOne(use)));
-      batch.forEach((entry, offset) => {
-        done[at + offset] = entry;
-      });
-      at = until;
+    function skippedTool(use: Anthropic.ToolUseBlock) {
+      return { block: toolResultBlock(use.id, { text: "Not run: a person chose Send now.", isError: true }) };
     }
+    const done = await runToolBatch(toolUses, PARALLEL_SAFE_TOOLS, PARALLEL_TOOL_LIMIT, runOne, (use): Awaited<ReturnType<typeof runOne>> => skippedTool(use), () => !!step.pending);
     // Which call was which, so a kept result says what produced it. The block carries the
     // id and not the name; the name is only here, in the calls that were made.
     const toolNames = new Map(toolUses.map(use => [use.id, use.name] as const));
     for (const entry of done) {
-      if (entry === undefined) continue;
       results.push(redactResult(entry.block, redactHost));
     }
     // The 80% warning rides on the last result of the round, once (INV-1354).
@@ -3518,7 +3521,6 @@ ${outcome.text}`;
       if (Array.isArray(last.content)) last.content.push({ type: "text", text: lines.join("\n") });
     }
     for (const entry of done) {
-      if (entry === undefined) continue;
       if (entry.recordAs !== undefined) withheld.set(entry.block.tool_use_id, entry.recordAs);
     }
 
@@ -3585,6 +3587,7 @@ ${outcome.text}`;
       }
     }
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
+    if (step.pending) continue;
 
     // What this round did, reduced to what decides whether anything is happening. Recorded after the
     // tools ran, so a todo ticked off during the round counts as the change it is.
@@ -3691,85 +3694,4 @@ export function withCheckpoints(report: string, state: DurableState): string {
   return summary === undefined ? report : `${report}\n\n${summary}`;
 }
 
-/**
- * What the classifier is shown for one call: the person's words in this conversation as the only
- * trusted block, and everything else — teammates' messages, the agent's own narration this
- * turn — as untrusted. Wake prompts are teammates speaking and go on the untrusted side even
- * though the transcript stores them as user entries.
- */
-export function reviewInputFor(options: {
-  agentName: string;
-  inbound: readonly InboundMessage[];
-  transcript: readonly TranscriptEntry[];
-  messages: readonly Anthropic.MessageParam[];
-  tool: string;
-  input: Record<string, unknown>;
-  why: string;
-}): ReviewInput {
-  const trusted: string[] = [];
-  const untrusted: string[] = [];
-  // A template setup cue is a user entry too, and its names — the template's, its creator's, its
-  // skills' — are third-party text; it goes on the untrusted side with the wakes.
-  // Which side a text goes on is the channel table's call (model-text.ts, INV-1579): only a person's own words give tasks.
-  for (const entry of options.transcript) {
-    if (entry.role !== "user" || "kind" in entry || typeof entry.text !== "string") continue;
-    (givesTasks(entryChannel(entry as HistoryEntry)) ? trusted : untrusted).push(entry.text);
-  }
-  // The turn's own messages are usually already the transcript's last entries; only what is not
-  // there yet is added, so nothing is shown to the classifier twice.
-  for (const message of options.inbound) {
-    const side = givesTasks(inboundChannel(message)) ? trusted : untrusted;
-    if (!trusted.includes(message.text) && !untrusted.includes(message.text)) side.push(message.text);
-  }
-  for (const message of options.messages) {
-    if (message.role !== "assistant" || typeof message.content === "string") continue;
-    for (const block of message.content) {
-      if (block.type === "text" && block.text.trim() !== "") untrusted.push(block.text);
-    }
-  }
-  return {
-    agentName: options.agentName,
-    trusted: trusted.slice(-12),
-    untrusted: untrusted.slice(-12),
-    tool: options.tool,
-    input: options.input,
-    why: options.why,
-  };
-}
-
-/**
- * The tool definitions as one stable string, for the `tools` segment of the prompt fingerprint
- * (INV-782). Sorted by name and with every object's keys sorted, so the digest answers "is this
- * the same tool set" and not "were they assembled in the same order".
- */
-export function toolsFingerprintOf<T extends { name: string }>(tools: readonly T[]): string {
-  const canonical = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(canonical)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.keys(value as Record<string, unknown>)
-              .sort()
-              .map(key => [key, canonical((value as Record<string, unknown>)[key])])
-          )
-        : value;
-  return JSON.stringify([...tools].sort((a, b) => a.name.localeCompare(b.name)).map(canonical));
-}
-
-/** A short, stable digest of an assembled prompt, for the turn ledger's `promptHash`. */
-export function promptHashOf(...parts: readonly string[]): string {
-  const hash = createHash("sha256");
-  for (const part of parts) hash.update(part).update("\u0000");
-  return hash.digest("hex").slice(0, 16);
-}
-
-/**
- * The one look a turn takes at what the person wrote while it was answering (INV-1189). Their
- * message is answered in its own turn; this only lets the reply about to go out stop being wrong.
- */
-export function newerMessageNote(texts: readonly string[], chinese: boolean): string {
-  const quoted = texts.map(text => `> ${text.replace(/\n/g, "\n> ")}`).join("\n\n");
-  return chinese
-    ? `[newer message] 你在作答时，对方又发来了：\n\n${quoted}\n\n这条会在本回合之后单独处理，现在不要回答它。只在你即将发出的回复因此变错或已不需要时修改或加一句说明；否则把回复原样再给一次。不要调用工具。`
-    : `[newer message] While you were answering, the person wrote:\n\n${quoted}\n\nIt will be answered in its own turn right after this one — do not answer it now. Revise or annotate the reply you are about to send only if it is now wrong or no longer needed; otherwise give it again unchanged. No tools.`;
-}
+export { newerMessageNote, promptHashOf, reviewInputFor, toolsFingerprintOf } from "./turn-review-input.ts"; import { newerMessageNote, promptHashOf, reviewInputFor, toolsFingerprintOf } from "./turn-review-input.ts";

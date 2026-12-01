@@ -89,7 +89,7 @@ import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
 import { HEADLESS_NOTE, headlessFetch, withRecovery } from "./browser-recovery.ts";
 import { detectDisplay, getDisplay, parseDisplayNum } from "../cua/display.ts";
 import { readClipboard, writeClipboard } from "./clipboard-service.ts";
-import { DEFAULT_PORT as EGRESS_PROXY_PORT, startEgressProxy } from "../egress/proxy.ts";
+import { startBoxEgress } from "./browser-egress.ts";
 import { CALL_ENV, CallRegistry, callEnvironment } from "../egress/call.ts";
 import { RecordService, RECORDINGS_DIR, recordingRetentionFrom } from "./record-service.ts";
 import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-service.ts";
@@ -99,7 +99,7 @@ import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./b
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
 import { currentRoots, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
 import { headlessRefusal } from "./headless.ts"; import { ConfinementRefused, confinementFor } from "./confinement.ts"; import { nativeScreenFor } from "./native-screen.ts";
-import { XWatchdogService } from "./xwatchdog-service.ts";
+import { XWatchdogService } from "./xwatchdog-service.ts"; import { uploadPart } from "./upload-part.ts";
 import { DesktopOperations } from "./desktop-operations.ts";
 import { ComputerExecutionError, DesktopTargetError, isComputerWrite } from "../cua/execution.ts";
 
@@ -636,7 +636,7 @@ const routes: Record<string, Handler> = {
     // action in flight (call.ts). Released however the action ends.
     const release = body.call !== undefined ? calls.beginAmbient(body.call) : () => {};
     try {
-      return await browserRoute(body);
+      return await boxEgress.browser.browse(body, () => browserRoute(body));
     } finally {
       release();
     }
@@ -798,16 +798,15 @@ const routes: Record<string, Handler> = {
     if (info === undefined) throw new HttpError(404, `Desktop ${body.index} is not running.`);
     return info;
   },
-  // Per desktop, like everything else: each agent has its own, so "the clipboard" is
-  // whichever screen the caller means.
   "POST /clipboard/read": async (body: ClipboardReadRequest): Promise<ClipboardResult> => ({
-    text: await readClipboard(body.display ?? defaultDisplayIndex),
+    text: await readClipboard(body, defaultDisplayIndex),
   }),
   "POST /clipboard/write": async (body: ClipboardWriteRequest): Promise<ClipboardResult> => {
     const text = typeof body.text === "string" ? body.text : "";
-    displays.markWorkload(body.display ?? defaultDisplayIndex);
-    await writeClipboard(body.display ?? defaultDisplayIndex, text);
-    return { text };
+    const display = body.display ?? defaultDisplayIndex;
+    displays.markWorkload(display);
+    const pasted = await writeClipboard(display, text, body.paste === true);
+    return pasted ? { text, pasted: true } : { text };
   },
   // Recording needs the desktop's real resolution, so it goes through ensure() rather
   // than trusting the request: a recording of a display that is not up is an empty file.
@@ -929,7 +928,7 @@ const routes: Record<string, Handler> = {
     };
   },
 
-  "POST /fs/upload": (body: UploadFileRequest): Promise<UploadFileResult> => uploadFile(body),
+  "POST /fs/upload": (body: UploadFileRequest): Promise<UploadFileResult> => uploadFile(body), "POST /fs/upload-part": uploadPart, // in parts (upload-part.ts)
 
   "POST /fs/read": (body: ReadFileRequest): Promise<ReadFileResult> =>
     readFile(body),
@@ -1209,27 +1208,10 @@ function releaseModifiers(index: number): Promise<void> {
 
 // Bind on all interfaces: Docker's port publishing reaches the container through
 // its bridge address, not loopback. The bearer token is the access control.
-// Egress, when a relay was named. The browser's traffic then leaves from wherever the relay
-// runs — the user's own network — instead of from wherever this box runs. Off unless
-// configured: without a relay there is nothing to send traffic to.
-const egressRelay = process.env.AGENTBOX_EGRESS_RELAY;
-if (egressRelay) {
-  try {
-    startEgressProxy({
-      relay: egressRelay,
-      token: process.env.AGENTBOX_EGRESS_TOKEN ?? token,
-      calls,
-      log: line => log(line),
-    });
-    egressProxyPort = EGRESS_PROXY_PORT; confinement?.bridge(EGRESS_PROXY_PORT);
-  } catch (error) {
-    // Not fatal: a box with no egress proxy is a box that browses from its own address, which
-    // is what it did before this existed.
-    log(`egress proxy not started: ${describe(error)}`);
-  }
-}
-
+// The agents' egress proxy when a relay is named; the browser's on every desktop box (INV-2368).
 const listenPort = process.env.BOXD_PORT ? parseInt(process.env.BOXD_PORT, 10) : BOXD_PORT;
+const boxEgress = startBoxEgress({ relay: process.env.AGENTBOX_EGRESS_RELAY, token: process.env.AGENTBOX_EGRESS_TOKEN ?? token, browser: !HEADLESS, boxdPorts: [listenPort], calls, clusterApi: process.env.KUBERNETES_SERVICE_HOST, log });
+if (boxEgress.agentsPort !== undefined) { egressProxyPort = boxEgress.agentsPort; confinement?.bridge(boxEgress.agentsPort); }
 // 0.0.0.0 in a container, where Docker is the only way in. As a drop-in on somebody else's
 // machine — Grok Bot's VM, reached over an SSH tunnel — loopback, so the daemon is not one
 // token away from that machine's network.

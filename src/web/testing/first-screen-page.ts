@@ -70,7 +70,7 @@ export function drawFirstScreen(input: FirstScreenInput) {
     teams: {}, member: { paused: {} }, $: (id: string) => (nodes[id] ??= fakeEl("div")), el: fakeEl, t: input.t ?? ((key: string) => key),
     localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } },
     firstScreenReadyBefore: null, SETTING_PANES: ["model", "boxes", "doors", "team", "mine", "memory", "supervision", "guests"], shellPanes: () => [],
-    inTeam: (list: unknown) => list, renderTeams() {}, lineNode: () => fakeEl("span"), memberLine: () => "", initial: String, agentOwes: () => false, boxNotice() {}, render() {}, refreshSoon() {}, failed() {},
+    inTeam: (list: unknown) => list, renderTeams() {}, lineNode: () => fakeEl("span"), memberLine: () => "", initial: String, agentOwes: () => false, boxNotice() {}, render() {}, refreshSoon() {}, comeBackWhenDue() {}, failed() {},
     openSettingsPane: (pane: string) => pressed.push({ pane }), openChat: (chat: string) => pressed.push({ chat }), startBox: () => pressed.push({ start: true }),
     postJson: (path: string, body: { id?: string }) => { pressed.push(path === "/api/personal-boxes/retry" ? { retry: String(body.id) } : { post: path }); return Promise.resolve({}); },
     window: { open: (url: string) => pressed.push({ url }) }, openMember: () => pressed.push({ newAgent: true }), createSetupBox: () => pressed.push({ create: true }),

@@ -87,19 +87,24 @@ function table(columns, rows) {
 
 /**
  * `buildTools` with every optional tool switched on: a box, vision, a host runner, the desktop,
- * the doc reader, template staging, every connector and a search key. The key is set for the
- * call only; nothing is searched.
+ * the doc reader, template staging, every connector and a search key, and the tools a folder
+ * connected on this computer brings (offered instead of the host runner's, so asked for apart).
+ * The key is set for the call only; nothing is searched.
  */
 export async function allOnTools(overrides = {}) {
   const { buildTools } = await import(src("host/tools.ts"));
   const { SEARCH_PROVIDERS } = await import(src("host/web.ts"));
-  const on = { hasBox: true, vision: true, hasHostRunner: true, canUseDesktop: true, hasDocReader: true, canPackTemplate: true, fork: false, connectors: CONNECTORS, search: true, ...overrides };
+  const on = { hasBox: true, vision: true, hasHostRunner: true, canUseDesktop: true, hasDocReader: true, canPackTemplate: true, fork: false, connectors: CONNECTORS, search: true, localFolder: true, ...overrides };
   const key = SEARCH_PROVIDERS[0].keyEnv;
   const before = process.env[key];
   if (on.search) process.env[key] = "rendering-the-reference";
   else delete process.env[key];
   try {
-    return buildTools(on.hasBox, on.vision, undefined, on.hasHostRunner, on.canUseDesktop, on.hasDocReader, on.canPackTemplate, on.fork, on.connectors);
+    const all = buildTools(on.hasBox, on.vision, undefined, on.hasHostRunner, on.canUseDesktop, on.hasDocReader, on.canPackTemplate, on.fork, on.connectors);
+    if (!on.localFolder) return all;
+    const folder = { legacy: false, folders: [{ path: "/srv/folder", mode: "rw" }] };
+    const local = buildTools(on.hasBox, on.vision, undefined, folder, on.canUseDesktop, on.hasDocReader, on.canPackTemplate, on.fork, on.connectors).filter(tool => tool.name.startsWith("local_"));
+    return [...all, ...local];
   } finally {
     if (before === undefined) delete process.env[key];
     else process.env[key] = before;
@@ -112,6 +117,7 @@ async function conditions(names) {
     ["a box", { hasBox: false }],
     ["vision", { vision: false }],
     ["a host runner", { hasHostRunner: false }],
+    ["a folder connected on this computer", { localFolder: false }],
     ["the desktop", { canUseDesktop: false }],
     ["the Feishu doc reader", { hasDocReader: false }],
     ["template staging", { canPackTemplate: false }],
@@ -232,9 +238,9 @@ async function renderTemplates(zh = false) {
       ...header("reference-templates", "参考：模板货架", "`shelfTemplates()`、`CATALOG_EXPERTS`、`CATALOG_CREWS` 和 `CATALOG_CONNECTORS`（src/host/catalog.ts）", true),
       "## 模板",
       "",
-      `${templates.length} 个现成模板（\`lumenbox-template/1\`，src/host/catalog-data/templates）：每个都是一个完整可用的智能体——人设、记忆、skill、例行任务、连接器。名称和说明来自目录，保持原文。`,
+      `${templates.length} 个内置模板（src/host/catalog-data/templates）：每个都是一个完整可用的智能体——人设、记忆、skill、例行任务、连接器。移植来的旧模板在 \`legacy/\` 里，不在列表中，仍可按路径导入。`,
       "",
-      ...table(["slug", "名称", "标题", "skill", "例行任务", "连接器", "记忆"], templates.map(t => [`\`${t.slug}\``, t.name, t.title, t.skills.length, t.routines.length, list(t.connectors), t.memoryCount])),
+      ...table(["slug", "名称", "标题", "skill", "例行任务", "连接器", "记忆"], templates.map(t => [`\`${t.slug}\``, t.nameZh ?? t.name, t.titleZh ?? t.title, t.skills.length, t.routines.length, list(t.connectors), t.memoryCount])),
       "",
       "## 目录里的智能体",
       "",
@@ -254,7 +260,7 @@ async function renderTemplates(zh = false) {
     ...header("reference-templates", "Reference: the template shelf", "`shelfTemplates()`, `CATALOG_EXPERTS`, `CATALOG_CREWS` and `CATALOG_CONNECTORS` (src/host/catalog.ts)"),
     "## Templates",
     "",
-    `${templates.length} ready-made templates (\`lumenbox-template/1\`, src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors.`,
+    `${templates.length} built-in templates (src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors. The ported templates they replaced are in \`legacy/\`: not on the list, and still imported by path.`,
     "",
     ...table(["slug", "name", "title", "skills", "routines", "connectors", "memories"], templates.map(t => [`\`${t.slug}\``, t.name, t.title, t.skills.length, t.routines.length, list(t.connectors), t.memoryCount])),
     "",

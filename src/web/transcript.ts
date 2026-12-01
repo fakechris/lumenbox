@@ -20,8 +20,10 @@ import type { GateVerdict } from "../host/gate-verdict.ts";
 import { entryChannel } from "../host/model-text.ts";
 import { BUDGET_REPORT } from "../host/turn-budget.ts";
 import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
-import { activityPhrases } from "../host/activity-phrase.ts";
+import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 import type { HistoryEntry } from "../host/compaction.ts";
+import { personWordsIn } from "../host/person-word.ts";
+import type { ConsentDecision } from "../host/consent-record.ts";
 
 export interface DisplayTool {
   turnId?: string;
@@ -111,6 +113,8 @@ function stamp(raw: unknown): { at?: string; turnId?: string; executionId?: stri
 export type DisplayEntry = (
   /** Something a chat door sent that the transcript does not hold: a notice, a card, a file (sent-in-thread.ts). */
   | { kind: "sent"; what: "text" | "image" | "file" | "card"; door: string; at: string; card?: string; text?: string; name?: string }
+  /** A consent card answered or ended, at the time it was (consent-in-thread.ts, INV-2385): the exact text it covered is `detail`. */
+  | { kind: "consent"; id: string; at: string; decision: ConsentDecision; detail: string; action?: string; phrase?: Phrase; by: ConsentBy; reason?: string; local?: { kind: string }; note?: string }
   | {
       kind: "text";
       role: "user" | "assistant"; provenance?: "unknown";
@@ -124,8 +128,12 @@ export type DisplayEntry = (
        * live stream draws when a `tool_start` follows an open message.
        */
       aside?: true;
+      /** Commentary said before a step of a turn: on the page as it streamed and left where it was said (INV-2380), so drawn there after it too (INV-2495). */
+      live?: true;
       /** Said to the person while the tools ran: the turn's opening line, a message in its own right. */
       opening?: true;
+      /** The person's words on a card, which answered or sent back this piece of work (person-word.ts, INV-2379). */
+      answers?: { task: string; title: string; what: "answered" | "returned" };
       /** Told to the person in the middle of the turn (Tell, INV-1853): a message in its own right, with the files it carried. */
       told?: true; files?: NonNullable<SaidRow["files"]>;
       /** When it was said, from the transcript; absent on entries written before it was kept. */
@@ -153,6 +161,9 @@ export type DisplayEntry = (
   background?: true;
 };
 
+/** Who answered a consent, as a reader is told: a name (or "you") and the door it came through; the host has neither. */
+export interface ConsentBy { door: "web" | "phone" | "app" | "feishu" | "dingtalk" | "telegram" | "chat" | "host"; name?: string; you?: true }
+
 export interface RosterEntry {
   id: string;
   name: string;
@@ -173,7 +184,9 @@ function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]
 function toolDetail(name: string, input: unknown, roster: readonly RosterEntry[]): string {
   const args = (input ?? {}) as Record<string, unknown>;
 
-  if (name === "bash") return String(args.command ?? "");
+  if (name === "bash" || name === "local_run" || name === "RunOnHost") return String(args.command ?? ""); // a command on this computer, verbatim (INV-2394)
+  if (name === "local_files") return `${String(args.action ?? "")} ${String(args.path ?? "")}`.trim();
+  if (name === "local_copy") return `${String(args.direction ?? "")}: ${String(args.local ?? "")}${typeof args.sandbox === "string" ? ` ⇄ ${args.sandbox}` : ""}`;
   if (name === "SendToAgent") {
     // Named, not an id: this row is the sender's record of messaging a teammate, and
     // a uuid tells the reader nothing about who that was.
@@ -275,7 +288,7 @@ export function toDisplayEntries(
       // not commentary: measured on 2026-11-13, 29 of 246 chat requests had their longest answer drawn as nothing.
       const told = saidHere(entry.turnId, "opening", text) ?? (entry.told === true || (owedOpening && calls.length > 0 && entry.silent === undefined));
       if (text && told) owedOpening = false;
-      if (text) push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const }), ...stamp(raw) });
+      if (text) push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...stamp(raw) });
 
       const tools: DisplayTool[] = calls.map(block => ({
         ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
@@ -346,6 +359,14 @@ export function toDisplayEntries(
     }
 
     const heard = entry.role === "user" && Array.isArray(entry.causedBy) ? (entry.causedBy as string[]).map(heardOf).filter((row): row is HeardRow => row !== undefined) : [];
+    // What a person said on a card reached the agent in the host's words (person-word.ts); it is theirs, shown where it was heard (INV-2379).
+    const typed = heard.some(row => row.speaker.by === "person") || entry.fromPerson === true;
+    const words = entry.role === "user" && !typed ? personWordsIn(text) : [];
+    if (words.length > 0) {
+      owedOpening = true; background = false; asked.clear();
+      for (const word of words) push({ kind: "text", role: "user", text: word.text, answers: { task: word.task, title: word.title, what: word.what }, ...stamp(raw) });
+      continue;
+    }
     if (heard.length > 0) {
       // Who said it, as the host knew when the agent started on it (INV-1845): nothing here is read off the text.
       const by = (kind: string) => heard.some(row => row.speaker.by === kind);

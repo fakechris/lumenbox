@@ -37,6 +37,7 @@ import { existsSync } from "node:fs";
 import { callEnvironment } from "../egress/call.ts";
 import type { HostEgress } from "./host-egress.ts";
 import { type HostSandbox, type SandboxMechanism, sandboxViolations } from "./host-sandbox.ts";
+import { agentCommandEnv, agentShell } from "./agent-shell.ts";
 
 export interface HostRunnerConfig {
   /** Whether the host door exists at all. Default false. */
@@ -73,6 +74,10 @@ export interface HostProcessDeps {
   sandbox?: HostSandbox;
   /** Resolved once the proxy listens; undefined when no relay is configured, and then there is no network. */
   egress?: Promise<HostEgress | undefined>;
+  /** The server's environment, of which a host process gets only `minimalEnv` (INV-2404); `process.env` unless a test replaces it. */
+  environment?: NodeJS.ProcessEnv;
+  /** The login shell the `PATH` is read from once (agent-shell.ts); the person's `$SHELL` unless a test replaces it. */
+  loginShell?: string;
 }
 
 export function hostRunnerConfig(raw: {
@@ -133,7 +138,11 @@ export class HostRunner {
   /**
    * Runs one command through the shell, on the host, under the configured root.
    *
-   * `secretEnv` is merged over the process environment for this one command only —
+   * The command's environment is built, not inherited (INV-2404): `minimalEnv` of the server's
+   * with the login shell's `PATH` (INV-2408, agent-shell.ts), then the egress proxy and the sandbox's variables, then `secretEnv`. A key the server holds
+   * is not in it; a variable a command needs is granted, by name, like any other secret.
+   *
+   * `secretEnv` is merged over that for this one command only —
    * this is how a vaulted credential reaches a `git push` without ever being written
    * anywhere. It lives in the child's environment for the life of the command and
    * nowhere else; nothing is persisted, and it never enters the box.
@@ -150,19 +159,19 @@ export class HostRunner {
     binding?.signal?.throwIfAborted();
     const release = call !== undefined && egress !== undefined ? egress.calls.begin(call) : () => {};
     const egressEnv = egress === undefined ? {} : call !== undefined ? callEnvironment(call, egress.port) : proxyEnvironment(egress.port);
-    // Through the login shell so an agent's `pi`/`claude`/`osascript` resolves the
-    // same way it does in the person's own terminal — PATH, aliases, rc files. The
-    // command is a single argument to the shell, never interpolated into a string,
-    // which is why spawn receives a separate argument vector.
+    // Not a login shell (INV-2408): the person's profile ran once, for its PATH only (agent-shell.ts), so what
+    // it exports and prints is not in this command. The command is a single argument to the shell, never
+    // interpolated into a string, which is why spawn receives a separate argument vector.
+    const shell = agentShell(command);
     const wrapped =
       this.config.sandbox === "on"
-        ? this.deps.sandbox!.wrap("/bin/sh", ["-lc", command], { cwd, allowWrite: this.config.allowWrite, loopbackPorts: egress === undefined ? [] : [egress.port] })
+        ? this.deps.sandbox!.wrap(shell.command, shell.args, { cwd, allowWrite: this.config.allowWrite, loopbackPorts: egress === undefined ? [] : [egress.port] })
         : undefined;
-    const env = { ...process.env, ...egressEnv, ...(wrapped?.env ?? {}), ...secretEnv };
+    const env = { ...(await agentCommandEnv(this.deps.environment ?? process.env, this.deps.loginShell === undefined ? {} : { shell: this.deps.loginShell })), ...egressEnv, ...(wrapped?.env ?? {}), ...secretEnv };
 
     return new Promise(resolve => {
       const id=randomUUID();let timedOut=false,stopping:Promise<boolean>|undefined;
-      const child=spawn(wrapped?.command ?? "/bin/sh",wrapped?.args ?? ["-lc",command],{cwd,env,detached:process.platform!=="win32",stdio:["ignore","pipe","pipe"]});
+      const child=spawn(wrapped?.command ?? shell.command,wrapped?.args ?? shell.args,{cwd,env,detached:process.platform!=="win32",stdio:["ignore","pipe","pipe"]});
       const groupAlive=()=>{if(!child.pid)return false;try{process.kill(process.platform==="win32"?child.pid:-child.pid,0);return true;}catch(error){return (error as NodeJS.ErrnoException).code!=="ESRCH";}};
       const forget=()=>{this.active.delete(id);binding?.signal?.removeEventListener("abort",abort);};
       const stop=():Promise<boolean>=>{

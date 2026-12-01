@@ -1,0 +1,439 @@
+/**
+ * The release walk, step by step (INV-2388): {name, act, expect, needs, reload}. `act` does what a person would do on the
+ * page; `expect` returns the sentences of what it did not see (empty: as it should be); `needs` is how many things wait on
+ * the person afterwards, which "Needs you" must say; `reload` reloads the page after the step and checks it all again.
+ * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
+ */
+import { until } from "./walk-page.mjs";
+import { FILE, SETUP } from "./walk-script.mjs";
+
+/** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
+const sq = text => String(text ?? "").replace(/\s+/g, "");
+const inc = (text, words) => sq(text).includes(sq(words));
+const has = (list, words) => list.some(line => inc(line, words));
+const want = (ok, sentence) => (ok ? [] : [sentence]);
+/** The order the agent's two streamed lines (A, B) and the person's message (P) stand in on the page; "-" for one not shown. */
+const placed = (c, seen) => {
+  const flat = sq(seen.visible), at = words => flat.indexOf(sq(words));
+  const found = [["A", at(c.s.streamA)], ["B", at(c.s.streamB)], ["P", at(c.w.midway)]];
+  return found.some(([, index]) => index < 0) ? found.map(([name, index]) => (index < 0 ? "-" : name)).join(" ") : found.sort((a, b) => a[1] - b[1]).map(([name]) => name).join(" ");
+};
+
+export const STEPS = [
+  {
+    name: "the sidebar heads a personal desktop install's sandbox as yours",
+    act: async () => {},
+    expect: async (c, seen) => want(inc(seen.sidebar, c.t("ui.first.yours") + " · "), `the sidebar does not start "${c.t("ui.first.yours")} · …": "${seen.sidebar.slice(0, 80)}"`),
+    needs: 0,
+  },
+  {
+    name: "a message sent: the agent works and the working line says what it is doing",
+    // Read while it works: the first step starts within a second, and the line must name it, whatever it says.
+    act: async c => { await c.send(c.w.report); await until(c.page, async () => (await c.seen()).live.length > 0, 10000); await c.page.waitForTimeout(900); },
+    expect: async (_c, seen) => want(seen.live.some(line => /python/.test(line)), `the working line does not name the step (python): ${JSON.stringify(seen.live)}`),
+    needs: 0,
+    reload: "mid-turn",
+  },
+  {
+    name: "the turn ends with the agent's answer",
+    act: async c => { await c.idle(); },
+    expect: async (c, seen) => want(inc(seen.visible, c.s.reportDone), `no "${c.s.reportDone}" in the thread`),
+    needs: 0,
+  },
+  {
+    name: "while it works with the box empty the send button is Stop; with words typed it is Send",
+    act: async c => {
+      await c.send(c.w.essay); await until(c.page, async () => (await c.seen()).live.length > 0, 10000);
+      c.stopLabel = (await c.seen()).send;
+      await c.page.fill("#composer-text", "x"); await c.page.waitForTimeout(150); c.typedLabel = (await c.seen()).send;
+      await c.page.fill("#composer-text", ""); await c.page.waitForTimeout(150);
+    },
+    expect: async c => [...want(c.stopLabel === c.t("ui.next.chat.stop"), `the button says "${c.stopLabel}", not "${c.t("ui.next.chat.stop")}"`),
+      ...want(c.typedLabel === c.t("ui.next.act.send"), `with words typed the button says "${c.typedLabel}", not "${c.t("ui.next.act.send")}"`)],
+    needs: 0,
+  },
+  {
+    name: "Stop pressed mid-stream: \"Stopping…\" at once, the turn ends within a second or two, a stopped line stays",
+    act: async c => {
+      c.pressed = await c.page.evaluate(() => { const button = document.getElementById("composer-send"); button.click(); return button.innerText.trim(); });
+      const at = Date.now(); c.ended = await until(c.page, async () => (await c.seen()).live.length === 0, 8000, 50); c.endedIn = Date.now() - at;
+      await c.page.waitForTimeout(600);
+    },
+    expect: async (c, seen) => [...want(c.pressed.startsWith(c.t("ui.next.chat.stopping").replace("…", "")), `right after the press the button says "${c.pressed}"`),
+      ...want(c.ended && c.endedIn < 2500, `the turn ${c.ended ? `took ${c.endedIn} ms` : "did not end in 8 s"} after Stop`),
+      ...want(has(seen.receipts, c.t("ui.next.chat.ended.stopped")) && has(seen.receipts, c.t("ui.next.consent.you")), `no "${c.t("ui.next.chat.ended.stopped")} · ${c.t("ui.next.consent.you")}" line: ${JSON.stringify(seen.receipts)}`),
+      ...want(!inc(seen.visible, c.s.essay), "the stopped answer was still written")],
+    needs: 0,
+    note: c => `ended ${c.endedIn} ms after the press`,
+  },
+  {
+    name: "the agent asks with AskUser: the question is in the thread and Needs you says 1",
+    act: async c => { await c.send(c.w.ask); await until(c.page, async () => (await c.seen()).asks.length > 0, 15000); await c.idle(); },
+    expect: async (c, seen) => want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+    needs: 1,
+  },
+  {
+    name: "answered by typing: the question leaves Needs you within a second",
+    act: async c => { const at = Date.now(); await c.send(c.w.askAnswer); c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at; await c.idle(); },
+    expect: async (c, seen) => [...want(c.cleared && c.clearedIn <= 1500, `Needs you ${c.cleared ? `cleared after ${c.clearedIn} ms` : "was still shown after 5 s"}`),
+      ...want(inc(seen.visible, c.s.regionDone), `no "${c.s.regionDone}" after the answer`)],
+    needs: 0,
+    note: c => `cleared ${c.clearedIn} ms after sending`,
+  },
+  {
+    name: "a \"Please do\" request: one compact card above the composer",
+    act: async c => { await c.send(c.w.park); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); c.parked = (await c.seen()).dock?.id; },
+    expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.s.parkNote.split("\n")[0].split(/[：:]\s*/)[1]), `the entry does not show the request: ${JSON.stringify(seen.dock?.text)}`),
+      ...["ui.next.need.done", "ui.next.need.reply", "ui.next.act.snooze"].flatMap(key => want(!!seen.dock && inc(seen.dock.text, c.t(key)), `no "${c.t(key)}" button on the card`)),
+      // No Skip (INV-2491): it sent a canned sentence as the person's message and started a turn.
+      ...want(!!seen.dock && !/跳过|Skip/.test(seen.dock.text), `the card still offers Skip: ${JSON.stringify(seen.dock?.text)}`)],
+    needs: 1,
+  },
+  {
+    name: "the person's next message answers it, no button pressed: one bubble, an Answered line, exactly one turn",
+    act: async c => {
+      await c.send(c.w.aside);
+      // The line stands until the agent moves the work on: read it while it is there.
+      c.asideAnswered = await until(c.page, async () => has((await c.seen()).receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.aside })), 5000, 50);
+      c.asideLines = (await c.seen()).receipts;
+      await until(c.page, async () => inc((await c.seen()).visible, c.s.aside), 15000); await c.idle(); await c.page.waitForTimeout(800);
+    },
+    expect: async (c, seen) => {
+      // A turn the message opened starts with it; the host's own background requests may quote the task's history, which holds it now.
+      const bubbles = seen.bubbles.filter(b => inc(b.text, c.w.aside)).length, turns = c.turns().filter(([said]) => said.trim().startsWith(c.w.aside)).reduce((n, [, k]) => n + k, 0);
+      return [...want(inc(seen.visible, c.s.aside), `the agent did not answer the message (${c.s.aside})`),
+        ...want(c.asideAnswered, `no "${c.t("ui.next.receipt.answeredSaid", { text: c.w.aside })}" line: ${JSON.stringify(c.asideLines)}`),
+        ...want(bubbles === 1, `${bubbles} bubble(s) of the message, not 1`), ...want(turns === 1, `the agent got ${turns} turn(s) from the message`),
+        ...want(!seen.dock, `the request still waits after the person answered it: ${JSON.stringify(seen.dock?.text)}`)];
+    },
+    needs: 0,
+  },
+  {
+    name: "parked again; Reply on the card: the bubble quotes the request and the agent gets exactly one turn",
+    act: async c => {
+      await c.send(c.w.parkAgain); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      await c.dockButton(c.t("ui.next.need.reply")); c.replying = (await c.seen()).replyTo;
+      await c.send(c.w.parkReply); await until(c.page, async () => inc((await c.seen()).visible, c.s.parkDone), 15000); await c.idle(); await c.page.waitForTimeout(1500);
+    },
+    expect: async (c, seen) => {
+      const bubble = seen.bubbles.find(b => inc(b.text, c.w.parkReply)), turns = c.turns().filter(([said]) => said.includes(c.w.parkReply)).reduce((n, [, k]) => n + k, 0);
+      return [...want(!!c.replying, "Reply did not mark the box as a reply"), ...want(!!bubble?.quote, `the reply bubble quotes nothing: ${JSON.stringify(bubble)}`),
+        ...want(turns === 1, `the agent got ${turns} turn(s) from the reply`), ...want(!seen.dock, "the answered card still waits")];
+    },
+    needs: 0,
+  },
+  {
+    name: "a \"Please tell me\" request waits, answered by replying below",
+    act: async c => { await c.send(c.w.tell); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); },
+    expect: async (c, seen) => want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.need.replyBelow")), `the card does not offer "${c.t("ui.next.need.replyBelow")}": ${JSON.stringify(seen.dock?.text)}`),
+    needs: 1,
+  },
+  {
+    name: "the next message settles it: one bubble and an Answered line",
+    act: async c => {
+      await c.send(c.w.tellAnswer);
+      // The line stands until the agent moves the work on (it then says the work ended): read it while it is there.
+      c.answered = await until(c.page, async () => has((await c.seen()).receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.tellAnswer })), 5000, 50);
+      c.answeredLines = (await c.seen()).receipts; await c.idle();
+    },
+    expect: async (c, seen) => [...want(c.answered, `no "${c.t("ui.next.receipt.answeredSaid", { text: c.w.tellAnswer })}" line: ${JSON.stringify(c.answeredLines)}`),
+      ...want(!seen.dock, "the request still waits after the answer")],
+    needs: 0,
+  },
+  {
+    name: "a consent card: one plain sentence, the exact text one press away",
+    act: async c => {
+      await c.send(c.w.consentOne); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      await c.page.locator("#dock .more-toggle").click(); await c.page.locator("#dock details.exact summary").click(); await c.page.waitForTimeout(200);
+      c.exact = await c.page.locator("#dock details.exact code").innerText().catch(() => "");
+    },
+    expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
+      ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`)],
+    needs: 1,
+  },
+  {
+    name: "a consent card still waits after the person types: what grants a permission is answered on its card",
+    act: async c => { c.consentId = (await c.seen()).dock?.id; await c.send(c.w.asideConsent); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideConsent), 15000); await c.idle(); },
+    expect: async (c, seen) => want(!!seen.dock && seen.dock.id === c.consentId, `the consent card left after typing: ${JSON.stringify(seen.dock)}`),
+    needs: 1,
+  },
+  {
+    name: "allowed once: one line with what, for how long, who and when, still there after a reload",
+    act: async c => { await c.dockButton(c.t("ui.next.card.allow.once")); await until(c.page, async () => (await c.seen()).consents.length > 0, 10000); await c.idle(); },
+    expect: async (c, seen) => {
+      const line = seen.consents.find(text => inc(text, "OpsOne")) ?? "";
+      return [...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
+        `the consent line does not say allowed · ${c.t("ui.next.consent.scope.once")} · ${c.t("ui.next.consent.you")}: ${JSON.stringify(seen.consents)}`), ...want(!seen.dock, "the consent still waits")];
+    },
+    needs: 0,
+    reload: "after a consent",
+  },
+  {
+    name: "another consent refused with a reason (as the phone and the API send it): the line says the reason",
+    act: async c => {
+      await c.send(c.w.consentTwo); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      const pending = (await c.get("/api/policy")).pending ?? [];
+      for (const one of pending) await c.api("/api/deny", { id: one.id, reason: c.w.refuseWhy });
+      await until(c.page, async () => (await c.seen()).consents.some(text => inc(text, c.w.refuseWhy)), 10000); await c.idle();
+    },
+    expect: async (c, seen) => want(has(seen.consents, c.t("ui.next.consent.reason", { reason: c.w.refuseWhy })), `no "${c.t("ui.next.consent.reason", { reason: c.w.refuseWhy })}" line: ${JSON.stringify(seen.consents)}`),
+    needs: 0,
+  },
+  {
+    name: "the agent delivers a result to look at",
+    act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); c.result = (await c.seen()).dock?.id; },
+    expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
+      ...want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.act.changes")), `no "${c.t("ui.next.act.changes")}" on the result`)],
+    needs: 1,
+  },
+  {
+    name: "a result waiting to be accepted still waits after the person types: accepting is a press",
+    act: async c => { await c.send(c.w.asideResult); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideResult), 15000); await c.idle(); },
+    expect: async (c, seen) => want(!!seen.dock && seen.dock.id === c.result, `the result left the entry after typing: ${JSON.stringify(seen.dock)}`),
+    needs: 1,
+  },
+  {
+    name: "sent back with a reason: the agent gets a turn and delivers again",
+    act: async c => {
+      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#dock textarea", c.w.sendBack); await c.dockButton(c.t("ui.next.act.send"));
+      await until(c.page, async () => inc(((await c.seen()).dock?.all ?? ""), c.s.notesV2), 20000); await c.idle();
+    },
+    expect: async (c, seen) => {
+      const turns = c.turns().filter(([said]) => said.includes(c.w.sendBack)).length;
+      return [...want(turns >= 1, "the agent was not woken by the send-back"), ...want(!!seen.dock && inc(seen.dock.all, c.s.notesV2), `the second result is not on the card: ${JSON.stringify(seen.dock?.all)}`),
+        ...want(has(seen.bubbles.map(b => b.text), c.w.sendBack) || has(seen.receipts, c.w.sendBack), `the reason "${c.w.sendBack}" is nowhere in the thread`)];
+    },
+    said: c => c.w.sendBack,
+    needs: 1,
+  },
+  {
+    name: "accepted: the result card closes into a line",
+    act: async c => { await c.dockButton(c.t("ui.next.act.accept")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.page.waitForTimeout(800); },
+    expect: async (c, seen) => want(has(seen.receipts, c.t("ui.next.receipt.accepted", { title: "" }).trim()), `no "${c.t("ui.next.receipt.accepted", { title: "" }).trim()}" line: ${JSON.stringify(seen.receipts)}`),
+    needs: 0,
+  },
+  {
+    name: "two messages sent while the agent is busy are each marked not read yet",
+    act: async c => {
+      await c.send(c.w.busy); await until(c.page, async () => (await c.seen()).live.length > 0, 10000); await c.page.waitForTimeout(300);
+      await c.send(c.w.queued1); await c.page.waitForTimeout(200); await c.send(c.w.queued2);
+      await until(c.page, async () => (await c.seen()).unread >= 2, 5000, 50);
+    },
+    expect: async (_c, seen) => want(seen.unread === 2, `${seen.unread} "not read yet" mark(s), not 2`),
+    needs: 0,
+    reload: "with two messages not read yet",
+  },
+  {
+    name: "taken in: the marks go, the agent answers",
+    act: async c => {
+      await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      // Known defect (reported with INV-2388): the two messages are recorded as one entry once taken in, and drawn as one
+      // bubble. Seen, it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
+      const joined = `${c.w.queued1} ${c.w.queued2}`;
+      c.merged = (await c.seen()).bubbles.some(bubble => bubble.text === joined);
+      if (c.merged) c.said.splice(c.said.indexOf(c.w.queued1), 2, joined);
+    },
+    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`)],
+    known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
+    needs: 0,
+  },
+  {
+    name: "Send now waits for the named step, then clears both marks in place",
+    act: async c => {
+      const viewport = c.page.viewportSize();
+      await c.page.setViewportSize({ width: 320, height: viewport.height });
+      try {
+        await c.send(c.w.sendNowBusy);
+        await until(c.page, async () => (await c.seen()).live.some(line => inc(line, "annual.txt")), 10000, 50);
+        await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
+        const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendAllNow") });
+        await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
+        c.sendNowMarksFit = await c.page.locator(".unread-mark").evaluateAll(marks => marks.length === 2 && marks.every(mark => {
+          const { left, right } = mark.getBoundingClientRect();
+          return left >= 0 && right <= document.documentElement.clientWidth;
+        }));
+        c.sendNowTarget = (await actions.last().boundingBox())?.height ?? 0;
+        await actions.last().click();
+        const [before, after] = c.t("ui.next.chat.interruptingStep", { name: "Ada", step: "|" }).split("|");
+        await until(c.page, async () => {
+          const pending = await c.page.evaluate(() => {
+            const bar = document.querySelector(".livebar");
+            const buttons = [...document.querySelectorAll(".unread-mark .send-now")];
+            return {
+              line: bar?.innerText ?? "",
+              inset: bar ? parseFloat(getComputedStyle(bar).paddingInlineStart) : 0,
+              disabled: buttons.length === 2 && buttons.every(button => button.disabled && getComputedStyle(button).textDecorationLine === "none"),
+            };
+          });
+          if (!inc(pending.line, before.trim()) || !inc(pending.line, "annual.txt" + after)) return false;
+          c.sendNowWaiting = pending.line;
+          c.sendNowInset = pending.inset;
+          c.sendNowDisabled = pending.disabled;
+          return pending.disabled;
+        }, 1500, 50);
+        await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
+        await c.idle();
+      } finally {
+        await c.page.setViewportSize(viewport);
+      }
+    },
+    expect: async (c, seen) => {
+      const bubbles = seen.bubbles.map(bubble => bubble.text);
+      const first = bubbles.indexOf(c.w.sendNowFirst), second = bubbles.indexOf(c.w.sendNowSecond);
+      return [
+        ...want(!!c.sendNowWaiting, "the press did not immediately name the step it is waiting for"),
+        ...want(c.sendNowDisabled, "the pending action looks enabled"),
+        ...want(c.sendNowTarget >= 24 && c.sendNowInset > 0, "the 320px action or waiting line lacks room"),
+        ...want(c.sendNowMarksFit, "an unread mark extends outside the 320px viewport"),
+        ...want(seen.unread === 0 && !(await c.page.locator(".send-now").count()), "the actions or unread marks stayed after delivery"),
+        ...want(first >= 0 && second === first + 1, "the queued messages did not stay together in their original order"),
+      ];
+    },
+    needs: 0,
+  },
+  {
+    // INV-2495: the agent's words were on screen above the person's message when it was sent; once the turn took it in, the
+    // message stood above them. Read at each moment it could move: sent, taken in, the turn ended, and after a reload.
+    name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",
+    act: async c => {
+      await c.send(c.w.streamed);
+      await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50);
+      await c.send(c.w.midway); c.orders = { sent: placed(c, await c.seen()) };
+      await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
+      await c.idle(); c.orders["turn ended"] = placed(c, await c.seen());
+    },
+    expect: async (c, seen) => Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
+      want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),
+    needs: 0,
+    reload: "once the turn has ended",
+  },
+  {
+    name: "Remind me later on a request: nobody is woken and the card is gone until then",
+    act: async c => {
+      await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      const about = async () => (await c.fetchTurns()).filter(([said]) => said.includes(c.w.later)).reduce((n, [, k]) => n + k, 0);
+      c.later = (await c.seen()).dock?.id; c.laterTurns = await about();
+      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.locator("#dock .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click();
+      await until(c.page, async () => !(await c.seen()).dock, 8000);
+      c.woke = false; for (let n = 0; n < 20; n++) { if ((await c.seen()).live.length) c.woke = true; await c.page.waitForTimeout(150); }
+      c.woke = c.woke || (await about()) !== c.laterTurns;
+    },
+    expect: async (c, seen) => [...want(!seen.dock, "the card is still in the entry"), ...want(!c.woke, "putting it off woke the agent")],
+    needs: 0,
+  },
+  {
+    name: "when the time comes (moved to a few seconds from now) the card returns",
+    act: async c => { await c.api("/api/tasks/update", { id: c.later, snoozeUntil: new Date(Date.now() + 5000).toISOString() }); await until(c.page, async () => (await c.seen()).dock?.id === c.later, 40000, 250); },
+    expect: async (c, seen) => want(seen.dock?.id === c.later, `the card for ${c.later} did not come back within 40 s`),
+    needs: 1,
+  },
+  {
+    // What was typed answers the request that came back (INV-2491), so what waits is the two consents it asked for.
+    name: "two things wait: the pager says the count once and Needs you says 2; typing answered the request that came back",
+    act: async c => { await c.send(c.w.two); await until(c.page, async () => /\d/.test((await c.seen()).dock?.text ?? "") && (await c.seen()).needsText.includes("2"), 15000); await c.idle(); },
+    expect: async (c, seen) => {
+      const page = c.t("ui.next.need.page", { n: 1, m: 2 }), text = seen.dock?.text ?? "";
+      return [...want(inc(text, page), `the pager does not say "${page}": ${JSON.stringify(text)}`), ...want(!/2/.test(sq(text).split(sq(page)).join("")), `the count is said more than once: ${JSON.stringify(text)}`),
+        ...want(has(seen.receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.two })), `the request that came back was not answered by what was typed: ${JSON.stringify(seen.receipts)}`)];
+    },
+    needs: 2,
+  },
+  {
+    name: "what waits is answered: the two consents refused on the card",
+    act: async c => {
+      // The second consent of one turn is put to the person when the first is answered: wait a moment for each, and after a
+      // press for the entry to move on, so a card on its way out is not pressed twice.
+      for (let n = 0; n < 5; n++) {
+        if (!(await until(c.page, async () => !!(await c.seen()).dock, 6000))) break;
+        const seen = await c.seen(), id = seen.dock.id;
+        await c.dockButton(c.t("ui.next.act.deny")); // a refusal of a consent is a line, not words
+        await until(c.page, async () => (await c.seen()).dock?.id !== id, 6000);
+      }
+      await c.idle(); await until(c.page, async () => !(await c.seen()).dock, 10000);
+    },
+    expect: async (_c, seen) => want(!seen.dock, `something still waits: ${JSON.stringify(seen.dock?.text)}`),
+    needs: 0,
+  },
+  {
+    name: "a command on this computer: the card shows the command and offers two kinds of always",
+    when: c => c.meta.folder,
+    act: async c => {
+      await c.api("/api/this-computer/daemon", { state: "running", computerName: "walk-mac" }, { "x-lumenbox-shell": "walk-shell" });
+      await c.send(c.w.local); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      await c.dockButton(c.t("ui.local.card.always")); await c.page.waitForTimeout(300); c.localDock = (await c.seen()).dock;
+      await c.dockButton(c.t("ui.next.act.deny")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.idle();
+    },
+    expect: async c => [...want(!!c.localDock && inc(c.localDock.all, "npm test"), `the card does not show the command: ${JSON.stringify(c.localDock?.all)}`),
+      ...want(!!c.localDock && inc(c.localDock.all, c.t("ui.local.card.alwaysExact")) && inc(c.localDock.all, c.t("ui.local.card.alwaysPrefix", { words: "npm test" })),
+        `the two kinds of always are not offered: ${JSON.stringify(c.localDock?.all)}`)],
+    needs: 0,
+  },
+  {
+    // INV-2492: the agent asked for "the file as an attachment" and there was nowhere to give it one.
+    name: "a file given from \"+\": a chip until sent, then in the person's bubble, and the agent reads it",
+    when: c => c.meta.attach,
+    act: async c => {
+      await c.page.click("#composer-plus"); await c.page.waitForTimeout(150);
+      c.menu = await c.page.locator("#plus-menu").innerText();
+      const [chooser] = await Promise.all([c.page.waitForEvent("filechooser"), c.page.locator("#plus-menu button").first().click()]);
+      await chooser.setFiles({ name: FILE.name, mimeType: "text/plain", buffer: Buffer.from(FILE.text) });
+      // Up once its chip shows its size rather than its progress.
+      await until(c.page, async () => /\d+ B/.test(await c.page.locator("#attach-row").innerText()), 10000);
+      c.chip = await c.page.locator("#attach-row").innerText();
+      await c.send(c.w.attach); await c.idle();
+      c.chipsAfter = await c.page.locator("#attach-row .achip").count();
+    },
+    expect: async (c, seen) => {
+      const bubble = seen.bubbles.find(one => one.text === c.w.attach);
+      return [...want(inc(c.menu, c.t("ui.attach.upload")), `"+" does not offer "${c.t("ui.attach.upload")}": ${JSON.stringify(c.menu)}`),
+        ...want(inc(c.chip, FILE.name), `no chip for the chosen file above the box: ${JSON.stringify(c.chip)}`),
+        ...want(c.chipsAfter === 0, "the chip stayed after the message was sent"),
+        ...want(!!bubble && bubble.files.some(file => inc(file, FILE.name)), `the person's bubble does not carry the file: ${JSON.stringify(bubble)}`),
+        ...want(inc(seen.visible, c.s.fileRead), `the agent did not read the file ("${c.s.fileRead}" is not in the thread)`),
+        ...want(!inc(seen.visible, "随这条消息收到的文件"), "the note the agent reads is shown to the person")];
+    },
+    needs: 0,
+    reload: "after the file",
+  },
+  {
+    // INV-2496: the agent asked for one value at a time, and the key it was given never reached its sandbox.
+    name: "one card asks for an address and a key: both filled, its sandbox command uses the key, and the key is nowhere on the page",
+    when: c => c.meta.ask,
+    act: async c => {
+      await c.send(c.w.setup); await c.idle();
+      const card = c.page.locator("#dock .card-ask");
+      await card.waitFor({ timeout: 10000 });
+      c.askCard = await card.innerText();
+      c.scope = await card.locator("select").inputValue();
+      const fields = card.locator(".ask-items input");
+      await fields.nth(0).fill(SETUP.url); await fields.nth(1).fill(SETUP.key);
+      await card.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
+      await until(c.page, async () => (await c.page.locator("#dock .card-ask").count()) === 0, 10000);
+      await c.page.waitForTimeout(600); await c.idle();
+      c.html = await c.page.content();
+      c.vault = await c.get("/api/vault").catch(() => ({}));
+    },
+    expect: async (c, seen) => [
+      ...want(inc(c.askCard, "AIMDR_BASE_URL") && inc(c.askCard, "AIMDR_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
+      ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
+      ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
+      ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
+      ...want(!c.html.includes(SETUP.key), "the key is somewhere in the page"),
+      ...want((c.vault.secrets ?? []).some(one => one.id === "AIMDR_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
+    ],
+    needs: 0,
+    reload: "after the card",
+  },
+  {
+    name: "the new-agent panel, opened beside another sandbox's agent, says it is made in your sandbox",
+    when: c => c.meta.lab,
+    act: async c => {
+      await c.page.locator(".agent", { hasText: c.meta.lab }).first().click(); await c.page.waitForTimeout(800);
+      await c.page.click("#agent-new"); await c.page.waitForTimeout(800);
+      c.panel = await c.page.evaluate(() => (document.getElementById("member") || document.querySelector(".member") || document.body).innerText.replace(/\s+/g, " "));
+      await c.page.keyboard.press("Escape"); await c.open();
+    },
+    expect: async c => want(inc(c.panel, c.t("ui.next.new.inYours")), `the panel does not say "${c.t("ui.next.new.inYours")}": ${JSON.stringify(c.panel.slice(0, 200))}`),
+    needs: 0,
+  },
+];

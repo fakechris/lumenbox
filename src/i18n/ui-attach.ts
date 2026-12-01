@@ -1,0 +1,20 @@
+/** Giving an agent a file in its conversation (INV-2492): the "+" entry, the drop target, the chips above the box, the sent files. */
+export const UI_ATTACH: Record<string, readonly [string, string]> = {
+  "ui.attach.upload": ["上传文件…", "Upload a file…"],
+  "ui.attach.uploadSub": ["复制一份到{agent}的沙盒，随下一条消息交给它", "A copy goes into {agent}'s sandbox, with your next message"],
+  "ui.attach.drop": ["松开，把文件交给{name}", "Drop to give {name} these files"],
+  "ui.attach.list": ["要发送的文件", "Files to send"],
+  "ui.attach.remove": ["移除{name}", "Remove {name}"],
+  "ui.attach.cancel": ["取消上传{name}", "Cancel uploading {name}"],
+  "ui.attach.retry": ["重试", "Retry"],
+  "ui.attach.uploading": ["上传中{n}%", "Uploading {n}%"],
+  "ui.attach.tooLarge": ["太大了：图片最多10 MB，其他文件最多200 MB", "Too large: pictures up to 10 MB, other files up to 200 MB"],
+  "ui.attach.placing": ["正在放进沙盒…", "Putting it in the sandbox…"],
+  "ui.attach.tooMany": ["一条消息最多带{n}个文件，多出的没有加上。", "A message can carry {n} files; the rest were not added."],
+  "ui.attach.stopped": ["沙盒没有在运行，文件还放不进去。", "The sandbox is not running, so the files can't go in yet."],
+  "ui.attach.stoppedAsk": ["请管理员启动它。", "Ask an admin to start it."],
+  "ui.attach.stoppedChip": ["沙盒没有在运行", "Sandbox not running"],
+  "ui.attach.waitUpload": ["文件还在上传，传完再发。", "Files are still uploading; send when they finish."],
+  "ui.attach.fixFailed": ["有文件没传上去：重试或移除后再发。", "A file did not upload: retry or remove it, then send."],
+  "ui.attach.open": ["打开{name}", "Open {name}"],
+};

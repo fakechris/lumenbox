@@ -45,7 +45,8 @@ import {
 import type { AcpDelegates } from "./acp-delegate.ts";
 import { optionLabel } from "./ask-options.ts";
 import type { BundleStore } from "./bundles.ts";
-import { catalogMenu, crewTeam, intersectTools, profilesFor } from "./catalog.ts";
+import { catalogMenu } from "./catalog.ts";
+import { type CreateBeside, createFromCatalog } from "./catalog-install.ts";
 import { type Claims, heldElsewhere } from "./claims.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { deliveryInstructions, reportPath } from "./delegate-report.ts";
@@ -72,7 +73,7 @@ import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
 import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
-import { resolveHostSecrets } from "./host-secrets.ts";
+import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
 import { sniffImage } from "./image-refusal.ts";
 import { hostOf } from "./learnings.ts";
 import { noteSiteLearning, readSiteLearnings, siteLearningsNote } from "./site-learnings.ts";
@@ -111,8 +112,11 @@ import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
+import { interruptedCommand, interruptedWait, unlessStopped } from "./stop.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
 import { fetchXPost, XResolversUnavailable, xStatusRef } from "./x-post.ts";
+
+const personStopped = (context: ToolContext) => context.policy?.isStopped(context.agent.id) === true;
 
 /** How long a shell command holds a turn before it runs on as a job (INV-1461); AGENTBOX_FOREGROUND_MS, default 10 s. */
 function foregroundWindowMs(): number {
@@ -172,17 +176,11 @@ export interface ToolContext extends TellContext {
    * says so rather than pretending the question was delivered.
    */
   /**
-   * Asks the person for a secret by name. The value goes into the host vault with a grant to
-   * this agent and never into the box or the transcript; RunOnHost can name it, the relay can
-   * carry it if it is a provider key. Returns where it was asked, or undefined for nowhere.
+   * Asks the person on one card for secrets and settings (ask-secret-tool.ts, INV-2496), or takes back what is still
+   * waiting. A secret's value goes into the host vault, granted where the person chose, never into the transcript.
+   * Returns where it was asked (undefined: nowhere); for a withdrawal, the ids that were waiting, comma-separated.
    */
-  askSecret?: (input: {
-    agentId: string;
-    agentName: string;
-    id: string;
-    description: string;
-    conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp;
-  }) => string | undefined;
+  askSecret?: (input: import("./ask-secret-tool.ts").AskSecretCall) => string | undefined;
   /**
    * Hands the agent's desktop to the person with one instruction. The person sees the
    * instruction and a hand-back control; on hand-back the agent is woken with a cue to look.
@@ -267,7 +265,7 @@ export interface ToolContext extends TellContext {
    * execution — and, more than absent, the tool is not even offered, so an agent on a
    * box without this never learns it might have asked.
    */
-  hostRunner?: HostRunner;
+  hostRunner?: HostRunner; local?: LocalReach; unattended?: boolean; // this computer's folders and its daemon (INV-2394), absent in a fork; a routine's run
   /**
    * The credential vault. Present, a host command may ask for named secrets by their
    * grants; absent, the `secrets` argument is quietly nothing, since there is nowhere
@@ -324,6 +322,8 @@ export interface ToolContext extends TellContext {
   pendingWork?: PendingWork;
   /** Runs fan-out plans (INV-862). Absent means the Orchestrate tool answers that it is unavailable. */
   orchestrations?: Orchestrations;
+  /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
+  createBeside?: CreateBeside;
   /** The MCP face (docs/33): routes a delegated engine may call the host's MCP tools through. */
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
@@ -436,7 +436,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "Forget",
   // A goal belongs to the conversation the person set it in; a fork works, it does not steer.
   "Goal",
-  "RunOnHost",
+  "RunOnHost", "local_files", "local_copy", "local_run",
   "computer",
   "SendToAgent",
   "CreateAgent",
@@ -470,6 +470,8 @@ export function isForkConversation(conversation: string | undefined): boolean {
 }
 
 import { readHandoff, type Handoff } from "./fork-handoff.ts";
+import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
+import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
 
 /**
@@ -641,7 +643,7 @@ export function buildTools(
   hasBox: boolean,
   vision = true,
   allowed?: readonly string[],
-  hasHostRunner = false,
+  hasHostRunner: HostOffer = false,
   /**
    * Whether the desktop tool may be offered. False withholds `computer` while keeping
    * shell and files — the shape a side conversation runs in, so it does headless work
@@ -841,19 +843,18 @@ export function buildTools(
       {
         name: "bash",
         description:
-          "Run a shell command inside your box. A full Debian userland: git, curl, python3, " +
-          "node, ffmpeg, the usual coreutils, and whatever you install. " +
-          "Returns stdout, stderr, and the exit code; a non-zero exit code is information, " +
-          "not necessarily a failure to report. Commands run through bash, so pipes, " +
-          "redirection, and globs work. The session is stateful across calls: your working " +
-          "directory and exported variables persist, so `cd` into a directory once and " +
-          "later commands run there, and an activated virtualenv stays active. Use this to " +
-          "modify files in place too — `sed -i`, a heredoc, or a short python script are " +
-          "often better than rewriting a whole file with write_file.",
+          "Run a shell command in your sandbox: Debian with git, curl, python3, node, ffmpeg, and whatever " +
+          "you install. Returns stdout, stderr and the exit code; a non-zero code is information, not " +
+          "necessarily a failure. Runs through bash, so pipes, redirection and globs work. The session is " +
+          "stateful: the working directory and exported variables persist, so `cd` once and an activated " +
+          "virtualenv stays active. Edit files in place with `sed -i`, a heredoc or a short script rather " +
+          "than rewriting them with write_file.",
         input_schema: {
           type: "object",
           properties: {
             command: { type: "string", description: "The command to run." }, ...WHY_FIELD, // INV-1651
+            secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
+            secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
             ...(canUseDesktop ? { desktop: { type: "boolean", description: "Set true when launching a GUI application. Starts your desktop first. Ordinary shell and file work need no desktop." } } : {}),
             cwd: {
               type: "string",
@@ -861,18 +862,14 @@ export function buildTools(
             },
             timeout_ms: {
               type: "integer",
-              description:
-                "Kill the command after this long. Defaults to 120000, and the box will not " +
-                "apply more than 600000 whatever is asked for.",
+              description: "Kill the command after this long. Default 120000; never more than 600000.",
             },
             background: {
               type: "boolean",
               description:
-                "Start it and answer immediately with a job id instead of waiting. Use this " +
-                "for anything that outlives one call — a long build or test run, a server " +
-                "you need running while you do something else, a delegated engine. Its " +
-                "output goes to a file rather than into this result, so nothing is lost to " +
-                "truncation. Then use `Jobs` to wait for it, read it, or stop it.",
+                "Start it and answer at once with a job id, for anything that outlives one call: a long " +
+                "build or test run, a server you need running meanwhile, a delegated engine. Its output " +
+                "goes to a file, so nothing is lost to truncation; use `Jobs` to wait for, read or stop it.",
             }, ...onEndSchema(), // what its end is worth (INV-1613)
           },
           required: ["command"],
@@ -974,19 +971,30 @@ export function buildTools(
       {
         name: "AskSecret",
         description:
-          "Ask the person for a credential — an API key, a token, a password — by name, " +
-          "without ever seeing it. It is stored in this host's vault with a grant to you; " +
-          "RunOnHost commands may name it in `secrets`, and a provider key can carry a " +
-          "delegated engine through the relay. You get told when it is saved. Never ask for a " +
-          "value in chat, never export one, never read a file to find one. Ask once per " +
-          "secret; if the person already saved it, just use it.",
+          "Ask the person on one card for credentials (API key, token, password) and settings (a URL, an " +
+          "account), never seeing a secret's value. Use a saved secret by name in `secrets` of bash (if they " +
+          "allowed your sandbox) or of a command on their computer; a setting comes back to you. You are told " +
+          "what was saved and skipped. Never ask for a secret in chat or a terminal; if saved, use it.",
         input_schema: {
           type: "object",
           properties: {
-            id: { type: "string", description: "The secret's name, as an environment variable would be written: MINIMAX_API_KEY, GITHUB_TOKEN." },
-            description: { type: "string", description: "One line on what it is for and where it will be used, shown on the card." },
+            items: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  id: { type: "string", description: "As an environment variable: GITHUB_TOKEN." },
+                  kind: { type: "string", enum: ["secret", "value"] },
+                  description: { type: "string", description: "What it is for." },
+                  steps: { type: "array", items: { type: "string" }, description: "How to get it." },
+                  link: { type: "string", description: "https page to get it." },
+                  example: { type: "string" },
+                  use: { type: "string", enum: ["sandbox", "host"] },
+                },
+              },
+            },
+            withdraw: { type: "boolean", description: "Withdraw your unanswered request for these ids, or all." },
           },
-          required: ["id", "description"],
         },
       },
       {
@@ -1720,44 +1728,7 @@ evidence: {
     }
   ); withTellTool(tools); withReminderTool(tools); withSearchHistoryTool(tools); withDeliverFileTool(tools); withVerifyTool(tools); withPromoteTool(tools); withOrgCorrectionTool(tools); withOutboxTool(tools); // a task's deliverables (INV-1663); proposing an organisation item (INV-1729); correcting it (INV-1730); a draft for the person to approve (INV-1739)
 
-  // The door out of the box, only when an operator has built one. Not added-and-
-  // withheld — absent, so a box without host execution never puts the idea in an
-  // agent's prompt.
-  if (hasHostRunner) {
-    tools.push({
-      name: "RunOnHost",
-      description:
-        "Run a command on the person's own computer — the machine LumenBox runs on, " +
-        "outside your box. This is how you reach things the box cannot: a device on a " +
-        "USB port, AppleScript that drives desktop apps, or a command-line tool " +
-        "installed on the host such as `pi`, `claude`, `codex`, `git` against a local " +
-        "checkout, or `arduino-cli`. It runs under a directory the operator chose, " +
-        "through their shell, so their PATH and aliases apply. " +
-        "Every call stops for the person to approve the exact command before it runs, " +
-        "so write the command you mean and say in your message why you need it. " +
-        "Returns stdout, stderr and the exit code, the same as `bash`.\n\n" +
-        "If the command needs a credential — a token to push to git, an API key — name " +
-        "the vault secrets it needs in `secrets`, and they are placed in the command's " +
-        "environment for that one run. They live on the host, never enter your box, and " +
-        "are yours to use only if a person has granted them to you. You never see the " +
-        "values; you refer to them by the environment variable name the operator chose.",
-      input_schema: {
-        type: "object",
-        properties: {
-          command: { type: "string", description: "The command to run on the host." }, ...WHY_FIELD, // INV-1651
-          secrets: {
-            type: "array",
-            items: { type: "string" },
-            description:
-              "Vault secret ids to place in the command's environment for this run, " +
-              "e.g. [\"GITHUB_TOKEN\"]. Each must be granted to you; an ungranted one " +
-              "is left out and named back to you.",
-          },
-        },
-        required: ["command"],
-      },
-    });
-  }
+  withHostTools(tools, hasHostRunner); // the door out of the box, or this computer's folders (INV-2394)
 
   if (hasBox) {
     tools.push({
@@ -2504,6 +2475,8 @@ export async function dispatchTool(
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
+  // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
+  if (isLocalCall(name) && !isForkConversation(context.conversation)) return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
   // the model sees why, and can stop or ask, rather than retrying into a wall.
   // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
@@ -2686,11 +2659,16 @@ export async function dispatchTool(
       // attached to them, and that is true whether or not a box is up.
       const guarded = guardShellCommand(command, probe => context.bus.reportProbe(context.agent.id, probe)); if (guarded.refusal !== undefined) return { text: guarded.refusal, isError: true };
       const box = requireBox(context);
+      // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
+      const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
+      if (held !== undefined && "refused" in held) return { text: held.refused, isError: true };
+      const secrets = held?.ok, stdinName = secrets?.stdin;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(command, {
           ...(input.cwd ? { cwd: String(input.cwd) } : {}),
+          ...(secrets !== undefined ? { env: secrets.env } : {}),
           ...(context.displayIndex !== undefined ? { display: context.displayIndex } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
           jobId, actor: `agent:${context.agent.id}`, // the per-agent job limit and pause-by-owner (INV-1557)
@@ -2702,11 +2680,11 @@ export async function dispatchTool(
             `Started as ${started.job_id} (pid ${started.pid}).\n` +
             `Its output is going to ${started.log_path} — read_file it any time.\n` +
             `Use Jobs to wait for it, watch for a line, or stop it. It keeps running ` +
-            `whether or not you wait.`,
+            `whether or not you wait.` + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
         };
       }
       const foregroundMs = foregroundWindowMs();
-      const result = await box.exec(command, {
+      const running = box.exec(command, {
         cwd: input.cwd ? String(input.cwd) : undefined,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
@@ -2720,11 +2698,21 @@ export async function dispatchTool(
         // For the box's record: this one is the model's own shell, not housekeeping.
         actor: `agent:${context.agent.id}`,
         ...callFor(context),
+        ...(secrets !== undefined ? { env: secrets.env, ...(stdinName !== undefined ? { stdinEnv: stdinName } : {}) } : {}),
       });
+      const result = await unlessStopped(running, context.signal, () => personStopped(context))
+        .then(done => (done === undefined || secrets === undefined ? done : secrets.scrub(done)));
+      // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
+      if (result === undefined) {
+        void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
+        return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+      }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
       const ending = { /* the policy the agent declared, or wake_on_failure; a command that only waits is recorded and the agent pointed at Jobs wait (INV-1613) */ onEnd: isWaitOnly(command) ? "record" as const : parseOnEnd(input.on_end) ?? "wake_on_failure" as const, waitOnly: isWaitOnly(command) };
       if (result.still_running !== undefined) context.jobWatch?.watch({ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: result.still_running.job_id, command, onEnd: context.work && !ending.waitOnly && parseOnEnd(input.on_end) === undefined ? "wake" : ending.onEnd, ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}) });
-      return { text: formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
+      const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
+      return { text: said, outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {
@@ -3312,11 +3300,13 @@ export async function dispatchTool(
       if (action !== "wait") {
         return { text: `Unknown Jobs action: ${action}. Use list, wait or kill.`, isError: true };
       }
-      const waited = await box.waitForJob({
+      const waited = await unlessStopped(box.waitForJob({
         job_id: jobId,
         ...(input.until !== undefined ? { until: String(input.until) } : {}),
         ...(input.timeout_ms !== undefined ? { timeout_ms: Number(input.timeout_ms) } : {}),
-      });
+      }), context.signal, () => personStopped(context));
+      // Only the wait ends with a Stop; the job, like any background work, keeps running (INV-2421).
+      if (waited === undefined) return { text: interruptedWait(jobId, context.signal), isError: true };
       const settled = await observe(waited);
       // A delegated engine's log is its event stream; what a reader wants from it is the outcome
       // and the answer, so those come first and the raw tail only when there is no answer.
@@ -3348,86 +3338,6 @@ export async function dispatchTool(
             ? `--- its answer ---\n${report.finalText}`
             : `--- the last of it ---\n${waited.tail}`),
       };
-    }
-
-    case "RunOnHost": {
-      // The gate required approval, so a person read the command. The runner is still checked:
-      // "enabled" can change under a prompt built a moment earlier.
-      if (context.hostRunner === undefined || !context.hostRunner.enabled) {
-        return {
-          text: HOST_EXECUTION_UNAVAILABLE, unavailable: name,
-          isError: true,
-        };
-      }
-      const command = String(input.command ?? "").trim();
-      if (command === "") return { text: "`command` is required.", isError: true };
-      let erased: string[] = [];
-
-      // Named secrets, resolved through the vault against this agent's grants, audited there; a refused one is
-      // left out and named back. A git one reaches git through a one-run helper, not the environment (INV-1408).
-      // The box's bundles grant a secret (INV-420/INV-539), never an agent's own scope: two agents in one box
-      // differing in reach is docs/22 §0 being false. Fail-closed until `agentbox bundle migrate` has run.
-      const secrets = resolveHostSecrets(context.vault, Array.isArray(input.secrets) ? (input.secrets as unknown[]) : [], command, {
-        agentId: context.agent.id, agentName: context.agent.profile.name,
-        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
-        scopeGrants: secretId => context.bundles?.grantsSecret(boxOfAgent(context), secretId) === true,
-      });
-      const { refused: refusedSecrets } = secrets;
-      const granted = [...secrets.inEnvironment, ...secrets.toGit];
-      if (granted.length > 0) context.policy?.taint.mark(context.turnId ?? "", "vault");
-
-      try {
-        const result = await context.hostRunner.run(command, secrets.env, callFor(context).call, context.work ? {workId:context.work.id,signal:context.signal} : undefined).finally(() => { erased = secrets.finish().erased; });
-        const parts = [
-          result.stdout.trim() !== "" ? result.stdout : "(no stdout)",
-          result.stderr.trim() !== "" ? `stderr:\n${result.stderr}` : "",
-          result.sandbox?.note ?? "",
-          result.timedOut ? "The command hit the host time limit and was killed." : "",
-          result.truncatedBytes > 0
-            ? `(${result.truncatedBytes} bytes of output dropped for length.)`
-            : "",
-          refusedSecrets.length > 0
-            ? `Not run with these secrets — you have not been granted them: ${refusedSecrets.join(", ")}.`
-            : "",
-          secrets.inEnvironment.length > 0
-            ? `The secrets were in the command's environment only. Never quote a value back, even ` +
-              `partly; confirm a secret by its effect (a 200, a login, a non-empty check), not by printing it.`
-            : "",
-          secrets.toGit.length > 0 ? `${secrets.toGit.join(", ")} went to git through a credential helper for this run, not into the environment.` : "",
-          erased.length > 0 ? `git reported the credential refused by ${erased.join(", ")}: the token is wrong or lacks access there.` : "",
-          `exit code: ${result.code === null ? "unknown" : result.code}`,
-        ].filter(part => part !== "");
-        return {
-          text: parts.join("\n\n"),
-          isError: result.code !== 0 && !result.timedOut,
-          // A command that was handed a credential may have printed it. The record keeps
-          // everything that makes the call auditable — what ran, which secrets by name,
-          // how it ended — and not the one part that might be the secret itself.
-          ...(granted.length > 0
-            ? {
-                recordAs: [
-                  `$ ${command}`,
-                  `ran on the host with ${granted.join(", ")} available to it (git ones through a helper, the rest in its environment).`,
-                  `Output withheld from this record: a command given a credential may ` +
-                    `print it, and this is the one place that is known rather than guessed. ` +
-                    `The agent saw it; the transcript does not keep it.`,
-                  refusedSecrets.length > 0
-                    ? `Not granted: ${refusedSecrets.join(", ")}.`
-                    : "",
-                  result.timedOut ? "The command hit the host time limit and was killed." : "",
-                  `exit code: ${result.code === null ? "unknown" : result.code}`,
-                ]
-                  .filter(part => part !== "")
-                  .join("\n\n"),
-              }
-            : {}),
-        };
-      } catch (error) {
-        return {
-          text: error instanceof Error ? error.message : String(error),
-          isError: true,
-        };
-      }
     }
 
     case "read_file": {
@@ -3488,27 +3398,8 @@ export async function dispatchTool(
       };
     }
 
-    case "AskSecret": {
-      const id = String(input.id ?? "").trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-      const description = String(input.description ?? "").trim();
-      if (id === "" || description === "") return { text: "AskSecret needs an id and a description.", isError: true };
-      if (context.askSecret === undefined) {
-        return { text: "There is nowhere to ask for a secret on this run. Say what you would need and stop.", isError: true };
-      }
-      const where = context.askSecret({
-        agentId: context.agent.id, work: context.work,
-        agentName: context.agent.profile.name,
-        id,
-        description,
-        ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
-      });
-      if (where === undefined) return { text: "The request could not be shown to anyone. Say what you would need and stop.", isError: true };
-      return {
-        text:
-          `Requested ${id} from the person securely (${where}). You will never see its value. When they save it ` +
-          `you will be told; until then, continue with what does not need it, or end your turn saying what is waiting.`,
-      };
-    }
+    case "AskSecret":
+      return askSecretTool(context, input); // one card for secrets and settings (INV-2496, ask-secret-tool.ts)
 
     case "ShowUI": {
       const surface = String(input.surface ?? "").trim();
@@ -4605,53 +4496,10 @@ export async function dispatchTool(
       const held = context.agent.profile.tools;
       const askedTags = Array.isArray(input.tags) ? normaliseTags(input.tags) : [];
       if (from !== "") {
-        const rows = profilesFor(from);
-        if (rows === undefined) {
-          return { text: `No catalog entry named ${from}.`, isError: true };
-        }
-        const existing = new Set(context.registry.list().map(agent => agent.profile.name));
-        const created: { name: string; id: string }[] = [];
-        const skipped: string[] = [];
-        for (const row of rows) {
-          const name = rows.length === 1 && String(input.name ?? "").trim() !== ""
-            ? String(input.name).trim()
-            : row.name;
-          if (existing.has(name)) {
-            skipped.push(name);
-            continue;
-          }
-          const record = context.registry.create({
-            name,
-            description: row.description,
-            title: row.title,
-            tools: [...intersectTools(row.tools, held)],
-            beside: context.agent.id,
-            // A crew arrives as a team named after it (crewTeam); a single expert joins its
-            // creator's teams, the way any new teammate does.
-            tags: askedTags.length > 0 ? askedTags : crewTeam(from).length > 0 ? crewTeam(from) : (context.agent.profile.tags ?? []),
-          });
-          existing.add(name);
-          created.push({ name: record.profile.name, id: record.id });
-          greetNewAgent(context, record.id);
-        }
-        if (created.length === 0) {
-          return {
-            text:
-              skipped.length === 0
-                ? `Nothing to add from ${from}.`
-                : `${from} is already on the roster (${skipped.join(", ")}).`,
-            isError: true,
-          };
-        }
-        const lines = created.map(
-          row =>
-            `Created agent "${row.name}" (id: ${row.id}). It exists now — on the roster, listed by ` +
-            `Teammates, nothing to verify in the box. Message it by name with SendToAgent.`
-        );
-        if (skipped.length > 0) {
-          lines.push(`Already present, left as they were: ${skipped.join(", ")}.`);
-        }
-        return { text: lines.join("\n") };
+        return createFromCatalog({
+          from, name: String(input.name ?? "").trim(), tags: askedTags, creator: context.agent, registry: context.registry,
+          greet: id => greetNewAgent(context, id), createBeside: context.createBeside,
+        });
       }
 
       const name = String(input.name ?? "").trim();

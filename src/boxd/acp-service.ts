@@ -17,6 +17,7 @@
  */
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Confine } from "./confinement.ts";
+import { agentEnvironment } from "./shell-service.ts";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, type WriteStream, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -33,6 +34,7 @@ import type {
   AcpSessionStatus,
 } from "../protocol/index.ts";
 import { JOB_ID, JOBS_DIR } from "./job-service.ts";
+import { agentShell } from "../host/agent-shell.ts";
 
 /** How long the engine gets to answer `initialize` and `session/new` / `session/load`. */
 const OPEN_TIMEOUT_MS = 60_000;
@@ -148,7 +150,9 @@ export class AcpService {
       throw new AcpOpenError(`session ${input.session_id} is already open`);
     }
     // The native box's sandbox (INV-1700), before anything is written: a refused engine leaves no log.
-    const shell = ["-n", String(input.nice), "/bin/bash", "-lc", input.command];
+    // A login shell in a container; on the person's machine not, so their profile does not run (INV-2408, agent-shell.ts).
+    const bash = agentShell(input.command, input.confine === undefined);
+    const shell = ["-n", String(input.nice), bash.command, ...bash.args];
     const confined = input.confine?.wrap("nice", shell, { what: "acp", cwd: input.cwd, actor: input.actor ?? `acp:${input.session_id}` });
     const logPath = join(this.dir, `${input.session_id}.log`);
     const log = createWriteStream(logPath, { flags: "a" });
@@ -158,7 +162,7 @@ export class AcpService {
       {
         cwd: input.cwd,
         // The native box's state directory (INV-1710) wins over the preset's `/home/box/...` homes.
-        env: { ...input.scrubbedEnv, ...(input.display !== undefined ? { DISPLAY: `:${input.display}` } : {}), ...input.env, ...confined?.env },
+        env: { ...agentEnvironment(input.scrubbedEnv, input.confine), ...(input.display !== undefined ? { DISPLAY: `:${input.display}` } : {}), ...input.env, ...confined?.env },
         stdio: ["pipe", "pipe", "pipe"],
         detached: true,
       }
@@ -194,6 +198,8 @@ export class AcpService {
       }
     });
     child.on("error", error => this.ended(session, 127, `failed to start: ${error.message}`));
+    // An engine that exits before reading leaves a write to a closed pipe (EPIPE): its close reports the end; unhandled, it took the daemon down.
+    child.stdin.on("error", () => {});
     child.on("close", code => this.ended(session, code ?? 1));
 
     try {

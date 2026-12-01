@@ -27,6 +27,7 @@ import com.lumenopen.lumenbox.generated.models.MessageSent
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.generated.models.OAuthStarted
+import com.lumenopen.lumenbox.generated.models.SendNow
 import com.lumenopen.lumenbox.generated.models.TurnStop
 import com.lumenopen.lumenbox.generated.models.Upload
 import com.lumenopen.lumenbox.generated.models.Work
@@ -73,6 +74,7 @@ class ForwardCompatibilityTest {
         "Meta" to Meta.serializer(),
         "Notification" to Notification.serializer(),
         "OAuthStarted" to OAuthStarted.serializer(),
+        "SendNow" to SendNow.serializer(),
         "TurnStop" to TurnStop.serializer(),
         "Upload" to Upload.serializer(),
         "Work" to Work.serializer(),

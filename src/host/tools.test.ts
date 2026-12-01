@@ -455,20 +455,48 @@ test("a skill that names the host's ledgers is not written, and a reviewer's acc
   }
 });
 
-test("an agent asks for a secret by name and hands its desktop over with one instruction; forks may do neither", async () => {
-  const asked: { id: string; description: string }[] = [];
+test("an agent asks on one card for a secret and a setting, and hands its desktop over with one instruction; forks may do neither (INV-2496)", async () => {
+  type Ask = import("./ask-secret-tool.ts").AskSecretCall;
+  const asked: Ask[] = [];
   const handed: { instruction: string; reason: string }[] = [];
-  const context = {
+  const held = new Set<string>();
+  const base = {
     agent: { id: "a1", profile: { name: "Ada" } },
-    registry: {} as never,
+    registry: { boxOf: () => ({ id: "b1", name: "box" }) } as never,
     bus: {} as never,
-    askSecret: (input: { id: string; description: string }) => { asked.push(input); return "in the app"; },
+    vault: { covers: (id: string, _caller: unknown, _now: Date, where: string) => held.has(`${id}@${where}`) },
+    askSecret: (input: Ask) => { asked.push(input); return "withdraw" in input ? "MINIMAX_API_KEY" : "in the app"; },
     handOver: (input: { instruction: string; reason: string }) => { handed.push(input); return "in the app"; },
-  } as unknown as Parameters<typeof dispatchTool>[2];
+  };
+  const context = { ...base, box: {} } as unknown as Parameters<typeof dispatchTool>[2];
+  // The old call: one secret, named like an environment variable; with no command on the person's computer, for the sandbox.
   const secret = await dispatchTool("AskSecret", { id: "minimax api key", description: "for pi via the relay" }, context);
   assert.ok(!secret.isError, secret.text);
-  assert.equal(asked[0]?.id, "MINIMAX_API_KEY", "named like an environment variable");
-  assert.match(secret.text, /never see its value/);
+  const first = asked[0] as Extract<Ask, { items: unknown }>;
+  assert.deepEqual(first.items.map(item => [item.id, item.kind, item.use]), [["MINIMAX_API_KEY", "secret", "sandbox"]]);
+  assert.match(secret.text, /never see a secret's value/);
+  // One card, two items: a setting comes back in words; a secret's link must be plain https.
+  const card = await dispatchTool("AskSecret", { items: [
+    { id: "AIMDR_BASE_URL", kind: "value", description: "platform address", example: "https://aimdr.example.com/api" },
+    { id: "AIMDR_COPILOT_API_KEY", description: "copilot key", steps: ["Open the console", "Create a key"], link: "https://aimdr.example.com/keys", use: "host" },
+  ] }, context);
+  const two = asked[1] as Extract<Ask, { items: unknown }>;
+  assert.deepEqual(two.items.map(item => [item.id, item.kind]), [["AIMDR_BASE_URL", "value"], ["AIMDR_COPILOT_API_KEY", "secret"]]);
+  assert.equal(two.items[1]!.use, "sandbox", "asked for the host, but it has no command there: the card offers its sandbox");
+  assert.match(card.text, /no command on their computer/);
+  assert.match((await dispatchTool("AskSecret", { items: [{ id: "K", description: "x", link: "http://phish.test/k" }] }, context)).text, /plain https/);
+  // Already saved for its sandbox: not asked again.
+  held.add("ALREADY_HERE@sandbox");
+  const again = await dispatchTool("AskSecret", { id: "ALREADY_HERE", description: "x" }, context);
+  assert.equal(asked.length, 2, "no card for what it already holds");
+  assert.match(again.text, /already saved for you in your sandbox/);
+  // Nothing that could use it: no box and no command on the person's computer. The person is not asked for nothing.
+  const useless = await dispatchTool("AskSecret", { id: "X_KEY", description: "x" }, { ...base } as unknown as Parameters<typeof dispatchTool>[2]);
+  assert.equal(asked.length, 2);
+  assert.match(useless.text, /not asked — you have no command/);
+  const withdrawn = await dispatchTool("AskSecret", { withdraw: true, items: [{ id: "minimax api key" }] }, context);
+  assert.deepEqual((asked[2] as { withdraw: unknown }).withdraw, ["MINIMAX_API_KEY"]);
+  assert.match(withdrawn.text, /Withdrew your request for MINIMAX_API_KEY/);
   const over = await dispatchTool("HandOverDesktop", { instruction: "在这个 Chrome 窗口登录 X，完成后点交还", reason: "auth" }, context);
   assert.ok(!over.isError, over.text);
   assert.equal(handed[0]?.reason, "auth");

@@ -409,8 +409,9 @@ export class Scheduler {
   }
 
   /** The observe records of one routine, newest first, for the automations page. */
-  observedOf(slug: string, limit = 5): { at: string; would: string }[] {
-    return this.records.filter(record => record.slug === slug && record.event === "observed").slice(-limit).reverse().map(record => ({ at: record.at, would: record.would ?? "" }));
+  observedOf(slug: string, limit = 5): { at: string; would: string; agent?: string }[] {
+    return this.records.filter(record => record.slug === slug && record.event === "observed").slice(-limit).reverse()
+      .map(record => ({ at: record.at, would: record.would ?? "", ...(record.agent !== undefined ? { agent: record.agent } : {}) })); // the page names the agent (INV-2398)
   }
 
   /** One routine's runs, newest first (INV-1665): what the expanded row and `agentbox routines runs` list. */
@@ -721,7 +722,7 @@ export class Scheduler {
       /** How it may act (INV-1458); `modeDefaulted` when the file says nothing and auto is assumed. */
       mode: RoutineMode;
       modeDefaulted: boolean;
-      observed: { at: string; would: string }[];
+      observed: { at: string; would: string; agent?: string }[];
       /** The host's pause, when it stopped this routine itself (INV-1665): `paused` is true and this says why. */
       hold: RoutineHold | undefined;
       /** Failed runs in a row, towards the pause. */

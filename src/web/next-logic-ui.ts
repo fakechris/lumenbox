@@ -8,7 +8,7 @@
  */
 
 /** The word a row carries, and the colour family it belongs to. */
-function nextStateOf(row: { status: string; reading?: { phase: string; blocker?: { kind: string } } }): { key: string; tone: string } {
+function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string } } }): { key: string; tone: string } {
   const phase = row.reading?.phase ?? "";
   const blocker = row.reading?.blocker?.kind ?? "";
   if (phase === "proposal") return { key: "proposal", tone: "idle" };
@@ -21,6 +21,8 @@ function nextStateOf(row: { status: string; reading?: { phase: string; blocker?:
   if (blocker === "empty_output") return { key: "noReply", tone: "need" };
   // Waiting on a tool or after a failure is stuck; waiting on the person is theirs to answer.
   if (["capability", "failed", "interrupted", "model_auth_rejected"].includes(blocker)) return { key: "stuck", tone: "stuck" };
+  // Answered, and the agent has not moved yet: its move, as the card and the list already say (waitsOnPerson), not "needs your answer" (INV-2379).
+  if (phase === "needs" && row.receipt && row.status === "blocked") return { key: "answered", tone: "run" };
   if (phase === "needs" || blocker === "confirmation") return { key: "answer", tone: "need" };
   // A request between two slices of its own is still being worked on.
   if (blocker === "execution" && row.status === "doing") return { key: "running", tone: "run" };
@@ -29,7 +31,7 @@ function nextStateOf(row: { status: string; reading?: { phase: string; blocker?:
 
 /** Which section of the work view a row sits in. */
 function nextGroupOf(stateKey: string): string {
-  if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting") return "running";
+  if (stateKey === "running" || stateKey === "queued" || stateKey === "checking" || stateKey === "waiting" || stateKey === "answered") return "running";
   if (stateKey === "answer" || stateKey === "stuck" || stateKey === "proposal" || stateKey === "noReply") return "you";
   if (stateKey === "review") return "review";
   return "done";
@@ -61,13 +63,14 @@ function nextAgo(iso: string | undefined, now: number): { key: string; n: number
 
 /**
  * What is in the way of work that waits on the person, which decides the buttons its card carries (INV-1923):
- * a result to look at, a go-ahead, something only they can do elsewhere, or a question with answers to choose from.
+ * a result to look at, a go-ahead, words only they can give, something only they can do elsewhere, or a question with answers to choose from.
  * Undefined where there is nothing for them to press: work parked by a failure is not a request.
  */
 function nextNeedOf(row: { status: string; reading?: { phase: string }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
   if ((row.reading?.phase ?? "") === "review") return "delivery";
   if (row.status !== "blocked") return undefined;
   if (row.ask?.kind === "approve") return "release";
+  if (row.ask?.kind === "tell") return "tell"; // words only the person can give: answered by replying in the conversation (INV-2384)
   if (row.ask !== undefined) return "act";
   return (row.history ?? []).at(-1)?.options?.length ? "answer" : undefined;
 }

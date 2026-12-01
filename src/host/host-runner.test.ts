@@ -87,6 +87,33 @@ test("an enabled runner runs under its directory and returns output and code", a
   }
 });
 
+test("a host command gets the minimal environment, the login PATH and what was granted for it, not the server's keys (INV-2404) nor what the profile exports or prints (INV-2408)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hostrun-env-"));
+  try {
+    // The server's environment, faked: a model key, the page token, the person's ssh-agent. A fake
+    // home, so the login shell reads no profile of the real one; the real PATH, so tools resolve.
+    const environment = { PATH: process.env.PATH, HOME: dir, LANG: "en_US.UTF-8", FAKE_MODEL_KEY: "sk-fake-model-key", AGENTBOX_UI_TOKEN: "fake-ui-token", SSH_AUTH_SOCK: join(dir, "agent.sock") };
+    const runner = new HostRunner(hostRunnerConfig({ enabled: true, cwd: dir, sandbox: "off" }), { environment });
+    const named = await runner.run('printf "%s %s %s %s %s " "${FAKE_MODEL_KEY:-absent}" "${AGENTBOX_UI_TOKEN:-absent}" "${SSH_AUTH_SOCK:-absent}" "${LANG:-absent}" "${GIT_TOKEN:-absent}"; git --version >/dev/null && printf git', { GIT_TOKEN: "ghp-fake-granted" });
+    assert.equal(named.stdout, "absent absent absent en_US.UTF-8 ghp-fake-granted git", "no server key; the locale and the granted secret are there; git resolves on PATH");
+    const listed = await runner.run("env");
+    assert.equal(listed.code, 0);
+    assert.ok(!/FAKE_MODEL_KEY|AGENTBOX_UI_TOKEN|SSH_AUTH_SOCK|sk-fake|fake-ui-token/.test(listed.stdout), "`env` lists none of the server's secrets");
+
+    // A fake home whose profile exports a fake key, puts a fake tool on PATH and prints noise, as a real one may.
+    const home = join(dir, "home");
+    mkdirSync(join(home, "bin"), { recursive: true });
+    writeFileSync(join(home, "bin", "fake-tool"), "#!/bin/sh\necho fake-tool-ran\n", { mode: 0o755 });
+    writeFileSync(join(home, ".bash_profile"), `echo profile-noise-out\necho "profile-noise-err: No such file or directory" >&2\nexport FAKE_SECRET=fake-value-123\nexport PATH="${join(home, "bin")}:$PATH"\n`);
+    const login = new HostRunner(hostRunnerConfig({ enabled: true, cwd: dir, sandbox: "off" }), { environment: { ...environment, HOME: home, SHELL: "/bin/bash" }, loginShell: "/bin/bash" });
+    const profiled = await login.run('fake-tool; echo "${FAKE_SECRET:-absent}"');
+    assert.equal(profiled.stdout, "fake-tool-ran\nabsent\n", "the tool the profile put on PATH resolves; the key it exported is not there, nor its output");
+    assert.doesNotMatch(profiled.stderr, /profile-noise/, "the profile's noise is not in the command's output");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("output past the cap is truncated with a count, not dropped silently", async () => {
   const dir = mkdtempSync(join(tmpdir(), "hostrun-cap-"));
   try {

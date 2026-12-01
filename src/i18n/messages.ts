@@ -27,13 +27,19 @@ import { UI_APP } from "./ui-app.ts";
 import { UI_PAGE } from "./ui-page.ts";
 import { UI_SECTIONS } from "./ui-sections.ts";
 import { SERVER_ERRORS } from "./server-errors.ts";
-import { UI_NEXT } from "./ui-next.ts"; import { UI_NEXT_LINE } from "./ui-next-line.ts"; import { UI_NEXT_PRESS } from "./ui-next-press.ts";
+import { UI_NEXT } from "./ui-next.ts"; import { UI_NEXT_LINE } from "./ui-next-line.ts"; import { UI_NEXT_PRESS } from "./ui-next-press.ts"; import { UI_NEXT_NEW_AGENT } from "./ui-next-new-agent.ts";
+import { UI_NEXT_UNREAD } from "./ui-next-unread.ts";
+import { UI_NEXT_STOP } from "./ui-next-stop.ts";
+import { UI_NEXT_ASK } from "./ui-next-ask.ts";
+import { UI_NEXT_PLAIN } from "./ui-next-plain.ts";
 import { UI_PERSONAL_COMPUTERS } from "./ui-personal-computers.ts"; import { UI_AUDIT } from "./ui-audit.ts"; import { UI_FIRST_SCREEN } from "./ui-first-screen.ts"; import { UI_DIRECTORY } from "./ui-directory.ts"; import { UI_ORG_SKILLS } from "./ui-org-skills.ts"; import { UI_PHONES } from "./ui-phones.ts";
 import { UI_CLIENT_TOKENS } from "./ui-client-tokens.ts";
 import { UI_AUTO_HOOKS } from "./ui-auto-hooks.ts";
 import { UI_SIGN_INS } from "./ui-sign-ins.ts";
 import { UI_MEMORY_SOURCE } from "./ui-memory-source.ts";
 import { UI_MANAGE_OPERATION } from "./ui-manage-operation.ts";
+import { UI_THIS_COMPUTER } from "./ui-this-computer.ts"; import { UI_BROWSER_SITES } from "./ui-browser-sites.ts"; import { UI_LOCAL } from "./ui-local.ts";
+import { UI_ATTACH } from "./ui-attach.ts";
 import { SERVER_WORDS } from "./server-words.ts";
 import { SHELL_WORDS } from "./shell-words.ts";
 import { SETTINGS_PANES } from "../web/settings-registry.ts";
@@ -47,7 +53,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_PAGE,
   ...UI_APP,
   ...UI_TASK_FOCUS, ...UI_WORK_MANAGEMENT,
-  ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
+  ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, ...UI_NEXT_NEW_AGENT, ...UI_NEXT_UNREAD, ...UI_NEXT_STOP, ...UI_NEXT_PLAIN, ...UI_NEXT_ASK, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
   ...UI_PERSONAL_COMPUTERS, ...UI_AUDIT, ...UI_DIRECTORY, // the organisation's directory and activation (INV-2202)
   ...UI_ORG_SKILLS, // the organisation's skill library (INV-2222)
   ...UI_FIRST_SCREEN, // the first screen and Settings → Organisation (INV-2311)
@@ -57,6 +63,8 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_MEMORY_SOURCE, // withdrawing a memory source in Settings → Memory (INV-2352)
   ...UI_MANAGE_OPERATION, // one past work-management operation's detail, Settings → System (INV-2352)
   ...UI_CLIENT_TOKENS, // the client API's personal and service tokens in Settings → Mine and Team (INV-2316)
+  ...UI_ATTACH, // a file given to an agent in its conversation (INV-2492)
+  ...UI_THIS_COMPUTER, ...UI_LOCAL, ...UI_BROWSER_SITES, // Settings → 本机: the switch and the connected folders (INV-2393); in the conversation (INV-2394)
   ...UI_SECTIONS,
   ...Object.fromEntries(SETTINGS_PANES.map(pane => [`ui.pane.${pane.key}`, [pane.titleZh, pane.title] as const])),
   ...Object.fromEntries(SETTINGS_PANES.map(pane => [`ui.pane.${pane.key}.about`, [pane.aboutZh, pane.about] as const])), // what each is for, on the rebuilt page (INV-1825)
@@ -179,7 +187,7 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "ui.setup.boxOffline": "这台安装已使用过。目前沙盒离线，请到设置中检查连接。",
     "ui.setup.boxManage": "管理沙盒",
     "ui.setup.agent": "你的第一个智能体",
-    "ui.setup.agentWhy": "智能体住在某一个沙盒里。从货架上盖一个——「设计」会帮你搭一整队。",
+    "ui.setup.agentWhy": "智能体住在某一个沙盒里。从模板新建一个——「设计」会帮你建一支团队。",
     "ui.setup.agentAct": "打开模板",
     "ui.setup.search": "联网搜索(可选)",
     "ui.setup.searchWhy": "不配搜索 key,智能体就没有 WebSearch 工具,查资料只能用沙盒里的浏览器凑合。Keenable、Brave 或 Tavily 任意一家的 key 都行,在设置 → Model 里粘贴。",
@@ -317,7 +325,7 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "ui.setup.boxOffline": "This installation has already been used. The sandbox is currently offline; check its connection in Settings.",
     "ui.setup.boxManage": "Manage sandboxes",
     "ui.setup.agent": "Your first agent",
-    "ui.setup.agentWhy": "An agent lives in one sandbox. Stamp one from the shelf — 设计 (Team designer) builds a team for you.",
+    "ui.setup.agentWhy": "An agent lives in one sandbox. Make one from a template — 设计 (Team designer) builds a team for you.",
     "ui.setup.agentAct": "Open templates",
     "ui.setup.search": "Web search (optional)",
     "ui.setup.searchWhy": "Without a search key agents have no WebSearch tool and fall back to the sandbox's browser. Any one of Keenable, Brave or Tavily works — paste it in Settings → Model.",

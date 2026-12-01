@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import type { InboundMessage } from "../agents/bus.ts";
 import { admittedTaskBinding, type TaskBinding } from "./execution-binding.ts";
 import type { TaskStore } from "./tasks.ts";
+import { answerTyped } from "./person-word.ts";
 import type { ProgressContext } from "./task-progress.ts";
 
 export function admitProgressMessage(tasks: TaskStore | undefined, agentId: string, message: InboundMessage): InboundMessage {
   if (!tasks) return message;
+  answerTyped(tasks, agentId, message); // a person's message, once admitted to its work, is the answer to the newest request waiting on its sender there (INV-2384, INV-2491)
   const binding = admittedTaskBinding({ agentId, conversation: message.conversation ?? "main", inbound: [message], tasks, goal: message.goal, resume: message.resumeOf });
   if (!binding || binding.progressAdmission || message.resumeOf || binding.role === "child") return message;
   // A goal callback must carry the scope it observed, even if it only reaches the bus after a pause/resume.

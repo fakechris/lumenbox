@@ -45,7 +45,7 @@ chat. A dash means there is no entry there yet.
 | sandbox | Settings → Sandboxes; `+ box` in the sandbox bar | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | sandbox online · sandbox unavailable | [sandbox](box.md) |
 | agent | sidebar `+`; Configure; Settings → Team → Agents | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | Running · Waiting for you · paused | [agent](agent.md) |
 | team | Configure → Teams; `teams` in the sidebar | `团队` | — | on or off an agent | [agent](agent.md) |
-| crew | New agent → From catalog | — | — | in the catalog · added | [templates](templates.md) |
+| team template | New agent → From a template | — | — | on offer · made | [templates](templates.md) |
 | template | sidebar Templates → Stamp | — | `agentbox template import`, `share`, `download` | staged · stamped | [templates](templates.md) |
 | configuration version | Configure → History; the `config vN` chip | — | — | in effect · applies from the next turn | [agent](agent.md) |
 | tool permission | Configure → Tools chips | — | — | allowed · ask me · off | [approvals](approvals.md) |
@@ -61,6 +61,8 @@ chat. A dash means there is no entry there yet.
 | division of work | task detail → Division of work; forks under their thread | — | — | sent · started · fenced · reported · merged · dropped | [tasks and records](tasks-and-records.md) |
 | record | the work panel's Diagnostics tab | — | `agentbox usage`, `audit export`, `scan-records` | append-only | [tasks and records](tasks-and-records.md) |
 | approval | the consent card in the chat; Settings → Mine | `允许`, `一直允许`, `本次会话`, `拒绝` | `~/.agentbox/rules` | waiting · allowed · refused · expired | [approvals](approvals.md) |
+| connected folder (this computer) | Settings → This computer (本机), in the app on that Mac | — | `agentbox host up --repo` (a native environment of its own) | read-only · can change; online · not online | [this computer](this-computer.md) |
+| secret / setting asked for | the agent's one card above the message field; Settings → Team → Secrets | a message pointing to the app | — | saved for this computer · also its sandbox · not now | [secrets](secrets.md) |
 | credential check | the "Before … can start" card | `… 开始前需要：` | — | missing · expiring · in place | [approvals](approvals.md) |
 | routine | Automation; Settings → Team → Routines | `定时` | `agentbox routines runs <slug>` | off · observe · auto; paused | [automations](automations.md) |
 | goal | Settings → Supervision | `/goal <text>` | MCP `goal_start` | active · verifying · paused · complete · cleared | [supervision](supervision.md) |
@@ -105,8 +107,8 @@ Each line is one thing that looks like another, and where to check which one you
 
 ## X and Y: what is the difference?
 
-**Team, crew, and the default agent.** A *team* is a label on agents in one sandbox, so they are
-listed together; an agent can be on up to 5 teams. A *crew* is a catalog entry that adds
+**Team, team template, and the default agent.** A *team* is a label on agents in one sandbox, so they are
+listed together; an agent can be on up to 5 teams. A *team template* is a template that makes
 several agents in one step, as one team. The *default agent* is the one that answers a message
 in a channel that names nobody; you set it per channel in Settings → Channels.
 
@@ -146,15 +148,15 @@ how to build the smallest version, and what to watch while it runs.
 
 | Team | What it is for | Agents | Cost on record | Page |
 |---|---|---|---|---|
-| ship (研发小队) | Code: a spec, a change, a review by somebody else | Mo, Lin, Heng | one reviewer's turns | [ship](teams/ship.md) |
-| media-desk (内容小队) | Content: one source as an article, a note and a script | Jian, He, Jing | not measured yet | [media desk](teams/media-desk.md) |
+| ship (研发团队) | Code: a spec, a change, a review by somebody else | Mo, Lin, Heng | one reviewer's turns | [ship](teams/ship.md) |
+| media-desk (内容团队) | Content: one source as an article, a note and a script | Jian, He, Jing | not measured yet | [media desk](teams/media-desk.md) |
 | starter team | Your chat group's first contact, research, machine work and checking | Ada, Rex, Ops, Vera | docs/83's measured episodes | [starter team](teams/starter.md) |
 
 ## Pages
 
 Concepts: [sandbox](box.md) · [agent](agent.md) · [channels](channels.md) ·
 [templates](templates.md) · [skills](skills.md) · [memory](memory.md) ·
-[tasks and records](tasks-and-records.md) · [approvals](approvals.md) ·
+[tasks and records](tasks-and-records.md) · [approvals](approvals.md) · [secrets](secrets.md) ·
 [automations](automations.md) · [supervision](supervision.md).
 
 Teams: [ship](teams/ship.md) · [media desk](teams/media-desk.md) · [starter team](teams/starter.md).

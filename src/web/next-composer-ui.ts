@@ -1,7 +1,8 @@
 /**
  * What the composer offers while typing on the rebuilt page (INV-1825): a skill when the message
  * opens with "/", a colleague when a word starts with "@". Nothing shows until one of the two is
- * typed. Only at the start for "/": mid-sentence a slash is a path or a date.
+ * typed. Only at the start for "/": mid-sentence a slash is a path or a date. And only "/" plus one word
+ * with no second "/" (INV-2490): "/root/aimdr_0.2.0" is a path, and a path is a message.
  */
 export const NEXT_COMPOSER_JS = `
 var composer = { skills: null, rows: [], at: 0, kind: "" };
@@ -65,7 +66,7 @@ function rereadRole() {
 
 /** What is being asked for at the caret: a skill, a colleague, or nothing. */
 function composerQuery(value, caret) {
-  var slash = /^\\/(\\S*)$/.exec(value);
+  var slash = /^\\/([^\\s\\/]*)$/.exec(value);
   if (slash) return { kind: "skill", query: slash[1].toLowerCase() };
   var mention = /(^|\\s)@([^\\s@]*)$/.exec(value.slice(0, caret));
   return mention ? { kind: "mention", query: mention[2].toLowerCase() } : null;
@@ -105,7 +106,8 @@ function renderComposerMenu() {
   composer.kind = asked.kind; composer.rows = composerRows(asked);
   if (composer.at >= composer.rows.length) composer.at = 0;
   menu.replaceChildren();
-  if (composer.rows.length === 0) menu.appendChild(el("div", "why", t(asked.kind === "skill" ? "ui.next.composer.noSkill" : "ui.next.composer.noAgent")));
+  // Nothing matches: nothing shows. What was typed may be a sentence that starts with "/" or "@" (INV-2490).
+  menu.hidden = composer.rows.length === 0;
   composer.rows.forEach(function (row, index) {
     var item = el("button", index === composer.at ? "on" : "");
     item.type = "button";
@@ -114,18 +116,15 @@ function renderComposerMenu() {
     item.addEventListener("mousedown", function (event) { event.preventDefault(); composerChoose(row); });
     menu.appendChild(item);
   });
-  menu.hidden = false;
 }
 
 function composerStart() {
   var input = $("composer-text");
   input.addEventListener("input", renderComposerMenu);
   input.addEventListener("blur", function () { $("composer-menu").hidden = true; });
-  // Before the composer's own Enter: with the menu open, Enter chooses instead of sending.
+  // Before the composer's own Enter: with the menu open, Enter chooses instead of sending. Esc is composerEscape's.
   input.addEventListener("keydown", function (event) {
-    if ($("composer-menu").hidden) return;
-    if (event.key === "Escape") { $("composer-menu").hidden = true; composer.rows = []; return; }
-    if (composer.rows.length === 0) return;
+    if ($("composer-menu").hidden || composer.rows.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       composer.at = (composer.at + (event.key === "ArrowDown" ? 1 : composer.rows.length - 1)) % composer.rows.length;
       event.preventDefault(); renderComposerMenu();

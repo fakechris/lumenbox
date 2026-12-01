@@ -17,6 +17,8 @@
  * carries; every inference says why, and a person may set it by hand, which is recorded.
  */
 
+import { posix } from "node:path";
+
 export type Level = 1 | 2 | 3 | 4 | 5;
 
 export const LEVEL_MEANING: Record<Level, string> = {
@@ -69,21 +71,43 @@ export interface Inferred {
 }
 
 /** The level a new task starts at, and why. Read from the top: the words first, then what the task carries. */
+/** "Do my morning review now", "Run tonight's audit now", "现在跑一下": told to do it, whatever the thing is called (INV-2400). */
+const DO_NOW_EN = /(?:^[ \t]*|[.;:!?,]\s*|\b(?:and|then|also|please)\s+)(?:do|run|start)\s+(?:my|your|our|the|this|that|today's|tonight's)\b[^.\n]{0,60}?\bnow\b/im;
+const DO_NOW_ZH = /现在(?:就)?(?:做|跑|执行|开始)|(?:做|跑|执行)一下/;
+
+/**
+ * The person's own words, without what they pasted (INV-2400): a fenced block, quoted lines, and the rows of a
+ * table (two or more lines in a row with the same number of commas, tabs or bars, six separators or more among
+ * them). "Legal review" in a pipeline row is material to work on; it asks for nothing.
+ */
+export function withoutPasted(text: string): string {
+  const lines = text.replace(/```[\s\S]*?```/g, " ").split("\n").map(line => /^[ \t]*>/.test(line) ? "" : line);
+  const separators = lines.map(line => Math.max(line.split(",").length, line.split("\t").length, line.split("|").length) - 1);
+  for (let start = 0; start < lines.length;) {
+    let end = start + 1;
+    while (end < lines.length && separators[end] === separators[start]) end += 1;
+    if (separators[start]! >= 2 && end - start >= 2 && separators[start]! * (end - start) >= 6) for (let at = start; at < end; at += 1) lines[at] = "";
+    start = end;
+  }
+  return lines.join("\n");
+}
+
 export function inferLevel(input: LevelInput): Inferred {
-  const words = `${input.title}\n${input.description ?? ""}`;
+  const written = `${input.title}\n${input.description ?? ""}`; const words = withoutPasted(written);
   const reasons: string[] = [];
   let level: Level; const affirmative = words.replace(NEGATED, " "); const instructions = affirmative.replace(HOW_TO, " "); const leavesArtifact = ARTIFACT.test(affirmative) || OUTPUT_FILE.test(affirmative)
     || DELIVERABLE_FILE.test(affirmative);
-  if (TIDY.test(words) && !PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !WORK.test(instructions)) {
+  const toldToDo = WORK.test(instructions) || DO_NOW_EN.test(instructions) || DO_NOW_ZH.test(instructions);
+  if (TIDY.test(words) && !PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !toldToDo) {
     level = 1; reasons.push("asks to collect or summarise, not to act");
-  } else if (PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !WORK.test(instructions)) {
+  } else if (PLAN.test(words) && !OUTWARD.test(words) && !leavesArtifact && !toldToDo) {
     level = 2; reasons.push("asks for analysis or a proposal, not for the work itself");
   } else if (input.isPursuit === true || input.hasContract === true) {
     level = 5; reasons.push(input.isPursuit === true ? "a goal with its own gate: verified before it is called done" : "has a written acceptance the gate can verify");
   } else {
     level = 4; reasons.push("ordinary work: done by the agent, outward steps confirmed");
   }
-  if (OUTWARD.test(words)) {
+  if (OUTWARD.test(written)) { // everything written, pasted rows too: the cap errs toward asking
     if (level > 4) level = 4;
     reasons.push("names a step that reaches outside (a send, a publish, a payment, a delete): that step waits for confirmation");
   }
@@ -98,6 +122,36 @@ export function levelAllows(level: Level, tier: string): "allow" | "ask" | "deny
   const outward = tier === "reach" || tier === "spend" || tier === "credential" || tier === "irreversible";
   if (!outward) return level >= 3 ? "allow" : tier === "observe" ? "allow" : "deny";
   return level >= 5 ? "allow" : level >= 3 ? "ask" : "deny";
+}
+
+const HAND_IN = new Set(["update", "submit", "request_check", "handoff", "propose_close"]);
+
+/**
+ * A call that hands the result back: reading the board, moving the task this turn serves, showing the person a card or a line,
+ * asking them a question. L1 and L2 end in exactly that, so the task's level does not refuse it; every other call is still asked.
+ */
+export function handsBack(tool: string, input: Record<string, unknown>, taskId: string | undefined): boolean {
+  if (tool === "ShowUI" || tool === "Tell" || tool === "AskUser") return true; // each speaks to the person and changes nothing
+  if (tool !== "Tasks") return false;
+  const action = String(input.action ?? "");
+  if (action === "read" || action === "list") return true;
+  return taskId !== undefined && input.id === taskId && HAND_IN.has(action);
+}
+
+/**
+ * Keeping its own notes and report, and handing a file to the person who asked (INV-2407): a summary or a plan is
+ * often a file. A write counts only when its path, with every `..` resolved, is inside the work folder, outside the
+ * folders the agent's own skills, routines, memory and standing files live in, and in no hidden folder. A file
+ * that runs later is judged by `runsLater` and never counts. Shell, browser and messages are still refused.
+ */
+export function keepsOwnWork(tool: string, input: Record<string, unknown>, place: { work: string; apart: readonly string[]; runsLater: (path: string) => boolean }): boolean {
+  if (tool === "DeliverFile") return true;
+  if (tool !== "write_file" && tool !== "edit_file") return false;
+  if (typeof input.path !== "string" || !input.path.startsWith("/")) return false;
+  const path = posix.normalize(input.path);
+  const inside = (folder: string) => path.startsWith(`${folder.replace(/\/+$/, "")}/`);
+  if (!inside(place.work) || place.apart.some(inside) || path.split("/").some(part => part.startsWith("."))) return false;
+  return !place.runsLater(path);
 }
 
 export function parseLevel(raw: unknown): Level | undefined {

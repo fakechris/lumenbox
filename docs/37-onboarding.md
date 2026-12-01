@@ -171,7 +171,7 @@ mouse yourself at any time. Ask for something real: "open the news site and summ
 front page", "clone this repo and run the tests". A first-run cue tells each new agent to say
 hello and ask one question.
 
-A **team** is a label that lists agents together; an agent can be on several. A **crew** is a
+A **team** is a label that lists agents together; an agent can be on several. A **team template** is a
 catalog entry in the New agent form that adds several agents in one step, as one team. The
 agent that answers a message naming nobody is the channel's **default agent**.
 

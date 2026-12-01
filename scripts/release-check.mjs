@@ -11,13 +11,18 @@
  * So this loads what was built and asks it to speak:
  *
  *   - the CLI bundle imports without throwing, and prints its usage
- *   - the box daemon bundle imports without throwing (it is CommonJS, loaded as such)
+ *   - the box daemon bundle starts headless and answers its health, as this computer's native
+ *     environment starts it
  *   - the daemon bundle contains no absolute path from this machine, which is how a
  *     bundle "works here" and dies in the container
  *   - the image's Dockerfile still pins its base by digest, so a rebuild is reproducible
+ *   - the release notes for this version exist, have nothing left to write, and no note fragment
+ *     or older accumulating file is left out of them (INV-2375)
  *   - the packaged app in dist-app/ carries the full production dependency closure, and a
  *     dmg exists beside every zip (the 0.3.0 installers shipped with three packages and
  *     crashed on every new user's first import — a green check above would not have seen it)
+ *   - the packaged app carries the box daemon where the code looks for it, and that copy starts
+ *     headless (0.4.15 packed none: every organisation node lost its native environment, INV-2390)
  *   - the third-party licence list exists for this version, names the whole closure and Electron,
  *     and is inside every packaged zip; SECURITY.md names a private way to report (docs/106 R10)
  *   - the image tag this app pulls at its version exists on Docker Hub, because a fresh
@@ -29,18 +34,24 @@
  *     blocks a downloaded app that is not, and the build skips notarizing without a word
  *     when it has no Apple credentials (every release through 0.3.8; skippable per environment)
  *
+ *   - a whole conversation walked on the real page, in both languages, reads right: every typed message is the
+ *     person's bubble in order, no raw value or key, what waits sits above the composer and is counted once (INV-2388;
+ *     `npm run walk`, skippable only with RELEASE_CHECK_SKIP_WALK=1 where another step ran it)
+ *
  * Not here: anything needing a real box or an X server. `npm run smoke` covers those
  * in its disposable eval container and home and takes minutes — it belongs to a release, and this
  * belongs to every build that claims to be one.
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assess, macArtifacts } from "./notarization.mjs";
+import { FRAGMENT_DIR, legacyNotes, PLACEHOLDER, readFragments, RELEASES_DIR } from "./release-notes.mjs";
 import { SHIPPED_DEV_DEPENDENCIES } from "./third-party-licenses.mjs";
 import { DEVELOPER_ID_TEAM, developerIdProblems, signingRefusal } from "./signature.mjs";
+import { boxdBundleRelative, extracted, packagedBundles, packingProblem, startsHeadless } from "./packaged-boxd.mjs";
 import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -50,6 +61,18 @@ const note = message => console.log(`  ${message}`);
 function check(name, run) {
   try {
     run();
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.log(`FAIL ${name}`);
+    note(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** The same, for a check that has to wait (a daemon started and asked). */
+async function checkWaiting(name, run) {
+  try {
+    await run();
     console.log(`ok   ${name}`);
   } catch (error) {
     failures.push(name);
@@ -85,11 +108,12 @@ check("the ShowUI browser bundle exists (docs/79)", () => {
   if (size < 100_000) throw new Error(`${path} is ${size} bytes, which is not the A2UI bundle`);
 });
 
-check("the box daemon bundle loads", () => {
-  const path = join(root, "docker/box/boxd.cjs");
+await checkWaiting("the box daemon bundle starts headless and answers its health", async () => {
+  const path = join(root, boxdBundleRelative(root));
   if (!existsSync(path)) throw new Error(`${path} is missing — run npm run build:boxd`);
   const size = statSync(path).size;
   if (size < 10_000) throw new Error(`${path} is ${size} bytes, which is not a built daemon`);
+  await startsHeadless(path);
 });
 
 check("no absolute path from this machine is baked into the daemon", () => {
@@ -201,6 +225,28 @@ check("every packaged app carries the full production dependency closure", () =>
   }
 });
 
+await checkWaiting("every packaged app carries the box daemon where the code looks for it, and it starts headless (INV-2390)", async () => {
+  // 0.4.15 packed none: an organisation node's native environment failed to start in every installed
+  // app, and the source checks above were green. The packing rule is read on every run (CI too);
+  // the artifacts only where they were built.
+  const relative = boxdBundleRelative(root);
+  const problem = packingProblem(JSON.parse(readFileSync(join(root, "package.json"), "utf8")), readFileSync(join(root, "scripts/dist.mjs"), "utf8"), relative);
+  if (problem !== undefined) throw new Error(problem);
+  const built = packagedBundles(distDir, version, relative);
+  if (built.length === 0) return note(`the packing rule carries ${relative}; no LumenBox ${version} app in ${distDir} to read it from — gate skipped, but do not publish without it`);
+  for (const app of built) {
+    if (app.zip !== undefined && app.entry === undefined) throw new Error(`${app.name} carries no ${relative}: this computer's native environment cannot start from it. Rebuild with npm run dist:mac`);
+    if (app.path !== undefined && !existsSync(app.path)) throw new Error(`${app.name} carries no ${relative}: this computer's native environment cannot start from it. Rebuild with npm run dist:mac`);
+    const copy = app.zip !== undefined ? extracted(app.zip, app.entry) : undefined;
+    try {
+      await startsHeadless(copy?.path ?? app.path, app.runtime !== undefined ? { runtime: app.runtime } : {});
+    } finally {
+      if (copy !== undefined) rmSync(copy.dir, { recursive: true, force: true });
+    }
+    note(`${app.name}: carries ${relative}, and it starts headless`);
+  }
+});
+
 // ── what a release owes the people outside it (docs/106 §5 R10, INV-2217) ─────────────
 
 check("the third-party licence list names every component the app carries", () => {
@@ -226,6 +272,17 @@ check("the third-party licence list names every component the app carries", () =
 check("a security contact is published for private reports", () => {
   const text = existsSync(join(root, "SECURITY.md")) ? readFileSync(join(root, "SECURITY.md"), "utf8") : "";
   if (!/security\/advisories\/new/.test(text)) throw new Error("SECURITY.md is missing, or names no private way to report a vulnerability");
+});
+
+check(`the release notes for ${version} are assembled, written and leave no fragment behind (INV-2375)`, () => {
+  // Assembled by `node scripts/release-notes.mjs --assemble <version>` in the version pull request.
+  const notes = join(root, RELEASES_DIR, `v${version}.md`);
+  if (!existsSync(notes)) throw new Error(`${RELEASES_DIR}/v${version}.md is missing: run node scripts/release-notes.mjs --assemble ${version}`);
+  if (readFileSync(notes, "utf8").includes(PLACEHOLDER)) throw new Error(`${RELEASES_DIR}/v${version}.md still says "${PLACEHOLDER}": write those parts`);
+  // Between releases fragments accumulate on main by design, so CI, which runs this on every push, skips this half.
+  if (process.env.RELEASE_CHECK_SKIP_FRAGMENTS === "1") return note("RELEASE_CHECK_SKIP_FRAGMENTS=1 — unconsumed fragments not checked");
+  const left = [...readFragments(root).map(f => `${FRAGMENT_DIR}/${f.name}`), ...legacyNotes(root, version)];
+  if (left.length > 0) throw new Error(`not in the ${version} notes: ${left.join(", ")}. Run node scripts/release-notes.mjs --assemble ${version} again`);
 });
 
 check("every packaged dmg exists beside its zip (same staged app, same tree)", () => {
@@ -344,6 +401,18 @@ check("the image tag this app pulls exists on Docker Hub before the app ships", 
   }
   requireReleasePlatforms(tag, `${repo}:${version}`);
   note(`${repo}:${version} is on Docker Hub`);
+});
+
+// A whole conversation on the real page, both languages (INV-2388): 0.4.14 shipped with "[object Object]" in the working line
+// and typed messages missing from the thread while every check above and the first-install acceptance were green. It needs
+// a headless Chromium (`npx playwright-core install chromium`), and takes a minute or two; CI runs it in its own step.
+await checkWaiting("a whole conversation walked on the real page reads right, in Chinese and in English (INV-2388)", async () => {
+  if (process.env.RELEASE_CHECK_SKIP_WALK === "1") return note("RELEASE_CHECK_SKIP_WALK=1 — the conversation walk was not run here; run npm run walk before publishing");
+  const { spawnSync } = await import("node:child_process");
+  const run = spawnSync(process.execPath, ["--experimental-transform-types", join(root, "scripts/conversation-walk.mjs")], { cwd: root, encoding: "utf8", timeout: 600_000 });
+  const lines = `${run.stdout ?? ""}${run.stderr ?? ""}`.split("\n").filter(line => /^\s*(FAIL|KNOWN)|^\s{7}\S|conversation walk:|known defect/.test(line));
+  for (const line of lines) note(line.trim());
+  if (run.status !== 0) throw new Error(`npm run walk failed (exit ${run.status ?? run.signal}); RELEASE_CHECK_SKIP_WALK=1 only where another step ran it`);
 });
 
 console.log("");

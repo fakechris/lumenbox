@@ -2,7 +2,7 @@
      title: Where a box runs is a second axis: personal machine, personal + organisation, organisation node
      family: decision
      status: current
-     updated: 2026-11-06
+     updated: 2026-11-30
 -->
 # Where a box runs is a second axis: personal machine, personal + organisation, organisation node
 
@@ -194,6 +194,12 @@ the way an attached box is. It is not `RunOnHost`, which is the orchestrator's o
 | Desktop | — | None: the desktop routes answer 409, and no display is started (`src/host/orchestrator.ts:1463`) |
 | Authority | Outside every box: an operator's decision, off by default | The box's own, by docs/22 §0: what it reaches, every agent in it reaches |
 
+> **Since this was written** (a pointer, not a rewrite): INV-1700 put the native environment's
+> shell, jobs and engines under the same OS sandbox as `RunOnHost`, and the gate asks before each
+> write; INV-2395 limited its reads to the granted folders, its own directories, the system's and
+> a measured list of tool places. What holds now is in
+> `docs/solutions/native-box-shell-needs-the-os-sandbox.md`.
+
 Today a native environment box is therefore weaker than `RunOnHost` on two counts. Its shell
 runs outside the granted directories and outside any OS sandbox. Its writes are classified, not
 approved. On the Owner's own computer that is the Owner's risk to take. On an organisation node
@@ -288,3 +294,107 @@ and §0 sentence 3 forbids registering it with an organisation.
    (§6, question 3). Is that the intended meaning of "guest", or should the Owner's agent answer
    a guest without taking instructions from them? Answering would need a change to the
    admission path in `src/channels/manager.ts`.
+
+## 9. Later: the desktop app runs this computer's native environment (INV-2393, 2026-11-30)
+
+Added after Chris's decisions on INV-2389 (2026-11-30). It does not rewrite §0–§8; it records
+what the personal desktop app now does with the `host` box kind §5 describes, and the one place
+it departs from §5.
+
+**Who starts it.** On a personal machine the LumenBox app starts the native-environment daemon
+(the same headless boxd `agentbox host up` and an organisation node start, `src/box/headless-boxd.ts`)
+while the person has "Let agents use this computer" (让智能体使用本机) on in Settings → 本机. It
+listens on `127.0.0.1:13386` only. The app restarts it after a death on a bounded wait (2, 4, 8,
+16, 32 s), and after the sixth death in a row leaves it stopped and says why on the page; where
+the OS sandbox is unavailable it is not run at all. Quitting the app stops it, so "the app is
+closed" and "this computer is not online" are the same thing. `agentbox host up` keeps working
+as before, for a native environment of its own with the folders it is given on the command line.
+
+**One list, per agent — the departure from §5.** §5 says agents in a native environment box all
+reach the same directories. Chris decided the opposite for this computer: a folder is connected
+for one agent, read-only until the person allows changes, and a folder connected for Ada is not
+available to Bob. The daemon is one process, so its roots are the union of every connection
+(re-read from a file on the next call, `rootsFrom`); the per-agent rule is a check in the host
+before any call for an agent reaches the daemon (`src/host/local-access.ts`, `localAccess`).
+Nobody lives in this box (`members: []`), so it has no heading in the sidebar.
+
+**Where the list lives, and how a path gets in.** In the personal installation's home on that
+Mac (`this-computer.json`, format 1). A path enters it only from the system folder picker in
+the app's main process: every route that changes the list answers only the app's shell token,
+which the app hands its server on a pipe at start and no page, agent, chat or API client holds.
+`.env` files, keys and certificates inside a connected folder are not read
+(`SECRET_FILE_PATTERNS`, the one list). Each change is an administration act, naming the folder
+by its last component, never its path.
+
+**The organisation edition is not built.** There the server is somewhere else, and a member's
+connected folders must not reach it: an Admin may not see paths or connect on a member's
+behalf. Today an organisation's server answers `this-computer-organisation` to all of it. What
+the remote case needs, for whoever builds it:
+
+1. The list stays in the app's own data on the member's Mac, and the per-agent check runs there,
+   in the app, not in the organisation's server.
+2. The app connects outward to the organisation (as `box connect` and a node do), registering
+   the daemon as the member's native environment, reachable only through that connection.
+3. The organisation sees only that a member connected their own Mac, and how many folders —
+   never a path, a file name or a command.
+4. Calls for the member's agents go to the app, which checks them against its list before the
+   daemon sees them; a routine never runs a command there.
+
+## 10. The agent in its sandbox reaches this computer (INV-2394, 2026-11-30)
+
+Added with the tools that use §9's folders, after Chris's decisions on INV-2389 and INV-2394
+(2026-11-30). §0–§9 stand; this records what the default agent, living in its Docker sandbox,
+does with the folders connected for it.
+
+**Three tools, offered only to an agent with a folder connected and the switch on**
+(`src/host/local-tool-defs.ts`; an agent without one is sent not a byte more, which the
+`this-computer` configuration of `prompt-baseline.json` measures):
+
+- `local_files` lists and reads a connected folder without asking. `.env` files, keys and
+  certificates are skipped and the result says so; a file that is not text is not read, the agent
+  is told to copy it. `action: ask` puts the card "Ada wants to read a folder on your computer" in
+  front of the person, with the agent's reason: only the person connects a folder, with the picker.
+- `local_copy` copies between a connected folder and the sandbox (`src/host/local-copy.ts`). In:
+  no question. Out: into a folder the agent may change, a new file needs nothing; into a read-only
+  folder the person is asked, and "allow this once" writes that one copy (the host writes it,
+  because the daemon's roots keep the folder read-only, which is the point) and leaves the folder
+  read-only; replacing an existing file always asks, and the card can show the change. Both are
+  answered once, never "always", and consent binds the bytes (a digest is in what is approved).
+- `local_run` runs a command in a connected folder through the daemon, under the OS sandbox with
+  the minimal environment, narrowed to this agent's folders (`ExecRequest.roots`), reaching only
+  the sites in Settings → 本机 through the app's relay (INV-2391, docs/06).
+
+**The order of every call** (`src/host/local-tools.ts`): `localAccess` first (switch, online, a
+routine, this agent's folders, credential files, read-only), then the policy gate once, then the
+daemon. The gate is asked by the tool rather than by dispatch because what it is asked about —
+which folder, what the card shows — is known only after `localAccess`, and a card for a call that
+check refuses would ask the person about something that cannot happen. A command carries a
+`LocalAsk` (where it runs, what it can read and write, the sites, the prefix a pattern rule would
+cover), so it always asks unless a standing rule covers it.
+
+**Three kinds of "always", one home** (`src/host/local-consent.ts`, held by the policy gate as
+standing grants): the exact command text in that folder (the gate's own fingerprint); a pattern,
+the program and its subcommand the host derives (`src/host/command-prefix.ts`), offered only for a
+command with no shell syntax and matching only a command that, split the same way, has none and
+starts with exactly those words; and "run commands in this folder without asking", set by the
+person on the folder in the app (shell token only), which skips the card and nothing else — the
+sandbox, the folders, the sites and the routine refusal stay. Every use writes an
+`approval-used` row naming the rule. All three are per agent and per folder; disconnecting the
+folder ends them. None answers a call on a turn tainted by a secret (INV-1309).
+
+**Routines** do not run commands on this computer (decision 4): `localAccess` refuses a turn opened
+only by a routine's or a webhook's message, and the run's record says which command it needed
+(`src/host/local-routine.ts`), so the person can run it in the conversation.
+
+**`RunOnHost` is folded into `local_run`** (decision 13). On the desktop app, `hostExec.cwd` is moved
+once into a folder the default agent may change (`ThisComputer.migrateHostExec`) and the switch is
+turned on; that agent is offered `local_run`, and a call by the old name is answered as `local_run`.
+An agent with no folder keeps `RunOnHost` through the operator's runner while `hostExec` is on; an
+operator rule naming `RunOnHost` applies to `local_run`. Both are on the deprecation list
+(`tool/RunOnHost`, `config/hostExec`, removable from 0.6).
+
+**Decided conservatively, for Chris to revisit:** an agent with no folder cannot put the "connect a
+folder" card up (that would cost every agent the tool's bytes); it says so in words and the person
+uses + beside the message box. Changing the list of sites and "run without asking" are app-only, like
+the mode. A routine's or webhook's turn is the only one refused; a turn a teammate's message opened
+asks like any other.

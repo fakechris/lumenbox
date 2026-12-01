@@ -338,6 +338,16 @@ RUN python3 -m venv /tmp/document-deps \
       -r /opt/box-checks/requirements.txt \
     && rm -rf /tmp/document-deps
 
+RUN printf '\n%s\n' \
+      'shopt -s histappend' \
+      'if [[ $HOME == /home/box ]]; then HISTFILE="$HOME/.config/.bash_history"; fi' \
+      'HISTSIZE=10000' \
+      'HISTFILESIZE=20000' \
+      'HISTCONTROL=ignoreboth' \
+      'PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" "history -a; history -n")' \
+      >> /etc/bash.bashrc \
+    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc
+
 # ── build-context payloads ───────────────────────────────────────────────────────────
 #
 # Everything COPYed from the build context lives down here, after every apt layer, for one

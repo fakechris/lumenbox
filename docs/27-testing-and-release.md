@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: testing-and-release
-     updated: 2026-11-28
+     updated: 2026-11-30
 -->
 # Testing and release stability: ours, against OpenClaw and Hermes
 
@@ -78,6 +78,20 @@ captured-payload corpus is the cheaper insurance for us than a live tier.
 The order a release goes out in, mechanical since INV-858 (2026-09-29, after 0.3.0 shipped
 installers with three packages in node_modules and every new user's first launch died):
 
+0. **The notes are assembled in the version pull request** (INV-2375). Between releases every pull
+   request that changes what a user runs adds one fragment, `docs/releases/next/<slug>.md` (format
+   and sections in `scripts/release-notes.mjs`; the rule in AGENTS.md), or one saying
+   `section: none` and why; CI's `check` job fails a pull request or a merge-queue group that has
+   neither. The version pull request bumps `package.json`, runs
+   `node scripts/release-notes.mjs --assemble <version>`, which writes `docs/releases/v<version>.md`
+   in the fixed section order and removes the fragments it consumed, and
+   `node scripts/release-notes.mjs --missing v<previous>`, which lists merged commits since the last
+   tag that changed what a user runs and carried no note; each is written up or judged noteless
+   before the notes go out. The person writes every `[TO WRITE AT RELEASE: …]` — the headline, the
+   first paragraph, the upgrade line, the download and image lines — and `release:check` refuses the
+   notes while one remains, or while a fragment is left over (`RELEASE_CHECK_SKIP_FRAGMENTS=1`, which
+   CI sets, since fragments accumulate on `main` by design). An accumulating `v<next>.md` from before
+   fragments is tolerated by `--check` and folded in by `--assemble`.
 1. **Build and push the image first**: export all four engine `*_VERSION` pins and set
    `LUMENBOX_RELEASE_IMAGE=1`, then `npm run push:image` (needs Go, Docker Buildx and
    `docker login`). It builds both watchdog binaries and publishes `fakechris/lumenbox:<version>`
@@ -105,6 +119,31 @@ installers with three packages in node_modules and every new user's first launch
    report (docs/106 §5 R10), whose dmg is missing beside a
    zip, whose image carries other engines than the release declares, or whose image tag is absent from Docker Hub or lacks either Linux architecture (skippable with
    `RELEASE_CHECK_SKIP_IMAGE=1`, which CI sets — the gate belongs to the publishing machine).
+   **And it walks a whole conversation on the real page** (INV-2388): `npm run walk`
+   (`scripts/conversation-walk.mjs`), which `release:check` runs and refuses to pass without, in
+   Chinese and in English at once. 0.4.14 shipped with `[object Object]` in the working line,
+   typed messages missing from the thread and a scrambled order while every unit test and the
+   first-install acceptance were green: nothing had walked a back-and-forth piece of work. The
+   walk does, on the real server with a temporary home, a scripted model (`scripts/lib/walk-script.mjs`)
+   and headless Chromium on loopback, and reads the page's text and structure at each step
+   (`scripts/lib/walk-steps.mjs`): a message and the working line (and after a reload mid-turn),
+   Stop mid-stream, an AskUser question answered by typing, a "Please do" request that typing does
+   not settle and a Reply that does, a "Please tell me" request settled by the next message, a
+   consent allowed once (and after a reload) and one refused with a reason, a result sent back
+   and accepted, two messages sent while busy (and after a reload), "Remind me later" and the card
+   coming back, three things waiting at once, a command on this computer with its two kinds of
+   "always", and the new-agent panel beside another sandbox's agent. Every step also holds: each
+   typed message is exactly one of the person's bubbles, in order; no `[object …]`, `undefined`,
+   `NaN`, raw key or raw JSON outside code; no English sentence on the Chinese cards and lines;
+   the waiting entry sits between the thread and the composer under its folded cap with half the
+   window left to the thread; "Needs you" equals what waits. A failing step prints what was
+   expected and what was seen, and leaves its screenshot, page text, the board and the server
+   log in the run directory. A defect the walk sees and that is already reported is said as
+   `KNOWN` in the step that sees it (`known:` in the step table) and does not fail the run; once
+   fixed, the step passes plainly and the `known:` line goes. `RELEASE_CHECK_SKIP_WALK=1` only
+   where another step ran it (CI's `check` job runs it right after the layout check). To see that
+   it still catches what it was written for, run it against the 0.4.14 tag with
+   `npm run walk -- --root <a detached worktree of v0.4.14 with node_modules linked>`.
 3. **Build the app** (`npm run dist:mac`, …), and upload only artifacts the check above
    saw. Overriding `AGENTBOX_DIST_DIR` points the check at a candidate directory. The
    dist scripts write the third-party licence list again from the tree being packed, which
@@ -278,8 +317,8 @@ capability map and task states, the webhook authentication headers, skill frontm
 fields and the template format.
 
 - **An addition fails until the baseline has it.** `node scripts/surface-ratchet.mjs
-  --write-baseline` writes it, and the release notes get a line: an addition is a promise from
-  then on.
+  --write-baseline` writes it, and the pull request adds a release note
+  (`docs/releases/next/<slug>.md`): an addition is a promise from then on.
 - **A removal or a changed type fails**, unless the item is in the deprecation list
   (`src/deprecations.ts`: what, since which line, what replaces it, removable from) and the
   release line has reached `removableFrom`. Only then does `--write-baseline` let go of the entry.

@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { NodeRunner, type NodeBox } from "../box/node-runner.ts";
+import { missingBoxd } from "../box/headless-boxd.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 
 const load = createRequire(import.meta.url);
@@ -112,6 +113,16 @@ test("an Admin's sign-in on the node enrols it; a member's cannot; its Docker bo
   closers.push(native.close, docker.close);
   const stoppedBoxes: string[] = [];
   const box = (name: string, kind: "docker" | "host", url: string): NodeBox => ({ name, kind, start: async () => ({ baseUrl: url, token: `${name}-daemon-token`, ...(kind === "host" ? { workDir: "/srv/work", repositories: [{ path: "/srv/work", mode: "rw" as const }], screen: true as const } : {}) }), stop: async () => { stoppedBoxes.push(name); } });
+  // First from an app built without the box daemon (0.4.15, INV-2390): the native environment does not start, and the organisation's list says why.
+  const unbuilt = { ...box("mac-studio-native", "host", native.url), start: async () => { throw new Error(missingBoxd("/Applications/LumenBox.app/Contents/Resources/app/docker/box/boxd.cjs")); } };
+  const first = new NodeRunner({ control: base, credential, boxes: [unbuilt], version: "0.0.0-test", heartbeatMs: 60_000, log: line => logs.push(line) });
+  await first.start();
+  await first.stop();
+  const failedList = (await (await as(ana)("/api/nodes")).json()) as { nodes: { boxes: { name: string; kind: string; state: string; stateReason?: string; stateMessage?: string }[] }[] };
+  assert.deepEqual(failedList.nodes[0]!.boxes.map(b => [b.name, b.kind, b.state, b.stateReason]), [["mac-studio-native", "native", "failed", "DaemonDidNotStart"]]);
+  assert.match(failedList.nodes[0]!.boxes[0]!.stateMessage ?? "", /^no box daemon at \/Applications\/LumenBox\.app\/.*native environment cannot start/);
+  assert.equal(((await (await fetch(`${base}/api/boxes`, { headers: { authorization: "Bearer fixture" } })).json()) as { boxes: { name: string }[] }).boxes.some(b => b.name === "mac-studio-native"), false, "nothing registered: no box to drive");
+
   const runner = new NodeRunner({ control: base, credential, boxes: [box("mac-studio-native", "host", native.url), box("mac-studio-docker", "docker", docker.url)], version: "0.0.0-test", heartbeatMs: 60_000, log: line => logs.push(line) });
   closers.push(() => { void runner.stop(); });
   await runner.start();
@@ -120,6 +131,7 @@ test("an Admin's sign-in on the node enrols it; a member's cannot; its Docker bo
   assert.equal(listed.nodes.length, 1);
   assert.ok(listed.nodes[0]!.lastSeenAt, "the node was heard");
   assert.deepEqual(listed.nodes[0]!.boxes.map(b => [b.name, b.kind, b.state]), [["mac-studio-native", "native", "connected"], ["mac-studio-docker", "docker", "connected"]]);
+  assert.ok(!readFileSync(join(home, "connect.json"), "utf8").includes("failedBoxes"), "the box that registered is no longer recorded as failed");
   assert.deepEqual(listed.nodes[0]!.boxes[0]!.members, [], "the native environment joins with nobody in it");
   assert.deepEqual(listed.nodes[0]!.boxes.map(b => b.screen === true), [true, false], "the node started with --screen: its native environment's own screen is open (INV-1707)");
   const boxesOf = async (token: string) => ((await (await as(token)("/api/boxes")).json()) as { boxes: { name: string; kind: string; connected: boolean; node?: { name: string } }[] }).boxes;

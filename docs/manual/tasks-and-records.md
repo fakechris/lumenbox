@@ -4,7 +4,7 @@
      status: current
      covers: task
      audience: user
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # Tasks and records
 
@@ -51,6 +51,20 @@ nobody takes it until a person presses *Commit*.
 - **See what needs you:** the sidebar's waiting summary opens the team view, with waiting
   tasks first and other decisions in the expandable attention area. Open a proposed task to
   review it; *Commit* makes it real work and *Dismiss* declines it.
+- **Answer what an agent asks you:** what an agent waits on you for is a short bar at the end of its
+  conversation, just above where you type: the agent's ask as its title and one row of buttons;
+  *Show more* (or Esc to close it again) opens the rest, which the agent has usually just said in
+  the conversation. A request to do something has *Done*; a go-ahead has its
+  two outcomes; any card has *Reply* to answer it in words and *Remind me later*, which brings it
+  back at the time you pick. Hover a button to see what it does. A request for words
+  (*Please tell me: …*) has *Reply below* instead of *Done*. You do not have to press anything to
+  answer: what you write next in that conversation is your answer to the newest request there,
+  whatever it asks. It is your message as always, and it also settles that request — the card
+  becomes the line "Answered: …" under your message. If several wait, press *Reply* (or *Reply
+  below*) on another one first to answer that one instead. Typing never accepts a result, grants
+  a permission (an approval, or a command on this computer), enters a secret or hands over the
+  desktop: those wait for their buttons. To have the agent go on without what it asked, just say
+  so; to set a card aside without a word, press *Remind me later* — the agent is not told.
 - **Accept work:** open a task awaiting review and inspect *Results and review*. An authorized
   requester, reviewer or direct operator can press *Accept completed work*, or record requested
   changes without claiming work has resumed. Follow its linked conversation to discuss the changes.

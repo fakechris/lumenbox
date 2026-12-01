@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
+import { handsBack, keepsOwnWork, inferLevel, LEVEL_MEANING, levelAllows, parseLevel } from "./autonomy-level.ts";
 
 test("the inference table: tidy → L1, analyse → L2, either one that asks for a file is the work (L4), ordinary → L4, verified → L5, outward words cap at L4, no changing tool caps at L2", () => {
   const rows: [Parameters<typeof inferLevel>[0], number, RegExp][] = [
@@ -31,6 +31,17 @@ test("the inference table: tidy → L1, analyse → L2, either one that asks for
     [{ title: "Summarise the incident into ./postmortem.md" }, 4, /ordinary work/],
     [{ title: "Summarise the build logs in chat" }, 1, /collect or summarise/],
     [{ title: "Summarise the logs and build the parser" }, 4, /ordinary work/],
+    // Told to do it now, whatever the thing is called; and a pasted table is material, not an instruction (INV-2400).
+    [{ title: "Do my morning review now." }, 4, /ordinary work/],
+    [{ title: "Run tonight's audit now" }, 4, /ordinary work/],
+    [{ title: "现在跑一下今天的审计" }, 4, /ordinary work/],
+    [{ title: "Here is today's pipeline as CSV; write this morning's brief from it and tell Gen which accounts need a follow-up.\n\naccount,stage,amount,last_contact,owner,note\nNorthwind,Quote sent,48000,2026-11-12,Li,No reply since the quote\nHarbor Foods,Negotiation,95000,2026-11-27,Li,Legal review on their side" }, 4, /ordinary work/],
+    [{ title: "Here is the pipeline; take the stuck accounts to Gen.", description: "| account | note |\n| Harbor | Legal review |\n| Orchard | Renewal plan |" }, 4, /ordinary work/],
+    [{ title: "Take this to Gen.", description: "```\nplan: review the design\n```\n> please analyse" }, 4, /ordinary work/],
+    [{ title: "Review this design and recommend an option" }, 2, /analysis or a proposal/],
+    [{ title: "Review my morning routine and tell me what to do now" }, 2, /analysis or a proposal/],
+    [{ title: "Compare Acme, Bolt, Crest, and Dune and recommend one" }, 2, /analysis or a proposal/],
+    [{ title: "Analyse this table and recommend a fix.\n\naccount,stage,amount,last_contact,owner,note\nNorthwind,Quote sent,48000,2026-11-12,Li,No reply since the quote\nHarbor Foods,Negotiation,95000,2026-11-27,Li,Legal review on their side" }, 2, /analysis or a proposal/],
     [{ title: "Analyze why the build is slow and propose a plan" }, 2, /analysis or a proposal/],
     [{ title: "Analyze the outage, then fix it" }, 4, /ordinary work/],
     [{ title: "Research how to implement SSO" }, 2, /analysis or a proposal/],
@@ -80,4 +91,32 @@ test("a level parses from a number or an L-prefixed string, and nothing else", (
   assert.equal(parseLevel(0), undefined);
   assert.equal(parseLevel("six"), undefined);
   assert.equal(parseLevel(undefined), undefined);
+});
+
+test("handing the result back is not what a level refuses: the board, the task this turn serves, a card; everything else still is", () => {
+  assert.equal(handsBack("ShowUI", { surface: "plan" }, "t1"), true);
+  assert.equal(handsBack("Tell", { text: "half way" }, "t1"), true);
+  assert.equal(handsBack("AskUser", { question: "Which store?" }, undefined), true);
+  assert.equal(handsBack("Tasks", { action: "read", id: "t9" }, "t1"), true);
+  assert.equal(handsBack("Tasks", { action: "list" }, undefined), true);
+  for (const action of ["update", "submit", "request_check", "handoff"]) assert.equal(handsBack("Tasks", { action, id: "t1" }, "t1"), true, action);
+  // Another task, a new task, taking or accepting one: work on the board, not handing this one in.
+  assert.equal(handsBack("Tasks", { action: "update", id: "t2" }, "t1"), false);
+  assert.equal(handsBack("Tasks", { action: "submit", id: "t1" }, undefined), false);
+  for (const action of ["create", "take", "accept"]) assert.equal(handsBack("Tasks", { action, id: "t1" }, "t1"), false, action);
+  for (const tool of ["bash", "write_file", "edit_file", "SendToAgent", "browser_open", "RememberFact"]) assert.equal(handsBack(tool, { id: "t1" }, "t1"), false, tool);
+});
+
+test("keeping its own notes is not what a level refuses: a file in the work folder and a file handed to the person; never the agent's skills, a hidden folder, a file that runs later, or anywhere else", () => {
+  const place = { work: "/home/box/work", apart: ["/home/box/work/skills", "/home/box/work/memory", "/home/box/work/standing", "/home/box/work/templates"], runsLater: (path: string) => path.endsWith("/package.json") };
+  const kept = (tool: string, path?: string) => keepsOwnWork(tool, path === undefined ? {} : { path }, place);
+  assert.equal(kept("write_file", "/home/box/work/research/2026-11-30-node/draft.md"), true);
+  assert.equal(kept("edit_file", "/home/box/work/report.md"), true);
+  assert.equal(kept("DeliverFile", "/home/box/work/report.md"), true);
+  for (const path of [
+    "/home/box/work/skills/morning/SKILL.md", "/home/box/work/standing/a1/AGENTS.md", "/home/box/work/memory/a1/profile.md", "/home/box/work/templates/x/recipe.md",
+    "/home/box/work/repo/.git/hooks/pre-commit", "/home/box/work/.jobs/x", "/home/box/work/app/package.json",
+    "/home/box/work/../.bashrc", "/home/box/work/notes/../../.ssh/authorized_keys", "/home/box/workshop/x.md", "/home/box/work", "/etc/hosts", "notes.md",
+  ]) assert.equal(kept("write_file", path), false, path);
+  for (const tool of ["bash", "browser_open", "SendToAgent", "FeishuWrite", "DingTalkWrite", "RememberFact"]) assert.equal(kept(tool, "/home/box/work/x.md"), false, tool);
 });

@@ -1,0 +1,52 @@
+/**
+ * Stop, where people look for it (INV-2421). While the agent works, the composer's send button is a stop button
+ * — a square and "Stop" — as long as the box is empty and no file is chosen; with words in it, it sends them (queued, INV-2386). Esc in
+ * an empty box is the same press, after the skill menu and a "Replying to" mark have had theirs. The press changes
+ * the button and the working line in the same task, before the server answers, and the working line then names the
+ * step it is waiting for: the model stream and a wait end at once, a step that cannot be cut short ends on its own.
+ *
+ * The state rides on the live turn (chat.live.stopping): a new turn starts unstopped, and an ended one takes it away.
+ */
+export const NEXT_STOP_JS = `
+/** Whether the send button is Stop now: the agent is working here and there is nothing to send — no words, no files (INV-2492). */
+function stopShown() {
+  return !!chat.live && !!chat.agentId && !watchOnly() && !$("composer-text").value.trim() && !attachCount();
+}
+
+function renderStopSend() {
+  var button = $("composer-send"), stop = stopShown(), pressed = stop && !!chat.live.stopping, agent = next.agents[chat.agentId];
+  button.classList.toggle("stop", stop); button.type = stop ? "button" : "submit";
+  button.replaceChildren();
+  if (stop && !pressed) button.appendChild(el("span", "square"));
+  button.appendChild(document.createTextNode(t(!stop ? "ui.next.act.send" : pressed ? "ui.next.chat.stopping" : "ui.next.chat.stop")));
+  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && $("composer-text").value.trim() && !watchOnly()
+    ? t("ui.next.chat.sendNowHint", { shortcut: /Mac/i.test(navigator.platform || "") ? "⌘+Enter" : "Ctrl+Enter" }) : "";
+  if (pressed) button.disabled = true;
+}
+
+/** The press: shown at once, then asked of the server. A refusal puts the button back and says why. */
+function stopNow() {
+  var live = chat.live;
+  if (!stopShown() || live.stopping) return;
+  live.stopping = true; render();
+  postJson("/api/stop", { agent: chat.agentId }).catch(function (error) { if (chat.live === live) { live.stopping = false; render(); } failed(error); });
+}
+
+/** Esc in the box: it closes the skill menu first, then leaves a reply to a card, as × does; in an empty box while it works, it stops. */
+function composerEscape() {
+  var menu = $("composer-menu");
+  if (!menu.hidden) { menu.hidden = true; return true; } // INV-2490
+  if (stopReplying()) return true;
+  if (!stopShown()) return false;
+  stopNow(); return true;
+}
+
+/** What the working line says once Stop is pressed: the step it waits on, when there is one. */
+function stoppingLine() {
+  return chat.live.doing ? t("ui.next.chat.stoppingStep", { step: chat.live.doing }) : t("ui.next.chat.stopping");
+}
+
+function stopStart() {
+  $("composer-send").addEventListener("click", function (event) { if (this.classList.contains("stop")) { event.preventDefault(); stopNow(); } });
+}
+`;

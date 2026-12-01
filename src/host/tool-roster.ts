@@ -61,6 +61,8 @@ export const RESIDENT_TOOLS: ReadonlySet<string> = new Set([
   "DingTalkWrite",
   // The door out of the box; approval-gated, and its absence is how "off" is signalled.
   "RunOnHost",
+  // This computer (INV-2394): offered only to an agent with a folder connected, so resident when there at all.
+  "local_files", "local_copy", "local_run",
 ]);
 
 /** The lookup pair itself: resident whenever anything is behind it. */

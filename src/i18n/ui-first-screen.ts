@@ -1,8 +1,8 @@
 /**
  * The first screen's words (INV-2311, docs/112 §2–§4): the sandbox headings, the four state words,
- * getting started, and Settings → Organisation. A box is a sandbox (沙盒) to a person; an agent is
- * 智能体; 成员 is only a person in an organisation. A member reads no internal word, and each
- * sentence says one thing in 20 words or fewer.
+ * getting started, Settings → Organisation, and the line saying which edition this is. A box is a
+ * sandbox (沙盒) to a person; an agent is 智能体; 成员 is only a person in an organisation. A member
+ * reads no internal word, and each sentence says one thing in 20 words or fewer.
  */
 export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.first.yours": ["你的沙盒", "Your sandbox"],
@@ -58,4 +58,11 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.org.activate": ["激活成员", "Activate members"],
   "ui.org.movedHere": ["公开地址在 设置 → 本组织。", "The public address is in Settings → Organisation."],
   "ui.org.open": ["打开 设置 → 本组织", "Open Settings → Organisation"],
+  // Settings → Team → People: which edition this installation is, and why (INV-2423).
+  "ui.next.team.edition.single-machine": ["这是个人版：本机上的桌面应用，只有你一个人。", "This is the personal edition: the desktop app on this computer, for you alone."],
+  "ui.next.team.edition.organisation": ["这是组织版：安装里记录着它是组织。", "This is the organisation edition, as the installation records."],
+  "ui.next.team.edition.upgraded": ["这是个人版，升级时确定：由桌面应用启动，只有一位管理员，没有组织才有的记录。", "This is the personal edition. The upgrade found the desktop app, one Admin and nothing an organisation keeps."],
+  "ui.next.team.edition.server": ["这是组织版：它作为服务器运行。", "This is the organisation edition: it runs as a server."],
+  "ui.next.team.edition.people": ["这仍是组织版：安装没有记录版本，名单上也不是只有一位管理员。", "This stays the organisation edition: no edition is recorded, and the roster is not one Admin."],
+  "ui.next.team.edition.trace": ["这仍是组织版：安装没有记录版本，而这里有只有组织才会写的{file}。", "This stays the organisation edition: no edition is recorded, and {file} here is only an organisation's."],
 };

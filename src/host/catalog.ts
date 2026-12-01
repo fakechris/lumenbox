@@ -16,10 +16,12 @@ function persona(slug: string): string {
 }
 
 /**
- * The shelf's ready-made templates: fifty Grok Bots ported to `lumenbox-template/1`
- * (marketplace-sync, 2026-09-07) — persona, memory conventions, skills with their full
- * SKILL.md, routines, connectors — each shipped as one file. This is what a person means
- * by "a template": a whole working bot, not a persona paragraph.
+ * The built-in templates a person picks from: each a whole working agent — persona, memories, skills with their full
+ * SKILL.md, routines, connectors — written for this app, as a folder (or one file) directly under `templates/`.
+ *
+ * Two folders beside them are not on the list. `templates/legacy/` holds the ported ones this list replaced (INV-2371):
+ * they still import by path. `templates/members/` holds the agents a team template makes, when one needs what a
+ * persona alone cannot carry (a routine, a connector); `CATALOG_CREWS` names them.
  */
 export interface ShelfTemplate {
   slug: string;
@@ -28,6 +30,10 @@ export interface ShelfTemplate {
   description: string;
   /** The same line in Chinese, beside the English in the template file (INV-1702); the shelf reads it by `descriptionIn`. */
   descriptionZh?: string;
+  /** The name and the title in Chinese, and the field of work the list is narrowed by; all beside the English in `profile`. */
+  nameZh?: string;
+  titleZh?: string;
+  domain?: string;
   createdBy?: string;
   source?: string;
   skills: string[];
@@ -35,6 +41,27 @@ export interface ShelfTemplate {
   connectors: string[];
   memoryCount: number;
   path: string;
+}
+
+type ListedProfile = { name?: string; title?: string; description?: string; descriptionZh?: string; nameZh?: string; titleZh?: string; domain?: string };
+
+/** What the list reads from a template's profile beside its English name and line: the Chinese, and the field of work. */
+function listed(profile: ListedProfile): Pick<ShelfTemplate, "descriptionZh" | "nameZh" | "titleZh" | "domain"> {
+  const said = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+  const [descriptionZh, nameZh, titleZh, domain] = [said(profile.descriptionZh), said(profile.nameZh), said(profile.titleZh), said(profile.domain)];
+  return { ...(descriptionZh ? { descriptionZh } : {}), ...(nameZh ? { nameZh } : {}), ...(titleZh ? { titleZh } : {}), ...(domain ? { domain } : {}) };
+}
+
+/** The ported templates the list no longer shows (INV-2371): kept as files, imported by path. */
+export function legacyTemplatePaths(): string[] {
+  const dir = join(catalogDataDir(), "templates", "legacy");
+  return existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".lumenbox-template.json")).sort().map(name => join(dir, name)) : [];
+}
+
+/** Where a team template's member lives, when it is a whole template and not a persona in `CATALOG_EXPERTS`. */
+export function memberTemplatePath(slug: string): string | undefined {
+  const dir = join(catalogDataDir(), "templates", "members", slug);
+  return /^[a-z0-9][a-z0-9-]*$/.test(slug) && existsSync(join(dir, "template.json")) ? dir : undefined;
 }
 
 export function shelfTemplates(): ShelfTemplate[] {
@@ -48,7 +75,7 @@ export function shelfTemplates(): ShelfTemplate[] {
     .flatMap(name => {
       try {
         const raw = JSON.parse(readFileSync(join(dir, name), "utf8")) as {
-          profile?: { name?: string; title?: string; description?: string; descriptionZh?: string };
+          profile?: ListedProfile;
           skills?: { name?: string; slug?: string }[];
           routines?: { name?: string; slug?: string }[];
           connectors?: unknown[];
@@ -61,7 +88,7 @@ export function shelfTemplates(): ShelfTemplate[] {
           name: profile.name ?? name,
           title: profile.title ?? "",
           description: profile.description ?? "",
-          ...(typeof profile.descriptionZh === "string" && profile.descriptionZh.trim() !== "" ? { descriptionZh: profile.descriptionZh } : {}),
+          ...listed(profile),
           ...(raw.meta?.createdBy !== undefined ? { createdBy: raw.meta.createdBy } : {}),
           ...(raw.meta?.grokListingId !== undefined ? { source: `grok:${raw.meta.grokListingId}` } : {}),
           skills: (raw.skills ?? []).map(skill => skill.name ?? skill.slug ?? "").filter(s => s !== ""),
@@ -84,7 +111,7 @@ export function shelfTemplates(): ShelfTemplate[] {
       try {
         const tplDir = join(dir, entry.name);
         const manifest = JSON.parse(readFileSync(join(tplDir, "template.json"), "utf8")) as {
-          profile?: { name?: string; title?: string; description?: string; descriptionZh?: string };
+          profile?: ListedProfile;
           memory?: unknown[];
           connectors?: unknown[];
           meta?: { createdBy?: string };
@@ -102,7 +129,7 @@ export function shelfTemplates(): ShelfTemplate[] {
           name: profile.name ?? entry.name,
           title: profile.title ?? "",
           description: profile.description ?? "",
-          ...(typeof profile.descriptionZh === "string" && profile.descriptionZh.trim() !== "" ? { descriptionZh: profile.descriptionZh } : {}),
+          ...listed(profile),
           ...(manifest.meta?.createdBy !== undefined ? { createdBy: manifest.meta.createdBy } : {}),
           skills: scanSubdir("skills"),
           routines: scanSubdir("routines"),
@@ -123,6 +150,16 @@ export function shelfTemplates(): ShelfTemplate[] {
 /** A shelf template's line in the reader's language: English when the file carries no Chinese (INV-1702). */
 export function descriptionIn(template: { description: string; descriptionZh?: string }, locale: Locale): string {
   return locale === "zh" && template.descriptionZh !== undefined ? template.descriptionZh : template.description;
+}
+
+/** The shelf as the templates page lists it, each line in the reader's language; stamping one reads it with `readTemplateAt`, file or folder. */
+export function shelfListing(locale: Locale) {
+  return shelfTemplates().map(t => ({
+    slug: t.slug, name: locale === "zh" ? t.nameZh ?? t.name : t.name, title: locale === "zh" ? t.titleZh ?? t.title : t.title, description: descriptionIn(t, locale),
+    ...(t.domain !== undefined ? { domain: t.domain } : {}),
+    ...(t.createdBy !== undefined ? { createdBy: t.createdBy } : {}),
+    skills: t.skills, routines: t.routines, connectors: t.connectors, memoryCount: t.memoryCount,
+  }));
 }
 
 /** Skill-hub packages we actually vendored. Missing SKILL.md is not a skill. */
@@ -179,7 +216,7 @@ export const CODE_TOOLS: readonly string[] = [...DESK_TOOLS, "Delegate"];
 /** The desk plus building the team: the one role that creates and adjusts agents. */
 export const TEAM_TOOLS: readonly string[] = [...new Set([...DESK_TOOLS, "CreateAgent", "UpdateAgent", "Tasks", "SendToAgent"])];
 
-export type CatalogDomain = "engineering" | "media" | "data" | "product";
+export type CatalogDomain = "engineering" | "media" | "data" | "product" | "sales" | "office" | "security";
 
 export interface CatalogExpert {
   slug: string;
@@ -201,9 +238,11 @@ export interface CatalogCrew {
   slug: string;
   domain: CatalogDomain;
   name: string;
+  /** The name where the page is in English; the Chinese name when there is none. */
+  nameEn?: string;
   summary: string;
   summaryZh: string;
-  /** Expert slugs, in the order they should be added. */
+  /** Who it makes, in the order they are added: a slug in `CATALOG_EXPERTS`, or a folder in `templates/members/`. */
   members: readonly string[];
 }
 
@@ -315,7 +354,8 @@ export const CATALOG_CREWS: readonly CatalogCrew[] = [
   {
     slug: "ship",
     domain: "engineering",
-    name: "研发小队",
+    name: "研发团队",
+    nameEn: "Engineering team",
     summary: "Product specifies, engineering builds, review is a different person.",
     summaryZh: "产品写需求，工程来实现，审查由另一个人来做。",
     members: ["mo", "lin", "heng"],
@@ -323,10 +363,48 @@ export const CATALOG_CREWS: readonly CatalogCrew[] = [
   {
     slug: "media-desk",
     domain: "media",
-    name: "内容小队",
+    name: "内容团队",
+    nameEn: "Content team",
     summary: "One source, three forms: long article, Xiaohongshu note, short-video script.",
     summaryZh: "一份素材，三种形式：长文、小红书笔记、短视频脚本。",
     members: ["jian", "he", "jing"],
+  },
+  // The four below carry routines and connectors, so each member is a whole template in templates/members (INV-2371).
+  {
+    slug: "sales-desk",
+    domain: "sales",
+    name: "销售团队",
+    nameEn: "Sales team",
+    summary: "Each weekday morning, a brief on customers and leads in your chat; follow-ups drafted for you to send.",
+    summaryZh: "每个工作日早上把客户和线索晨报发到你的群里；跟进消息替你起草，由你来发。",
+    members: ["sales-brief", "sales-follow-up"],
+  },
+  {
+    slug: "data-desk",
+    domain: "data",
+    name: "数据团队",
+    nameEn: "Data team",
+    summary: "Answers questions from your warehouse with read-only queries, checked by a second agent; refuses anything that writes.",
+    summaryZh: "用只读查询回答关于数仓的问题，由另一个智能体复核；任何写操作一律拒绝。",
+    members: ["data-analyst", "data-checker"],
+  },
+  {
+    slug: "pm-desk",
+    domain: "product",
+    name: "产品团队",
+    nameEn: "Product team",
+    summary: "Reads the task board through the week and writes the product report each Friday.",
+    summaryZh: "一周里汇总任务板，每周五写出产品周报。",
+    members: ["pm-board", "pm-report"],
+  },
+  {
+    slug: "review-desk",
+    domain: "media",
+    name: "审核团队",
+    nameEn: "Review team",
+    summary: "Takes content from draft to published: one prepares it, a reviewer must pass it, one publishes only what passed.",
+    summaryZh: "把内容从稿子送到发布：一个整理，审核人把关，通过的才由另一个发布。",
+    members: ["review-editor", "review-gate", "review-publisher"],
   },
 ];
 
@@ -415,11 +493,10 @@ export function catalogMenu(): string {
   const experts = CATALOG_EXPERTS.map(
     entry => `${entry.slug} (${entry.title}: ${entry.summary})`
   ).join(" ");
-  const crews = CATALOG_CREWS.map(
-    entry => `${entry.slug} (${entry.name}: ${entry.summary})`
-  ).join(" ");
+  const crews = CATALOG_CREWS.map(entry => `${entry.slug} (${entry.name}: ${entry.summary})`).join(" ");
   return (
     `Built-in catalog — pass from as the slug after the user agrees. Experts: ${experts}. ` +
-    `Crews (several agents): ${crews}. Prefer a catalog row over inventing a similar persona.`
+    // A crew whose members carry routines installs them too: they arrive paused, for a person to turn on.
+    `Crews (several agents; any routines arrive paused): ${crews}. Prefer a catalog row over inventing a similar persona or team.`
   );
 }

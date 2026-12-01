@@ -11,9 +11,25 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
 import type { BoxEntry } from "../box/boxes.ts";
 import type { BoxClient } from "../box/client.ts";
+import { INVISIBLE } from "../host/memory-guard.ts";
 import { chatFilesRoot } from "../host/prompt.ts";
+import { type FileSource, writeIntoBox } from "./box-write.ts";
 
 export type ChatBox = { client: BoxClient | undefined; box: BoxEntry };
+
+const HIDDEN = new RegExp(INVISIBLE.source, "gu");
+/**
+ * A sent file's name as it may sit in the inbox: whatever a sender called it, never a path, never hidden (a leading dot), never
+ * characters a reader cannot see (memory-guard.ts `INVISIBLE`, INV-2028) or control characters, at most 120 characters with its
+ * extension kept. The name is the sender's; the folder never is.
+ */
+export function safeFileName(raw: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is taken out
+  const clean = raw.replace(HIDDEN, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/[/\\]/g, "_").trim().replace(/^[.\s]+/, "");
+  if (clean.length <= 120) return clean || "file";
+  const dot = clean.lastIndexOf("."), ext = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : "";
+  return clean.slice(0, 120 - ext.length) + ext;
+}
 
 /** The box an agent's chat files are on, and the client that reaches it. */
 export function chatBoxFor(deps: { registry: Pick<AgentRegistry, "tryGet" | "boxOf" | "defaultBox">; boxClient: (agentId?: string) => BoxClient | undefined }): (agent: string | undefined) => ChatBox {
@@ -30,7 +46,8 @@ export function chatFiles(deps: { boxOf: (agent: string | undefined) => ChatBox;
     // A file dropped in the chat lands in that chat's inbox on the box, under a name
     // that never overwrites: a second report.pdf becomes report-2.pdf, because the
     // first one may be exactly what the agent is reading.
-    receiveFiles: async (chatKey: string, files: { name: string; base64: string }[], agent?: string, identity?: string): Promise<string[] | undefined> => {
+    // Any size: what is too big for one upload goes in parts, from memory or from the host's disk (box-write.ts, INV-2492).
+    receiveFiles: async (chatKey: string, files: ({ name: string } & FileSource)[], agent?: string, identity?: string): Promise<string[] | undefined> => {
       const { client, box } = boxOf(agent); // the box of the agent whose turn reads its inbox (INV-2261)
       if (client === undefined) return undefined;
       if (identity !== undefined && deps.mayEnter !== undefined && !deps.mayEnter(box, identity)) { // never into a box the sender may not enter (INV-2303)
@@ -47,14 +64,14 @@ export function chatFiles(deps: { boxOf: (agent: string | undefined) => ChatBox;
       }
       const saved: string[] = [];
       for (const file of files) {
-        const clean = file.name.replace(/[/\\\0]/g, "_").slice(0, 120) || "file";
+        const clean = safeFileName(file.name);
         let name = clean;
         for (let n = 2; existing.has(name); n++) {
           const dot = clean.lastIndexOf(".");
           name = dot > 0 ? `${clean.slice(0, dot)}-${n}${clean.slice(dot)}` : `${clean}-${n}`;
         }
         existing.add(name);
-        await client.uploadFile(`${dir}/${name}`, file.base64);
+        await writeIntoBox(client, `${dir}/${name}`, file);
         saved.push(`inbox/${name}`);
       }
       return saved;

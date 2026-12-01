@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: vocabulary
-     updated: 2026-11-29
+     updated: 2026-11-30
 -->
 # Glossary and controlled vocabulary
 
@@ -27,11 +27,12 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
    bot, buddy, worker, expert or specialist, and in Chinese not 机器人 or 成员. 成员 is a person in an
    organisation and nothing else. *Bot* survives only inside a product name (Grok Bot) and as the
    IM platform's own object in a sentence about that platform's console.
-3. **Team, crew and front are three different things.**
+3. **Team, team template and front are three different things.**
    - A **team** is a label a person or an agent puts on agents in one box, so they are listed
      together; an agent may be on up to five teams (docs/45).
-   - A **crew** is a catalog entry that adds several agents in one step; once added, they are
-     an ordinary team named after the crew (docs/94).
+   - A **team template** is a template that makes several agents in one step; once made, they
+     are an ordinary team named after the template (docs/94). The code keeps *crew*
+     (`CATALOG_CREWS`); a person never reads it (INV-2370).
    - **Front** and **workers** are internal roles (docs/42): the agent a person talks to keeps
      its turns short and hands heavy work to background runs. A person sees *the default
      agent* (who answers a message that names nobody) and *background runs*; the words
@@ -68,16 +69,20 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
 | **sandbox** / 沙盒 | box (Box); "room" in docs/22 §1 | box name, e.g. `default`; Docker container `agentbox-box` | preparing · ready · stopped · failed (docs/112 §3) | the sidebar's sandbox headings, Settings → Sandboxes · — · `agentbox box up/attach/list/down/status` |
 | **agent** / 智能体 | Agent, AgentProfile; "worker" in docs/22 | agent id (lowercase name), e.g. `ada` | idle · working · paused | sidebar `+`, Configure, Settings → Team · `@name` · `agentbox agent new` |
 | **team** / 团队 | agent `tags` | lowercase name with hyphens, at most 24 characters | — (a label: on or off an agent) | Configure → Teams field · — · `CreateAgent`/`UpdateAgent` `tags` |
-| **crew** / 小队 | `CATALOG_CREWS` (catalog.ts) | crew slug, e.g. `media-desk` | in the catalog · added | New agent → catalog chips · — · `GET /api/catalog` |
+| **team template** / 团队模板 | `CATALOG_CREWS` (catalog.ts) | crew slug, e.g. `media-desk` | on offer · made | New agent → From a template · — · `GET /api/templates/shelf` |
 | **catalog** / 目录 | catalog.ts: experts, crews, connectors | entry slug | in the catalog · added | New agent → catalog chips · — · `GET /api/catalog` |
-| **template** / 模板 | AgentTemplate, `.lumenbox-template.json` | template slug | staged · imported · stamped | sidebar Templates shelf · — · `agentbox template import/share/download` |
+| **template** / 模板 | AgentTemplate, `.lumenbox-template.json` or a directory with `template.json`; one agent per template | template slug | staged · imported · stamped | New agent → From a template, Import a template file · — · `agentbox template import/share/download` |
 | **channel** / 渠道 | door, Channel record (docs/22, docs/53) | channel id, the prefix of every identity it mints, e.g. `feishu-work:ou_…` | connected · not connected · needs a restart | Settings → Channels · the chat itself · — |
 | **group chat** / 群 | chat, "room" in channel code | platform chat id, e.g. `oc_…` | group rule `addressed` · `all` | Settings → Channels group rule · the group · — |
 | **installation** / 安装 | Installation: the roster's `installation.mode` (docs/22 §1a), its kinds in docs/95 | personal: this computer; organisation: its name and address | personal (个人) · organisation (组织) | the sidebar's first level (INV-1691) · — · `agentbox web --desktop` (personal, the app passes it), `agentbox web` on a server (organisation) |
 | **machine** / 机器 | box host: where a box runs — `BoxEntry.kind` `docker`, `attached` or `host`, or a pod of a server's `AGENTBOX_BOX_BACKEND=kubernetes` (docs/96 §2) | none in today's code: `GET /api/boxes` gives each box's `kind` and, for a VM or a native environment, its endpoint address; the box name names a box, not a machine; a node's id arrives with INV-1697 | this computer (本机) · a VM · the organisation's cluster · an organisation node | Settings → Sandboxes · — · `agentbox box up`, `box attach`, `host up`, `box connect` |
 | **machine use** / 这台机器的用途 | the first-run choice (docs/96 §3, INV-1696) | one per machine, in this machine's configuration | personal machine (个人的机器) · personal + organisation (个人 + 组织) · organisation node (组织的节点) | the first-run wizard, Settings → This machine (本机) · — · — |
 | **organisation node** / 组织的节点 | a machine the organisation owns, running LumenBox with no personal installation; its boxes are the organisation's (docs/96 §4, INV-1697) | the node credential the organisation issued | online · offline · revoked | the organisation's Settings → Sandboxes · — · the first run's "organisation node" |
-| **native environment** / 原生环境 | box kind `host`: the box daemon headless on the machine itself (INV-438, `src/boxd/headless.ts`) | box name, e.g. `studio-mac` | running · stopped · unavailable | Settings → Sandboxes · — · `agentbox host up <name>` |
+| **native environment** / 原生环境 | box kind `host`: the box daemon headless on the machine itself (INV-438, `src/boxd/headless.ts`) | box name, e.g. `studio-mac` | running · stopped · unavailable | Settings → Sandboxes; on a personal machine the app runs this computer's, Settings → 本机 (INV-2393) · — · `agentbox host up <name>` |
+| **this computer** / 本机 | the Mac the desktop app runs on, and its native environment the app runs (docs/96 §9); seen from another device it is called by the Mac's own name, never 电脑 | the Mac's system name, e.g. "Chris的MacBook Pro" | online · not online (last online …) · off | Settings → 本机 · — · — |
+| **connected folder** / 连接的文件夹 | a grant in `this-computer.json` (`LocalGrant`, src/host/this-computer.ts): one folder for one agent, chosen in the system folder picker | the folder's name, e.g. 项目A | read-only (只读) · can change (可修改) · offline (不在线) · runs commands without asking (运行命令不再询问) | the chips above the agent's conversation and + beside the message box, Settings → 本机 · the folder's card is answered in a chat, never connected there · — |
+| **always allow** / 一直允许 | a standing grant of the policy gate (`StandingGrant`, src/host/policy.ts): one exact action, or for a command on this computer a prefix (`LocalRule` `prefix`, src/host/command-prefix.ts) or a whole folder (`folder`) | — | exact (这条命令) · prefix (以…开头的命令) · without asking (运行命令不再询问) | the card's *Always allow…*, the folder's chip, Settings → Mine → Standing approvals · 一直允许 · — |
+| **command on this computer** / 本机命令 | `local_run` (src/host/local-tools.ts), formerly `RunOnHost`: a command in a connected folder, run by this computer's native environment under its isolation | — | asked · allowed · ran · refused | the conversation's card and steps · the card's buttons · — |
 | **person** / 人 | Principal, Identity | principal id; identity `<channel id>:<subject>` | viewer · driver · admin | Settings → Team → People · `bind CODE` · — |
 | **Owner** / 机主 | Principal with role `admin` on an installation whose `installation.mode` is `single-machine` (installation.ts, docs/22 §1a) | principal id `local:owner`; the ids a merge folded in are its aliases (INV-1698) | Owner (the only person; never converted) | Settings → Team → People (Owner · 机主; *See whether these are all me* on an older desktop roster) · `bind CODE` with the Owner's own code · `agentbox web --desktop` (the app passes it) |
 | **Admin** / 管理员 | Principal with role `admin` on an organisation installation (`installation.mode` absent or `organisation`) | principal id | admin | Settings → Team → People · the bootstrap code's sign-in page · — |
@@ -132,6 +137,9 @@ its spelling.
 | `box`, `boxes`, `shared box`, `personal box` | sandbox, your sandbox, team sandbox | docs/112. Code, specs and the CLI keep *box*: write a command in backticks (`agentbox box up`). Case is not checked, so *Box* is refused too. |
 | `盒子`, `电脑`, `个人 Box`, `共享 box` | 沙盒, 你的沙盒, 团队沙盒；this computer itself is 本机 | docs/112. 电脑 collided with this computer; 机器 stays for where a sandbox runs (decision 5). |
 | `agent`, `agents` | 智能体 | In Chinese copy only: English keeps *agent* (docs/112). |
+| `crew`, `crews` | team template | INV-2370: one word for what agents are made from. The code keeps *crew*. |
+| `小队` | 团队模板 | INV-2370. |
+| `ready-made` | template | INV-2370: where a template comes from is not another name for it. |
 
 ## Not checked by `npm test` (docs/112)
 
