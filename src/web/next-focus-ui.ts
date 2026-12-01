@@ -65,10 +65,10 @@ function openFocusNeed(entryId) {
   render();
 }
 
-function closeFocusNeed() {
+function closeFocusNeed(keepReply) {
   if (!need.focusOpen) return;
   need.focusOpen = false;
-  if (need.replying) need.replying = "";
+  if (!keepReply && need.replying) need.replying = "";
   render();
 }
 
@@ -76,8 +76,14 @@ function closeFocusNeed() {
 function renderFocusNeed(agent) {
   var pillBar = $("need-pill"), scrim = $("need-scrim"), modal = $("need-focus");
   if (!pillBar || !scrim || !modal) return false;
-  var shown = agent ? dockShown(agent) : { entries: [], at: 0, entry: null }, total = shown.entries.length;
-  if (!agent || total === 0 || next.view !== "chat") {
+  // renderView() calls placeDock(null) before renderChat() mounts the active agent: hide the DOM temporarily without clearing focusOpen.
+  if (!agent || next.view !== "chat") {
+    pillBar.hidden = true; pillBar.replaceChildren();
+    scrim.hidden = true; modal.hidden = true; modal.replaceChildren();
+    return true;
+  }
+  var shown = dockShown(agent), total = shown.entries.length;
+  if (total === 0) {
     need.focusOpen = false;
     pillBar.hidden = true; pillBar.replaceChildren();
     scrim.hidden = true; modal.hidden = true; modal.replaceChildren();
@@ -121,6 +127,7 @@ function renderFocusNeed(agent) {
   nav.appendChild(close);
   head.appendChild(nav);
   body.appendChild(card);
+  modal.dataset.focus = entry.id;
   modal.replaceChildren(head, body);
   scrim.hidden = false; modal.hidden = false;
   return true;
@@ -129,14 +136,30 @@ function renderFocusNeed(agent) {
 /**
  * Multi-item inline decision checkpoints inside an agent bubble (INV-2546):
  * status badge at top ("Needs you" -> "Addressed") and per-item strikethrough once settled.
+ * Cross-matches titles against the agent's task rows so settling a task updates the bubble live.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  var allDone = decisions.every(function (item) { return !!item.addressed; });
+  var rows = (typeof next !== "undefined" && next && next.rows) ? next.rows.filter(function (r) { return !chat.agentId || r.assigneeId === chat.agentId; }) : [];
+  var resolved = decisions.map(function (item) {
+    var taskId = item.taskId || "", addressed = !!item.addressed;
+    if (!taskId && rows.length) {
+      var match = rows.filter(function (row) {
+        var title = (row.ask && row.ask.title) || row.title || "";
+        return title && (title === item.title || title.indexOf(item.title) >= 0 || item.title.indexOf(title) >= 0);
+      })[0];
+      if (match) {
+        taskId = match.id;
+        if (match.receipt || (typeof waitsHere === "function" && !waitsHere(match))) addressed = true;
+      }
+    }
+    return { title: item.title, note: item.note, taskId: taskId, addressed: addressed };
+  });
+  var allDone = resolved.every(function (item) { return !!item.addressed; });
   var badge = el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending"));
   node.insertBefore(badge, node.firstChild);
   var list = el("ul", "decision-list");
-  decisions.forEach(function (item) {
+  resolved.forEach(function (item) {
     var li = el("li", "decision-item");
     var anchor = el("button", item.addressed ? "decision-anchor decision-done" : "decision-anchor", item.title);
     anchor.type = "button";

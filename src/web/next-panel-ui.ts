@@ -275,6 +275,7 @@ function loadPanel() {
 }
 
 function openPanel(taskId) {
+  if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
   panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.tab = "overview"; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
   $("panel").hidden = false; $("scrim").hidden = false;

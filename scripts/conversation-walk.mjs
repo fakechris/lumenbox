@@ -64,9 +64,16 @@ async function walk(lang, browser, words) {
     page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [],
     t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
     seen: () => read(page),
-    send: async text => { await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(text); await page.waitForTimeout(250); },
+    send: async text => { if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape"); await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(text); await page.waitForTimeout(250); },
     idle: async () => { await until(page, async () => (await page.locator(".livebar").count()) === 0, 45000, 150); await page.waitForTimeout(500); },
-    dockButton: async label => { await page.locator("#dock button", { hasText: label }).first().click({ timeout: 5000 }); await page.waitForTimeout(250); },
+    openNeed: async () => {
+      if (await page.locator("#need-focus").isHidden()) {
+        await page.locator("#need-pill .need-pill").waitFor({ state: "visible", timeout: 15000 });
+        await page.locator("#need-pill .need-pill").click();
+        await page.locator("#need-focus").waitFor({ state: "visible", timeout: 5000 });
+      }
+    },
+    dockButton: async label => { await c.openNeed(); await page.locator("#need-focus button", { hasText: label }).first().click({ timeout: 5000 }); await page.waitForTimeout(250); },
     get: async path => (await fetch(fixture.meta.base + path, { headers })).json(),
     api: async (path, body, extra = {}) => {
       const response = await fetch(fixture.meta.base + path, { method: "POST", headers: { ...headers, ...extra, "content-type": "application/json" }, body: JSON.stringify(body) });

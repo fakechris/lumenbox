@@ -81,8 +81,8 @@ export const STEPS = [
     note: c => `cleared ${c.clearedIn} ms after sending`,
   },
   {
-    name: "a \"Please do\" request: one compact card above the composer",
-    act: async c => { await c.send(c.w.park); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); c.parked = (await c.seen()).dock?.id; },
+    name: "a \"Please do\" request: top floating pill opens the focused card",
+    act: async c => { await c.send(c.w.park); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.parked = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.s.parkNote.split("\n")[0].split(/[：:]\s*/)[1]), `the entry does not show the request: ${JSON.stringify(seen.dock?.text)}`),
       ...["ui.next.need.done", "ui.next.need.reply", "ui.next.act.snooze"].flatMap(key => want(!!seen.dock && inc(seen.dock.text, c.t(key)), `no "${c.t(key)}" button on the card`)),
       // No Skip (INV-2491): it sent a canned sentence as the person's message and started a turn.
@@ -111,20 +111,20 @@ export const STEPS = [
   {
     name: "parked again; Reply on the card: the bubble quotes the request and the agent gets exactly one turn",
     act: async c => {
-      await c.send(c.w.parkAgain); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      await c.send(c.w.parkAgain); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle();
       await c.dockButton(c.t("ui.next.need.reply")); c.replying = (await c.seen()).replyTo;
       await c.send(c.w.parkReply); await until(c.page, async () => inc((await c.seen()).visible, c.s.parkDone), 15000); await c.idle(); await c.page.waitForTimeout(1500);
     },
     expect: async (c, seen) => {
       const bubble = seen.bubbles.find(b => inc(b.text, c.w.parkReply)), turns = c.turns().filter(([said]) => said.includes(c.w.parkReply)).reduce((n, [, k]) => n + k, 0);
       return [...want(!!c.replying, "Reply did not mark the box as a reply"), ...want(!!bubble?.quote, `the reply bubble quotes nothing: ${JSON.stringify(bubble)}`),
-        ...want(turns === 1, `the agent got ${turns} turn(s) from the reply`), ...want(!seen.dock, "the answered card still waits")];
+        ...want(turns === 1, `the agent got ${turns} turn(s) from the reply`), ...want(!seen.needPill, "the answered card still waits")];
     },
     needs: 0,
   },
   {
     name: "a \"Please tell me\" request waits, answered by replying below",
-    act: async c => { await c.send(c.w.tell); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); },
+    act: async c => { await c.send(c.w.tell); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); },
     expect: async (c, seen) => want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.need.replyBelow")), `the card does not offer "${c.t("ui.next.need.replyBelow")}": ${JSON.stringify(seen.dock?.text)}`),
     needs: 1,
   },
@@ -137,7 +137,7 @@ export const STEPS = [
       c.answeredLines = (await c.seen()).receipts; await c.idle();
     },
     expect: async (c, seen) => [...want(c.answered, `no "${c.t("ui.next.receipt.answeredSaid", { text: c.w.tellAnswer })}" line: ${JSON.stringify(c.answeredLines)}`),
-      ...want(!seen.dock, "the request still waits after the answer")],
+      ...want(!seen.needPill, "the request still waits after the answer")],
     needs: 0,
   },
   {
@@ -181,21 +181,22 @@ export const STEPS = [
   },
   {
     name: "the agent delivers a result to look at",
-    act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle(); c.result = (await c.seen()).dock?.id; },
+    act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
       ...want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.act.changes")), `no "${c.t("ui.next.act.changes")}" on the result`)],
     needs: 1,
   },
   {
     name: "a result waiting to be accepted still waits after the person types: accepting is a press",
-    act: async c => { await c.send(c.w.asideResult); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideResult), 15000); await c.idle(); },
+    act: async c => { await c.send(c.w.asideResult); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideResult), 15000); await c.idle(); await c.openNeed(); },
     expect: async (c, seen) => want(!!seen.dock && seen.dock.id === c.result, `the result left the entry after typing: ${JSON.stringify(seen.dock)}`),
     needs: 1,
   },
   {
     name: "sent back with a reason: the agent gets a turn and delivers again",
     act: async c => {
-      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#dock textarea", c.w.sendBack); await c.dockButton(c.t("ui.next.act.send"));
+      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#need-focus textarea", c.w.sendBack); await c.dockButton(c.t("ui.next.act.send"));
+      await until(c.page, async () => !!(await c.seen()).needPill, 20000); await c.idle(); await c.openNeed();
       await until(c.page, async () => inc(((await c.seen()).dock?.all ?? ""), c.s.notesV2), 20000); await c.idle();
     },
     expect: async (c, seen) => {
@@ -310,20 +311,20 @@ export const STEPS = [
   {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
     act: async c => {
-      await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();
       const about = async () => (await c.fetchTurns()).filter(([said]) => said.includes(c.w.later)).reduce((n, [, k]) => n + k, 0);
       c.later = (await c.seen()).dock?.id; c.laterTurns = await about();
-      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.locator("#dock .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click();
-      await until(c.page, async () => !(await c.seen()).dock, 8000);
+      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.locator("#need-focus .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click();
+      await until(c.page, async () => !(await c.seen()).needPill, 8000);
       c.woke = false; for (let n = 0; n < 20; n++) { if ((await c.seen()).live.length) c.woke = true; await c.page.waitForTimeout(150); }
       c.woke = c.woke || (await about()) !== c.laterTurns;
     },
-    expect: async (c, seen) => [...want(!seen.dock, "the card is still in the entry"), ...want(!c.woke, "putting it off woke the agent")],
+    expect: async (c, seen) => [...want(!seen.needPill && !seen.dock, "the card is still waiting"), ...want(!c.woke, "putting it off woke the agent")],
     needs: 0,
   },
   {
     name: "when the time comes (moved to a few seconds from now) the card returns",
-    act: async c => { await c.api("/api/tasks/update", { id: c.later, snoozeUntil: new Date(Date.now() + 5000).toISOString() }); await until(c.page, async () => (await c.seen()).dock?.id === c.later, 40000, 250); },
+    act: async c => { await c.api("/api/tasks/update", { id: c.later, snoozeUntil: new Date(Date.now() + 5000).toISOString() }); await until(c.page, async () => !!(await c.seen()).needPill, 40000, 250); await c.openNeed(); },
     expect: async (c, seen) => want(seen.dock?.id === c.later, `the card for ${c.later} did not come back within 40 s`),
     needs: 1,
   },
@@ -398,14 +399,15 @@ export const STEPS = [
     when: c => c.meta.ask,
     act: async c => {
       await c.send(c.w.setup); await c.idle();
-      const card = c.page.locator("#dock .card-ask");
+      await c.openNeed();
+      const card = c.page.locator("#need-focus .card-ask");
       await card.waitFor({ timeout: 10000 });
       c.askCard = await card.innerText();
       c.scope = await card.locator("select").inputValue();
       const fields = card.locator(".ask-items input");
       await fields.nth(0).fill(SETUP.url); await fields.nth(1).fill(SETUP.key);
       await card.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
-      await until(c.page, async () => (await c.page.locator("#dock .card-ask").count()) === 0, 10000);
+      await until(c.page, async () => (await c.page.locator("#need-focus .card-ask").count()) === 0, 10000);
       await c.page.waitForTimeout(600); await c.idle();
       c.html = await c.page.content();
       c.vault = await c.get("/api/vault").catch(() => ({}));

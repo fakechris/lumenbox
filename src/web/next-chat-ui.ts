@@ -97,7 +97,11 @@ function renderSide() {
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; if (typeof clearChatJump === "function") clearChatJump(); }
+  if (agentId !== chat.agentId) {
+    chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
+    if (typeof need !== "undefined") need.focusOpen = false;
+    if (typeof clearChatJump === "function") clearChatJump();
+  }
   chat.agentId = agentId;
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }

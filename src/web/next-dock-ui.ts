@@ -389,17 +389,20 @@ function typedAnswers() {
   return rows.sort(function (a, b) { return String(asked(b)).localeCompare(String(asked(a))); })[0] || null;
 }
 
-/** The work a typed reply is about: only the card the person pressed Reply on, while it is on show. Otherwise the box is the conversation. */
+/** The work a typed reply is about: only the card the person pressed Reply on, while it still waits. Otherwise the box is the conversation. */
 function replyTarget() {
   var agent = next.agents[chat.agentId];
   if (next.view !== "chat" || !agent || chat.find || !need.replying) return null;
-  var row = dockShown(agent).entry && dockShown(agent).entry.row;
-  return row && need.replying === row.id ? row : null;
+  var shown = dockShown(agent), row = shown.entry && shown.entry.row;
+  if (row && need.replying === row.id) return row;
+  var found = (shown.entries || []).filter(function (entry) { return entry.row && entry.row.id === need.replying; })[0];
+  return found ? found.row : null;
 }
 
-/** Reply, pressed on a card: the box below answers that card until it is sent, × or Esc. */
+/** Reply, pressed on a card: closes any focus overlay so the composer is reachable and binds the box to that card until sent, × or Esc. */
 function replyOn(row) {
   need.replying = row.id; if (row.assigneeId) need.page[row.assigneeId] = row.id;
+  if (need.focusOpen) need.focusOpen = false;
   render(); $("composer-text").focus();
 }
 function stopReplying() { if (!need.replying) return false; need.replying = ""; renderReplyTo(); return true; }

@@ -2394,25 +2394,39 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual([dockBar.hidden, pillBar.hidden, modal.hidden], [true, false, true]);
   assert.equal(pillBar.kids[0]!.kids[2]!.text, "ui.next.need.pillCount(2)");
 
-  // 2. Clicking pill opens centered focus modal and binds need.replying to active row; paging switches to t2.
+  // 2. Clicking pill opens centered focus modal and survives renderView's placeDock(null) preamble; paging switches to t2; Reply closes modal while keeping replyTarget bound.
   pillBar.kids[0]!.press!();
-  renderFocusNeed({ id: "ada", name: "Ada" });
-  assert.deepEqual([needState.focusOpen, modal.hidden, scrim.hidden, needState.replying], [true, false, false, "t1"]);
+  placeDock(null, undefined);
+  assert.equal(needState.focusOpen, true, "renderView's placeDock(null) preamble preserves focusOpen");
+  placeDock(fakeEl("div", "needdock"), { id: "ada", name: "Ada" });
+  assert.deepEqual([needState.focusOpen, modal.hidden, scrim.hidden, modal.dataset.focus, needState.replying], [true, false, false, "t1", "t1"]);
   const nav = modal.kids[0]!.kids[1]!;
   nav.kids[1]!.press!(); // next ›
   assert.deepEqual([needState.page.ada, needState.replying], ["t2", "t2"]);
+  const replyWorld: Record<string, unknown> = {
+    ...world,
+    dockEntries: () => entries,
+    $: (id: string) => (id === "composer-text" ? { focus() {} } : (world.$ as (k: string) => unknown)(id)),
+  };
+  const replyOn = pageFunction("replyOn", replyWorld) as (row: unknown) => void;
+  const replyTarget = pageFunction("replyTarget", replyWorld) as () => { id: string } | null;
+  replyOn(entries[0]!.row);
+  assert.deepEqual([needState.focusOpen, needState.replying, replyTarget()?.id], [false, "t1", "t1"], "Reply dismisses focus scrim while keeping composer bound to the chosen task");
+  needState.focusOpen = true;
   nav.kids[2]!.press!(); // close ×
   assert.deepEqual([needState.focusOpen, needState.replying], [false, ""]);
 
-  // 3. Inline decision checkpoints: partial -> Needs you with one struck through; all done -> Addressed.
+  // 3. Inline decision checkpoints: live task matching strikes through settled tasks; partial -> Needs you; all done -> Addressed.
   const opened: string[] = [];
   const renderDecisionCheckpoints = pageFunction("renderDecisionCheckpoints", {
-    el: fakeEl, t, openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`),
+    el: fakeEl, t, chat: { agentId: "ada" }, waitsHere: (r: { status?: string }) => r.status === "blocked",
+    next: { rows: [{ id: "t1", assigneeId: "ada", title: "Signing", receipt: { at: "2026-12-01T00:00:00Z" } }, { id: "t2", assigneeId: "ada", title: "Replace old dmg", status: "blocked" }] },
+    openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`),
   }) as (node: Fake, decisions: unknown[]) => void;
   const partialBubble = makeBox("msg");
   renderDecisionCheckpoints(partialBubble, [
-    { title: "Signing", note: "use ad-hoc", addressed: true, taskId: "t1" },
-    { title: "Replace old dmg", addressed: false, taskId: "t2" },
+    { title: "Signing", note: "use ad-hoc", addressed: false },
+    { title: "Replace old dmg", addressed: false },
   ]);
   assert.equal(partialBubble.kids[0]!.cls, "bubble-status status-need");
   assert.equal(partialBubble.kids[0]!.text, "ui.next.need.pending");
