@@ -20,5 +20,7 @@ test("boxd builds from an exported source tree without Git metadata", t => {
 
   assert.equal(existsSync(join(dir, ".git")), false);
   execFileSync(process.execPath, [script], { cwd: dir, env: hermeticEnv(), timeout: 60_000 });
-  assert.match(readFileSync(join(dir, "docker/box/boxd.cjs"), "utf8"), /commit:\s*"unknown"/);
+  const version = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(readFileSync(join(dir, "docker/box/boxd.cjs"), "utf8"), new RegExp(`version:\\s*"${escapedVersion}",\\s*commit:\\s*"unknown"`));
 });
