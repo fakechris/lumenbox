@@ -99,6 +99,25 @@ test("a refresh token is spent by its use; within 30 seconds it ends nothing, af
   }
 });
 
+test("devices paired before v1.9 get desktop clipboard without desktop control when the store is reopened", t => {
+  const home = mkdtempSync(join(tmpdir(), "devices-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const path = join(home, "devices.json"), store = new DeviceStore(path);
+  const pair = (scopes: ("desktop:view" | "work:read")[]) =>
+    store.signIn({ principalId: "dee", identity: "dee", via: "person", method: "pairing", name: "Phone", platform: "android", scopes, by: "dee" }).tokens;
+  const previous = pair(["desktop:view"]), withoutDesktop = pair(["work:read"]);
+  const updated = new DeviceStore(path);
+  const credential = updated.clientFor(previous.accessToken, holds);
+  assert.ok("credential" in credential);
+  assert.deepEqual(credential.credential.scopes, ["desktop:view", "desktop:clipboard"]);
+  const rotated = updated.refresh(previous.refreshToken, holds);
+  assert.ok("tokens" in rotated);
+  assert.deepEqual(rotated.tokens.scopes, ["desktop:view", "desktop:clipboard"]);
+  const narrow = updated.clientFor(withoutDesktop.accessToken, holds);
+  assert.ok("credential" in narrow);
+  assert.deepEqual(narrow.credential.scopes, ["work:read"]);
+});
+
 test("a person's access ending ends their devices — only those of one sign-in when they keep another — and a sign-in taken from them ends the devices made from it", () => {
   const store = new DeviceStore();
   const sign = (identity: string, via: "sign-in" | "person" = "sign-in") => store.signIn({ principalId: "dee", identity, via, method: "oauth", name: identity, platform: "ios", scopes: ["work:read"], by: identity });

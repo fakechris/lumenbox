@@ -226,11 +226,37 @@ function strandedBlock() {
   return section;
 }
 
+/** The box region and timezone: which mirrors and clock the box uses. */
+function regionBlock() {
+  var config = boxSet.config || {}, saved = config.config || {}, box = el("section", "setting");
+  if (!canOperateInstallation() || saved.boxRegion === undefined) return null;
+  box.appendChild(el("h2", "group", t("ui.next.boxset.region")));
+  box.appendChild(el("p", "guidance", t("ui.next.boxset.regionNote")));
+  var region = el("select"), tz = el("input"), save = el("button", "act-primary", t("ui.next.settings.save"));
+  [["", t("ui.next.boxset.regionNone")], ["cn", t("ui.next.boxset.regionCn")], ["global", t("ui.next.boxset.regionGlobal")]].forEach(function (pair) {
+    var opt = el("option", "", pair[1]); opt.value = pair[0]; if (pair[0] === (saved.boxRegion || "")) opt.selected = true;
+    region.appendChild(opt);
+  });
+  tz.value = saved.boxTimezone || ""; tz.placeholder = t("ui.next.boxset.tzPlaceholder");
+  box.appendChild(labelled(t("ui.next.boxset.regionLabel"), region));
+  box.appendChild(labelled(t("ui.next.boxset.tzLabel"), tz));
+  save.addEventListener("click", function () {
+    var body = { boxRegion: region.value || null, boxTimezone: tz.value.trim() || null };
+    postJson("/api/config", body).then(function (got) {
+      toast(t(got.recreateNeeded ? "ui.next.boxset.regionSaved" : "ui.next.settings.saved2"));
+      loadBoxSet();
+      refreshSoon();
+    }, failed);
+  });
+  box.appendChild(save);
+  return box;
+}
+
 function renderBoxesPane(view) {
   if (boxSet.config === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadBoxSet(); return; }
   if (boxSet.error) view.appendChild(el("p", "why", boxSet.error));
   var backend = boxSet.list && boxSet.list.backend;
-  var blocks = backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [imageBlock(), limitsAndResetBlock(), hostBlock()] : [];
+  var blocks = backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), imageBlock(), limitsAndResetBlock(), hostBlock()] : [];
   blocks.concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
 }
 `;

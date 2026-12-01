@@ -272,6 +272,8 @@ export const SERVER_ERRORS = {
   "err.model-test-parameter": ["此模型不接受请求中的参数。请更新 LumenBox 或在设置 → 模型中选择其他模型后重试。", "This model does not accept a request parameter. Update LumenBox or choose another model in Settings → Model, then test again."],
   "err.model-test-region": ["供应商拒绝了密钥。请核对密钥；如果密钥来自另一区域，请选择{provider}后重新测试。", "The provider rejected the key. Check the key, or if it came from the other region, select {provider} and test again."],
   "err.host-exec-needs-dir": ["开启本机执行命令需要一个工作目录。", "Turning host execution on needs a working directory for its commands."],
+  "err.box-region-invalid": ["区域请选择中国大陆或海外，或清除选择。", "Choose China mainland or Overseas, or clear the selection."],
+  "err.box-timezone-invalid": ["请输入有效的 IANA 时区，例如 Asia/Shanghai。", "Enter a valid IANA timezone, such as Asia/Shanghai."],
   "err.search-needs-provider": ["请为这个 key 选一个搜索 provider，或选 none 清除它。", "Pick a search provider for the key, or clear it with none."],
   "err.user-agent-too-long": ["User-Agent 最多 200 个字符。留空则用 LumenBox 自己的。", "A User-Agent is at most 200 characters. Leave it empty for LumenBox's own."],
   "err.user-agent-not-ascii": ["User-Agent 只能是一行可打印的 ASCII 字符。留空则用 LumenBox 自己的。", "A User-Agent is one line of printable ASCII. Leave it empty for LumenBox's own."],
@@ -360,6 +362,8 @@ export const SERVER_ERRORS = {
   "err.link-expired": ["这个下载链接已失效：它只有五分钟，且只在你仍能查看这项工作时有效。请重新获取。", "This download link has ended: it lasts five minutes, and only while you may still read the work. Ask for a new one."],
   "err.deliverable-missing": ["记录里有这个交付物，但保存的副本不见了或与摘要不符。", "The deliverable is on the record, but its kept copy is missing or does not match its digest."],
   "err.desktop-control-refused": ["这里只能观看桌面，不能操作。", "Here a desktop can only be watched, not driven."],
+  "err.desktop-clipboard-refused": ["使用桌面剪贴板需要可操作角色或管理员权限。", "Using the desktop clipboard requires a driver or an admin."],
+  "err.desktop-clipboard-failed": ["沙盒未能完成桌面剪贴板操作。", "The sandbox could not complete the desktop clipboard operation."],
   "err.desktop-unavailable": ["这个智能体的沙盒现在没有可观看的桌面。", "This agent's sandbox has no desktop to watch now."],
   // This computer's connected folders (INV-2393): changed only by the LumenBox app on this computer, from the system folder picker.
   "err.this-computer-app-only": ["只能在本机的LumenBox应用里更改：连接文件夹要用系统的选择框。", "Only the LumenBox app on this computer changes this: folders are connected with the system folder picker."],

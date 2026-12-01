@@ -68,6 +68,24 @@ for dir in /home/box/work /home/box/.config /home/box/Desktop /home/box/.local /
   chown box:box "${dir}" 2>/dev/null || true
 done
 
+# Region-specific defaults belong to this container, not the person's persisted config.
+if [[ "${BOX_REGION:-}" == "cn" ]]; then
+  sed -i -E '/^URIs: /s|https?://deb\.debian\.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' /etc/apt/sources.list.d/debian.sources
+  export npm_config_registry=https://registry.npmmirror.com npm_config_prefer_offline=true
+  export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+  log "region cn: using mainland package mirrors"
+fi
+
+if [[ -n "${BOX_TIMEZONE:-}" ]]; then
+  if [[ "${BOX_TIMEZONE}" =~ ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/${BOX_TIMEZONE}" ]]; then
+    ln -sfn "/usr/share/zoneinfo/${BOX_TIMEZONE}" /etc/localtime
+    echo "${BOX_TIMEZONE}" > /etc/timezone
+    log "timezone: ${BOX_TIMEZONE}"
+  else
+    log "configured timezone not found in zoneinfo, keeping the image default"
+  fi
+fi
+
 # The config directory is a volume, so it survives the image it came from. Re-seed the
 # files the image owns — desktop launchers, the libfm and pcmanfm settings — or a box
 # created months ago keeps its old copies and a fix shipped in the image never arrives.

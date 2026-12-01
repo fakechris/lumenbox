@@ -39,6 +39,8 @@ let schemas: [String: (Data) throws -> Any] = [
     "ConversationPage": { try decode(Components.Schemas.ConversationPage.self, $0) },
     "DecisionAck": { try decode(Components.Schemas.DecisionAck.self, $0) },
     "Deliverable": { try decode(Components.Schemas.Deliverable.self, $0) },
+    "DesktopClipboardRequest": { try decode(Components.Schemas.DesktopClipboardRequest.self, $0) },
+    "DesktopClipboardResult": { try decode(Components.Schemas.DesktopClipboardResult.self, $0) },
     "DesktopTicket": { try decode(Components.Schemas.DesktopTicket.self, $0) },
     "DeviceEnded": { try decode(Components.Schemas.DeviceEnded.self, $0) },
     "DevicePage": { try decode(Components.Schemas.DevicePage.self, $0) },

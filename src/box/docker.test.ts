@@ -23,6 +23,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspectImagePlatformProblem, imagePlatformProblem } from "./image-platform.ts";
+import { saveConfig } from "../config.ts";
 
 test("platform diagnostics name both platforms and a native install path", () => {
   const problem = imagePlatformProblem("image:1", "linux/arm64\n", "linux/amd64\n")!;
@@ -284,6 +285,34 @@ test("a box runs on its own network rather than the shared default bridge", () =
   // lookup — a network whose name must be looked up somewhere is one that gets orphaned.
   assert.match(networkNameFor("agentbox-test"), /agentbox-test/);
   assert.notEqual(networkNameFor("agentbox-a"), networkNameFor("agentbox-b"));
+});
+
+test("a new Docker sandbox gets the region and effective timezone", t => {
+  const home = mkdtempSync(join(tmpdir(), "agentbox-box-region-"));
+  const env = ["AGENTBOX_HOME", "AGENTBOX_BOX_REGION", "AGENTBOX_BOX_TIMEZONE"] as const;
+  const previous = env.map(key => process.env[key]);
+  t.after(() => {
+    env.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.AGENTBOX_HOME = home;
+  delete process.env.AGENTBOX_BOX_REGION;
+  delete process.env.AGENTBOX_BOX_TIMEZONE;
+  const manager = new BoxManager(defaultBoxConfig({
+    containerName: "region-test", image: "image:1", token: "t", host: "127.0.0.1", boxdPort: 0,
+    displayWidth: 1280, displayHeight: 800, runArgs: [],
+  }));
+  const args = () => manager.runArguments().filter(value => /^BOX_(REGION|TIMEZONE)=/.test(value));
+  assert.deepEqual(args(), []);
+  saveConfig({ boxRegion: "cn" });
+  assert.deepEqual(args(), ["BOX_REGION=cn", "BOX_TIMEZONE=Asia/Shanghai"]);
+  saveConfig({ boxRegion: "global", boxTimezone: "America/New_York" });
+  assert.deepEqual(args(), ["BOX_REGION=global", "BOX_TIMEZONE=America/New_York"]);
+  process.env.AGENTBOX_BOX_TIMEZONE = "../../etc/passwd";
+  process.env.AGENTBOX_BOX_REGION = "cn";
+  assert.deepEqual(args(), ["BOX_REGION=cn", "BOX_TIMEZONE=America/New_York"]);
+  saveConfig({ boxTimezone: null });
+  assert.deepEqual(args(), ["BOX_REGION=cn", "BOX_TIMEZONE=Asia/Shanghai"]);
 });
 
 test("the MiniMax Global key is forwarded only to a non-relayed box with an in-box host", t => {

@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.8.5",
-  "api": "1.8",
+  "version": "1.9.5",
+  "api": "1.9",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "e3377746a65ae034dd1831867b08c0d513a0bbdb5349175c763e968e04ab5459",
-      "bytes": 340249
+      "sha256": "cccd54137cbca0ed51598d70e5bbabb4c788d7cff9b1c4919560b3784b937427",
+      "bytes": 350548
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -101,13 +101,31 @@
       "bytes": 166
     },
     {
+      "path": "examples/responses/desktopClipboard.json",
+      "role": "response",
+      "operationId": "desktopClipboard",
+      "schema": "DesktopClipboardResult",
+      "source": "contract test",
+      "sha256": "d328aef6fb823d0a0af52477beb19e0bdea4d36bff641afb04ef28e87d3de07a",
+      "bytes": 54
+    },
+    {
+      "path": "examples/forward-compat/desktopClipboard.json",
+      "role": "forward-compat",
+      "operationId": "desktopClipboard",
+      "schema": "DesktopClipboardResult",
+      "source": "examples/responses/desktopClipboard.json, as a newer server",
+      "sha256": "c31084630d276f5b8049b8f7e36c6f0c301313ffffe70e1f3799d884d8a075b5",
+      "bytes": 148
+    },
+    {
       "path": "examples/responses/exchangeOAuthCode.json",
       "role": "response",
       "operationId": "exchangeOAuthCode",
       "schema": "DeviceSignIn",
       "source": "contract test",
-      "sha256": "aee10f0d6d7341e5a1fa3a0da88e9091f87fa7af421980797be1ddfb2984fd7a",
-      "bytes": 1106
+      "sha256": "1092fa8a4dbb01cb6664c00d3da26a93c9140dd7e36223c4f846140eb070ba69",
+      "bytes": 1162
     },
     {
       "path": "examples/forward-compat/exchangeOAuthCode.json",
@@ -115,8 +133,8 @@
       "operationId": "exchangeOAuthCode",
       "schema": "DeviceSignIn",
       "source": "examples/responses/exchangeOAuthCode.json, as a newer server",
-      "sha256": "b3e8b8095fa256a1086de7c9156bec1516a07b2c77eca5beb78b4db6c3b6531d",
-      "bytes": 1523
+      "sha256": "66ead8d63bcead4d5f2f203f623e1ccecd9bca78cf97df7e25eec1bf19f676f3",
+      "bytes": 1567
     },
     {
       "path": "examples/responses/getAgent.json",
@@ -196,8 +214,8 @@
       "operationId": "getMe",
       "schema": "Me",
       "source": "contract test",
-      "sha256": "5eb42418aa631b4008d09b01d92d21030c88cb80800f0d31655da7fea6a00214",
-      "bytes": 495
+      "sha256": "3f4a516a42f3d125588ceba44b5007beb9bdda839ab884aae1df43ebc3bc3abd",
+      "bytes": 522
     },
     {
       "path": "examples/forward-compat/getMe.json",
@@ -205,8 +223,8 @@
       "operationId": "getMe",
       "schema": "Me",
       "source": "examples/responses/getMe.json, as a newer server",
-      "sha256": "1e7d0322de438e243260c22c5d7f65e2d60f74cd5102d1c0ecd34d17957758cc",
-      "bytes": 695
+      "sha256": "ea39b1790b70477f9edc3115b9089b5883df3912ab6b8512b9c3182f8059697d",
+      "bytes": 716
     },
     {
       "path": "examples/responses/getMeta.json",
@@ -214,8 +232,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "f287eb08e7090ebbf3e8cc767e213de04aca00fcde261ceeafca344a60fcd175",
-      "bytes": 859
+      "sha256": "33afd08d0c39d4d1ff2d9c39d12f2e0f70ea56e52a65cf91ebf85d25f68a1b14",
+      "bytes": 883
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -223,8 +241,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "33cd5babd9cddc23334435dde18862d8ca3695af0443aba44fe4435d59822f84",
-      "bytes": 1052
+      "sha256": "e61316c86a30ed2c46b129452a2f60c806865dfe9c4b3686b96af41a13c25510",
+      "bytes": 1076
     },
     {
       "path": "examples/responses/getNotification.json",
@@ -340,8 +358,8 @@
       "operationId": "listDevices",
       "schema": "DevicePage",
       "source": "contract test",
-      "sha256": "7602a1c199e03a442fe4bfb64a270bb4782d02af9d7fe188ad97ea7fca38bd4d",
-      "bytes": 2507
+      "sha256": "4313c26e850520918267cda20bbde2914bbd5abcab812296e8a4bf82bf4ae712",
+      "bytes": 2652
     },
     {
       "path": "examples/forward-compat/listDevices.json",
@@ -349,8 +367,8 @@
       "operationId": "listDevices",
       "schema": "DevicePage",
       "source": "examples/responses/listDevices.json, as a newer server",
-      "sha256": "0ec4be405b9415c2e812914e64bd551a516e3d76a95d419a35b47b8effce055f",
-      "bytes": 3189
+      "sha256": "91cc47c9e1c2370945f51b4418f73cb83c46552a7a98f4d0dda043fb18a06c2e",
+      "bytes": 3304
     },
     {
       "path": "examples/responses/listInbox.json",
@@ -430,8 +448,8 @@
       "operationId": "pairDevice",
       "schema": "DeviceSignIn",
       "source": "contract test",
-      "sha256": "cdf686cddadb149d0c67ab0e2ab42b52c686ccdfdd34dea61d65e032b9704098",
-      "bytes": 1107
+      "sha256": "64b8302a98e1d430838a09a31ce0a26fee10ce2372efd5359cb82d1349effaf7",
+      "bytes": 1163
     },
     {
       "path": "examples/forward-compat/pairDevice.json",
@@ -439,8 +457,8 @@
       "operationId": "pairDevice",
       "schema": "DeviceSignIn",
       "source": "examples/responses/pairDevice.json, as a newer server",
-      "sha256": "8f34ab8c649ab7b4c6245e9118b509996767746c4ff3b6f561270ad527e0c1fb",
-      "bytes": 1524
+      "sha256": "1e531ba47983f28bc61794579c27f257d2a856854c188b82f2d029c6504c001c",
+      "bytes": 1568
     },
     {
       "path": "examples/responses/refreshDeviceToken.json",
@@ -448,8 +466,8 @@
       "operationId": "refreshDeviceToken",
       "schema": "DeviceTokens",
       "source": "contract test",
-      "sha256": "1d5273be90a2b16f450c469ea41fc75251282a5cb60a83c1618c081efd793b62",
-      "bytes": 543
+      "sha256": "015f734e1414bacc37d65ac827f6eb69fbc6342eec2b4ec58d6af16f1c3313a7",
+      "bytes": 568
     },
     {
       "path": "examples/forward-compat/refreshDeviceToken.json",
@@ -457,8 +475,8 @@
       "operationId": "refreshDeviceToken",
       "schema": "DeviceTokens",
       "source": "examples/responses/refreshDeviceToken.json, as a newer server",
-      "sha256": "db55d4b835be9d8e9b132748253f1289c4d3f085ac3e2998cfd36ca5850443e8",
-      "bytes": 644
+      "sha256": "709bd60647d5dcbce5b92d6aa4cc76ad7150d0d53a7e675329bf868fefaea3f9",
+      "bytes": 663
     },
     {
       "path": "examples/responses/sendCardAction.json",
@@ -895,6 +913,26 @@
       "source": "the error table (not provoked from outside)",
       "sha256": "64e4734828f5c9f4cbd870b5d8656b7a8e72500b5d192ede54807847796d7473",
       "bytes": 198
+    },
+    {
+      "path": "examples/errors/desktop-clipboard-failed.json",
+      "role": "error",
+      "code": "desktop-clipboard-failed",
+      "status": 502,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "430448ebfa4f3dff06d25370b9b4a41d52aa2e9fdf605b0382efa008857c4b2b",
+      "bytes": 153
+    },
+    {
+      "path": "examples/errors/desktop-clipboard-refused.json",
+      "role": "error",
+      "code": "desktop-clipboard-refused",
+      "status": 403,
+      "schema": "Error",
+      "source": "contract test",
+      "sha256": "01577626b791fdebcf3a682711f12877558bda5b83e149813ebd6016e8b47c0e",
+      "bytes": 175
     },
     {
       "path": "examples/errors/desktop-control-refused.json",

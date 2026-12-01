@@ -30,6 +30,7 @@ import { type ChatWorld, chatAccess } from "./chat-access.ts";
 import { type DeliverableLink, type FileAccess, deliverableRefs } from "./deliverables.ts";
 import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
+import type { BoxClient } from "../../box/client.ts";
 import type { TaskDeliverable } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
@@ -86,7 +87,7 @@ export function mountClientApi(server: {
   chat: ChatWorld;
   /** A deliverable's kept copy (task-deliverables.ts `readSnapshot`), and whether an agent's sandbox has a desktop to watch now. */
   deliverableBytes(task: Task, item: TaskDeliverable): Buffer | undefined;
-  desktopReady(agentId: string): boolean;
+  boxClient(agentId: string): BoxClient | undefined;
   /** `AGENTBOX_APP_REDIRECTS` as given (config.ts): the https app links a sign-in's code may go to (docs/110 §4.4). */
   appRedirects?: string | undefined;
   /** `AGENTBOX_PUSH_GATEWAY_URL` as given (config.ts): where phones are woken from; unset, LumenBox's own gateway (docs/110 §5). */
@@ -229,7 +230,7 @@ export function mountClientApi(server: {
   /** A desktop to watch now: the agent's sandbox is connected and has screens (a host box only when it opened this machine's own). */
   function hasDesktop(agentId: string): boolean {
     const box = registry.boxOf(agentId);
-    return server.desktopReady(agentId) && desktopIndexOn(box, () => 0) !== undefined;
+    return server.boxClient(agentId) !== undefined && desktopIndexOn(box, () => 0) !== undefined;
   }
   const desktops: DesktopAccess = {
     desktopOf: agentId => {
@@ -238,6 +239,7 @@ export function mountClientApi(server: {
       return { boxId, display, path: `/desktop/${boxId === registry.box.id ? "" : `b/${boxId}/`}${display}/websockify`, relayPath: `/vnc-ro/${display}/websockify` };
     },
     issue: ticket => tickets.issue(ticket),
+    boxClient: server.boxClient,
   };
   /** A client's ticket's holder may watch while the credential works and the person may still enter the box. */
   const mayWatch = (holder: { personId: string; credentialId: string; boxId: string }): boolean => {
