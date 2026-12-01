@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+import { engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+
+test("a native build pushes only its platform by digest without applying tags", () => {
+  const opts = { repo: "fakechris/lumenbox", platform: "linux/arm64", metadataFile: "/tmp/build.json", context: "docker/box", buildArgs: ["--build-arg", "PI_VERSION=1"] };
+  const calls = [];
+  publishImageDigest(args => calls.push(args), opts);
+  assert.deepEqual(calls, [[
+    "buildx", "build", "--platform", "linux/arm64", "--metadata-file", "/tmp/build.json",
+    "--output", "type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true",
+    "--build-arg", "PI_VERSION=1", "docker/box",
+  ]]);
+  const mustNotRun = () => assert.fail("invalid arguments must not invoke Docker");
+  assert.throws(() => publishImageDigest(mustNotRun, { ...opts, platform: "" }), /Expected one release platform/);
+  assert.throws(() => publishImageDigest(mustNotRun, { ...opts, platform: "linux/amd64,linux/arm64" }), /Expected one release platform/);
+  assert.throws(() => publishImageDigest(mustNotRun, { ...opts, metadataFile: undefined }), /metadata file is required/);
+});
 
 test("a release tag must carry both runnable Linux platforms, not just attestations", () => {
   const amd64 = { os: "linux", architecture: "amd64" };

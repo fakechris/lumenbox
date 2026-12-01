@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: testing-and-release
-     updated: 2026-11-30
+     updated: 2026-12-01
 -->
 # Testing and release stability: ours, against OpenClaw and Hermes
 
@@ -74,6 +74,47 @@ machine — which is exactly why our tests must not see them, and why a small
 captured-payload corpus is the cheaper insurance for us than a live tier.
 
 ## What guards a release
+
+### GitHub Actions (normal release)
+
+After the version PR assembles the notes (step 0 below) and merges, open **Actions →
+Release LumenBox → Run workflow**. Select the ref containing the version commit and enter the
+version from its `package.json`, without the `v`. Don't create the tag first: the workflow
+refuses an existing tag or GitHub release and targets the commit it built.
+
+Leave **publish** off to create a draft GitHub release. Native Linux runners build each image
+architecture without emulation, then assemble the version and `latest` tags on Docker Hub and
+verify the version tag. **The Docker Hub tags are pushed even for a GitHub draft**; a draft is
+not a dry run.
+A macOS runner builds the Apple Silicon and Intel installers, signs and notarizes them, and
+runs the rest of `release-check`, including the conversation walk. The release includes both
+DMGs, both ZIPs, their post-stapling `SHA256SUMS`, and `third-party-licenses.txt`. Use the draft
+assets for the upgrade/downgrade acceptance run (step 4), then publish the draft. Set
+**publish** only if intentionally publishing immediately after the automated checks; it does
+not run the upgrade/downgrade acceptance run.
+
+One-time setup in **fakechris/lumenbox → Settings → Secrets and variables → Actions → Secrets →
+New repository secret**:
+
+| Repository secret | Value |
+| --- | --- |
+| `DOCKERHUB_USERNAME` | Docker Hub account that can push to `fakechris/lumenbox`. |
+| `DOCKERHUB_TOKEN` | Docker Hub → Account settings → Personal access tokens: create a token with Read & Write access. Use the token, not the account password. |
+| `MACOS_CERTIFICATE_P12_BASE64` | In Keychain Access, export the **Developer ID Application** certificate and its private key for team `A69VRB2X6U` as a password-protected `.p12`. Paste the output of `base64 -i cert.p12`. |
+| `MACOS_CERTIFICATE_PASSWORD` | The password chosen for that `.p12` export. |
+| `APPLE_API_KEY_P8` | In App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, generate a team key with the **Developer** role under team `A69VRB2X6U`. Paste the entire downloaded `AuthKey_<ID>.p8` file, including its BEGIN/END lines. |
+| `APPLE_API_KEY_ID` | Key ID shown next to that App Store Connect team key. |
+| `APPLE_API_ISSUER` | Issuer ID shown on the App Store Connect Team Keys page (not the Apple Developer Team ID). |
+
+In the same Actions settings, use **Variables → New repository variable** for the exact npm
+versions going into the release image: `OPENCODE_VERSION` (`opencode-ai`),
+`CLAUDE_CODE_VERSION` (`@anthropic-ai/claude-code`), `PI_VERSION`
+(`@earendil-works/pi-coding-agent`), and `MCODE_VERSION` (`@minimax-ai/code`). Update the pins
+before dispatch. No GitHub token needs to be added: GitHub provides one, with release write
+access scoped to the final job. Reduced-engine images for separate tags or repositories still
+use the fallback procedure.
+
+### Release order and local fallback
 
 The order a release goes out in, mechanical since INV-858 (2026-09-29, after 0.3.0 shipped
 installers with three packages in node_modules and every new user's first launch died):

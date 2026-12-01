@@ -55,6 +55,8 @@ import { boxdBundleRelative, extracted, packagedBundles, packingProblem, startsH
 import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+const imageOnly = process.argv.includes("--image-only");
 const failures = [];
 const note = message => console.log(`  ${message}`);
 
@@ -79,6 +81,14 @@ async function checkWaiting(name, run) {
     console.log(`FAIL ${name}`);
     note(error instanceof Error ? error.message : String(error));
   }
+}
+
+if (imageOnly) {
+  if (process.env.RELEASE_CHECK_SKIP_IMAGE === "1") throw new Error("--image-only cannot skip the image checks");
+  checkEngineContract();
+  checkPublishedTag();
+  finish();
+  process.exit(0);
 }
 
 check("the CLI bundle exists and is not a stub", () => {
@@ -166,7 +176,6 @@ check("the box image hands npm's cache to the box user after the engines are ins
 // at the package version, an app published before its image exists breaks every fresh
 // install of that version on the first "Start the box" click.
 
-const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 // Overridable so a candidate directory can be checked — and so the negative path of this
 // gate itself is runnable against a sabotaged copy rather than a rebuilt app.
 const distDir = process.env.AGENTBOX_DIST_DIR ?? join(root, "dist-app");
@@ -310,7 +319,7 @@ check("every packaged dmg exists beside its zip (same staged app, same tree)", (
   if (problems.length > 0) throw new Error(problems.join("; "));
 });
 
-check("the image at this version carries the delegated engines this release declares, and no other (the 0.3.7 engine-less box)", () => {
+function verifyEngineContract() {
   // Read from the image itself, not the build log: /etc/lumenbox/contract.json is what the
   // Dockerfile writes from its pins, so an empty field is an engine the box does not have.
   const repo = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
@@ -320,11 +329,16 @@ check("the image at this version carries the delegated engines this release decl
   const declared = releaseEngines(process.env);
   const contract = publishedEngineContract(args => execFileSync("docker", args, {
     encoding: "utf8", timeout: 10 * 60_000, stdio: ["ignore", "pipe", "pipe"],
-  }), image, { skipImage: process.env.RELEASE_CHECK_SKIP_IMAGE === "1", requireEngines: process.env.RELEASE_CHECK_REQUIRE_ENGINES === "1" }, note);
+  }), image, { skipImage: process.env.RELEASE_CHECK_SKIP_IMAGE === "1", requireEngines: imageOnly || process.env.RELEASE_CHECK_REQUIRE_ENGINES === "1" }, note);
   if (contract === undefined) return;
   // No less and no more: an engine missing is the 0.3.7 box, an engine nobody declared is one that may not be shipped.
   note(`${image} carries ${requireDeclaredEngines(contract, declared, image).join(", ")}; declared: ${declared.join(", ")}`);
-});
+}
+
+function checkEngineContract() {
+  check("the image at this version carries the delegated engines this release declares, and no other (the 0.3.7 engine-less box)", verifyEngineContract);
+}
+checkEngineContract();
 
 check(`every macOS app and dmg of this version is signed with the Developer ID of team ${DEVELOPER_ID_TEAM}`, () => {
   // Not skippable, and not by RELEASE_CHECK_SKIP_NOTARIZE either: the publishing machine sets that
@@ -365,7 +379,7 @@ check("every macOS app and dmg of this version is notarized and stapled", () => 
   }
 });
 
-check("the image tag this app pulls exists on Docker Hub before the app ships", () => {
+function verifyPublishedTag() {
   if (process.env.RELEASE_CHECK_SKIP_IMAGE === "1") {
     note("RELEASE_CHECK_SKIP_IMAGE=1 — image gate skipped (CI has no business depending on the Hub per push)");
     return;
@@ -401,7 +415,12 @@ check("the image tag this app pulls exists on Docker Hub before the app ships", 
   }
   requireReleasePlatforms(tag, `${repo}:${version}`);
   note(`${repo}:${version} is on Docker Hub`);
-});
+}
+
+function checkPublishedTag() {
+  check("the image tag this app pulls exists on Docker Hub before the app ships", verifyPublishedTag);
+}
+checkPublishedTag();
 
 // A whole conversation on the real page, both languages (INV-2388): 0.4.14 shipped with "[object Object]" in the working line
 // and typed messages missing from the thread while every check above and the first-install acceptance were green. It needs
@@ -415,11 +434,17 @@ await checkWaiting("a whole conversation walked on the real page reads right, in
   if (run.status !== 0) throw new Error(`npm run walk failed (exit ${run.status ?? run.signal}); RELEASE_CHECK_SKIP_WALK=1 only where another step ran it`);
 });
 
-console.log("");
-if (failures.length > 0) {
-  console.error(`[release-check] ${failures.length} check(s) failed: ${failures.join(", ")}`);
-  console.error("[release-check] The source may be fine; what would ship is not.");
-  process.exit(1);
+function finish() {
+  console.log("");
+  if (failures.length > 0) {
+    console.error(`[release-check] ${failures.length} check(s) failed: ${failures.join(", ")}`);
+    console.error("[release-check] The source may be fine; what would ship is not.");
+    process.exit(1);
+  }
+  if (imageOnly) console.log("[release-check] the published image carries both platforms and the declared engines. OK.");
+  else {
+    console.log("[release-check] the built artifacts load and are pinned. OK.");
+    console.log("[release-check] Still yours to run before shipping: npm run smoke, in its disposable eval box and home.");
+  }
 }
-console.log("[release-check] the built artifacts load and are pinned. OK.");
-console.log("[release-check] Still yours to run before shipping: npm run smoke, in its disposable eval box and home.");
+finish();

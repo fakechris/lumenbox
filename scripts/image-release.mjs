@@ -79,6 +79,13 @@ export function publishImage(run, { image, latest, context, buildArgs }) {
   run(["buildx", "build", "--builder", builder, "--platform", RELEASE_PLATFORMS.join(","), "--push", ...buildArgs, ...tags.flatMap(tag => ["-t", tag]), context]);
 }
 
+export function publishImageDigest(run, { repo, platform, metadataFile, context, buildArgs }) {
+  if (!RELEASE_PLATFORMS.includes(platform)) throw new Error(`Expected one release platform: ${RELEASE_PLATFORMS.join(", ")}`);
+  if (!metadataFile || metadataFile.startsWith("--")) throw new Error("A Buildx metadata file is required");
+  run(["buildx", "build", "--platform", platform, "--metadata-file", metadataFile,
+    "--output", `type=image,name=${repo},push-by-digest=true,name-canonical=true,push=true`, ...buildArgs, context]);
+}
+
 export function requireReleasePlatforms(tag, image) {
   const published = new Set((tag.images ?? []).map(entry => `${entry.os}/${entry.architecture}`));
   const missing = RELEASE_PLATFORMS.filter(platform => !published.has(platform));
