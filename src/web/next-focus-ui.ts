@@ -1,0 +1,212 @@
+/**
+ * Inline decision checkpoints and the centered focus decision popover (INV-2546, docs/115).
+ *
+ * Instead of pinning a permanent 160–200 px dock box above the composer whenever anything waits,
+ * the conversation keeps a single-line floating pill at the top ("<agent> · N needs you").
+ * Pressing it (or picking an item from the sidebar's inline pending list) opens a centered focus
+ * card with 1/N paging, Esc dismiss, and automatic "Replying to" binding on the composer.
+ *
+ * Multi-item decisions inside an agent message render an inline status badge ("Needs you" ->
+ * "Addressed") with per-item strikethrough as each decision is settled.
+ */
+export const NEXT_FOCUS_CSS = `
+.need-pill-bar { display: flex; justify-content: center; padding: 6px 24px 0; flex: none; }
+.need-pill-bar[hidden] { display: none; }
+.need-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 8px; border-radius: 999px; }
+.need-pill { background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 4px 14px rgba(0,0,0,.08); font-size: 13px; }
+.need-pill:hover { border-color: var(--warn); background: var(--warn-soft); }
+.need-pill .who { width: 22px; height: 22px; font-size: 11px; }
+.need-pill .pill-name { font-weight: 600; color: var(--text); }
+.need-pill .pill-count { color: var(--warn); font-weight: 500; }
+.need-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(15,18,24,.36); backdrop-filter: blur(2px); }
+.need-scrim[hidden] { display: none; }
+.need-focus { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 45; width: min(560px, calc(100vw - 32px)); }
+.need-focus { max-height: calc(100vh - 168px); display: flex; flex-direction: column; overflow: hidden; }
+.need-focus { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: 0 20px 56px rgba(0,0,0,.22); }
+.need-focus[hidden] { display: none; }
+.need-focus-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.need-focus-head .focus-title { font-weight: 600; color: var(--text); }
+.need-focus-head .focus-nav { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.need-focus-head button { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--soft); }
+.need-focus-head button:hover { background: var(--rail); color: var(--text); }
+.need-focus-body { padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.need-focus-body .card-need, .need-focus-body .card-plain, .need-focus-body .card-stuck { max-width: none; align-self: stretch; background: transparent; border: 0; padding: 0; }
+.need-focus-body .more { display: flex; flex-direction: column; gap: 8px; }
+.bubble-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.bubble-status.status-need { color: var(--warn); } .bubble-status.status-need::before { background: var(--warn); }
+.bubble-status.status-done { color: var(--ok); } .bubble-status.status-done::before { background: var(--ok); }
+.decision-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.decision-item { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.45; }
+.decision-anchor { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-align: left; }
+.decision-anchor.decision-done { text-decoration: line-through; color: var(--muted); }
+.decision-note { color: var(--soft); }
+.card-expired { align-self: flex-start; max-width: 82%; border-radius: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: 6px; }
+.side-needs-box { display: flex; flex-direction: column; gap: 4px; }
+.side-needs-box[hidden] { display: none; }
+.side-needs-list { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
+.side-need-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; font-size: 12.5px; color: var(--soft); text-align: left; }
+.side-need-item:hover { background: var(--surface); color: var(--text); }
+.side-need-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-needs-meta { display: flex; gap: 10px; padding: 2px 10px; font-size: 11.5px; color: var(--muted); }
+.agent .role.role-warn { color: var(--warn); font-weight: 500; }
+.agent .deliver-mark { font-size: 11px; color: var(--muted); margin-left: 6px; flex: none; }
+`;
+
+export const NEXT_FOCUS_JS = `
+/** Opens the centered focus decision popover for the current agent (optional target entry id). */
+function openFocusNeed(entryId) {
+  var agent = next.agents[chat.agentId];
+  if (!agent) return;
+  if (entryId) need.page[agent.id] = entryId;
+  need.focusOpen = true;
+  var shown = dockShown(agent);
+  if (shown.entry && shown.entry.row) need.replying = shown.entry.row.id;
+  render();
+}
+
+function closeFocusNeed() {
+  if (!need.focusOpen) return;
+  need.focusOpen = false;
+  if (need.replying) need.replying = "";
+  render();
+}
+
+/** Top single-line floating pill + centered focus decision popover replacing the permanent dock box (INV-2546). */
+function renderFocusNeed(agent) {
+  var pillBar = $("need-pill"), scrim = $("need-scrim"), modal = $("need-focus");
+  if (!pillBar || !scrim || !modal) return false;
+  var shown = agent ? dockShown(agent) : { entries: [], at: 0, entry: null }, total = shown.entries.length;
+  if (!agent || total === 0 || next.view !== "chat") {
+    need.focusOpen = false;
+    pillBar.hidden = true; pillBar.replaceChildren();
+    scrim.hidden = true; modal.hidden = true; modal.replaceChildren();
+    return true;
+  }
+  var pill = el("button", "need-pill");
+  pill.type = "button";
+  pill.setAttribute("aria-expanded", String(!!need.focusOpen));
+  pill.appendChild(el("span", "who", initial(agent.name)));
+  pill.appendChild(el("span", "pill-name", agent.name));
+  pill.appendChild(el("span", "pill-count", tCount("ui.next.need.pillCount", total)));
+  pill.addEventListener("click", function () { if (need.focusOpen) closeFocusNeed(); else openFocusNeed(); });
+  pillBar.replaceChildren(pill);
+  pillBar.hidden = false;
+
+  if (!need.focusOpen) {
+    scrim.hidden = true; modal.hidden = true; modal.replaceChildren();
+    return true;
+  }
+  var entry = shown.entry;
+  var card = entry.node || (nextNeedOf(entry.row) === "delivery" ? resultCard(entry.row) : needCard(entry.row));
+  var head = el("div", "need-focus-head"), nav = el("div", "focus-nav"), body = el("div", "need-focus-body");
+  head.appendChild(el("span", "focus-title", t("ui.next.need.focusHead", { n: shown.at + 1, m: total })));
+  if (total > 1) {
+    var prev = el("button", "", "‹"), nextBtn = el("button", "", "›");
+    prev.type = "button"; nextBtn.type = "button";
+    prev.setAttribute("aria-label", t("ui.next.need.previous")); nextBtn.setAttribute("aria-label", t("ui.next.need.following"));
+    var step = function (by) {
+      var target = shown.entries[(shown.at + by + total) % total];
+      need.page[agent.id] = target.id;
+      need.replying = target.row ? target.row.id : "";
+      render();
+    };
+    prev.addEventListener("click", function () { step(-1); });
+    nextBtn.addEventListener("click", function () { step(1); });
+    nav.appendChild(prev); nav.appendChild(nextBtn);
+  }
+  var close = el("button", "", "×");
+  close.type = "button"; close.setAttribute("aria-label", t("ui.next.act.close"));
+  close.addEventListener("click", closeFocusNeed);
+  nav.appendChild(close);
+  head.appendChild(nav);
+  body.appendChild(card);
+  modal.replaceChildren(head, body);
+  scrim.hidden = false; modal.hidden = false;
+  return true;
+}
+
+/**
+ * Multi-item inline decision checkpoints inside an agent bubble (INV-2546):
+ * status badge at top ("Needs you" -> "Addressed") and per-item strikethrough once settled.
+ */
+function renderDecisionCheckpoints(node, decisions) {
+  if (!decisions || !decisions.length) return;
+  var allDone = decisions.every(function (item) { return !!item.addressed; });
+  var badge = el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending"));
+  node.insertBefore(badge, node.firstChild);
+  var list = el("ul", "decision-list");
+  decisions.forEach(function (item) {
+    var li = el("li", "decision-item");
+    var anchor = el("button", item.addressed ? "decision-anchor decision-done" : "decision-anchor", item.title);
+    anchor.type = "button";
+    anchor.addEventListener("click", function () {
+      if (item.taskId && !item.addressed) openFocusNeed(item.taskId);
+      else if (item.taskId) openPanel(item.taskId);
+    });
+    li.appendChild(anchor);
+    if (item.note) li.appendChild(el("span", "decision-note", item.note));
+    list.appendChild(li);
+  });
+  node.appendChild(list);
+}
+
+/** Expired question/wait card with a one-click Retry button instead of dead text (INV-2546). */
+function expiredAskCard(tool, agent) {
+  var card = el("div", "card-expired"), acts = el("div", "acts");
+  card.appendChild(el("div", "card-head", clip(tool.question.question, 140)));
+  card.appendChild(el("div", "why", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
+  var retry = el("button", "act-primary", t("ui.next.act.retry"));
+  retry.type = "button";
+  retry.addEventListener("click", function () {
+    retry.disabled = true;
+    delete chat.expired[tool.question.question];
+    var text = t("ui.next.need.retryPrompt", { title: clip(tool.question.question, 120) });
+    postJson("/api/prompt", { agent: chat.agentId, conversation: chat.conversation, text: text }).then(function () { loadThread(); }, function (error) { retry.disabled = false; failed(error); });
+  });
+  acts.appendChild(retry);
+  card.appendChild(acts);
+  return card;
+}
+
+/** Sidebar inline pending preview + Snoozed / Resolved today counts (INV-2546). */
+function renderSideNeeds() {
+  var box = $("needs-box"), needs = $("needs"), list = $("needs-list"), meta = $("needs-meta");
+  if (!needs) return;
+  var count = next.mine.length;
+  needs.hidden = count === 0;
+  needs.textContent = t("ui.next.side.needs", { n: count });
+  var snoozed = next.rows.filter(function (row) { return putOff(row); }).length;
+  var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  var resolvedToday = next.rows.filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
+  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0;
+  if (list) {
+    list.replaceChildren();
+    next.mine.slice(0, 3).forEach(function (item) {
+      var btn = el("button", "side-need-item");
+      btn.type = "button";
+      btn.appendChild(el("span", "", item.title || owedText(item)));
+      btn.addEventListener("click", function () {
+        var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
+        var targetAgent = (row && row.assigneeId) || (item.answer && item.answer.agentId) || item.agentId;
+        if (targetAgent) { openChat(targetAgent); openFocusNeed(row ? row.id : ""); }
+        else navigateView("inbox");
+      });
+      list.appendChild(btn);
+    });
+    list.hidden = list.childNodes.length === 0;
+  }
+  if (meta) {
+    meta.replaceChildren();
+    if (snoozed > 0) meta.appendChild(el("span", "", t("ui.next.side.snoozed", { n: snoozed })));
+    if (resolvedToday > 0) meta.appendChild(el("span", "", t("ui.next.side.resolvedToday", { n: resolvedToday })));
+    meta.hidden = meta.childNodes.length === 0;
+  }
+}
+
+function focusStart() {
+  var scrim = $("need-scrim");
+  if (scrim) scrim.addEventListener("click", closeFocusNeed);
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && need.focusOpen) { event.preventDefault(); closeFocusNeed(); } });
+}
+`;

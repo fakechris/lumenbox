@@ -119,10 +119,17 @@ function foldDock(event) {
 }
 
 /**
- * The entry stands between the conversation and the box you type in, outside what scrolls: the conversation ends above it, so no
- * message is half under it, and the order a key reaches them is the order they are read in, thread → card → box.
+ * Waiting items now surface through the top floating pill and centered focus popover (next-focus-ui.ts, INV-2546),
+ * so the permanent bottom dock box stays hidden unless the focus layer is absent.
  */
-function placeDock(dock) { var bar = $("dock"); bar.replaceChildren(); bar.hidden = !dock; if (dock) bar.appendChild(dock); }
+function placeDock(dock, agent) {
+  var bar = $("dock");
+  if (typeof renderFocusNeed === "function" && renderFocusNeed(agent)) {
+    bar.replaceChildren(); bar.hidden = true;
+    return;
+  }
+  bar.replaceChildren(); bar.hidden = !dock; if (dock) bar.appendChild(dock);
+}
 
 /**
  * Jumping to the newest message and back where the person was reading (INV-2411).
@@ -244,6 +251,7 @@ function dockStart() {
   if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
   if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; syncJump(); }).observe(view);
   document.addEventListener("keydown", foldDock);
+  if (typeof focusStart === "function") focusStart();
 }
 
 /**
@@ -306,6 +314,17 @@ function consentLine(entry) {
     exact = el("code", "card-code", entry.detail); box.appendChild(exact);
   });
   box.appendChild(line);
+  if (entry.decision === "expired" && typeof postJson === "function") {
+    var retry = el("button", "act", t("ui.next.act.retry"));
+    retry.type = "button";
+    retry.addEventListener("click", function () {
+      retry.disabled = true;
+      var text = t("ui.next.need.retryPrompt", { title: consentWords(entry) });
+      postJson("/api/prompt", { agent: chat.agentId, conversation: chat.conversation, text: text })
+        .then(function () { loadThread(); }, function (error) { retry.disabled = false; failed(error); });
+    });
+    box.appendChild(retry);
+  }
   if (entry.reason) box.appendChild(el("div", "why", t("ui.next.consent.reason", { reason: clip(entry.reason, 300) })));
   return box;
 }
