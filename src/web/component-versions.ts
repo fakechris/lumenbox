@@ -23,7 +23,7 @@ function componentVersions(state, machines, meta) {
   section.appendChild(el("p", known && !matches ? "needbox" : "why", t(!known ? "ui.versions.unknown" : matches ? "ui.versions.same" : "ui.versions.reload")));
   section.appendChild(fact(t("ui.versions.api"), meta ? meta.api + " · " + t("ui.versions.pageApi") + " " + pageApi : t("ui.versions.unknown")));
   (machines || []).forEach(function (box) {
-    var identity = box.connected ? box.identity : undefined, build = identity && identity.build;
+    var identity = box.identity, build = identity && identity.build;
     var protocol = identity && identity.protocol;
     var status = typeof protocol !== "number" ? "unknown" : typeof (state.protocols && state.protocols.box) !== "number" ? "unknown" :
       protocol !== state.protocols.box ? "incompatible" : sameBuild(build, state.build) ? "same" :

@@ -289,6 +289,7 @@ export class Orchestrator {
    * an agent reaches exactly one of these, the one its profile names.
    */
   private readonly boxClients = new Map<string, BoxClient>(); private readonly boxConnectionErrors = new Map<string, string>();
+  private readonly boxIdentityObservations = new Map<string, NonNullable<BoxClient["identity"]>>();
   private readonly desktopResources = new Map<string, DesktopResources>();
   private readonly resolutions = new Map<string, ResolutionConfig | undefined>(); private readonly boxEngines = new Map<string, readonly string[] | undefined>(); // what each image carries (INV-2359)
   private readonly boxAccesses = new Map<string, BoxClass>();
@@ -1208,6 +1209,7 @@ export class Orchestrator {
 
   /** Connects (or reconnects) one attached box from its record. Never throws; the outcome is returned and logged. */
   async connectAttached(entry: BoxEntry): Promise<{ connected: boolean; detail: string }> {
+    this.boxIdentityObservations.delete(entry.id);
     if (this.revokedBoxes.has(entry.id)) return { connected: false, detail: `${entry.name}: revoked; a reconnect is refused` }; // the box watch never redials a revoked box
     const injected = this.options.boxClientFor?.(entry);
     if (injected !== undefined) {
@@ -1225,8 +1227,8 @@ export class Orchestrator {
       this.boxConnectionErrors.set(entry.id, "Box credentials are unavailable."); console.error(`[box] ${detail}`);
       return { connected: false, detail };
     }
+    const provisioner = new AttachedBoxProvisioner({ baseUrl: entry.endpoint.baseUrl, token });
     try {
-      const provisioner = new AttachedBoxProvisioner({ baseUrl: entry.endpoint.baseUrl, token });
       const client = await provisioner.connect();
       const health = await client.health();
       this.boxClients.set(entry.id, client); this.boxConnected(entry.id);
@@ -1241,6 +1243,7 @@ export class Orchestrator {
     } catch (error) {
       this.boxClients.delete(entry.id);
       this.attachedHealthy.delete(entry.id);
+      if (provisioner.observedIdentity !== undefined) this.boxIdentityObservations.set(entry.id, provisioner.observedIdentity);
       const detail = `${entry.name}: ${error instanceof Error ? error.message : String(error)}`;
       this.boxConnectionErrors.set(entry.id, error instanceof Error ? error.message : String(error)); console.error(`[box] ${detail}`);
       return { connected: false, detail };
@@ -1266,6 +1269,7 @@ export class Orchestrator {
     const wasConnected = this.boxClients.has(boxId);
     this.revokedBoxes.add(boxId);
     this.boxClients.delete(boxId); this.boxConnectionErrors.delete(boxId);
+    this.boxIdentityObservations.delete(boxId);
     this.skillCaches.delete(boxId);
     this.forgetDesktopsOf(boxId);
     return { agentsLiving: this.registry.agentsIn(boxId).length, wasConnected };
@@ -1283,6 +1287,7 @@ export class Orchestrator {
   detachBox(nameOrId: string): BoxEntry {
     const entry = this.registry.detachBox(nameOrId);
     this.boxClients.delete(entry.id); this.boxConnectionErrors.delete(entry.id);
+    this.boxIdentityObservations.delete(entry.id);
     this.skillCaches.delete(entry.id);
     this.forgetDesktopsOf(entry.id);
     return entry;
@@ -1317,6 +1322,7 @@ export class Orchestrator {
           continue;
         } catch (error) {
           this.boxClients.delete(entry.id);
+          this.boxIdentityObservations.delete(entry.id);
           this.forgetDesktopsOf(entry.id);
           const detail = error instanceof Error ? error.message : String(error); this.boxConnectionErrors.set(entry.id, detail);
           if (this.attachedHealthy.delete(entry.id)) transitions.push({ name: entry.name, connected: false, detail });
@@ -1335,7 +1341,7 @@ export class Orchestrator {
       name: entry.name,
       kind: entry.kind,
       connected: this.boxClients.has(entry.id), ...(this.boxConnectionErrors.has(entry.id) ? { detail: this.boxConnectionErrors.get(entry.id) } : {}),
-      identity: this.boxClients.get(entry.id)?.identity,
+      identity: this.boxClients.get(entry.id)?.identity ?? this.boxIdentityObservations.get(entry.id),
       displayFloor: entry.displayFloor,
       agents: this.registry.agentsIn(entry.id).length, ...this.generations.statusOf(entry.id),
       ...(this.boxClients.has(entry.id) && this.desktopResources.has(entry.id) ? { resources: this.desktopResources.get(entry.id) } : {}),

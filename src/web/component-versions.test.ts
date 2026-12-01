@@ -19,4 +19,5 @@ test("an old page keeps its own identity across server upgrades, and unknown dae
   assert.match(render(page, [{ name: "legacy", connected: true, identity: { protocol: scope.pageBoxProtocol } }]), /ui.versions.unknown/);
   assert.match(render(page, [{ name: "remote", connected: true, identity: { protocol: scope.pageBoxProtocol, build: { version: "0.4.18", commit: "abcdef01" } } }]), /ui.versions.compatible/);
   assert.match(render(page, [{ name: "remote", connected: true, identity: { protocol: 999, build: page } }]), /ui.versions.incompatible/);
+  assert.match(render(page, [{ name: "remote", connected: false, identity: { protocol: 999, build: page } }]), /ui.versions.incompatible/);
 });

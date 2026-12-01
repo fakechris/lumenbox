@@ -70,6 +70,7 @@ export class AttachedBoxProvisioner implements BoxProvisioner {
   readonly boxName: string;
   private readonly baseUrl: string;
   private readonly token: string;
+  observedIdentity?: NonNullable<BoxClient["identity"]>;
 
   constructor(options: { baseUrl: string; token?: string }) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -100,10 +101,17 @@ export class AttachedBoxProvisioner implements BoxProvisioner {
   }
 
   async connect(): Promise<BoxClient> {
+    this.observedIdentity = undefined;
     const client = new BoxClient({ baseUrl: this.baseUrl, token: this.token });
     // Checked here rather than on first use: "the box is unreachable" is a much better
     // failure than a tool call that mysteriously times out mid-turn.
-    assertCompatible(await client.health(), this.baseUrl);
+    const health = await client.health();
+    try {
+      assertCompatible(health, this.baseUrl);
+    } catch (error) {
+      if (client.identity !== undefined) this.observedIdentity = client.identity;
+      throw error;
+    }
     return client;
   }
 }
