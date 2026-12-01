@@ -6,8 +6,24 @@
  * that asked. The state is read from the same endpoints the classic page polls, because two of
  * these — an approval answered in a chat, one that expired — end without any event.
  */
+export const NEXT_CARDS_CSS = `
+.card-inline-approval { max-width: 82%; width: 100%; background: var(--surface); border: 1px solid var(--blue); border-left: 3px solid var(--blue); }
+.card-inline-approval .more { display: flex; flex-direction: column; gap: 6px; }
+.card-inline-approval .acts { align-items: center; }
+.split-act { position: relative; display: inline-flex; align-items: stretch; }
+.split-act .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-act .split-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255,255,255,.28); padding: 4px 8px; }
+html[data-theme="dark"] .split-act .split-caret { border-left-color: rgba(15,18,24,.35); }
+.split-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 25; min-width: 210px; max-width: 320px; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.split-menu { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.14); }
+.split-menu[hidden] { display: none; }
+.split-menu button { text-align: left; padding: 7px 10px; border-radius: 7px; font-size: 13px; color: var(--text); }
+.split-menu button:hover { background: var(--rail); }
+.split-menu .why { padding: 4px 10px 6px; font-size: 11.5px; white-space: normal; }
+`;
+
 export const NEXT_CARDS_JS = `
-var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [] };
+var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [], splitOpen: "" };
 
 function loadCards() {
   var none = function () { return {}; };
@@ -40,8 +56,9 @@ function approvalCard(approval, agent) {
   if (approval.local) return localCard(approval, agent); // about this computer: where, what, which sites (INV-2394)
   var box = cardBox("need", t("ui.next.card.consent", { name: agent.name })), acts = el("div", "acts");
   box.dataset.held = approval.id;
+  if (box.classList && box.classList.add) box.classList.add("card-inline-approval");
   // A file that is run later says so in the reader's language, and who runs it (INV-1861); any other action is the host's phrase.
-  // The action in one sentence is what is decided, so it stays on the folded card (INV-2422); the rest is one "Show more" away.
+  // The action in one sentence is what is decided, so it stays visible (INV-2422); the exact text sits behind details.
   if (approval.runLater) box.appendChild(kept(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) }))));
   else box.appendChild(kept(el("b", "", consentWords(approval))));
   var more = cardMore(box);
@@ -50,16 +67,43 @@ function approvalCard(approval, agent) {
   var exact = el("details", "exact");
   exact.appendChild(el("summary", "", t("ui.next.consent.exact"))); exact.appendChild(el("code", "card-code", approval.description));
   more.appendChild(exact);
-  var scopes = approval.onceOnly ? ["once"] : ["once", "session", "always"];
-  scopes.forEach(function (scope, index) {
-    var allow = el("button", index === 0 ? "act-primary" : "act", t("ui.next.card.allow." + scope));
-    allow.addEventListener("click", function () {
-      postJson("/api/approve", { id: approval.id, scope: scope }).then(function () { toast(t("ui.next.done.approved")); loadCards(); refreshSoon(); }, failed);
+  var approveScope = function (scope) {
+    if (typeof cards !== "undefined") cards.splitOpen = "";
+    postJson("/api/approve", { id: approval.id, scope: scope }).then(function () { toast(t("ui.next.done.approved")); loadCards(); refreshSoon(); }, failed);
+  };
+  if (approval.onceOnly) {
+    var once = el("button", "act-primary", t("ui.next.card.allow.once"));
+    once.type = "button";
+    once.addEventListener("click", function () { approveScope("once"); });
+    acts.appendChild(once);
+  } else {
+    var split = el("span", "split-act"), main = el("button", "act-primary split-main", t("ui.next.card.allow.once"));
+    var caret = el("button", "act-primary split-caret", "▾"), menu = el("div", "split-menu");
+    var isOpen = typeof cards !== "undefined" && cards.splitOpen === approval.id;
+    main.type = "button"; caret.type = "button";
+    caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", String(isOpen));
+    caret.setAttribute("aria-label", t("ui.next.card.allowMore"));
+    menu.setAttribute("role", "menu"); menu.hidden = !isOpen;
+    main.addEventListener("click", function () { approveScope("once"); });
+    caret.addEventListener("click", function (event) {
+      if (event && event.stopPropagation) event.stopPropagation();
+      var openNow = menu.hidden;
+      menu.hidden = !openNow; caret.setAttribute("aria-expanded", String(openNow));
+      if (typeof cards !== "undefined") cards.splitOpen = openNow ? approval.id : "";
     });
-    acts.appendChild(allow);
-  });
+    ["session", "always"].forEach(function (scope) {
+      var item = el("button", "", t("ui.next.card.allow." + scope));
+      item.type = "button"; item.setAttribute("role", "menuitem");
+      item.addEventListener("click", function () { approveScope(scope); });
+      menu.appendChild(item);
+    });
+    split.appendChild(main); split.appendChild(caret); split.appendChild(menu);
+    acts.appendChild(split);
+  }
   var refuse = el("button", "act", t("ui.next.act.deny"));
+  refuse.type = "button";
   refuse.addEventListener("click", function () {
+    if (typeof cards !== "undefined") cards.splitOpen = "";
     postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadCards(); refreshSoon(); }, failed);
   });
   acts.appendChild(refuse);
@@ -93,10 +137,15 @@ function credentialsCard(need, agent) {
   return box;
 }
 
-/** Everything this agent is waiting on the person for, as cards at the end of its conversation. */
+/** Tool approvals waiting on this agent: rendered inline at the end of the thread next to the active step (INV-2545). */
+function inlineApprovalCards(agent) {
+  if (!agent) return [];
+  return cards.approvals.filter(function (row) { return row.agentId === agent.id; }).map(function (row) { return approvalCard(row, agent); });
+}
+
+/** Non-approval items this agent waits on the person for, as cards in the waiting entry. */
 function pendingCards(agent) {
   var mine = function (row) { return row.agentId === agent.id; }, out = [];
-  cards.approvals.filter(mine).forEach(function (row) { out.push(approvalCard(row, agent)); });
   secretAskCards(agent).forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
   cards.handovers.filter(mine).forEach(function (row) { out.push(handoverCard(row, agent)); });
   Object.keys(cards.credentials).forEach(function (key) { if (mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent)); });
@@ -182,8 +231,17 @@ function cardsEvent(event) {
   }
 }
 
+function closeSplitMenus() {
+  cards.splitOpen = "";
+  if (typeof localUi !== "undefined") localUi.always = "";
+  document.querySelectorAll(".split-menu").forEach(function (node) { node.hidden = true; });
+  document.querySelectorAll(".split-caret").forEach(function (node) { node.setAttribute("aria-expanded", "false"); });
+}
+
 function cardsStart() {
   loadCards();
+  document.addEventListener("click", closeSplitMenus);
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape") closeSplitMenus(); });
   // An approval answered in a chat, or one that expired, ends without an event: the poll is how its card goes away.
   setInterval(function () { if (document.visibilityState === "visible") loadCards(); }, 5000);
 }

@@ -37,11 +37,12 @@ export function read(page) {
       dock: dock ? { id: dock.dataset.dock, text: textOf(dock), all: (dock.textContent || "").replace(/\s+/g, " "), height: dock.getBoundingClientRect().height, open: dock.hasAttribute("data-open") } : null,
       view: rect("view"), dockBar: rect("dock"), composer: rect("composer-text"), height: innerHeight,
       live: lines(".livebar"), receipts: lines(".thread .receipt"), consents: lines(".thread .consent"), asks: lines(".thread .ask"),
+      approvals: [...document.querySelectorAll(".thread .card-inline-approval")].map(node => ({ id: node.dataset.held || "", text: textOf(node), all: (node.textContent || "").replace(/\s+/g, " ") })),
       replyTo: shown(document.getElementById("reply-to")) ? textOf(document.getElementById("reply-to")) : "",
       send: textOf(document.getElementById("composer-send")), unread: document.querySelectorAll(".unread-mark").length,
       sidebar: textOf(document.getElementById("agents")),
       // The words this walk's cards and lines put in front of the person, for the language check.
-      produced: [...document.querySelectorAll("#dock .needdock, .thread .receipt, .thread .consent, .thread .ask, .livebar, #reply-to, #needs")].map(node => {
+      produced: [...document.querySelectorAll("#dock .needdock, .thread .card-inline-approval, .thread .receipt, .thread .consent, .thread .ask, .livebar, #reply-to, #needs")].map(node => {
         const copy = node.cloneNode(true); for (const n of copy.querySelectorAll("code, pre, .quote")) n.remove(); return (copy.innerText || copy.textContent || "").trim();
       }).filter(Boolean),
     };

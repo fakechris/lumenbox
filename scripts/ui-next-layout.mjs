@@ -344,21 +344,20 @@ try {
       await shot("open");
       whole(g, "open");
       assert.ok(g.entry <= height / 2 + 1, `${where}: opened, the entry is ${Math.round(g.entry)}px, over half the window`);
-      if (id === "ap2") {
-        // "Always allow…" offers its two kinds inside the opened entry, under the same cap.
-        await page.locator("#dock .acts button").nth(2).click();
-        await page.locator("#dock .kinds").waitFor();
-        g = await geometry();
-        whole(g, "always");
-        assert.ok(g.entry <= height / 2 + 1, `${where}: the two kinds of always take the entry over half the window`);
-        await page.locator("#dock .acts button").nth(2).click();
-      }
       await page.keyboard.press("Escape");
       assert.equal(await page.locator("#dock .needdock[data-open]").count(), 0, `${where}: Esc does not fold it again`);
       if (await page.locator("#dock .pager").count() === 0) break;
       await page.locator("#dock .pager .act").nth(1).click();
     }
-    assert.equal(seen.size, 6, `waiting ${lang} ${width}×${height}: a result, three requests, a consent and a command, one at a time`);
+    assert.equal(seen.size, 4, `waiting ${lang} ${width}×${height}: a result and three requests in the dock, one at a time`);
+    // Pending tool approvals render inline in the conversation thread (INV-2545), with a split primary button for broader scopes.
+    assert.equal(await page.locator(".thread .card-inline-approval").count(), 2, `waiting ${lang} ${width}×${height}: both pending approvals render inline in the thread`);
+    const ap2 = page.locator('.thread .card-inline-approval[data-held="ap2"]');
+    await ap2.locator(".split-caret").click();
+    await ap2.locator(".split-menu").waitFor({ state: "visible" });
+    assert.ok(await ap2.locator(".split-menu button").count() >= 3, `waiting ${lang} ${width}×${height}: ap2 split menu lists session, exact always, and prefix always`);
+    await page.keyboard.press("Escape");
+    assert.equal(await ap2.locator(".split-menu").isHidden(), true, `waiting ${lang} ${width}×${height}: Esc closes the split menu`);
     assert.deepEqual(errors, [], `waiting ${lang} ${width}×${height}: the page reported errors`);
     await context.close(); cases++;
   }

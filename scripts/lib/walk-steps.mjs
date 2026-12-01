@@ -143,27 +143,27 @@ export const STEPS = [
   {
     name: "a consent card: one plain sentence, the exact text one press away",
     act: async c => {
-      await c.send(c.w.consentOne); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
-      await c.page.locator("#dock .more-toggle").click(); await c.page.locator("#dock details.exact summary").click(); await c.page.waitForTimeout(200);
-      c.exact = await c.page.locator("#dock details.exact code").innerText().catch(() => "");
+      await c.send(c.w.consentOne); await until(c.page, async () => (await c.seen()).approvals.length > 0, 15000); await c.idle();
+      await c.page.locator(".thread .card-inline-approval details.exact summary").first().click(); await c.page.waitForTimeout(200);
+      c.exact = await c.page.locator(".thread .card-inline-approval details.exact code").first().innerText().catch(() => "");
     },
-    expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
+    expect: async (c, seen) => [...want(seen.approvals.length > 0 && inc(seen.approvals[0].text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
       ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`)],
     needs: 1,
   },
   {
     name: "a consent card still waits after the person types: what grants a permission is answered on its card",
-    act: async c => { c.consentId = (await c.seen()).dock?.id; await c.send(c.w.asideConsent); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideConsent), 15000); await c.idle(); },
-    expect: async (c, seen) => want(!!seen.dock && seen.dock.id === c.consentId, `the consent card left after typing: ${JSON.stringify(seen.dock)}`),
+    act: async c => { c.consentId = (await c.seen()).approvals[0]?.id; await c.send(c.w.asideConsent); await until(c.page, async () => inc((await c.seen()).visible, c.s.asideConsent), 15000); await c.idle(); },
+    expect: async (c, seen) => want(seen.approvals.some(a => a.id === c.consentId), `the consent card left after typing: ${JSON.stringify(seen.approvals)}`),
     needs: 1,
   },
   {
     name: "allowed once: one line with what, for how long, who and when, still there after a reload",
-    act: async c => { await c.dockButton(c.t("ui.next.card.allow.once")); await until(c.page, async () => (await c.seen()).consents.length > 0, 10000); await c.idle(); },
+    act: async c => { await c.page.locator(".thread .card-inline-approval .acts button", { hasText: c.t("ui.next.card.allow.once") }).first().click(); await until(c.page, async () => (await c.seen()).consents.length > 0, 10000); await c.idle(); },
     expect: async (c, seen) => {
       const line = seen.consents.find(text => inc(text, "OpsOne")) ?? "";
       return [...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
-        `the consent line does not say allowed · ${c.t("ui.next.consent.scope.once")} · ${c.t("ui.next.consent.you")}: ${JSON.stringify(seen.consents)}`), ...want(!seen.dock, "the consent still waits")];
+        `the consent line does not say allowed · ${c.t("ui.next.consent.scope.once")} · ${c.t("ui.next.consent.you")}: ${JSON.stringify(seen.consents)}`), ...want(seen.approvals.length === 0, "the consent still waits")];
     },
     needs: 0,
     reload: "after a consent",
@@ -171,7 +171,7 @@ export const STEPS = [
   {
     name: "another consent refused with a reason (as the phone and the API send it): the line says the reason",
     act: async c => {
-      await c.send(c.w.consentTwo); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
+      await c.send(c.w.consentTwo); await until(c.page, async () => (await c.seen()).approvals.length > 0, 15000); await c.idle();
       const pending = (await c.get("/api/policy")).pending ?? [];
       for (const one of pending) await c.api("/api/deny", { id: one.id, reason: c.w.refuseWhy });
       await until(c.page, async () => (await c.seen()).consents.some(text => inc(text, c.w.refuseWhy)), 10000); await c.idle();
@@ -328,30 +328,27 @@ export const STEPS = [
     needs: 1,
   },
   {
-    // What was typed answers the request that came back (INV-2491), so what waits is the two consents it asked for.
-    name: "two things wait: the pager says the count once and Needs you says 2; typing answered the request that came back",
-    act: async c => { await c.send(c.w.two); await until(c.page, async () => /\d/.test((await c.seen()).dock?.text ?? "") && (await c.seen()).needsText.includes("2"), 15000); await c.idle(); },
-    expect: async (c, seen) => {
-      const page = c.t("ui.next.need.page", { n: 1, m: 2 }), text = seen.dock?.text ?? "";
-      return [...want(inc(text, page), `the pager does not say "${page}": ${JSON.stringify(text)}`), ...want(!/2/.test(sq(text).split(sq(page)).join("")), `the count is said more than once: ${JSON.stringify(text)}`),
-        ...want(has(seen.receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.two })), `the request that came back was not answered by what was typed: ${JSON.stringify(seen.receipts)}`)];
-    },
+    // What was typed answers the request that came back (INV-2491), so what waits is the two consents it asked for inline (INV-2545).
+    name: "two things wait: two inline approval cards appear and Needs you says 2; typing answered the request that came back",
+    act: async c => { await c.send(c.w.two); await until(c.page, async () => (await c.seen()).approvals.length >= 2 && (await c.seen()).needsText.includes("2"), 15000); await c.idle(); },
+    expect: async (c, seen) => [
+      ...want(seen.approvals.length === 2, `expected 2 inline approvals, saw ${seen.approvals.length}`),
+      ...want(has(seen.receipts, c.t("ui.next.receipt.answeredSaid", { text: c.w.two })), `the request that came back was not answered by what was typed: ${JSON.stringify(seen.receipts)}`),
+    ],
     needs: 2,
   },
   {
     name: "what waits is answered: the two consents refused on the card",
     act: async c => {
-      // The second consent of one turn is put to the person when the first is answered: wait a moment for each, and after a
-      // press for the entry to move on, so a card on its way out is not pressed twice.
       for (let n = 0; n < 5; n++) {
-        if (!(await until(c.page, async () => !!(await c.seen()).dock, 6000))) break;
-        const seen = await c.seen(), id = seen.dock.id;
-        await c.dockButton(c.t("ui.next.act.deny")); // a refusal of a consent is a line, not words
-        await until(c.page, async () => (await c.seen()).dock?.id !== id, 6000);
+        if (!(await until(c.page, async () => (await c.seen()).approvals.length > 0, 6000))) break;
+        const seen = await c.seen(), id = seen.approvals[0].id;
+        await c.page.locator(".thread .card-inline-approval .acts button", { hasText: c.t("ui.next.act.deny") }).first().click();
+        await until(c.page, async () => !(await c.seen()).approvals.some(a => a.id === id), 6000);
       }
-      await c.idle(); await until(c.page, async () => !(await c.seen()).dock, 10000);
+      await c.idle(); await until(c.page, async () => (await c.seen()).approvals.length === 0, 10000);
     },
-    expect: async (_c, seen) => want(!seen.dock, `something still waits: ${JSON.stringify(seen.dock?.text)}`),
+    expect: async (_c, seen) => want(seen.approvals.length === 0 && !seen.dock, `something still waits: ${JSON.stringify({ approvals: seen.approvals, dock: seen.dock?.text })}`),
     needs: 0,
   },
   {
@@ -359,9 +356,9 @@ export const STEPS = [
     when: c => c.meta.folder,
     act: async c => {
       await c.api("/api/this-computer/daemon", { state: "running", computerName: "walk-mac" }, { "x-lumenbox-shell": "walk-shell" });
-      await c.send(c.w.local); await until(c.page, async () => !!(await c.seen()).dock, 15000); await c.idle();
-      await c.dockButton(c.t("ui.local.card.always")); await c.page.waitForTimeout(300); c.localDock = (await c.seen()).dock;
-      await c.dockButton(c.t("ui.next.act.deny")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.idle();
+      await c.send(c.w.local); await until(c.page, async () => (await c.seen()).approvals.length > 0, 15000); await c.idle();
+      await c.page.locator(".thread .card-inline-approval .split-caret").first().click(); await c.page.waitForTimeout(300); c.localDock = (await c.seen()).approvals[0];
+      await c.page.locator(".thread .card-inline-approval .acts button", { hasText: c.t("ui.next.act.deny") }).first().click(); await until(c.page, async () => (await c.seen()).approvals.length === 0, 10000); await c.idle();
     },
     expect: async c => [...want(!!c.localDock && inc(c.localDock.all, "npm test"), `the card does not show the command: ${JSON.stringify(c.localDock?.all)}`),
       ...want(!!c.localDock && inc(c.localDock.all, c.t("ui.local.card.alwaysExact")) && inc(c.localDock.all, c.t("ui.local.card.alwaysPrefix", { words: "npm test" })),

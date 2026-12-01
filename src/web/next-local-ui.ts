@@ -284,7 +284,9 @@ function localCard(approval, agent) {
   };
   var button = function (label, primary, run) { var b = el("button", primary ? "act-primary" : "act", label); b.addEventListener("click", function () { b.disabled = true; run(); }); return b; };
   if (ask.kind === "folder") {
-    box = cardBox("need", t("ui.local.card.ask", { agent: agent.name })); box.dataset.held = approval.id; more = cardMore(box);
+    box = cardBox("need", t("ui.local.card.ask", { agent: agent.name })); box.dataset.held = approval.id;
+    if (box.classList && box.classList.add) box.classList.add("card-inline-approval");
+    more = cardMore(box);
     if (approval.why) more.appendChild(el("div", "said", approval.why));
     if (ask.target) more.appendChild(el("div", "why", t("ui.local.card.askNear", { path: ask.target })));
     more.appendChild(el("div", "why", t("ui.local.card.askNote", { agent: agent.name })));
@@ -298,18 +300,9 @@ function localCard(approval, agent) {
   }
   if (ask.kind === "run") {
     box = cardBox("need", t("ui.local.card.run", { agent: agent.name })); box.dataset.held = approval.id;
+    if (box.classList && box.classList.add) box.classList.add("card-inline-approval");
     box.appendChild(kept(el("code", "card-code", ask.command || approval.description)));
     more = cardMore(box);
-    if (localUi.always === approval.id) {
-      // The two kinds of "always", chosen here, each saying exactly what it will cover (decision 6).
-      var kinds = el("div", "kinds");
-      kinds.appendChild(button(t("ui.local.card.alwaysExact"), false, function () { answer("always"); }));
-      if (ask.prefix && ask.prefix.length) {
-        kinds.appendChild(button(t("ui.local.card.alwaysPrefix", { words: ask.prefix.join(" ") }), false, function () { answer("always", true); }));
-        kinds.appendChild(el("div", "why", t("ui.local.card.alwaysPrefixNote", { name: folder, agent: agent.name })));
-      }
-      more.appendChild(kinds); // first in what the entry opens to, so it is in view without scrolling
-    }
     var facts = el("dl", "facts");
     localFact(facts, t("ui.local.card.runIn"), localShown(ask.cwd || ask.folder) + (name ? " · " + name : ""), true);
     localFact(facts, t("ui.local.card.reads"), t("ui.local.card.readsWhat", { list: folderNames(ask.reads) }));
@@ -318,20 +311,45 @@ function localCard(approval, agent) {
     more.appendChild(facts);
     if (approval.why) more.appendChild(el("div", "said", t("ui.local.card.says", { agent: agent.name, why: approval.why })));
     more.appendChild(el("div", "why", t("ui.local.card.exactNote", { agent: agent.name })));
-    acts.appendChild(button(t("ui.next.card.allow.once"), true, function () { answer("once"); }));
-    if (!approval.onceOnly) {
-      acts.appendChild(button(t("ui.next.card.allow.session"), false, function () { answer("session"); }));
-      var always = el("button", "act", t("ui.local.card.always"));
-      always.setAttribute("aria-expanded", String(localUi.always === approval.id));
-      // The two kinds open inside the entry's "more", which opens with them, so the choice fits under its cap.
-      always.addEventListener("click", function () { localUi.always = localUi.always === approval.id ? "" : approval.id; need.open = localUi.always; render(); });
-      acts.appendChild(always);
+    if (approval.onceOnly) {
+      acts.appendChild(button(t("ui.next.card.allow.once"), true, function () { answer("once"); }));
+    } else {
+      var split = el("span", "split-act"), main = el("button", "act-primary split-main", t("ui.next.card.allow.once"));
+      var caret = el("button", "act-primary split-caret", "▾"), menu = el("div", "split-menu");
+      var isOpen = (typeof cards !== "undefined" && cards.splitOpen === approval.id) || localUi.always === approval.id;
+      main.type = "button"; caret.type = "button";
+      caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", String(isOpen));
+      caret.setAttribute("aria-label", t("ui.next.card.allowMore"));
+      menu.setAttribute("role", "menu"); menu.hidden = !isOpen;
+      main.addEventListener("click", function () { main.disabled = true; answer("once"); });
+      caret.addEventListener("click", function (event) {
+        if (event && event.stopPropagation) event.stopPropagation();
+        var openNow = menu.hidden;
+        menu.hidden = !openNow; caret.setAttribute("aria-expanded", String(openNow));
+        localUi.always = openNow ? approval.id : "";
+        if (typeof cards !== "undefined") cards.splitOpen = openNow ? approval.id : "";
+      });
+      var addItem = function (label, run) {
+        var item = el("button", "", label);
+        item.type = "button"; item.setAttribute("role", "menuitem");
+        item.addEventListener("click", function () { item.disabled = true; localUi.always = ""; if (typeof cards !== "undefined") cards.splitOpen = ""; run(); });
+        menu.appendChild(item);
+      };
+      addItem(t("ui.next.card.allow.session"), function () { answer("session"); });
+      addItem(t("ui.local.card.alwaysExact"), function () { answer("always"); });
+      if (ask.prefix && ask.prefix.length) {
+        addItem(t("ui.local.card.alwaysPrefix", { words: ask.prefix.join(" ") }), function () { answer("always", true); });
+        menu.appendChild(el("div", "why", t("ui.local.card.alwaysPrefixNote", { name: folder, agent: agent.name })));
+      }
+      split.appendChild(main); split.appendChild(caret); split.appendChild(menu);
+      acts.appendChild(split);
     }
     acts.appendChild(refuse());
     box.appendChild(acts);
     return box;
   }
   box = cardBox("need", t(ask.kind === "overwrite" ? "ui.local.card.overwrite" : "ui.local.card.write", { agent: agent.name, name: folder })); box.dataset.held = approval.id;
+  if (box.classList && box.classList.add) box.classList.add("card-inline-approval");
   if (ask.target) box.appendChild(kept(el("code", "card-code", t("ui.local.card.target", { path: localShown(ask.target) }))));
   more = cardMore(box);
   if (approval.why) more.appendChild(el("div", "said", t("ui.local.card.says", { agent: agent.name, why: approval.why })));
