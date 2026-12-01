@@ -186,7 +186,7 @@ function clearMessageQuote(key) {
 function bubble(entry, bare) {
   if (entry.aside && !entry.live) return el("div", "aside", entry.text);
   var isLong = entry.role === "user" && typeof entry.text === "string" && (entry.text.length > 500 || entry.text.split("\\n").length > 8);
-  var isRoutineBrief = entry.role === "user" && entry.source === "routine";
+  var isRoutineBrief = entry.role === "user" && entry.source === "routine" && typeof entry.text === "string" && entry.text.startsWith("[scheduled]");
   var isFoldable = isLong || isRoutineBrief;
   var msgKey = isFoldable ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
   var expandedMap = typeof chat !== "undefined" && chat.expandedMsgs ? chat.expandedMsgs : null;

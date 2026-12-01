@@ -2537,7 +2537,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const redrawn = drawBubble(entry, true);
   assert.equal(redrawn.cls, "msg-me", "expanded state survives thread redraw");
 
-  const scheduledText = "Synthetic routine brief: review the fictional queue and draft a daily summary.";
+  const scheduledText = "[scheduled] Synthetic routine brief: review the fictional queue and draft a daily summary.";
   const routineEntry = { kind: "text", role: "user", source: "routine", text: scheduledText, at: "2026-11-30T10:01:00.000Z" };
   const routine = drawBubble(routineEntry, true);
   const routineSummary = routine.kids.find(kid => kid.cls === "msg-routine-summary")!;
@@ -2555,6 +2555,9 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const markerText = "[scheduled] Synthetic user note: " + "example ".repeat(70);
   const markedUser = drawBubble({ kind: "text", role: "user", text: markerText, at: "2026-11-30T10:02:00.000Z" }, true);
   assert.deepEqual([markedUser.cls, markedUser.kids[0]!.text], ["msg-me msg-folded", markerText], "ordinary user text is not classified by a similar marker");
+  const otherRoutineText = "Synthetic webhook notice: the fictional queue was updated.";
+  const otherRoutine = drawBubble({ kind: "text", role: "user", source: "routine", text: otherRoutineText, at: "2026-11-30T10:03:00.000Z" }, true);
+  assert.deepEqual([otherRoutine.cls, otherRoutine.text], ["msg-me", otherRoutineText], "non-scheduled routine messages remain unchanged");
   const taskResult = drawBubble({ kind: "text", role: "assistant", source: "routine", text: "Synthetic result: the example routine completed." }, true) as Fake & { innerHTML?: string };
   assert.deepEqual([taskResult.cls, taskResult.innerHTML], ["msg", "<p>Synthetic result: the example routine completed.</p>"], "task results remain ordinary assistant messages");
 });
