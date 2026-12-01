@@ -152,7 +152,8 @@ function organisationAuditSummary(row) {
 }
 
 function organisationSecurityList(title, rows, error, empty, renderRow) {
-  var section = el("section", "setting org-security");
+  var section = el("section", "setting");
+  section.classList.add("org-security");
   section.appendChild(el("h3", "group", title));
   if (error) section.appendChild(el("p", "needbox", error));
   else if (!organisationSecurity.loaded) return section;

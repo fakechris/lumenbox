@@ -11,12 +11,13 @@ class Node {
   children: Node[] = [];
   handlers = new Map<string, () => void>();
   attributes = new Map<string, string>();
-  classList = { add() {} };
+  classes = new Set<string>();
+  classList = { add: (name: string) => { this.classes.add(name); } };
   id = "";
   href = "";
   scrolled = false;
   focused = false;
-  constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
+  constructor(readonly tag: string, readonly cls = "", public textContent = "") { this.classes = new Set(cls.split(/\s+/).filter(Boolean)); }
   appendChild(child: Node) { this.children.push(child); }
   addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
@@ -142,7 +143,7 @@ test("the security overview reads public token metadata and API-shaped audit row
     }], scopes: ["agents:read"], serviceScopes: ["agents:read"], maxDays: 365,
   }, { rows: auditRows, kinds: ["people"] });
   const overview = admin.draw();
-  assert.ok(overview.all().some(node => node.cls.split(" ").includes("org-security")));
+  assert.ok(overview.all().some(node => node.classes.has("org-security")));
   await admin.settle();
   const rendered = admin.draw().text();
 
