@@ -195,9 +195,9 @@ function sh(command, args, options = {}) {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
 }
 
-function shOk(command, args) {
+function shOk(command, args, options = {}) {
   try {
-    sh(command, args);
+    sh(command, args, options);
     return true;
   } catch {
     return false;
@@ -680,17 +680,18 @@ async function firstUse(run, app, label) {
  * stuck resource does not leave the rest behind; returns `{ removed, errors }`.
  */
 export function removeBoxResources(box, io = {}) {
-  const { sh: run = sh, shOk: ok = shOk } = io;
+  const { sh: run = sh, shOk: ok = shOk, env = cleanEnv(process.env, {}) } = io;
+  const dockerOpts = { env };
   const { container, volumes, network } = box;
   if (!container.startsWith("lumenbox-onboard-")) throw new Error(`refusing: ${container} is not a name this script makes`);
   const removed = [];
   const errors = [];
   const fail = (label, error) => errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
-  if (ok("docker", ["container", "inspect", container])) {
-    try { run("docker", ["stop", container]); } catch {}
-    if (ok("docker", ["container", "inspect", container])) {
+  if (ok("docker", ["container", "inspect", container], dockerOpts)) {
+    try { run("docker", ["stop", container], dockerOpts); } catch {}
+    if (ok("docker", ["container", "inspect", container], dockerOpts)) {
       try {
-        run("docker", ["container", "rm", "-f", container]);
+        run("docker", ["container", "rm", "-f", container], dockerOpts);
         removed.push(`container ${container}`);
       } catch (error) { fail(`container ${container}`, error); }
     } else {
@@ -698,15 +699,15 @@ export function removeBoxResources(box, io = {}) {
     }
   }
   for (const volume of volumes) {
-    if (!ok("docker", ["volume", "inspect", volume])) continue;
+    if (!ok("docker", ["volume", "inspect", volume], dockerOpts)) continue;
     try {
-      run("docker", ["volume", "rm", volume]);
+      run("docker", ["volume", "rm", volume], dockerOpts);
       removed.push(`volume ${volume}`);
     } catch (error) { fail(`volume ${volume}`, error); }
   }
-  if (ok("docker", ["network", "inspect", network])) {
+  if (ok("docker", ["network", "inspect", network], dockerOpts)) {
     try {
-      run("docker", ["network", "rm", network]);
+      run("docker", ["network", "rm", network], dockerOpts);
       removed.push(`network ${network}`);
     } catch (error) { fail(`network ${network}`, error); }
   }

@@ -132,8 +132,12 @@ test("removeBoxResources stops and removes the run's container, volumes and netw
     `network:${box.network}`,
   ]);
   const io = {
-    shOk: (_cmd, args) => present.has(`${args[0]}:${args[2]}`),
-    sh: (cmd, args) => {
+    shOk: (_cmd, args, opts) => {
+      assert.equal(opts?.env?.DOCKER_HOST, undefined, "docker inspect uses the app's clean env without DOCKER_HOST");
+      return present.has(`${args[0]}:${args[2]}`);
+    },
+    sh: (cmd, args, opts) => {
+      assert.equal(opts?.env?.DOCKER_HOST, undefined, "docker rm uses the app's clean env without DOCKER_HOST");
       calls.push([cmd, ...args]);
       if (args[0] === "container" && args[1] === "rm") present.delete(`container:${args[3]}`);
       if (args[0] === "volume" && args[1] === "rm") present.delete(`volume:${args[2]}`);
