@@ -23,6 +23,7 @@ import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 import type { HistoryEntry } from "../host/compaction.ts";
 import { personWordsIn } from "../host/person-word.ts";
+import { askCheckpoints, type AskCheckpoint } from "../host/person-ask.ts";
 import type { ConsentDecision } from "../host/consent-record.ts";
 
 export interface DisplayTool {
@@ -136,6 +137,8 @@ export type DisplayEntry = (
       answers?: { task: string; title: string; what: "answered" | "returned" };
       /** Told to the person in the middle of the turn (Tell, INV-1853): a message in its own right, with the files it carried. */
       told?: true; files?: NonNullable<SaidRow["files"]>;
+      /** Inline multi-item decision checklist extracted from assistant prose (INV-2546). */
+      decisions?: AskCheckpoint[];
       /** When it was said, from the transcript; absent on entries written before it was kept. */
       at?: string;
       turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[];
@@ -288,7 +291,10 @@ export function toDisplayEntries(
       // not commentary: measured on 2026-11-13, 29 of 246 chat requests had their longest answer drawn as nothing.
       const told = saidHere(entry.turnId, "opening", text) ?? (entry.told === true || (owedOpening && calls.length > 0 && entry.silent === undefined));
       if (text && told) owedOpening = false;
-      if (text) push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...stamp(raw) });
+      if (text) {
+        const decisions = told ? askCheckpoints(text) : [];
+        push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
+      }
 
       const tools: DisplayTool[] = calls.map(block => ({
         ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
@@ -334,7 +340,8 @@ export function toDisplayEntries(
         const named = paths.filter((path): path is string => typeof path === "string" && path.startsWith("/")).map(path => ({ name: path.split("/").pop()!, path }));
         const files = row !== undefined ? row.files ?? [] : named;
         toldSoFar.set(turn, nth + 1);
-        push({ kind: "text", role: "assistant", text: row?.text ?? String(input.text ?? ""), told: true, ...(files.length > 0 ? { files } : {}), ...stamp(raw) });
+        const toldText = row?.text ?? String(input.text ?? ""), toldDecisions = askCheckpoints(toldText);
+        push({ kind: "text", role: "assistant", text: toldText, told: true, ...(files.length > 0 ? { files } : {}), ...(toldDecisions.length > 0 ? { decisions: toldDecisions } : {}), ...stamp(raw) });
       }
       awaiting = undefined;
       continue;
@@ -421,7 +428,8 @@ export function toDisplayEntries(
     if (ended !== undefined) { push({ kind: "status", what: ended, text, ...stamp(raw) }); continue; }
     // Where the host recorded what was said in this turn, text it did not record as a reply was not said to anyone.
     const reply = saidHere(entry.turnId, "reply", text);
-    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...stamp(raw) });
+    const decisions = reply === false ? [] : askCheckpoints(text);
+    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).

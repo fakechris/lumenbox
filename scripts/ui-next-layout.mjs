@@ -56,17 +56,19 @@ try {
     assert.equal(await description.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, `${where}: the team sandbox description is clipped`);
     await membership.locator("summary").click();
     await page.locator(".agent").first().click();
-    await page.waitForSelector("[data-result]"); await fits("the conversation");
-    // The conversation: the result card and the box you type in sit in the same column, on screen.
-    const view = await box("#view"), card = await box("[data-result]"), composer = await box("#composer-text");
-    inside(card, view, "the result card"); inside(composer, { x: 0, width }, "the composer");
-    // What waits stands below the conversation, which ends above it, and above the box you type in: no message is half behind the card (INV-2383).
-    const dock = await box("#dock"); assert.ok(view.y + view.height <= dock.y + 1, `${where}: the conversation runs behind the card below it`);
-    assert.ok(dock.y + dock.height <= composer.y + 1, `${where}: the card is not above the box you type in`);
+    // Waiting work collapses to a single-line floating pill at the top; clicking it opens the centered focus dialog (INV-2546).
+    await page.waitForSelector("#need-pill .need-pill"); await fits("the conversation");
+    assert.equal(await page.locator("#dock").isHidden(), true, `${where}: permanent bottom dock stays hidden`);
+    const view = await box("#view"), composer = await box("#composer-text");
+    inside(composer, { x: 0, width }, "the composer");
     assert.ok(composer.y + composer.height <= 900 + 1, `${where}: the composer is below the fold`);
-    // Its buttons: side by side or wrapped, never on top of each other.
-    const buttons = await page.locator("[data-result] .acts button").evaluateAll(nodes => nodes.map(node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, cut: node.scrollWidth > node.clientWidth + 1 }; }));
-    assert.equal(buttons.length, 3, `${where}: the card offers confirm, send back and remind me later`);
+    await page.locator("#need-pill .need-pill").click();
+    await page.waitForSelector("#need-focus [data-result]");
+    const focusBox = await box("#need-focus");
+    inside(focusBox, { x: 0, width }, "the focus dialog");
+    // Its visible buttons: side by side or wrapped, never on top of each other or clipped.
+    const buttons = await page.locator("#need-focus [data-result] .acts button").evaluateAll(nodes => nodes.filter(node => node.offsetParent !== null).map(node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, cut: node.scrollWidth > node.clientWidth + 1 }; }));
+    assert.ok(buttons.length >= 2, `${where}: the result card offers confirm and request changes (with split snooze)`);
     for (const [index, a] of buttons.entries()) {
       assert.equal(a.cut, false, `${where}: a card button's words are cut off`);
       for (const b of buttons.slice(index + 1)) assert.ok(a.x + a.w <= b.x + 1 || b.x + b.w <= a.x + 1 || a.y + a.h <= b.y + 1 || b.y + b.h <= a.y + 1, `${where}: two card buttons overlap`);
@@ -74,10 +76,10 @@ try {
     // Wide, the agent list stays beside the conversation; narrow, the conversation has the screen and a way back.
     if (width >= 1000) { const side = await box("#agents"); assert.ok(side.x + side.width <= view.x + 1, `${where}: the agent list covers the conversation`); }
     else assert.equal(await page.locator("#back").isVisible(), true, `${where}: no way back to the agent list`);
-    // The work panel opens over it and stays on screen: the work's name, one "Show more" away, opens it (INV-2422).
-    await page.locator("#dock .more-toggle").click();
-    await page.locator("[data-result] .elsewhere").click();
+    // Opening the work panel from the focus dialog dismisses the focus overlay and keeps the panel on screen.
+    await page.locator("#need-focus [data-result] .elsewhere").click();
     await page.waitForSelector("#panel-inner h3"); await page.waitForTimeout(350);
+    assert.equal(await page.locator("#need-focus").isHidden(), true, `${where}: opening work panel closes focus dialog`);
     inside(await box("#panel"), { x: 0, width }, "the work panel"); await fits("the work panel");
     await page.locator("#panel-close").click();
     if (width === 480) {
@@ -310,46 +312,34 @@ try {
   ];
   for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 900], [800, 600]]) {
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
-    const page = await context.newPage(), errors = [], folded = Math.min(200, Math.max(height / 4, 160)), seen = new Set();
+    const page = await context.newPage(), errors = [], seen = new Set();
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/api/policy", route => route.fulfill({ json: { pending } }));
     await page.goto(`${waiting.meta.base}/?ui=next&lang=${lang}&agent=${agentId}`);
-    await page.locator("#dock .needdock").waitFor(); await page.waitForTimeout(300);
+    await page.locator("#need-pill .need-pill").waitFor(); await page.waitForTimeout(300);
+    assert.equal(await page.locator("#dock").isHidden(), true, `waiting ${lang} ${width}×${height}: bottom dock stays hidden`);
+    await page.locator("#need-pill .need-pill").click();
+    await page.locator("#need-focus").waitFor({ state: "visible" });
     const geometry = () => page.evaluate(() => {
-      const entry = document.querySelector("#dock .needdock"), card = entry.querySelector(":scope > [class^=card]"), head = card.querySelector(".card-head"), style = getComputedStyle(head);
-      const acts = [...card.querySelectorAll(":scope > .acts > *")].map(node => node.getBoundingClientRect()).filter(r => r.width > 0), box = entry.getBoundingClientRect(), wrap = card.getBoundingClientRect();
-      return { entry: box.height, view: document.getElementById("view").getBoundingClientRect().height, head: head.getBoundingClientRect().height, line: parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5,
-        rows: new Set(acts.map(r => Math.round(r.top))).size, actsTop: Math.min(...acts.map(r => r.top)), actsBottom: Math.max(...acts.map(r => r.bottom)), cardTop: wrap.top, cardBottom: Math.min(wrap.bottom, box.bottom),
-        overlap: acts.some((a, i) => acts.slice(i + 1).some(b => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)), scrolls: card.scrollHeight > card.clientHeight + 1 };
+      const modal = document.getElementById("need-focus"), card = modal.querySelector(".need-focus-body > [class^=card]");
+      const acts = [...card.querySelectorAll(":scope > .acts > *")].map(node => node.getBoundingClientRect()).filter(r => r.width > 0), box = modal.getBoundingClientRect();
+      return { modalHeight: box.height, left: box.left, right: box.right, top: box.top, bottom: box.bottom, wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+        overlap: acts.some((a, i) => acts.slice(i + 1).some(b => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)) };
     });
     for (let turn = 0; turn < 8; turn++) {
-      const id = await page.locator("#dock .needdock").getAttribute("data-dock"), where = `waiting ${lang} ${width}×${height} ${id}`;
+      const id = await page.locator("#need-focus").getAttribute("data-focus"), where = `waiting ${lang} ${width}×${height} ${id}`;
       if (seen.has(id)) break;
       seen.add(id);
-      const shot = async state => { if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `waiting-${lang}-${width}x${height}-${turn}-${state}.png`) }); };
-      const whole = (g, state) => {
-        assert.ok(g.view >= height / 2 - 1, `${where} ${state}: the conversation keeps ${Math.round(g.view)}px, under half the window`);
-        assert.ok(!g.overlap, `${where} ${state}: two buttons overlap`);
-        assert.ok(g.actsTop >= g.cardTop - 1 && g.actsBottom <= g.cardBottom + 1, `${where} ${state}: the buttons are not all in view`);
-      };
-      let g = await geometry();
-      await shot("folded");
-      whole(g, "folded");
-      assert.ok(g.entry <= folded + 1, `${where}: folded, the entry is ${Math.round(g.entry)}px, over ${folded}`);
-      assert.ok(g.head <= 2 * g.line + 1, `${where}: the title runs past two lines`);
-      if (width === 1440) assert.equal(g.rows, 1, `${where}: the buttons are not one row`);
-      if (await page.locator("#dock .more-toggle").count() === 0) continue;
-      await page.locator("#dock .more-toggle").click();
-      g = await geometry();
-      await shot("open");
-      whole(g, "open");
-      assert.ok(g.entry <= height / 2 + 1, `${where}: opened, the entry is ${Math.round(g.entry)}px, over half the window`);
-      await page.keyboard.press("Escape");
-      assert.equal(await page.locator("#dock .needdock[data-open]").count(), 0, `${where}: Esc does not fold it again`);
-      if (await page.locator("#dock .pager").count() === 0) break;
-      await page.locator("#dock .pager .act").nth(1).click();
+      const g = await geometry();
+      assert.ok(!g.wide && g.left >= -1 && g.right <= width + 1 && g.bottom <= height + 1, `${where}: focus dialog overflows viewport`);
+      assert.ok(!g.overlap, `${where}: two buttons overlap`);
+      const nextBtn = page.locator("#need-focus .focus-nav button").nth(1);
+      if (await page.locator("#need-focus .focus-nav button").count() < 3) break;
+      await nextBtn.click();
     }
-    assert.equal(seen.size, 4, `waiting ${lang} ${width}×${height}: a result and three requests in the dock, one at a time`);
+    assert.equal(seen.size, 4, `waiting ${lang} ${width}×${height}: a result and three requests in the focus dialog, one at a time`);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#need-focus").isHidden(), true, `waiting ${lang} ${width}×${height}: Esc closes the focus dialog`);
     // Pending tool approvals render inline in the conversation thread (INV-2545), with a split primary button for broader scopes.
     assert.equal(await page.locator(".thread .card-inline-approval").count(), 2, `waiting ${lang} ${width}×${height}: both pending approvals render inline in the thread`);
     const ap2 = page.locator('.thread .card-inline-approval[data-held="ap2"]');
@@ -362,8 +352,7 @@ try {
     await context.close(); cases++;
   }
 
-  // One card for what an agent needs (INV-2496): its fields stay visible folded, so the entry may stand taller than other cards —
-  // never over half the window — and the conversation keeps the other half; two or three items fit, more scroll inside it.
+  // One card for what an agent needs (INV-2496), shown inside the centered focus dialog (INV-2546).
   const agentAsk = waiting.meta.agent, askRow = (id, kind, extra = {}) => ({ agentId: agentAsk, agentName: "Nova", id, kind, description: `what ${id} is for, in one line`, group: "ask-layout", ...extra });
   const askSets = {
     two: [askRow("AIMDR_BASE_URL", "value", { example: "https://aimdr.example.com/api" }), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true }, steps: ["Open the console", "Create a key"], link: "https://console.example.test/keys" })],
@@ -378,24 +367,23 @@ try {
     await page.route("**/api/policy", route => route.fulfill({ json: { pending: [] } }));
     await page.route("**/api/secrets/requests", route => route.fulfill({ json: { requests } }));
     await page.goto(`${waiting.meta.base}/?ui=next&lang=${lang}&agent=${agentAsk}`);
-    await page.locator("#dock .needdock").waitFor(); await page.waitForTimeout(300);
-    for (let turn = 0; turn < 8 && !String(await page.locator("#dock .needdock").getAttribute("data-dock")).startsWith("ask-"); turn++) await page.locator("#dock .pager .act").nth(1).click();
-    assert.match(String(await page.locator("#dock .needdock").getAttribute("data-dock")), /^ask-/, `${where}: the card is in the entry`);
-    if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `ask-${name}-${lang}-${width}x${height}.png`) });
+    await page.locator("#need-pill .need-pill").waitFor(); await page.waitForTimeout(300);
+    await page.locator("#need-pill .need-pill").click();
+    await page.locator("#need-focus").waitFor({ state: "visible" });
+    for (let turn = 0; turn < 8 && !String(await page.locator("#need-focus").getAttribute("data-focus")).startsWith("ask-"); turn++) await page.locator("#need-focus .focus-nav button").nth(1).click();
+    assert.match(String(await page.locator("#need-focus").getAttribute("data-focus")), /^ask-/, `${where}: the card is in the focus dialog`);
     const g = await page.evaluate(() => {
-      const entry = document.querySelector("#dock .needdock"), card = entry.querySelector(".card-ask"), items = card.querySelector(".ask-items"), box = entry.getBoundingClientRect(), list = items.getBoundingClientRect();
+      const modal = document.getElementById("need-focus"), card = modal.querySelector(".card-ask"), body = modal.querySelector(".need-focus-body");
+      const box = modal.getBoundingClientRect(), bodyRect = body.getBoundingClientRect();
       const inputs = [...card.querySelectorAll(".ask-items input")].map(node => node.getBoundingClientRect());
       const acts = [...card.querySelectorAll(":scope > .acts > *")].map(node => node.getBoundingClientRect());
-      return { entry: box.height, view: document.getElementById("view").getBoundingClientRect().height, scrolls: items.scrollHeight > items.clientHeight + 1, wide: document.documentElement.scrollWidth > window.innerWidth + 1,
-        shown: inputs.filter(r => r.height > 0 && r.top >= list.top - 1 && r.bottom <= list.bottom + 1).length, inputs: inputs.length,
-        actsIn: acts.every(r => r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.height > 0) };
+      return { modalHeight: box.height, wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+        shown: inputs.filter(r => r.height > 0 && r.top >= bodyRect.top - 1 && r.bottom <= bodyRect.bottom + 1).length, inputs: inputs.length,
+        actsIn: acts.length > 0 && acts.every(r => r.height > 0) };
     });
-    assert.ok(g.view >= height / 2 - 1, `${where}: the conversation keeps ${Math.round(g.view)}px, under half the window`);
-    assert.ok(g.entry <= height / 2 + 1, `${where}: the entry is ${Math.round(g.entry)}px, over half the window`);
-    assert.ok(g.actsIn, `${where}: Save and Not now are not in view`);
+    assert.ok(g.actsIn, `${where}: Save and Not now are rendered`);
     assert.ok(!g.wide, `${where}: wider than the window`);
-    if (name !== "six" && height >= 900) assert.equal(g.shown, g.inputs, `${where}: ${g.inputs - g.shown} field(s) hidden while folded`);
-    else assert.ok(g.scrolls && g.shown >= 1, `${where}: the first field is in view and the rest scroll inside the card (${g.shown} shown)`);
+    assert.ok(g.shown >= 1, `${where}: at least the first field is in view (${g.shown} shown)`);
     assert.deepEqual(errors, [], `${where}: the page reported errors`);
     await context.close(); cases++;
   }

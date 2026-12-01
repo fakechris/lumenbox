@@ -234,6 +234,7 @@ function foldKey(summary) {
 }
 function keepEdits(view) {
   var kept = { fields: {}, open: new Set() };
+  if (!view) return kept;
   eachField(view, function (node, key) {
     if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked, focus: document.activeElement === node, at: node.selectionStart };
   });
@@ -241,6 +242,7 @@ function keepEdits(view) {
   return kept;
 }
 function restoreEdits(view, kept) {
+  if (!view || !kept) return;
   view.querySelectorAll("details > summary").forEach(function (summary) { if (kept.open.has(foldKey(summary))) summary.parentNode.open = true; });
   eachField(view, function (node, key) {
     var was = kept.fields[key];
@@ -253,9 +255,9 @@ function restoreEdits(view, kept) {
 
 function render() {
   var view = $("view"), drawing = [next.view, settings.pane, next.view === "chat" ? chat.agentId + "/" + chat.conversation : ""].join("|");
-  var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock"))] : null; // the card below the conversation holds fields too
+  var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock")), keepEdits($("need-focus"))] : null; // cards in the dock or focus dialog hold fields too
   next.drawn = drawing;
-  try { renderView(view); } finally { if (kept) { restoreEdits(view, kept[0]); restoreEdits($("dock"), kept[1]); } }
+  try { renderView(view); } finally { if (kept) { restoreEdits(view, kept[0]); restoreEdits($("dock"), kept[1]); restoreEdits($("need-focus"), kept[2]); } }
 }
 
 function renderView(view) {
@@ -347,6 +349,7 @@ function readViewAddress() {
 }
 
 function selectView(view, pane) {
+  if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   next.view = view; settings.pane = view === "settings" ? settingsPane(pane) : "";
   if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
@@ -395,7 +398,7 @@ function nextStart() {
   panelStart();
   // A field the person touched is theirs until it is sent or the view changes.
   ["input", "change"].forEach(function (kind) {
-    [$("view"), $("dock")].forEach(function (root) { root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
+    [$("view"), $("dock"), $("need-focus")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
   });
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's

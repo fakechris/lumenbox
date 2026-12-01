@@ -568,3 +568,19 @@ test("where the host recorded what the agent said in a turn, that record decides
     assert.equal(replyForMessage(entries, "m1"), "Note to self: rerun with -O2.\n\nThe second one, by about 3x.", "which the transcript alone gets wrong");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("assistant replies with markdown checklists carry parsed decisions for inline strikethrough (INV-2546)", () => {
+  const display = toDisplayEntries(
+    [
+      { role: "user", text: "What needs my call?", fromPerson: true, at: "2026-12-01T00:00:00Z" },
+      { role: "assistant", text: "Two items:\n- [x] Mac signing — use ad-hoc\n- [ ] Replace 0.4.19 dmg", at: "2026-12-01T00:00:05Z" },
+    ],
+    [],
+  );
+  const reply = display.find(entry => entry.kind === "text" && entry.role === "assistant");
+  assert.ok(reply && reply.kind === "text");
+  assert.deepEqual(reply.decisions, [
+    { title: "Mac signing", note: "use ad-hoc", addressed: true },
+    { title: "Replace 0.4.19 dmg", addressed: false },
+  ]);
+});

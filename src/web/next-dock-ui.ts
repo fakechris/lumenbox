@@ -119,10 +119,17 @@ function foldDock(event) {
 }
 
 /**
- * The entry stands between the conversation and the box you type in, outside what scrolls: the conversation ends above it, so no
- * message is half under it, and the order a key reaches them is the order they are read in, thread → card → box.
+ * Waiting items now surface through the top floating pill and centered focus popover (next-focus-ui.ts, INV-2546),
+ * so the permanent bottom dock box stays hidden unless the focus layer is absent.
  */
-function placeDock(dock) { var bar = $("dock"); bar.replaceChildren(); bar.hidden = !dock; if (dock) bar.appendChild(dock); }
+function placeDock(dock, agent) {
+  var bar = $("dock");
+  if (typeof renderFocusNeed === "function" && renderFocusNeed(agent)) {
+    bar.replaceChildren(); bar.hidden = true;
+    return;
+  }
+  bar.replaceChildren(); bar.hidden = !dock; if (dock) bar.appendChild(dock);
+}
 
 /**
  * Jumping to the newest message and back where the person was reading (INV-2411).
@@ -244,6 +251,7 @@ function dockStart() {
   if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
   if (window.ResizeObserver) new ResizeObserver(function () { if (atEnd && next.view === "chat") view.scrollTop = view.scrollHeight; syncJump(); }).observe(view);
   document.addEventListener("keydown", foldDock);
+  if (typeof focusStart === "function") focusStart();
 }
 
 /**
@@ -306,6 +314,17 @@ function consentLine(entry) {
     exact = el("code", "card-code", entry.detail); box.appendChild(exact);
   });
   box.appendChild(line);
+  if (entry.decision === "expired" && typeof postJson === "function") {
+    var retry = el("button", "act", t("ui.next.act.retry"));
+    retry.type = "button";
+    retry.addEventListener("click", function () {
+      retry.disabled = true;
+      var text = t("ui.next.need.retryPrompt", { title: consentWords(entry) });
+      postJson("/api/prompt", { agent: chat.agentId, conversation: chat.conversation, text: text })
+        .then(function () { loadThread(); }, function (error) { retry.disabled = false; failed(error); });
+    });
+    box.appendChild(retry);
+  }
   if (entry.reason) box.appendChild(el("div", "why", t("ui.next.consent.reason", { reason: clip(entry.reason, 300) })));
   return box;
 }
@@ -370,17 +389,20 @@ function typedAnswers() {
   return rows.sort(function (a, b) { return String(asked(b)).localeCompare(String(asked(a))); })[0] || null;
 }
 
-/** The work a typed reply is about: only the card the person pressed Reply on, while it is on show. Otherwise the box is the conversation. */
+/** The work a typed reply is about: only the card the person pressed Reply on, while it still waits. Otherwise the box is the conversation. */
 function replyTarget() {
   var agent = next.agents[chat.agentId];
   if (next.view !== "chat" || !agent || chat.find || !need.replying) return null;
-  var row = dockShown(agent).entry && dockShown(agent).entry.row;
-  return row && need.replying === row.id ? row : null;
+  var shown = dockShown(agent), row = shown.entry && shown.entry.row;
+  if (row && need.replying === row.id) return row;
+  var found = (shown.entries || []).filter(function (entry) { return entry.row && entry.row.id === need.replying; })[0];
+  return found ? found.row : null;
 }
 
-/** Reply, pressed on a card: the box below answers that card until it is sent, × or Esc. */
+/** Reply, pressed on a card: closes any focus overlay so the composer is reachable and binds the box to that card until sent, × or Esc. */
 function replyOn(row) {
   need.replying = row.id; if (row.assigneeId) need.page[row.assigneeId] = row.id;
+  if (need.focusOpen) need.focusOpen = false;
   render(); $("composer-text").focus();
 }
 function stopReplying() { if (!need.replying) return false; need.replying = ""; renderReplyTo(); return true; }

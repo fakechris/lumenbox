@@ -25,8 +25,8 @@ import { ASK_SENTENCES, askProse } from "../host/person-ask.ts";
 
 export const NEXT_NEED_JS = `
 var ASK_ORDER = ${JSON.stringify(ASK_SENTENCES)};
-/** refusing: the request being refused, while a reason may be typed; previews: files opened on a card; page, replying and open: next-dock-ui.ts. */
-var need = { refusing: "", previews: {}, page: {}, replying: "", open: "" };
+/** refusing: the request being refused, while a reason may be typed; previews: files opened on a card; page, replying, open and focusOpen: next-dock-ui.ts / next-focus-ui.ts. */
+var need = { refusing: "", previews: {}, page: {}, replying: "", open: "", focusOpen: false };
 ${askProse.toString()}
 
 /** Whether the person put this work off: nothing asks about it again until then. */
@@ -186,12 +186,39 @@ function needActs(box, row, reply) {
       acts.appendChild(did);
     } else if (reply) acts.appendChild(replyBelow(row)); // asked for words, you reply, as in any chat: no "Done" (INV-2384)
   } else if (family === "release") {
-    // The two outcomes in the agent's words where it named them ("Send it", "Don't send"); the plain pair where it did not.
-    var yes = el("button", "act-primary", options[0] || t("ui.next.act.approve")), refuse = el("button", "act", options[1] || t("ui.next.act.deny"));
+    // The two outcomes in the agent's words where it named them ("Send it", "Don't send"); secondary split button folds Remind me later (INV-2546).
+    var yes = el("button", "act-primary", options[0] || t("ui.next.act.approve"));
+    var split = el("span", "split-act"), refuse = el("button", "act", options[1] || t("ui.next.act.deny"));
+    var caret = el("button", "act", "▾"), menu = el("div", "split-menu");
+    if (refuse.classList && refuse.classList.add) refuse.classList.add("split-main");
+    if (caret.classList && caret.classList.add) caret.classList.add("split-caret");
     yes.title = t("ui.next.need.title.yes", { name: name }); refuse.title = t("ui.next.need.title.no", { name: name });
+    refuse.type = "button"; caret.type = "button";
+    caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", "false");
+    caret.setAttribute("aria-label", t("ui.next.need.moreActions"));
+    menu.setAttribute("role", "menu"); menu.hidden = true;
     yes.addEventListener("click", function () { sayNeed(row, options[0] || t("ui.next.act.approve")).catch(failed); });
     refuse.addEventListener("click", function () { need.refusing = row.id; render(); if (panel.taskId === row.id) renderPanel(); });
-    acts.appendChild(yes); acts.appendChild(refuse);
+    caret.addEventListener("click", function (event) {
+      if (event && event.stopPropagation) event.stopPropagation();
+      if (!menu.childNodes.length && typeof nextLaterTimes === "function") {
+        nextLaterTimes(new Date()).forEach(function (time) {
+          var when = el("button", "", t("ui.next.later." + time.key));
+          when.type = "button"; when.setAttribute("role", "menuitem");
+          when.addEventListener("click", function () {
+            menu.hidden = true;
+            var until = new Date(time.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+            postJson("/api/tasks/update", { id: row.id, snoozeUntil: time.at }).then(function () {
+              toast(t("ui.next.done.snoozed", { when: until })); if (panel.taskId === row.id) loadPanel(); refreshSoon();
+            }, failed);
+          });
+          menu.appendChild(when);
+        });
+      }
+      var openNow = menu.hidden; menu.hidden = !openNow; caret.setAttribute("aria-expanded", String(openNow));
+    });
+    split.appendChild(refuse); split.appendChild(caret); split.appendChild(menu);
+    acts.appendChild(yes); acts.appendChild(split);
   } else {
     options.forEach(function (option) {
       var pick = el("button", "act", option);
@@ -206,7 +233,7 @@ function needActs(box, row, reply) {
     answer.addEventListener("click", function () { replyOn(row); });
     acts.appendChild(answer);
   }
-  acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); refreshSoon(); }));
+  if (family !== "release") acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); refreshSoon(); }));
   box.appendChild(acts);
 }
 

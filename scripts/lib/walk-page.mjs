@@ -27,6 +27,8 @@ export function read(page) {
     }));
     const needs = document.getElementById("needs");
     const dock = document.querySelector("#dock .needdock");
+    const focus = document.getElementById("need-focus"), focusOpen = shown(focus);
+    const pill = document.querySelector("#need-pill .need-pill");
     // The visible words with what is shown as code taken out: the exact text of a consent is JSON on purpose.
     const code = [...document.querySelectorAll("code, pre")].map(node => node.innerText).filter(Boolean);
     let visible = document.body.innerText || "";
@@ -34,7 +36,9 @@ export function read(page) {
     const lines = selector => [...document.querySelectorAll(selector)].map(textOf);
     return {
       bubbles, visible, needsText: shown(needs) ? textOf(needs) : "",
-      dock: dock ? { id: dock.dataset.dock, text: textOf(dock), all: (dock.textContent || "").replace(/\s+/g, " "), height: dock.getBoundingClientRect().height, open: dock.hasAttribute("data-open") } : null,
+      needPill: shown(pill) ? textOf(pill) : "",
+      dock: focusOpen ? { id: focus.dataset.focus || "", text: textOf(focus), all: (focus.textContent || "").replace(/\s+/g, " "), height: focus.getBoundingClientRect().height, open: true }
+        : (dock ? { id: dock.dataset.dock, text: textOf(dock), all: (dock.textContent || "").replace(/\s+/g, " "), height: dock.getBoundingClientRect().height, open: dock.hasAttribute("data-open") } : null),
       view: rect("view"), dockBar: rect("dock"), composer: rect("composer-text"), height: innerHeight,
       live: lines(".livebar"), receipts: lines(".thread .receipt"), consents: lines(".thread .consent"), asks: lines(".thread .ask"),
       approvals: [...document.querySelectorAll(".thread .card-inline-approval")].map(node => ({ id: node.dataset.held || "", text: textOf(node), all: (node.textContent || "").replace(/\s+/g, " ") })),
@@ -42,7 +46,7 @@ export function read(page) {
       send: textOf(document.getElementById("composer-send")), unread: document.querySelectorAll(".unread-mark").length,
       sidebar: textOf(document.getElementById("agents")),
       // The words this walk's cards and lines put in front of the person, for the language check.
-      produced: [...document.querySelectorAll("#dock .needdock, .thread .card-inline-approval, .thread .receipt, .thread .consent, .thread .ask, .livebar, #reply-to, #needs")].map(node => {
+      produced: [...document.querySelectorAll("#dock .needdock, #need-pill, #need-focus, .thread .card-inline-approval, .thread .receipt, .thread .consent, .thread .ask, .livebar, #reply-to, #needs")].map(node => {
         const copy = node.cloneNode(true); for (const n of copy.querySelectorAll("code, pre, .quote")) n.remove(); return (copy.innerText || copy.textContent || "").trim();
       }).filter(Boolean),
     };

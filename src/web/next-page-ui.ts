@@ -56,6 +56,7 @@ import { NEXT_CARDS_CSS, NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
+import { NEXT_FOCUS_CSS, NEXT_FOCUS_JS } from "./next-focus-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
@@ -433,7 +434,7 @@ export const NEXT_HTML = `<!doctype html>
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
-${NEXT_DOCK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
+${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
 </head>
 <body>
 <script>
@@ -447,7 +448,11 @@ ${NEXT_DOCK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
 <nav class="side" aria-label="{{ui.next.nav.label}}">
   <div class="brand"><span class="logo" aria-hidden="true">L</span>{{ui.next.title}}</div>
   <div id="box-members" hidden></div>
-  <button class="needs" id="needs" data-nav="inbox" hidden></button>
+  <div class="side-needs-box" id="needs-box" hidden>
+    <button class="needs" id="needs" data-nav="inbox" hidden></button>
+    <div class="side-needs-list" id="needs-list" hidden></div>
+    <div class="side-needs-meta" id="needs-meta" hidden></div>
+  </div>
   <div class="side-add"><button id="agent-new" hidden aria-label="{{ui.next.member.add}}" title="{{ui.next.member.add}}">+</button></div>
   <div class="teams" id="teams" hidden></div>
   <div class="agents" id="agents"></div>
@@ -483,6 +488,7 @@ ${NEXT_DOCK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
     </div>
   </header>
   <div class="localband" id="local-band" hidden></div>
+  <div class="need-pill-bar" id="need-pill" hidden></div>
   <div class="find" id="find" hidden>
     <input id="find-text" placeholder="{{ui.next.thread.findPlaceholder}}" aria-label="{{ui.next.thread.find}}">
     <span class="why" id="find-count"></span>
@@ -507,6 +513,8 @@ ${NEXT_DOCK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
   <header><span class="tabs"><button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button><button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button></span><button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button></header>
   <div class="screen-body" id="screen-body"></div>
 </aside>
+<div class="need-scrim" id="need-scrim" hidden></div>
+<div class="need-focus" id="need-focus" role="dialog" aria-modal="true" hidden></div>
 <div class="scrim" id="scrim" hidden></div>
 <aside class="panel" id="panel" aria-label="{{ui.next.panel.label}}" hidden>
   <header><span class="chip" id="panel-chip"></span><span class="when" id="panel-who"></span>
@@ -549,7 +557,7 @@ function postJson(path, body) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       // What was typed has been sent: the next redraw shows what the server holds (render in next-views-ui.ts).
-      document.querySelectorAll("#view [data-edited]").forEach(function (node) { delete node.dataset.edited; });
+      document.querySelectorAll("#view [data-edited], #need-focus [data-edited]").forEach(function (node) { delete node.dataset.edited; });
       return data;
     });
   });
@@ -615,6 +623,7 @@ ${NEXT_ASK_JS}
 ${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
 ${NEXT_DOCK_JS}
+${NEXT_FOCUS_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
 nextStart();

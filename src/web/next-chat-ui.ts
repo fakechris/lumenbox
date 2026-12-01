@@ -42,12 +42,21 @@ function agentRow(agent) {
   var title = el("div", "title-row"); title.appendChild(el("span", "title", agent.name));
   // The one that answers this person's direct messages in a chat channel (INV-2221).
   if (settings.me && settings.me.homeAgentId === agent.id) { var mark = el("span", "home-mark", t("ui.next.agent.home")); mark.title = t("ui.next.member.isHome"); title.appendChild(mark); }
+  var deliverables = (next.rows || []).filter(function (row) { return row.assigneeId === agent.id && typeof nextStateOf === "function" && nextGroupOf(nextStateOf(row).key) !== "done"; })
+    .reduce(function (sum, row) { return sum + ((row.deliverables && row.deliverables.length) || 0); }, 0);
+  if (deliverables > 0) {
+    var badge = el("span", "deliver-mark", "📎" + deliverables);
+    badge.title = t("ui.next.agent.deliverables", { n: deliverables });
+    title.appendChild(badge);
+  }
   body.appendChild(title);
-  body.appendChild(lineNode("role", memberLine(agent))); // what it asks of the person, else what it says it is doing (next-line-ui.ts)
+  var owes = agentOwes(agent), roleLine = lineNode("role", memberLine(agent));
+  if (owes && roleLine.classList && roleLine.classList.add) roleLine.classList.add("role-warn");
+  body.appendChild(roleLine); // blocker highlighted in warn tone (INV-2546)
   row.appendChild(el("span", "who", initial(agent.name)));
   row.appendChild(body);
   if (member.paused[agent.id]) row.appendChild(el("span", "chip", t("ui.next.agent.paused")));
-  else if (agentOwes(agent)) row.appendChild(el("span", "chip-need", t("ui.next.agent.needs")));
+  else if (owes) row.appendChild(el("span", "chip-need", t("ui.next.agent.needs")));
   else if (agent.running) row.appendChild(el("span", "dot"));
   else if (agent.facts && agent.facts.unreadCount) row.appendChild(el("span", "count", agent.facts.unreadCount));
   row.addEventListener("click", function () { openChat(agent.id); });
@@ -77,15 +86,22 @@ function renderSide() {
   });
   if (!sandboxes.length) here.forEach(function (agent) { list.appendChild(agentRow(agent)); });
   boxNotice();
-  var needs = $("needs");
-  needs.hidden = next.mine.length === 0;
-  needs.textContent = t("ui.next.side.needs", { n: next.mine.length });
+  if (typeof renderSideNeeds === "function") renderSideNeeds();
+  else {
+    var needs = $("needs");
+    needs.hidden = next.mine.length === 0;
+    needs.textContent = t("ui.next.side.needs", { n: next.mine.length });
+  }
 }
 
 function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
-  if (agentId !== chat.agentId) { chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {}; if (typeof clearChatJump === "function") clearChatJump(); }
+  if (agentId !== chat.agentId) {
+    chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
+    if (typeof need !== "undefined") need.focusOpen = false;
+    if (typeof clearChatJump === "function") clearChatJump();
+  }
   chat.agentId = agentId;
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
@@ -178,6 +194,9 @@ function bubble(entry, bare) {
     card.href = file.deliverable ? "/api/tasks/deliverable?task=" + encodeURIComponent(file.deliverable.task) + "&id=" + encodeURIComponent(file.deliverable.id) : "/api/file?download=1&path=" + encodeURIComponent(file.path || "");
     node.appendChild(card);
   });
+  if (entry.role === "assistant" && entry.decisions && entry.decisions.length && typeof renderDecisionCheckpoints === "function") {
+    renderDecisionCheckpoints(node, entry.decisions);
+  }
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   return node;
@@ -350,8 +369,8 @@ function renderThread(view) {
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
   var mine = next.rows.filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
-  // All of it is one entry at the end of the conversation, and what was settled is a line among what was said (next-dock-ui.ts).
-  var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null);
+  // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
+  var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body");
     body.appendChild(el("div", "title", row.title)); body.appendChild(lineNode("why", reasonOf(row)));
@@ -370,8 +389,9 @@ function renderThread(view) {
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
-  if (lastAsk && chat.expired[lastAsk.question.question]) thread.appendChild(el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
-  else if (lastAsk && !chat.live && questionWaits()) thread.appendChild(askCard(lastAsk, agent));
+  if (lastAsk && chat.expired[lastAsk.question.question]) {
+    thread.appendChild(typeof expiredAskCard === "function" ? expiredAskCard(lastAsk, agent) : el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
+  } else if (lastAsk && !chat.live && questionWaits()) thread.appendChild(askCard(lastAsk, agent));
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
