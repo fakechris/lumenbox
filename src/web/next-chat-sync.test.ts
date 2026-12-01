@@ -73,6 +73,7 @@ test("switching conversations rejects the old response even on the same agent", 
 
 test("snapshot replay coalesces lifecycle reads without dropping later buffered events", async () => {
   const f = fixture(); f.c.loadThread();
+  f.c.loadThread(); // Earlier history was requested while this window was still loading.
   f.event(2, { type: "steered" });
   f.event(3, { type: "text", delta: "B", textStart: 0, textEnd: 1 });
   await f.snapshot(1, [text("A"), user], 0);

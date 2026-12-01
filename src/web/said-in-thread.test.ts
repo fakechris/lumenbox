@@ -27,4 +27,24 @@ test("a delivered Tell survives snapshots before its slow tool batch has results
   ];
   const projection = toDisplayEntries(mixed, [], undefined, undefined, undefined, () => [{ ...said()[0]!, callId: "success", at: tied }]);
   assert.deepEqual(projection.filter(e => e.kind === "text").map(e => e.kind === "text" && e.text), ["A", "P", "B"], "a failed Tell is not an anchor for a later delivered Tell, even within one millisecond");
+
+  for (const withResults of [false, true]) {
+    const sameTime = "2026-12-01T00:00:05Z";
+    const entries = [
+      { role: "user", text: "A", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:00Z" },
+      { role: "assistant", kind: "blocks", turnId: "turn", at: sameTime, blocks: [{ type: "tool_use", id: "success", name: "Tell", input: { text: "B" } }] },
+      ...(withResults ? [{ role: "user", kind: "results", turnId: "turn", at: sameTime, blocks: [{ type: "tool_result", tool_use_id: "success", content: "delivered" }] }] : []),
+      { role: "user", text: "P", fromPerson: true, turnId: "turn", at: sameTime },
+    ];
+    const result = toDisplayEntries(entries, [], undefined, undefined, undefined, () => [{ ...said()[0]!, callId: "success", at: sameTime }]);
+    assert.deepEqual(result.filter(e => e.kind === "text").map(e => e.kind === "text" && e.text), ["A", "B", "P"], withResults ? "results keep the Tell ahead of a later message at the same time" : "the call anchor keeps a Tell ahead before results arrive");
+  }
+
+  const backgroundRaw = [
+    { role: "user", text: "[from the host (host:audit)] Audit task t1: inspect.", host: true, turnId: "background", at: "2026-12-01T00:00:00Z" },
+    { role: "assistant", kind: "blocks", turnId: "background", at: "2026-12-01T00:00:01Z", blocks: [{ type: "tool_use", id: "tell", name: "Tell", input: { text: "B" } }] },
+  ];
+  const background = toDisplayEntries(backgroundRaw, [], undefined, undefined, undefined, () => [{ ...said()[0]!, turnId: "background", callId: "tell" }]);
+  assert.equal(background.some(e => e.kind === "tools" && e.background), true, "the source turn is classified as background");
+  assert.equal(background.find(e => e.kind === "text" && e.told)?.background, true, "the Tell keeps its tool-only turn's background classification");
 });

@@ -16,7 +16,7 @@ function chatSyncReset() {
 function chatReadBegin() {
   if (chatSync.key !== chatTarget()) chatSyncReset();
   if (chatSync.replaying) { chatSync.readAgain = true; return null; }
-  if (chatSync.phase === "reading") return null;
+  if (chatSync.phase === "reading") { chatSync.readAgain = true; return null; }
   chatSync.phase = "reading"; chatSync.pending = [];
   chatSync.live = chat.live ? Object.assign({}, chat.live) : null;
   var read = { key: chatSync.key, generation: ++chatSync.generation };
@@ -46,6 +46,11 @@ function chatReadFinish(read, snapshot, install) {
     chat.live = snapshot.live ? Object.assign({}, snapshot.live) : null;
     if (chat.live && typeof chat.live.doing === "object") chat.live.doing = chat.live.doing["{{@locale}}"] || chat.live.doing.en || "";
     if (chat.live && live && chat.live.executionId && chat.live.executionId === live.executionId && live.stopping) chat.live.stopping = true;
+    var sendNow = chat.pendingSendNow.get(chatSync.key);
+    if (sendNow) {
+      if (!chat.live || (sendNow.executionId && chat.live.executionId && sendNow.executionId !== chat.live.executionId)) chat.pendingSendNow.delete(chatSync.key);
+      else chat.live.interrupting = true;
+    }
   }
   pending.forEach(function (row) { chatApplyEvent(row.event, row.cursor); });
   chatSync.replaying = false;
@@ -65,10 +70,11 @@ function chatReadFailed(read) {
 function chatEvent(event, cursor) {
   if (!event) return;
   if (event.type === "reset") {
-    chatSyncReset(); chat.live = null; chat.liveSurfaces = {};
+    chatSyncReset(); chat.live = null; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
     if (chat.agentId && next.view === "chat") loadThread();
     return;
   }
+  chatSendNowEvent(event);
   // Agent-wide failure/interruption notices have no conversation; the bus always follows with scoped turn_finished.
   if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
   if (event.agentId !== chat.agentId || next.view !== "chat") return;

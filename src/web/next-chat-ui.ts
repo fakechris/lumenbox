@@ -10,6 +10,7 @@ import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 export const NEXT_CHAT_JS = `
 ${CHAT_SYNC_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
+  pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
@@ -228,11 +229,28 @@ function unreadBubbles(thread, agent) {
 function sendQueuedNow(messageId) {
   var live = chat.live;
   if (!live || live.stopping || live.interrupting || watchOnly()) return;
+  var pending = { key: chatTarget(), agentId: chat.agentId, conversation: chat.conversation, messageId: messageId, executionId: live.executionId };
+  chat.pendingSendNow.set(pending.key, pending);
   live.interrupting = true; render();
   postJson("/api/send-now", { agent: chat.agentId, conversation: chat.conversation, messageId: messageId }).catch(function (error) {
-    if (chat.live === live) { live.interrupting = false; render(); loadThread(); }
+    if (chat.pendingSendNow.get(pending.key) === pending) {
+      chat.pendingSendNow.delete(pending.key);
+      if (chatTarget() === pending.key) {
+        if (chat.live === live || (pending.executionId && chat.live && chat.live.executionId === pending.executionId)) chat.live.interrupting = false;
+        render(); loadThread();
+      }
+    }
     if (error.status !== 404) failed(error);
   });
+}
+function chatSendNowEvent(event) {
+  if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
+  var key = JSON.stringify([event.agentId, event.conversation || "main"]), pending = chat.pendingSendNow.get(key);
+  if (!pending) return;
+  if (event.type === "steered") {
+    if (Array.isArray(event.messageIds) && event.messageIds.indexOf(pending.messageId) < 0) return;
+    chat.pendingSendNow.delete(key);
+  } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") chat.pendingSendNow.delete(key);
 }
 function fold(summary, lines) {
   var box = el("details", "fold"), list = el("ul");
@@ -636,7 +654,8 @@ function applyChatEvent(event) {
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
-    if (chat.live && chat.live.interrupting) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
+    var pending = chat.pendingSendNow.get(chatTarget());
+    if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
     loadThread();
   }
   else if (event.type === "step_interrupted" && chat.live) {
