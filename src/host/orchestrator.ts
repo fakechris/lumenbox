@@ -268,6 +268,11 @@ export interface OrchestratorOptions {
 }
 
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
+function sameBoxIdentity(left: BoxClient["identity"], right: BoxClient["identity"]): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.protocol === right.protocol && JSON.stringify(left.build) === JSON.stringify(right.build);
+}
+
 export class TemplateVersionConflict extends Error {}
 
 /** The heartbeat cadence (INV-777). Parsed once; the text is ours, so a problem is a bug. */
@@ -1161,12 +1166,15 @@ export class Orchestrator {
    * A missing box is not fatal: agents still reason and message each other, they
    * just lose the computer and shell tools, and the prompt says so.
    */
-  async connectBox(): Promise<{ connected: boolean; detail: string }> {
+  async connectBox(): Promise<{ connected: boolean; detail: string; identityChanged?: boolean }> {
     if (this.options.useBox === false) {
       return { connected: false, detail: "box disabled by --no-box" };
     }
 
     const own = this.registry.box.id, previous = this.box;
+    const previousIdentity = this.boxClients.get(own)?.identity ?? this.boxIdentityObservations.get(own);
+    this.boxIdentityObservations.delete(own);
+    let provisioner: BoxProvisioner | undefined;
     let result: { connected: boolean; detail: string };
     try {
       if (this.options.boxClient !== undefined) {
@@ -1175,7 +1183,7 @@ export class Orchestrator {
         this.forgetDesktopsOf(own);
         result = { connected: true, detail: "box attached directly" };
       } else {
-        const provisioner = this.options.boxProvisioner ?? resolveBoxProvisioner();
+        provisioner = this.options.boxProvisioner ?? resolveBoxProvisioner();
         const client = await provisioner.connect();
         const health = await client.health();
         this.box = client;
@@ -1197,14 +1205,19 @@ export class Orchestrator {
         this.boxClients.delete(own);
         this.forgetDesktopsOf(own);
       }
+      if (provisioner instanceof AttachedBoxProvisioner && provisioner.observedIdentity !== undefined) this.boxIdentityObservations.set(own, provisioner.observedIdentity);
       result = { connected: false, detail: error instanceof Error ? error.message : String(error) };
     }
+    let identityChanged = !sameBoxIdentity(previousIdentity, this.boxClients.get(own)?.identity ?? this.boxIdentityObservations.get(own));
     for (const entry of this.registry.listBoxes()) {
       if (entry.id === own) continue;
-      await this.connectAttached(entry);
+      const attachedIdentity = this.boxClients.get(entry.id)?.identity ?? this.boxIdentityObservations.get(entry.id);
+      const wasConnected = this.boxClients.has(entry.id);
+      const attempt = await this.connectAttached(entry);
+      if (!wasConnected && !attempt.connected && !sameBoxIdentity(attachedIdentity, this.boxIdentityObservations.get(entry.id))) identityChanged = true;
     }
     void this.memoryMirror.syncAll(); this.boxConnected(own);
-    return result;
+    return identityChanged ? { ...result, identityChanged: true } : result;
   }
 
   /** Connects (or reconnects) one attached box from its record. Never throws; the outcome is returned and logged. */
@@ -1309,8 +1322,8 @@ export class Orchestrator {
    * when it stops answering; a dropped one is dialled again. Returns only the transitions,
    * so the caller can announce them once rather than every tick.
    */
-  async checkAttachedBoxes(): Promise<{ name: string; connected: boolean; detail: string }[]> {
-    const transitions: { name: string; connected: boolean; detail: string }[] = [];
+  async checkAttachedBoxes(): Promise<{ name: string; connected: boolean; detail: string; identityOnly?: boolean }[]> {
+    const transitions: { name: string; connected: boolean; detail: string; identityOnly?: boolean }[] = [];
     for (const entry of this.registry.listBoxes()) {
       if (entry.id === this.registry.box.id) continue;
       const client = this.boxClients.get(entry.id);
@@ -1328,8 +1341,10 @@ export class Orchestrator {
           if (this.attachedHealthy.delete(entry.id)) transitions.push({ name: entry.name, connected: false, detail });
         }
       }
+      const previousIdentity = this.boxIdentityObservations.get(entry.id);
       const attempt = await this.connectAttached(entry);
       if (attempt.connected) transitions.push({ name: entry.name, connected: true, detail: attempt.detail });
+      else if (!sameBoxIdentity(previousIdentity, this.boxIdentityObservations.get(entry.id))) transitions.push({ name: entry.name, connected: false, detail: attempt.detail, identityOnly: true });
     }
     return transitions;
   }

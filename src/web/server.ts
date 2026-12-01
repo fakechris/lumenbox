@@ -2515,15 +2515,19 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // that rebooted) is dialled again every tick and announced only on the change.
     void orchestrator.checkAttachedBoxes().then(transitions => {
       for (const change of transitions) {
-        log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
         const boxId = registry.boxByName(change.name)?.id ?? "";
+        if (change.identityOnly) {
+          if (boxId) broadcast({ type: "box_status", boxId });
+          continue;
+        }
+        log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
         broadcast({ type: "error", boxId, message: change.connected ? `Box ${change.name} is back.` : `Box ${change.name} stopped answering: ${change.detail}` });
         if (kubernetes && boxId) broadcast({ type: "box_status", boxId });
       }
     }).catch(() => {});
     if (!kubernetes || provisioner.kind === "attached") void keeper.tick().then(state => {
       const changed = state.connected !== box.connected; box = state;
-      if (changed) broadcast({ type: "box_status", boxId: registry.box.id });
+      if (changed || state.identityChanged) broadcast({ type: "box_status", boxId: registry.box.id });
     }).catch(error => log(`box watch: ${error instanceof Error ? error.message : String(error)}`));
   }, envNumber("AGENTBOX_BOX_WATCH_MS", 30_000));
   boxWatch.unref?.();
