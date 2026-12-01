@@ -1978,15 +1978,57 @@ test("an answered consent is one line saying what, for how long, who and when; p
   assert.deepEqual(card.kids.map(kid => kid.cls), ["", "more", "acts"], "folded, the action and its buttons; the rest one \"Show more\" away");
   for (const key of ["exact", "allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
 
-  // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
-  const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };
-  let policy = { pending: [{ id: "a1", agentId: "ada" }] as unknown[] };
-  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON,
-    Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : {}) }) as () => void;
-  loadCards(); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads, [], "still waiting: nothing to read again");
-  policy = { pending: [] }; loadCards(); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads, ["thread"]);
+  // A poll that began before another page's save can finish with its old snapshot; the queued poll catches up.
+  const reads: string[] = [], chat = { agentId: "ada" };
+  const firstApproval = { id: "a1", agentId: "ada" }, nextApproval = { id: "a2", agentId: "ada" };
+  const firstSecret = { id: "FAKE_KEY", group: "ask-old" }, nextSecret = { id: "FAKE_KEY", group: "ask-new" };
+  const firstHandover = { id: "h1", agentId: "ada" }, nextHandover = { id: "h2", agentId: "ada" };
+  type Snapshot = { policy: { pending: unknown[] }; secrets: { requests: unknown[] }; handover: { pending: unknown[] } };
+  let snapshot: Snapshot = { policy: { pending: [firstApproval] }, secrets: { requests: [firstSecret] }, handover: { pending: [firstHandover] } };
+  const calls: { path: string; resolve: (value: unknown) => void; value: unknown }[] = [];
+  const cards = { approvals: [] as unknown[], secrets: [] as unknown[], handovers: [] as unknown[] };
+  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, secretListSequence: 0, secretListError: false, cardRefreshInFlight: false, cardRefreshQueued: false,
+    render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON, Promise,
+    getJson: (path: string) => new Promise(resolve => {
+      const value = path === "/api/policy" ? snapshot.policy : path === "/api/secrets/requests" ? snapshot.secrets : snapshot.handover;
+      calls.push({ path, resolve, value });
+    }) }) as (invalidate?: boolean) => void;
+  const settleBatch = async (start: number) => {
+    const batch = calls.slice(start, start + 3);
+    assert.deepEqual(batch.map(call => call.path), ["/api/secrets/requests", "/api/policy", "/api/handover"]);
+    batch.forEach(call => { call.resolve(call.value); });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+
+  loadCards();
+  await settleBatch(0);
+  assert.deepEqual(cards.approvals.map(row => (row as typeof firstApproval).id), ["a1"]);
+  assert.deepEqual(cards.secrets.map(row => (row as typeof firstSecret).group), ["ask-old"]);
+  assert.deepEqual(cards.handovers.map(row => (row as typeof firstHandover).id), ["h1"]);
+  assert.deepEqual(reads, [], "an unchanged approval is still pending");
+
+  const polls: (() => void)[] = [];
+  const cardsStart = pageFunction("cardsStart", { loadCards, document: { visibilityState: "visible", addEventListener: () => {} }, closeSplitMenus: () => {},
+    setInterval: (tick: () => void, milliseconds: number) => { assert.equal(milliseconds, 5000); polls.push(tick); return 1; } }) as () => void;
+  cardsStart();
+  assert.equal(calls.length, 6, "cardsStart began one poll batch");
+
+  snapshot = { policy: { pending: [nextApproval] }, secrets: { requests: [nextSecret] }, handover: { pending: [nextHandover] } };
+  for (let index = 0; index < 5; index++) polls[0]!();
+  assert.equal(calls.length, 6, "five 5-second ticks do not overlap the slow batch");
+  await settleBatch(3);
+  assert.deepEqual(cards.secrets.map(row => (row as typeof firstSecret).group), ["ask-old"], "the older in-flight snapshot may finish before the next refresh");
+  assert.equal(calls.length, 9, "a queued fresh batch starts after the old snapshot completes");
+
+  for (let index = 0; index < 5; index++) polls[0]!();
+  assert.equal(calls.length, 9, "ticks during the fresh slow batch coalesce too");
+  await settleBatch(6);
+  assert.deepEqual(cards.approvals.map(row => (row as typeof nextApproval).id), ["a2"]);
+  assert.deepEqual(cards.secrets.map(row => (row as typeof nextSecret).group), ["ask-new"]);
+  assert.deepEqual(cards.handovers.map(row => (row as typeof nextHandover).id), ["h2"]);
+  assert.deepEqual(reads, ["thread"], "a settled approval still rereads its conversation");
+  assert.equal(calls.length, 12, "one coalesced poll runs after the second slow batch");
+  await settleBatch(9);
 });
 
 // INV-2379: words said on a card are the person's bubble, quoting the work; a person's own words are never read as markdown.
@@ -2326,7 +2368,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual(onceCard.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.cls), ["act-primary", "act"], "onceOnly shows no split menu");
   // Approvals route to inlineApprovalCards rather than pendingCards (dock).
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
-  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
+  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretListError: false, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
   assert.deepEqual([inlineApprovalCards({ id: "ada", name: "Ada" }).length, pendingCards({ id: "ada", name: "Ada" }).length], [1, 0]);
   // Dismissing split menus clears both cards.splitOpen and localUi.always and hides menus even if splitOpen was already cleared.
   const localUiState = { always: "ap2" };
