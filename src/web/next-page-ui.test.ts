@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import markdownit from "markdown-it";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
@@ -18,6 +19,7 @@ import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { MARKDOWN_OPTIONS } from "./markdown.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
@@ -1574,9 +1576,137 @@ test("a managed row says its state, where it came from and when it next acts, an
   assert.equal(manageNote({ state: "running", source: "" }), "Running", "a code the page has words for is said in them");
 });
 
-test("a file is shown in place as a picture or as text, and one that cannot be shown says so", () => {
+test("sandbox file links open in the current conversation's Files pane with rendered Markdown, raw view, and downloads", async () => {
+  type FakeNode = {
+    tag: string; cls: string; text: string; kids: FakeNode[]; events: Record<string, () => void>;
+    href?: string; src?: string; alt?: string; target?: string; rel?: string; textContent?: string; innerHTML?: string;
+    appendChild(child: FakeNode): void; addEventListener(event: string, run: () => void): void; setAttribute(name: string, value: string): void;
+  };
+  const el = (tag: string, cls = "", text = ""): FakeNode => {
+    const node: FakeNode = {
+      tag, cls, text, kids: [], events: {},
+      appendChild(child) { this.kids.push(child); },
+      addEventListener(event, run) { this.events[event] = run; },
+      setAttribute() {},
+    };
+    return node;
+  };
+  type Listing = { root: string; path: string; entries: { name: string; type: string; size?: number }[] };
+  const makeHarness = () => {
+    const screen2 = {
+      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "",
+      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewTruncated: false, text: null as string | null,
+    };
+    const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
+    const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
+    const listings: { url: string; resolve: (result: Listing) => void; reject: (error: Error) => void }[] = [];
+    const contents: { url: string; resolve: (result: { ok: boolean; text: () => Promise<string> }) => void }[] = [];
+    const globals = {
+      screen2, chat, boxes, next,
+      boxById: (id: string) => boxes.list.find(box => box.id === id),
+      getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
+      fetch: (url: string) => new Promise<{ ok: boolean; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
+      markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
+      renderScreen() {},
+    };
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "filesBlock"], globals);
+    const ui = {
+      loadFiles: functions.loadFiles!,
+      openSandboxFile: functions.openSandboxFile!,
+      selectScreenFile: functions.selectScreenFile!,
+      previewKind: functions.previewKind!,
+      previewBlock: functions.previewBlock!,
+      filesBlock: functions.filesBlock!,
+    };
+    return { screen2, chat, boxes, listings, contents, ui };
+  };
+  const find = (node: FakeNode, predicate: (candidate: FakeNode) => boolean): FakeNode | undefined => predicate(node) ? node : node.kids.map(child => find(child, predicate)).find(Boolean);
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  const page = makeHarness(), content = "## Invented result 47\n\n**Ready**\n\n<img src=x onerror=alert(1)>";
+  assert.equal(page.ui.previewKind("notes-47.md"), "markdown");
+  assert.equal(page.ui.previewKind("notes-47.markdown"), "markdown");
+  assert.equal(page.ui.openSandboxFile("relative/notes-47.md"), false);
+  assert.equal(page.ui.openSandboxFile("/work/invalid\u0000name.md"), false);
+  page.boxes.own = ""; page.chat.agentId = "unknown";
+  assert.equal(page.ui.openSandboxFile("/work/reports/notes-47.md"), false, "no current conversation Box is not opened");
+  page.boxes.own = "box-a"; page.chat.agentId = "ada";
+  assert.equal(page.ui.openSandboxFile("/work/reports/notes-47.md"), true);
+  assert.deepEqual([page.screen2.open, page.screen2.tab, page.screen2.box, page.screen2.dir], [true, "files", "box-a", "/work/reports"]);
+  assert.equal(page.listings[0]!.url, "/api/files?boxId=box-a&dir=%2Fwork%2Freports");
+  page.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "notes-47.md", type: "file" }] });
+  await settle();
+  page.screen2.text = content;
+  let shown = page.ui.previewBlock() as FakeNode;
+  let rendered = find(shown, item => item.cls === "report")!;
+  assert.match(rendered.innerHTML!, /<h2>Invented result 47<\/h2>/);
+  assert.match(rendered.innerHTML!, /&lt;img src=x/);
+  assert.doesNotMatch(rendered.innerHTML!, /<img src=x/);
+  let acts = shown.kids[1]!;
+  assert.equal(acts.kids[0]!.text, "ui.next.screen.showRaw");
+  assert.equal(acts.kids[1]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=0");
+  assert.equal(acts.kids[2]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=1");
+  acts.kids[0]!.events.click!();
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.equal(shown.kids[1]!.kids[0]!.text, "ui.next.screen.showRendered");
+  assert.equal(find(shown, item => item.tag === "pre")!.textContent, content);
+  shown.kids[1]!.kids[0]!.events.click!();
+  assert.ok(find(page.ui.previewBlock() as FakeNode, item => item.cls === "report"), "Markdown returns to rendered view");
+  page.ui.selectScreenFile("/work/reports/photo-47.png");
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
+
+  const longPreview = makeHarness(), longContent = "invented-47 ".repeat(20001);
+  longPreview.ui.openSandboxFile("/work/reports/long-47.txt");
+  longPreview.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "long-47.txt", type: "file" }] });
+  await settle();
+  longPreview.ui.previewBlock();
+  assert.equal(longPreview.contents[0]!.url, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt");
+  longPreview.contents[0]!.resolve({ ok: true, text: async () => longContent });
+  await settle();
+  shown = longPreview.ui.previewBlock() as FakeNode;
+  assert.equal(longPreview.screen2.previewTruncated, true);
+  assert.equal(find(shown, item => item.text === "ui.next.screen.previewTruncated")!.text, "ui.next.screen.previewTruncated");
+  assert.equal(find(shown, item => item.tag === "pre")!.textContent, longContent.slice(0, 200000) + "\n…");
+  assert.equal(shown.kids[1]!.kids.find(item => item.tag === "a" && item.href?.endsWith("&download=1"))!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt&download=1");
+
+  const race = makeHarness();
+  race.ui.openSandboxFile("/work/reports/preview-47.md");
+  race.chat.agentId = "bea"; race.ui.loadFiles("/work");
+  race.chat.agentId = "ada"; race.ui.loadFiles("/work");
+  race.listings[0]!.resolve({ root: "/work", path: "/work/stale-47", entries: [{ name: "stale-47.md", type: "file" }] });
+  await settle();
+  assert.equal(race.screen2.dir, "", "a stale response cannot replace the current Box's root directory");
+  assert.equal(race.screen2.entries.length, 0);
+  race.listings[2]!.resolve({ root: "/work", path: "/work", entries: [{ name: "current-47.md", type: "file" }] });
+  await settle();
+  race.listings[1]!.resolve({ root: "/work", path: "/work/stale-box-47", entries: [{ name: "stale-box-47.md", type: "file" }] });
+  await settle();
+  assert.equal(race.screen2.entries.length, 1);
+  assert.equal(race.screen2.entries[0]!.name, "current-47.md", "a response from the previous box is ignored");
+  race.ui.openSandboxFile("/work/reports/preview-47.md");
+  race.listings[3]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "preview-47.md", type: "file" }] });
+  await settle();
+  race.ui.previewBlock();
+  assert.equal(race.contents.length, 1);
+  race.chat.agentId = "bea"; race.ui.loadFiles("/work");
+  race.chat.agentId = "ada"; race.ui.loadFiles("/work");
+  race.contents[0]!.resolve({ ok: true, text: async () => "stale preview 47" });
+  await settle();
+  assert.equal(race.screen2.preview, "", "the old selection is cleared across a box change");
+  assert.equal(race.screen2.text, null, "a late preview response cannot populate the same path after switching away and back");
+
+  const denied = makeHarness();
+  denied.ui.openSandboxFile("/outside/private-47.md");
+  denied.listings[0]!.reject(new Error("browse-outside-work"));
+  await settle();
+  const errorView = denied.ui.filesBlock() as FakeNode;
+  assert.match(JSON.stringify(errorView), /browse-outside-work/);
+  assert.equal(denied.contents.length, 0, "a refused parent listing prevents the content request");
+});
+
+test("a file that cannot be previewed says so", () => {
   const previewKind = pageFunction("previewKind", {});
-  assert.deepEqual(["chart.PNG", "notes.md", "data.jsonl", "report.pdf", "archive.tar.gz", "Makefile"].map(name => previewKind(name)), ["image", "text", "text", "other", "other", "text"]);
+  assert.deepEqual(["chart.PNG", "data.jsonl", "report.pdf", "archive.tar.gz", "Makefile"].map(name => previewKind(name)), ["image", "text", "other", "other", "text"]);
 });
 
 test("saving the model sends a key only when one was typed, clears what was emptied, and touches web search only when it changed", () => {
