@@ -1,3 +1,4 @@
+import { daemonBuild } from "./build.ts";
 import { X11_DESKTOP_CAPABILITIES } from "../cua/x11-executor.ts";
 import { webpToJpeg } from "../cua/jpeg.ts";
 import { withCdpAuthority } from "./cdp.ts";
@@ -103,7 +104,6 @@ import { XWatchdogService } from "./xwatchdog-service.ts"; import { uploadPart }
 import { DesktopOperations } from "./desktop-operations.ts";
 import { ComputerExecutionError, DesktopTargetError, isComputerWrite } from "../cua/execution.ts";
 
-const VERSION = "0.1.0";
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const startedAt = Date.now();
 
@@ -226,7 +226,7 @@ async function handleHealth(): Promise<HealthResult> {
   }
   return {
     ok: true,
-    version: VERSION,
+    version: daemonBuild.version, build: daemonBuild,
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
     protocol: BOXD_PROTOCOL,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),

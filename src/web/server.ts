@@ -1,3 +1,4 @@
+import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
 import { governanceResources } from "./work-governance-resources.ts";
@@ -3095,7 +3096,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     transcriptLength: (id, conversation) => registry.readTranscript(id, conversation).length, replySince: (id, from, conversation) => orchestrator.replySince(id, from, conversation),
     admitted: event => { questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, soleAdmin(principals.list())); broadcast({ type: "prompt", ...withHandedFiles(event) }); },
     failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
-  const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
+  const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
@@ -5731,7 +5732,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const waits = await agentWaits(decisionWorld, viewerOf(me, readable), me === undefined || roleAtLeast(principals.roleOf(me.id), "admin") ? listedItem.spendLimits(spendLimits.pausedForSpend(), decisionWorld.nameOf) : []); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
-            build,
+            build, protocols: { box: BOXD_PROTOCOL },
             usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
             // Broken out by person, with a readable name where the id is a principal.
             usageByPrincipal: orchestrator.usage

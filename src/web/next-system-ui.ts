@@ -15,11 +15,13 @@ function loadSystem() {
     getJson("/api/exceptions").catch(none),
     getJson("/api/tasks/list?records=internal&limit=1").catch(none),
     getJson("/api/tasks/archive").catch(none),
+    getJson("/api/v1/meta").catch(none),
   ]).then(function (got) {
     system.loading = false;
     // A read that failed is kept as "not known", never shown as an empty, healthy answer.
     system.failed = got[0] === null;
     if (got[0] !== null) system.state = got[0];
+    system.meta = got[4];
     system.exceptions = got[1]; system.history = got[2]; system.archive = got[3];
     if (next.view === "system") render();
   });
@@ -68,6 +70,7 @@ function renderSystem(view) {
   health.appendChild(fact(t("ui.next.system.today"), t("ui.next.diag.tokens", { input: usage.inputTokens || 0, output: usage.outputTokens || 0, cache: usage.cacheReadTokens || 0 })));
   if (state.build) health.appendChild(fact(t("ui.next.system.version"), [state.build.version, state.build.commit].filter(Boolean).join(" · ")));
   view.appendChild(health);
+  view.appendChild(componentVersions(state, boxes.list, system.meta));
 
   view.appendChild(spendBlock());
 

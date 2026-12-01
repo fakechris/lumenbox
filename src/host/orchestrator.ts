@@ -1329,12 +1329,13 @@ export class Orchestrator {
   }
 
   /** Which boxes are reachable right now, for the state panel and `box list`. */
-  boxStatus(): { id: string; name: string; kind: string; connected: boolean; detail?: string; displayFloor: number; agents: number; endpoint?: string; resources?: DesktopResources }[] {
+  boxStatus(): { id: string; name: string; kind: string; connected: boolean; detail?: string; displayFloor: number; agents: number; endpoint?: string; resources?: DesktopResources; identity?: BoxClient["identity"] }[] {
     return this.registry.listBoxes().map(entry => ({
       id: entry.id,
       name: entry.name,
       kind: entry.kind,
       connected: this.boxClients.has(entry.id), ...(this.boxConnectionErrors.has(entry.id) ? { detail: this.boxConnectionErrors.get(entry.id) } : {}),
+      identity: this.boxClients.get(entry.id)?.identity,
       displayFloor: entry.displayFloor,
       agents: this.registry.agentsIn(entry.id).length, ...this.generations.statusOf(entry.id),
       ...(this.boxClients.has(entry.id) && this.desktopResources.has(entry.id) ? { resources: this.desktopResources.get(entry.id) } : {}),

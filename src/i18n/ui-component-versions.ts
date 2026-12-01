@@ -1,0 +1,15 @@
+export const UI_COMPONENT_VERSIONS: Record<string, readonly [string, string]> = {
+  "ui.versions.observed": ["最近核实时间", "Last observed"],
+  "ui.versions.title": ["组件版本", "Component versions"],
+  "ui.versions.page": ["当前页面", "This page"],
+  "ui.versions.server": ["服务端", "Server"],
+  "ui.versions.api": ["API版本", "API version"],
+  "ui.versions.pageApi": ["页面构建时API", "Page build API"],
+  "ui.versions.protocol": ["Box协议", "Box protocol"],
+  "ui.versions.unknown": ["未知，尚不能确认一致性", "Unknown; consistency is not established"],
+  "ui.versions.same": ["同一构建", "Same build"],
+  "ui.versions.compatible": ["协议兼容，构建不同", "Compatible protocol, different build"],
+  "ui.versions.incompatible": ["协议不兼容", "Incompatible protocol"],
+  "ui.versions.reload": ["页面与服务端构建不同。请先保存草稿，再刷新页面。", "This page and server have different builds. Save your drafts before reloading."],
+  "ui.versions.clients": ["手机或其他客户端有各自的应用版本；连接兼容性以服务端API版本和可用能力为准。", "Mobile and other clients have their own application versions; compatibility depends on the server API and available capabilities."],
+};
