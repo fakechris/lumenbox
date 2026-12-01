@@ -532,6 +532,15 @@ export const STEPS = [
       const report = "# Synthetic workspace report\n\nFictional acceptance content.";
       await c.api("/api/file", { path: c.workspacePath, base64: Buffer.from(report).toString("base64") });
       await c.api("/api/file", { path: c.accessDeniedPath, base64: Buffer.from("Fictional restricted content.").toString("base64") });
+      const commaParent = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/"));
+      c.commaSpacedPaths = [commaParent + "/comma space first.md", commaParent + "/comma space second.md"];
+      c.commaTightPaths = [commaParent + "/comma-tight-first.md", commaParent + "/comma-tight-second.md"];
+      c.commaFilenamePaths = [commaParent + "/report, draft.md", commaParent + "/a,b.md"];
+      c.commaExpectedPaths = [...c.commaSpacedPaths, ...c.commaTightPaths, ...c.commaFilenamePaths];
+      c.commaFileNames = c.commaExpectedPaths.map(path => path.slice(commaParent.length + 1));
+      for (const [index, path] of c.commaExpectedPaths.entries()) {
+        await c.api("/api/file", { path, base64: Buffer.from("Synthetic comma path " + index + ".").toString("base64") });
+      }
       const parent = `${root}/examples/demo`;
       const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
       c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
@@ -553,6 +562,28 @@ export const STEPS = [
       await c.page.locator("#screen-body .files .acts button.act").click();
       c.rawPreview = await c.page.locator("#screen-body .files pre.raw").textContent();
       await c.page.locator("#screen-body .files .acts button.act").click();
+      const tick = String.fromCharCode(96);
+      const commaMessage = [
+        tick + c.commaSpacedPaths[0] + ", " + c.commaSpacedPaths[1] + tick + "。",
+        tick + c.commaTightPaths[0] + "," + c.commaTightPaths[1] + tick + "。",
+        tick + c.commaFilenamePaths[0] + tick + " and " + tick + c.commaFilenamePaths[1] + tick + "。",
+      ].join("\n");
+      await c.page.evaluate(text => {
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text }]);
+        render();
+      }, commaMessage);
+      await until(c.page, async () => {
+        const links = await c.page.locator(".workspace-file-path").allTextContents();
+        return c.commaExpectedPaths.every(path => links.includes(path));
+      }, 5000, 50);
+      c.commaPathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => c.commaExpectedPaths.includes(path));
+      c.commaOpenedPaths = [];
+      for (const path of c.commaExpectedPaths) {
+        await c.page.locator(".workspace-file-path[aria-label='" + path + "']").click();
+        await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+          screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path }), 15000, 100);
+        c.commaOpenedPaths.push(await c.page.evaluate(() => screen2.preview));
+      }
 
       c.missingPath = `${parent}/SKILL.md`;
       await c.page.evaluate(path => window.openSandboxFile(path), c.missingPath);
@@ -604,12 +635,14 @@ export const STEPS = [
     expect: async c => [
       ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
       ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
-      ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt"), "synthetic Files were not present in the current Box"),
+      ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt") && c.commaFileNames.every(name => c.seededNames.includes(name)), "synthetic Files were not present in the current Box"),
       ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
       ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
       ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
       ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
       ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
+      ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
+      ...want(JSON.stringify(c.commaOpenedPaths) === JSON.stringify(c.commaExpectedPaths), "the comma paths did not open separately in Files: " + JSON.stringify(c.commaOpenedPaths)),
       ...want(c.pathLinkTexts.length === 2 && c.pathLinkTexts.every(path => path === c.workspacePath), `the conversation did not link both prose and inline-code paths: ${JSON.stringify(c.pathLinkTexts)}`),
     ],
     needs: 0,

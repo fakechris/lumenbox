@@ -147,8 +147,9 @@ function workspacePathLiteralMatches(text, root) {
   while (start < end) {
     var pathEnd = end, nextStart = end;
     for (var cursor = start + prefix.length; cursor < end; cursor++) {
-      if (!/\\s/.test(text.charAt(cursor))) continue;
-      var next = cursor;
+      var separator = text.charAt(cursor);
+      if (separator !== "," && !/\\s/.test(separator)) continue;
+      var next = separator === "," ? cursor + 1 : cursor;
       while (next < end && /\\s/.test(text.charAt(next))) next++;
       if (text.slice(next, next + prefix.length) === prefix) { pathEnd = cursor; nextStart = next; break; }
     }

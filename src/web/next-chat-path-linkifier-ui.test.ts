@@ -106,6 +106,11 @@ test("links only the active box workspace in prose and inline code, leaving link
   const punctuationPath = "/home/box/work/[Sales, Support (draft.md";
   const differentRootText = "/home/box/work/a.md /outside/file";
   const sameRootPaths = "/home/box/work/README /home/box/work/LICENSE";
+  const commaSeparatedWithSpace = ["/home/box/work/comma space first.md", "/home/box/work/comma space second.md"];
+  const commaSeparatedWithoutSpace = ["/home/box/work/comma-tight-first.md", "/home/box/work/comma-tight-second.md"];
+  const commaSpaceFilename = "/home/box/work/report, draft.md";
+  const commaFilename = "/home/box/work/a,b.md";
+  const commaTargets = [...commaSeparatedWithSpace, ...commaSeparatedWithoutSpace, commaSpaceFilename, commaFilename];
   const target = element("div",
     text("Read /home/box/work/examples/demo/report.md, then /home/box/work/examples/demo/summary.md， not relative/report.md."),
     text(" Inline `/home/box/work/examples/demo/report.md`, fenced:\n```\n/home/box/work/examples/demo/report.md\n```\n"),
@@ -119,6 +124,10 @@ test("links only the active box workspace in prose and inline code, leaving link
     element("code", text("/home/box/work/../outside.md")),
     element("code", text(sameRootPaths)),
     element("code", text(spacedPath)),
+    element("code", text(commaSeparatedWithSpace[0] + ", " + commaSeparatedWithSpace[1])),
+    element("code", text(commaSeparatedWithoutSpace[0] + "," + commaSeparatedWithoutSpace[1])),
+    element("code", text(commaSpaceFilename)),
+    element("code", text(commaFilename)),
     external,
     element("pre", element("code", text("/home/box/work/examples/demo/report.md"))),
   );
@@ -139,6 +148,7 @@ test("links only the active box workspace in prose and inline code, leaving link
     "/home/box/work/README",
     "/home/box/work/LICENSE",
     spacedPath,
+    ...commaTargets,
   ]);
   assert.match(target.textContent, /summary\.md， not relative\/report\.md/);
   assert.ok(target.textContent.includes("```\n/home/box/work/examples/demo/report.md\n```"));
@@ -150,7 +160,12 @@ test("links only the active box workspace in prose and inline code, leaving link
   assert.equal(paths[9]!.click(), true);
   assert.equal(paths[10]!.click(), true);
   assert.equal(paths[11]!.click(), true);
-  assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", "/home/box/work/README", "/home/box/work/LICENSE", spacedPath]);
+  for (const path of commaTargets) {
+    const link = paths.find(node => node.textContent === path);
+    assert.ok(link, "comma path is a separate link: " + path);
+    assert.equal(link.click(), true);
+  }
+  assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", "/home/box/work/README", "/home/box/work/LICENSE", spacedPath, ...commaTargets]);
 });
 
 test("keeps workspace roots separate by box and ignores a stale link after switching conversations", async () => {
