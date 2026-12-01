@@ -158,10 +158,12 @@ function bubble(entry, bare) {
   var isExpanded = !!(isLong && expandedMap && expandedMap[msgKey]);
   var baseCls = entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
   var node = el("div", isLong && !isExpanded ? baseCls + " msg-folded" : baseCls);
+  var pathContent = node;
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
   if (entry.role === "user") {
     if (isLong) {
       var body = el("div", "msg-body", entry.text);
+      pathContent = body;
       var toggle = el("button", "msg-more", t(isExpanded ? "ui.next.chat.readLess" : "ui.next.chat.readMore"));
       toggle.type = "button";
       toggle.setAttribute("aria-expanded", String(isExpanded));
@@ -176,6 +178,8 @@ function bubble(entry, bare) {
     } else node.textContent = entry.text;
   } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
+  var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[chat.agentId] : null;
+  if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId);
   if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
   // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
   if (entry.answers) {

@@ -435,4 +435,37 @@ export const STEPS = [
     expect: async c => want(inc(c.panel, c.t("ui.next.new.inYours")), `the panel does not say "${c.t("ui.next.new.inYours")}": ${JSON.stringify(c.panel.slice(0, 200))}`),
     needs: 0,
   },
+  {
+    name: "a conversation workspace path is sent to the Files navigation contract",
+    act: async c => {
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
+      c.workspacePath = `${String(listing.root ?? "").replace(/\/+$/, "")}/examples/demo/report.md`;
+      await c.page.evaluate(path => {
+        window.__workspacePathCalls = [];
+        window.__workspacePathOriginal = window.openSandboxFile;
+        window.__workspacePathHadOriginal = typeof window.openSandboxFile === "function";
+        window.openSandboxFile = filePath => { window.__workspacePathCalls.push(filePath); return true; };
+        const tick = String.fromCharCode(96);
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: `Report: ${path} and ${tick}${path}${tick}。` }]);
+        render();
+      }, c.workspacePath);
+      const link = c.page.locator(".workspace-file-path").last();
+      await link.waitFor({ state: "visible", timeout: 5000 });
+      c.pathLinkTexts = await c.page.locator(".workspace-file-path").allTextContents();
+      await link.click();
+      c.openedWorkspacePath = await c.page.evaluate(() => window.__workspacePathCalls[0] ?? "");
+      await c.page.evaluate(() => {
+        if (window.__workspacePathHadOriginal) window.openSandboxFile = window.__workspacePathOriginal;
+        else delete window.openSandboxFile;
+        delete window.__workspacePathCalls; delete window.__workspacePathOriginal; delete window.__workspacePathHadOriginal;
+      });
+    },
+    expect: async c => [
+      ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
+      ...want(c.pathLinkTexts.length === 2 && c.pathLinkTexts.every(path => path === c.workspacePath), `the conversation did not link both prose and inline-code paths: ${JSON.stringify(c.pathLinkTexts)}`),
+    ],
+    needs: 0,
+  },
 ];
