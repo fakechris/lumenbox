@@ -24,15 +24,26 @@ html[data-theme="dark"] .split-act .split-caret { border-left-color: rgba(15,18,
 
 export const NEXT_CARDS_JS = `
 var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [], splitOpen: "" };
+var secretListSequence = 0, secretListError = false;
 
 function loadCards() {
-  var none = function () { return {}; };
-  Promise.all([getJson("/api/policy").catch(none), getJson("/api/secrets/requests").catch(none), getJson("/api/handover").catch(none)]).then(function (got) {
-    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers]), now = got[0].pending || [];
+  var sequence = ++secretListSequence, none = function () { return {}; };
+  var secrets = getJson("/api/secrets/requests").then(function (value) { return { value: value }; }, function () { return { failed: true }; });
+  Promise.all([getJson("/api/policy").catch(none), secrets, getJson("/api/handover").catch(none)]).then(function (got) {
+    if (sequence !== secretListSequence) return;
+    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]), previousSecrets = cards.secrets, now = got[0].pending || [];
     // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
     var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
-    cards.approvals = now; cards.secrets = got[1].requests || []; cards.handovers = got[2].pending || [];
-    if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers]) && next.view === "chat") render();
+    cards.approvals = now; cards.handovers = got[2].pending || [];
+    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) secretListError = true;
+    else {
+      cards.secrets = got[1].value.requests.filter(function (row) { return typeof secretAskWasCompleted !== "function" || !secretAskWasCompleted(row); });
+      secretListError = false;
+      if (typeof secretAskForgetGone === "function") secretAskForgetGone(previousSecrets, cards.secrets);
+      if (typeof secretAskClearCompleted === "function") secretAskClearCompleted();
+    }
+    if (typeof secretAskRefreshStatus === "function") secretAskRefreshStatus();
+    if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]) && next.view === "chat") render();
     if (settled && next.view === "chat") loadThread();
   });
   if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
@@ -146,7 +157,9 @@ function inlineApprovalCards(agent) {
 /** Non-approval items this agent waits on the person for, as cards in the waiting entry. */
 function pendingCards(agent) {
   var mine = function (row) { return row.agentId === agent.id; }, out = [];
-  secretAskCards(agent).forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
+  var asks = secretAskCards(agent);
+  asks.forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
+  if (secretListError && asks.length === 0) out.push(secretAskRefreshCard());
   cards.handovers.filter(mine).forEach(function (row) { out.push(handoverCard(row, agent)); });
   Object.keys(cards.credentials).forEach(function (key) { if (mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent)); });
   return out;

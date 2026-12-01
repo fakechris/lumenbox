@@ -20,7 +20,7 @@ export const WORDS = {
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
-    setup: "把 aimdr 配好",
+    setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
@@ -34,7 +34,7 @@ export const WORDS = {
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
-    setup: "Set up aimdr",
+    setup: "Set up aimdr", setupAgain: "Set up aimdr again",
   },
 };
 

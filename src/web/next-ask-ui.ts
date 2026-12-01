@@ -12,7 +12,7 @@
  *
  * Where a secret may be used is the person's choice, preselected from what the agent said it needs it for. Each choice says
  * in one line what it means, and when the agent has nothing that could use it there, the line says so before Save.
- * A setting goes to the agent as written; a secret's value goes to the vault and is never left in the page once sent.
+ * A setting goes to the agent as written; a secret goes to the vault. Values clear while sending and return only if the answer fails.
  */
 export const NEXT_ASK_CSS = `
 .card-ask .ask-items { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: auto; flex: 0 1 auto; }
@@ -27,6 +27,7 @@ export const NEXT_ASK_CSS = `
 .card-ask .ask-fields .act { padding: 2px 10px; }
 .card-ask .ask-means { font-size: 12.5px; line-height: 1.35; }
 .card-ask .ask-means[data-warn] { color: var(--warn); font-weight: 600; }
+.card-ask .ask-status[data-error] { color: var(--warn); font-weight: 600; }
 .card-ask .ask-item[data-skipped] .ask-top, .card-ask .ask-item[data-skipped] input { opacity: .5; }
 .card-ask .ask-how ol { margin: 4px 0; padding-left: 20px; }
 .card-ask .ask-how a { overflow-wrap: anywhere; }
@@ -39,7 +40,7 @@ export const NEXT_ASK_CSS = `
 `;
 
 export const NEXT_ASK_JS = `
-var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {} };
+var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {} };
 
 /** One card per AskSecret call (its group), in the order they came; an item from before cards had groups is its own card. */
 function secretAskCards(agent) {
@@ -53,7 +54,21 @@ function secretAskCards(agent) {
 }
 
 /** One agent's item in one ask: what is typed for one agent never fills another's card. */
-function secretAskKey(row) { return row.agentId + "/" + (row.group || "") + "/" + row.id; }
+function secretAskKey(row) { return row.agentId + "/" + (row.group || row.at || "") + "/" + row.id; }
+function secretAskCardKey(row) { return row.group || row.id; }
+function secretAskWasCompleted(row) { return !!secretAsks.completed[secretAskKey(row)]; }
+function secretAskClearCompleted() { secretAsks.completed = {}; }
+
+function secretAskUpdateStatus(key) {
+  var status = secretAsks.statuses[key], busy = !!secretAsks.saving[key];
+  (secretAsks.buttons[key] || []).forEach(function (button) { button.disabled = busy; });
+  if (!status) return;
+  var text = busy ? t("ui.next.ask.saving") : secretAsks.errors[key] ? t("ui.next.ask.answerFailed") : secretListError ? t("ui.next.ask.refreshFailed") : "";
+  status.textContent = text; status.hidden = !text;
+  if (secretAsks.errors[key] || secretListError) status.dataset.error = "1"; else delete status.dataset.error;
+}
+
+function secretAskRefreshStatus() { Object.keys(secretAsks.statuses).forEach(secretAskUpdateStatus); }
 
 /** Made once per item and kept: a redraw, or another item withdrawn, must not empty a field somebody is typing into. */
 function secretAskInput(row) {
@@ -93,7 +108,7 @@ function secretAskRow(row, agent, redraw) {
     fields.appendChild(pick);
   }
   var skip = el("button", "act");
-  skip.addEventListener("click", function () { secretAsks.skip[secretAskKey(row)] = !secretAsks.skip[secretAskKey(row)]; redraw(); });
+  skip.addEventListener("click", function () { if (secretAsks.saving[secretAskCardKey(row)]) return; secretAsks.skip[secretAskKey(row)] = !secretAsks.skip[secretAskKey(row)]; redraw(); });
   fields.appendChild(skip);
   var means = el("div", "why");
   means.classList.add("ask-means");
@@ -101,7 +116,10 @@ function secretAskRow(row, agent, redraw) {
   line.paint = function () {
     var said = secretAskMeans(row, agent), skipped = !!secretAsks.skip[secretAskKey(row)];
     skip.textContent = t(skipped ? "ui.next.ask.give" : "ui.next.ask.notNow");
-    secretAskInput(row).disabled = skipped;
+    var busy = !!secretAsks.saving[secretAskCardKey(row)];
+    secretAskInput(row).disabled = skipped || busy;
+    if (typeof pick !== "undefined") pick.disabled = busy;
+    skip.disabled = busy;
     if (skipped) line.dataset.skipped = "1"; else delete line.dataset.skipped;
     means.textContent = said.text; means.hidden = !said.text;
     if (said.warn) means.dataset.warn = "1"; else delete means.dataset.warn;
@@ -124,14 +142,57 @@ function secretAskHow(row) {
   return how;
 }
 
-function secretAskForget(key, rows) {
-  rows.forEach(function (row) { delete secretAsks.inputs[secretAskKey(row)]; delete secretAsks.scope[secretAskKey(row)]; delete secretAsks.skip[secretAskKey(row)]; });
+function secretAskCleanupCard(key) {
   delete secretAsks.nodes[key];
+  if (cards.secrets.some(function (row) { return secretAskCardKey(row) === key; })) { secretAskUpdateStatus(key); return; }
+  delete secretAsks.statuses[key]; delete secretAsks.buttons[key]; delete secretAsks.redraw[key]; delete secretAsks.saving[key]; delete secretAsks.errors[key];
+}
+
+function secretAskClearRows(rows) {
+  rows.forEach(function (row) {
+    var item = secretAskKey(row), input = secretAsks.inputs[item];
+    secretAsks.completed[item] = true;
+    if (input) input.value = "";
+    delete secretAsks.inputs[item]; delete secretAsks.scope[item]; delete secretAsks.skip[item];
+  });
+}
+
+function secretAskForget(key, rows) {
+  secretAskClearRows(rows);
+  cards.secrets = cards.secrets.filter(function (row) { return !rows.some(function (done) { return secretAskKey(done) === secretAskKey(row); }); });
+  secretAskCleanupCard(key);
+  if (next.view === "chat") render();
+}
+
+function secretAskForgetGone(previous, current) {
+  previous.forEach(function (row) {
+    if (current.some(function (pending) { return secretAskKey(pending) === secretAskKey(row); })) return;
+    secretAskClearRows([row]); secretAskCleanupCard(secretAskCardKey(row));
+  });
+}
+
+function secretAskSend(key, rows, body, values, saved) {
+  if (secretAsks.saving[key]) return;
+  secretAsks.saving[key] = true; delete secretAsks.errors[key];
+  values.forEach(function (item) { secretAskInput(item.row).value = ""; });
+  if (secretAsks.redraw[key]) secretAsks.redraw[key]();
+  secretAskUpdateStatus(key);
+  postJson("/api/secrets/requests/answer", body).then(function () {
+    secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards();
+  }, function () {
+    if (!secretAsks.saving[key]) return;
+    delete secretAsks.saving[key]; secretAsks.errors[key] = true;
+    values.forEach(function (item) {
+      if (cards.secrets.some(function (row) { return secretAskKey(row) === secretAskKey(item.row); })) secretAskInput(item.row).value = item.value;
+    });
+    if (secretAsks.redraw[key]) secretAsks.redraw[key]();
+    secretAskRefreshStatus(); loadCards();
+  });
 }
 
 function secretAskCard(key, rows, agent) {
   var ids = rows.map(function (row) { return row.id; }), held = secretAsks.nodes[key];
-  if (held && held.dataset.ids === ids.join(",")) return held;
+  if (held && held.dataset.ids === ids.join(",")) { secretAskUpdateStatus(key); return held; }
   var box = cardBox("need", t("ui.next.ask.head", { name: agent.name })), list = el("div", "ask-items"), acts = el("div", "acts");
   box.classList.add("card-ask"); box.dataset.held = "ask-" + key; box.dataset.ids = ids.join(",");
   var lines = [], redraw = function () { lines.forEach(function (line) { line.paint(); }); };
@@ -141,8 +202,11 @@ function secretAskCard(key, rows, agent) {
   rows.forEach(function (row) { var how = secretAskHow(row); if (how) more.appendChild(how); });
   if (rows.some(function (row) { return row.kind === "value"; })) more.appendChild(el("div", "why", t("ui.next.ask.settingNote")));
   if (rows.some(function (row) { return row.kind !== "value"; })) more.appendChild(el("div", "why", t("ui.next.ask.vaultNote", { name: agent.name })));
-  var save = el("button", "act-primary", t("ui.next.ask.save")), later = el("button", "act", t("ui.next.ask.notNowAll"));
+  var status = el("div", "ask-status"), save = el("button", "act-primary", t("ui.next.ask.save")), later = el("button", "act", t("ui.next.ask.notNowAll"));
+  status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite"); status.hidden = true;
+  box.appendChild(status); secretAsks.statuses[key] = status; secretAsks.buttons[key] = [save, later]; secretAsks.redraw[key] = redraw;
   save.addEventListener("click", function () {
+    if (secretAsks.saving[key]) return;
     var answers = [], skip = [], missing = null;
     rows.forEach(function (row) {
       if (secretAsks.skip[secretAskKey(row)]) { skip.push(row.id); return; }
@@ -153,18 +217,26 @@ function secretAskCard(key, rows, agent) {
       answers.push(answer);
     });
     if (missing) { missing.focus(); toast(t("ui.next.ask.empty")); return; }
-    rows.forEach(function (row) { secretAskInput(row).value = ""; }); // never left on the page once it is on its way
-    postJson("/api/secrets/requests/answer", { answers: answers, skip: skip }).then(function () {
-      secretAskForget(key, rows); toast(t(answers.length ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards();
-    }, failed);
+    var values = rows.map(function (row) { return { row: row, value: secretAskInput(row).value }; });
+    secretAskSend(key, rows, { answers: answers, skip: skip }, values, answers.length > 0);
   });
   later.addEventListener("click", function () {
-    rows.forEach(function (row) { secretAskInput(row).value = ""; });
-    postJson("/api/secrets/requests/answer", { answers: [], skip: ids }).then(function () { secretAskForget(key, rows); toast(t("ui.next.ask.putOff")); loadCards(); }, failed);
+    if (secretAsks.saving[key]) return;
+    var values = rows.map(function (row) { return { row: row, value: secretAskInput(row).value }; });
+    secretAskSend(key, rows, { answers: [], skip: ids }, values, false);
   });
   acts.appendChild(save); acts.appendChild(later); box.appendChild(acts);
   redraw();
   secretAsks.nodes[key] = box;
+  secretAskUpdateStatus(key);
+  return box;
+}
+
+function secretAskRefreshCard() {
+  var box = cardBox("need", t("ui.next.ask.refreshTitle")), status = el("div", "ask-status"), retry = el("button", "act", t("ui.next.ask.retry")), acts = el("div", "acts");
+  box.classList.add("card-ask"); box.dataset.held = "secret-refresh";
+  status.textContent = t("ui.next.ask.refreshFailed"); status.dataset.error = "1"; status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite"); box.appendChild(status);
+  retry.addEventListener("click", loadCards); acts.appendChild(retry); box.appendChild(acts);
   return box;
 }
 `;

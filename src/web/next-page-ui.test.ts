@@ -1981,8 +1981,8 @@ test("an answered consent is one line saying what, for how long, who and when; p
   // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
   const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };
   let policy = { pending: [{ id: "a1", agentId: "ada" }] as unknown[] };
-  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON,
-    Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : {}) }) as () => void;
+  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, secretListSequence: 0, secretListError: false, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON,
+    Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : path === "/api/secrets/requests" ? { requests: [] } : { pending: [] }) }) as () => void;
   loadCards(); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(reads, [], "still waiting: nothing to read again");
   policy = { pending: [] }; loadCards(); await new Promise(resolve => setImmediate(resolve));
@@ -2326,7 +2326,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual(onceCard.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.cls), ["act-primary", "act"], "onceOnly shows no split menu");
   // Approvals route to inlineApprovalCards rather than pendingCards (dock).
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
-  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
+  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretListError: false, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
   assert.deepEqual([inlineApprovalCards({ id: "ada", name: "Ada" }).length, pendingCards({ id: "ada", name: "Ada" }).length], [1, 0]);
   // Dismissing split menus clears both cards.splitOpen and localUi.always and hides menus even if splitOpen was already cleared.
   const localUiState = { always: "ap2" };
