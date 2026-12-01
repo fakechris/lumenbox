@@ -1774,11 +1774,12 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   // A go-ahead: the two outcomes in the agent's words, and a refusal that may say why.
   const release = { ...base, id: "t2", title: "Renewal notices", ask: splitAsk("Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name.").ask, history: [{ options: ["Send it", "Don't send"] }] };
   assert.equal(nextLogic.nextNeedOf(release), "release");
-  assert.deepEqual(buttons(needCard(release)).map(kid => [kid.text, kid.title]).slice(0, 2), [["Send it", "ui.next.need.title.yes(Mia)"], ["Don't send", "ui.next.need.title.no(Mia)"]], "the buttons say what will happen");
-  assert.deepEqual(words(needCard(release)).slice(2), ["ui.next.need.reply", "ui.next.act.snooze"]);
+  const relBtns = buttons(needCard(release));
+  assert.deepEqual([[relBtns[0]!.text, relBtns[0]!.title], [relBtns[1]!.kids[0]!.text, relBtns[1]!.kids[0]!.title]], [["Send it", "ui.next.need.title.yes(Mia)"], ["Don't send", "ui.next.need.title.no(Mia)"]], "the buttons say what will happen, with snooze folded into the secondary split button");
+  assert.deepEqual([relBtns[1]!.cls, relBtns[2]!.text], ["split-act", "ui.next.need.reply"]);
   const listed = el("div"); needInto(listed, release, true);
   assert.ok(!listed.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.need.reply"), "Reply is the conversation's card's: the panel has no box under it");
-  await press(buttons(needCard(release))[1]!);
+  await press(relBtns[1]!.kids[0]!);
   assert.equal(need.refusing, "t2");
   const refusing = needCard(release), why = refusing.kids.find(kid => kid.placeholder === "ui.next.need.whyNot")!;
   await press(buttons(refusing)[0]!);
@@ -1786,8 +1787,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   need.refusing = "t2"; why.value = "the price list is not final";
   await press(buttons(refusing)[0]!);
   assert.equal(sent()[1].note, "Don't sendui.next.need.say.reason(the price list is not final)", "the reason goes with the refusal");
-  const plain = { ...release, history: [{}] };
-  assert.deepEqual(buttons(needCard(plain)).map(kid => kid.text), ["ui.next.act.approve", "ui.next.act.deny", "ui.next.need.reply", "ui.next.act.snooze"], "no outcomes named: the plain pair");
+  const plain = { ...release, history: [{}] }, plainBtns = buttons(needCard(plain));
+  assert.deepEqual([plainBtns[0]!.text, plainBtns[1]!.kids[0]!.text, plainBtns[2]!.text], ["ui.next.act.approve", "ui.next.act.deny", "ui.next.need.reply"], "no outcomes named: the plain pair with snooze folded in split menu");
   await press(buttons(needCard(plain))[0]!);
   assert.equal(sent()[1].note, "ui.next.act.approve");
 
@@ -2337,4 +2338,117 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual([folded.cls, folded.kids[1]!.text, folded.kids[1]!.attrs["aria-expanded"]], ["msg-me", "ui.next.chat.readLess", "true"]);
   const redrawn = drawBubble(entry, true);
   assert.equal(redrawn.cls, "msg-me", "expanded state survives thread redraw");
+});
+
+test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks retry, and sidebar previews pending + today counts (INV-2546)", async () => {
+  const { askCheckpoints } = await import("../host/person-ask.ts");
+  const parsed = askCheckpoints("- [x] 定一下 Mac 签名方式，先用临时签名\n- [ ] 定一下旧安装包要不要换\n```md\n- [ ] code block ignored\n```");
+  assert.deepEqual(parsed, [
+    { title: "定一下 Mac 签名方式", note: "先用临时签名", addressed: true },
+    { title: "定一下旧安装包要不要换", addressed: false },
+  ]);
+
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const tCount = (key: string, n: number) => `${key}(${n})`;
+  const makeBox = (cls = "") => {
+    const box = fakeEl("div", cls);
+    return Object.assign(box, {
+      hidden: true,
+      replaceChildren(...nodes: Fake[]) { box.kids.length = 0; box.kids.push(...nodes); },
+      insertBefore(kid: Fake) { box.kids.unshift(kid); },
+    });
+  };
+  const pillBar = makeBox("need-pill-bar"), scrim = makeBox("need-scrim"), modal = makeBox("need-focus"), dockBar = makeBox("dockbar");
+  const needState = { page: {} as Record<string, string>, replying: "", focusOpen: false };
+  const entries = [
+    { id: "t1", row: { id: "t1", title: "Approve 0.4.19", assigneeId: "ada" } },
+    { id: "t2", row: { id: "t2", title: "Confirm signing", assigneeId: "ada" } },
+  ];
+  const world: Record<string, unknown> = {
+    el: fakeEl, t, tCount, need: needState, next: { view: "chat", agents: { ada: { id: "ada", name: "Ada" } } }, chat: { agentId: "ada", conversation: "main" },
+    initial: (name: string) => name.slice(0, 1).toUpperCase(),
+    dockShown: () => { const at = Math.max(0, entries.findIndex(e => e.id === needState.page.ada)); return { entries, at, entry: entries[at] }; },
+    nextNeedOf: () => "act", needCard: (row: { id: string }) => fakeEl("div", "card-need", row.id), resultCard: (row: { id: string }) => fakeEl("div", "card-plain", row.id),
+    $: (id: string) => ({ "need-pill": pillBar, "need-scrim": scrim, "need-focus": modal, dock: dockBar }[id] ?? null),
+    render: () => {},
+  };
+  world.openFocusNeed = pageFunction("openFocusNeed", world);
+  world.closeFocusNeed = pageFunction("closeFocusNeed", world);
+  const renderFocusNeed = pageFunction("renderFocusNeed", world) as (agent: unknown) => boolean;
+  world.renderFocusNeed = renderFocusNeed;
+  const placeDock = pageFunction("placeDock", world) as (dock: unknown, agent: unknown) => void;
+
+  // 1. Default state: dock stays hidden, top pill shows count, focus modal stays closed.
+  placeDock(fakeEl("div", "needdock"), { id: "ada", name: "Ada" });
+  assert.deepEqual([dockBar.hidden, pillBar.hidden, modal.hidden], [true, false, true]);
+  assert.equal(pillBar.kids[0]!.kids[2]!.text, "ui.next.need.pillCount(2)");
+
+  // 2. Clicking pill opens centered focus modal and binds need.replying to active row; paging switches to t2.
+  pillBar.kids[0]!.press!();
+  renderFocusNeed({ id: "ada", name: "Ada" });
+  assert.deepEqual([needState.focusOpen, modal.hidden, scrim.hidden, needState.replying], [true, false, false, "t1"]);
+  const nav = modal.kids[0]!.kids[1]!;
+  nav.kids[1]!.press!(); // next ›
+  assert.deepEqual([needState.page.ada, needState.replying], ["t2", "t2"]);
+  nav.kids[2]!.press!(); // close ×
+  assert.deepEqual([needState.focusOpen, needState.replying], [false, ""]);
+
+  // 3. Inline decision checkpoints: partial -> Needs you with one struck through; all done -> Addressed.
+  const opened: string[] = [];
+  const renderDecisionCheckpoints = pageFunction("renderDecisionCheckpoints", {
+    el: fakeEl, t, openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`),
+  }) as (node: Fake, decisions: unknown[]) => void;
+  const partialBubble = makeBox("msg");
+  renderDecisionCheckpoints(partialBubble, [
+    { title: "Signing", note: "use ad-hoc", addressed: true, taskId: "t1" },
+    { title: "Replace old dmg", addressed: false, taskId: "t2" },
+  ]);
+  assert.equal(partialBubble.kids[0]!.cls, "bubble-status status-need");
+  assert.equal(partialBubble.kids[0]!.text, "ui.next.need.pending");
+  const items = partialBubble.kids[1]!.kids;
+  assert.deepEqual([items[0]!.kids[0]!.cls, items[1]!.kids[0]!.cls], ["decision-anchor decision-done", "decision-anchor"]);
+  items[1]!.kids[0]!.press!();
+  assert.deepEqual(opened, ["focus:t2"]);
+  const doneBubble = makeBox("msg");
+  renderDecisionCheckpoints(doneBubble, [{ title: "Signing", addressed: true, taskId: "t1" }]);
+  assert.deepEqual([doneBubble.kids[0]!.cls, doneBubble.kids[0]!.text], ["bubble-status status-done", "ui.next.need.addressed"]);
+
+  // 4. Expired ask card offers one-click Retry.
+  const retried: unknown[] = [];
+  const expiredMap: Record<string, boolean> = { "Connect your Mac?": true };
+  const expiredAskCard = pageFunction("expiredAskCard", {
+    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main", expired: expiredMap },
+    postJson: (p: string, b: unknown) => { retried.push([p, b]); return Promise.resolve({}); }, loadThread: () => {}, failed: () => {},
+  }) as (tool: unknown, agent: unknown) => Fake;
+  const expCard = expiredAskCard({ question: { question: "Connect your Mac?" } }, { id: "ada", name: "Ada" });
+  const retryBtn = expCard.kids[2]!.kids[0]!;
+  assert.equal(retryBtn.text, "ui.next.act.retry");
+  retryBtn.press!();
+  assert.equal(expiredMap["Connect your Mac?"], undefined);
+  assert.equal(JSON.stringify(retried), JSON.stringify([["/api/prompt", { agent: "ada", conversation: "main", text: "ui.next.need.retryPrompt(Connect your Mac?)" }]]));
+
+  // 5. Sidebar inline pending drawer + Snoozed / Resolved today counts.
+  const sideBox = makeBox(), sideNeeds = makeBox(), sideList = makeBox(), sideMeta = makeBox();
+  const jumped: string[] = [];
+  const nowIso = new Date().toISOString();
+  const renderSideNeeds = pageFunction("renderSideNeeds", {
+    el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "",
+    $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
+    next: {
+      mine: [{ ref: "t1", title: "Approve 0.4.19 release" }],
+      rows: [
+        { id: "t1", assigneeId: "ada" },
+        { id: "t2", assigneeId: "ada", snoozeUntil: "2999-01-01T00:00:00.000Z" },
+        { id: "t3", assigneeId: "ada", receipt: { at: nowIso } },
+      ],
+    },
+    openChat: (id: string) => jumped.push(`chat:${id}`),
+    openFocusNeed: (id: string) => jumped.push(`focus:${id}`),
+    navigateView: (v: string) => jumped.push(`nav:${v}`),
+  }) as () => void;
+  renderSideNeeds();
+  assert.deepEqual([sideBox.hidden, sideList.kids.length, sideList.kids[0]!.kids[0]!.text], [false, 1, "Approve 0.4.19 release"]);
+  assert.deepEqual(sideMeta.kids.map(k => k.text), ["ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]);
+  sideList.kids[0]!.press!();
+  assert.deepEqual(jumped, ["chat:ada", "focus:t1"]);
 });

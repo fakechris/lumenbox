@@ -141,6 +141,32 @@ export function askLines(ask: PersonAsk): string[] {
   ];
 }
 
+/** One inline decision item parsed from a structured checklist inside an agent's message (INV-2546). */
+export interface AskCheckpoint { title: string; note?: string; addressed: boolean }
+
+/**
+ * Reads markdown checklist items (`- [ ] ...` / `- [x] ...`) outside fenced code blocks as inline
+ * decision checkpoints so the UI can show per-item strikethrough and `Needs you` -> `Addressed`.
+ */
+export function askCheckpoints(text: string | undefined): AskCheckpoint[] {
+  const out: AskCheckpoint[] = [];
+  let fence = false;
+  for (const raw of (text ?? "").split("\n")) {
+    if (isFence(raw)) { fence = !fence; continue; }
+    if (fence) continue;
+    const match = /^\s*[-*]\s+\[([ xX])\]\s+(.+)$/.exec(raw);
+    if (!match) continue;
+    const body = match[2]!.trim();
+    const split = /^([^，。—–]+?)(?:[，。—–]\s*(.+))?$/.exec(body);
+    out.push({
+      title: clip((split?.[1] ?? body).trim(), 120),
+      ...(split?.[2] ? { note: clip(split[2].trim(), 240) } : {}),
+      addressed: match[1]!.toLowerCase() === "x",
+    });
+  }
+  return out;
+}
+
 /** The request a member's newest word on a task carries, while the task waits on a person: blocked, or delivered for a look. */
 export function askOf(task: Pick<Task, "status" | "history" | "assigneeId">): PersonAsk | undefined {
   if (task.status !== "blocked" && task.status !== "review") return undefined;
