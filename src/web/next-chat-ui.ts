@@ -197,6 +197,9 @@ function bubble(entry, bare) {
   if (entry.role === "assistant" && entry.decisions && entry.decisions.length && typeof renderDecisionCheckpoints === "function") {
     renderDecisionCheckpoints(node, entry.decisions);
   }
+  if (entry.role === "assistant" && typeof entry.text === "string" && typeof renderEntityPills === "function") {
+    renderEntityPills(node, entry.text);
+  }
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   return node;
