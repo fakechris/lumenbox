@@ -633,10 +633,17 @@ function chatEvent(event) {
   else if (event.type === "prompt" || event.type === "reset") loadThread();
 }
 
+var chatComposing = false, chatCompositionEndedAt = -Infinity;
+function chatImeActive(event) {
+  return event.isComposing || event.keyCode === 229 || chatComposing || Date.now() - chatCompositionEndedAt < 50;
+}
 function chatStart() {
   var input = $("composer-text");
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
+  input.addEventListener("compositionstart", function () { chatComposing = true; });
+  input.addEventListener("compositionend", function () { chatComposing = false; chatCompositionEndedAt = Date.now(); });
   input.addEventListener("keydown", function (event) {
+    if (chatImeActive(event)) return;
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendMessage(event.metaKey || event.ctrlKey); }
     else if (event.key === "Escape" && composerEscape()) event.preventDefault(); // the skill menu, a reply to a card, then Stop (next-stop-ui.ts)
   });
