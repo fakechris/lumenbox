@@ -141,5 +141,10 @@ function auditExportBlock() {
   return box;
 }
 
-function renderAuditPane(view) { view.appendChild(auditTimelineBlock()); view.appendChild(auditExportBlock()); }
+function renderAuditPane(view) {
+  var timeline = auditTimelineBlock();
+  timeline.id = "org-admin-audit"; timeline.setAttribute("tabindex", "-1");
+  view.appendChild(timeline); view.appendChild(auditExportBlock());
+  if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
+}
 `;

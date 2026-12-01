@@ -277,6 +277,7 @@ function orgSkillsBlock() {
   if (orgSkills.data === null) { loadOrgSkills(); return null; }
   if (orgSkills.data === false) return null;
   var box = el("section", "setting"), skills = orgSkills.data.skills || [], add = el("details", "fold");
+  box.id = "org-admin-skills"; box.setAttribute("tabindex", "-1");
   box.setAttribute("data-org-skills", "library");
   box.appendChild(el("h2", "group", t("ui.next.orgSkills.title")));
   box.appendChild(el("p", "why", t("ui.next.orgSkills.note")));
