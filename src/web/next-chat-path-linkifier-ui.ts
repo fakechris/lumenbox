@@ -6,7 +6,7 @@ function linkifyWorkspacePaths(target, boxId) {
   if (!target || !boxId || typeof openSandboxFile !== "function") return;
   var textNodes = workspacePathTextNodes(target);
   if (textNodes.length === 0 || !textNodes.some(function (textNode) {
-    return workspacePathCandidate(textNode.nodeValue || "");
+    return workspacePathCandidate(textNode.nodeValue || "", workspacePathInInlineCode(textNode));
   })) return;
   workspacePathRoot(boxId).then(function (root) {
     if (!root || target.isConnected === false) return;
@@ -57,7 +57,8 @@ function workspacePathTextNodes(target) {
   return nodes;
 }
 
-function workspacePathCandidate(text) {
+function workspacePathCandidate(text, inlineCode) {
+  if (inlineCode) return text.trim().charAt(0) === "/";
   for (var start = 0; start < text.length; start++) {
     if (text.charAt(start) !== "/") continue;
     var before = start > 0 ? text.charAt(start - 1) : "";
@@ -106,6 +107,7 @@ function workspacePathFenceRanges(text) {
 }
 
 function workspacePathMatches(text, root, inlineCode) {
+  if (inlineCode) return workspacePathLiteralMatches(text, root);
   var prefix = root + "/", matches = [], fences = workspacePathFenceRanges(text), fenceIndex = 0, from = 0;
   while (from < text.length) {
     var start = text.indexOf(prefix, from);
@@ -121,28 +123,47 @@ function workspacePathMatches(text, root, inlineCode) {
       if (character === "(") { parentheses++; end++; continue; }
       if (character === ")") { if (parentheses === 0) break; parentheses--; end++; continue; }
       if (/\\s/.test(character)) {
-        if (inlineCode) {
-          var next = end;
-          while (next < text.length && /\\s/.test(text.charAt(next))) next++;
-          var nextCharacter = text.charAt(next);
-          if (nextCharacter === "/" || nextCharacter === "|" || nextCharacter === ";" || nextCharacter === "<" || nextCharacter === ">" || (nextCharacter === "&" && text.charAt(next + 1) === "&")) break;
-        }
-        if (parentheses > 0 || inlineCode) { end++; continue; }
+        if (parentheses > 0) { end++; continue; }
         break;
       }
-      if (inlineCode && (character === "|" || (character === "&" && text.charAt(end + 1) === "&"))) break;
       if (workspacePathDelimiter(character)) break;
       end++;
     }
     var path = text.slice(start, end).replace(/[.,;:!?，。；：！？、）】」』”’]+$/, "");
     if (path.length > prefix.length) {
-      var segments = path.slice(prefix.length).split("/");
-      if (segments.some(function (segment) { return segment === "" || segment === "." || segment === ".."; })) { from = start + path.length; continue; }
+      if (!workspacePathValid(path, prefix)) { from = start + path.length; continue; }
       matches.push({ start: start, end: start + path.length, path: path });
       from = start + path.length;
     } else from = start + prefix.length;
   }
   return matches;
+}
+
+function workspacePathLiteralMatches(text, root) {
+  var prefix = root + "/", matches = [], start = 0, end = text.length;
+  while (start < end && /\\s/.test(text.charAt(start))) start++;
+  while (end > start && /\\s/.test(text.charAt(end - 1))) end--;
+  if (text.slice(start, start + prefix.length) !== prefix) return matches;
+  while (start < end) {
+    var pathEnd = end, nextStart = end;
+    for (var cursor = start + prefix.length; cursor < end; cursor++) {
+      if (!/\\s/.test(text.charAt(cursor))) continue;
+      var next = cursor;
+      while (next < end && /\\s/.test(text.charAt(next))) next++;
+      if (text.slice(next, next + prefix.length) === prefix) { pathEnd = cursor; nextStart = next; break; }
+    }
+    var path = text.slice(start, pathEnd);
+    if (workspacePathValid(path, prefix)) matches.push({ start: start, end: pathEnd, path: path });
+    if (nextStart === end) break;
+    start = nextStart;
+  }
+  return matches;
+}
+
+function workspacePathValid(path, prefix) {
+  if (path.length <= prefix.length) return false;
+  var segments = path.slice(prefix.length).split("/");
+  return !segments.some(function (segment) { return segment === "" || segment === "." || segment === ".."; });
 }
 
 function workspacePathInInlineCode(node) {
