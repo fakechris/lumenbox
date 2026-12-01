@@ -55,6 +55,13 @@ function selectScreenFile(path) {
   screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewTruncated = false;
 }
 
+function keepPreviewContext(rendered) {
+  rendered.querySelectorAll("a[href]").forEach(function (link) {
+    var href = (link.getAttribute("href") || "").toLowerCase();
+    if (href.indexOf("http://") === 0 || href.indexOf("https://") === 0 || href.indexOf("//") === 0) { link.target = "_blank"; link.rel = "noopener noreferrer"; }
+  });
+}
+
 /** A file from the person's machine into the folder being looked at; the agent finds it there. */
 function uploadFile(file) {
   // Where it goes is decided now: the folder shown may change before the file has been read.
@@ -120,7 +127,7 @@ function previewBlock() {
       }
       box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     } else if (kind === "markdown" && !screen2.previewRaw && typeof markdown !== "undefined" && markdown) {
-      var rendered = el("div", "report"); rendered.innerHTML = markdown.render(screen2.text); box.appendChild(rendered);
+      var rendered = el("div", "report"); rendered.innerHTML = markdown.render(screen2.text); keepPreviewContext(rendered); box.appendChild(rendered);
     } else { var shown = el("pre", "raw"); shown.textContent = screen2.text; box.appendChild(shown); }
   } else box.appendChild(el("p", "why", t("ui.next.screen.noPreview")));
   if (screen2.previewTruncated) box.appendChild(el("p", "why", t("ui.next.screen.previewTruncated")));
