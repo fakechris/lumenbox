@@ -187,6 +187,12 @@ function renderLocalBand(agent) {
   band.hidden = next.view !== "chat" || !grants.length;
   band.replaceChildren();
   if (band.hidden) return;
+  var view = localView();
+  if (view && view.computerName && typeof tcName === "function") {
+    var hostTag = el("span", "local-host-tag", t(localUp() ? "ui.local.hostOnline" : "ui.local.hostOffline", { name: tcName(view) }));
+    if (!localUp() && hostTag.classList && hostTag.classList.add) hostTag.classList.add("host-off");
+    band.appendChild(hostTag);
+  }
   var shown = localUi.more ? grants : grants.slice(0, 2);
   shown.forEach(function (grant) { band.appendChild(localChip(grant, agent)); });
   if (grants.length > 2 && !localUi.more) {
@@ -293,7 +299,10 @@ function localCard(approval, agent) {
     if (tcShell()) acts.appendChild(button(t("ui.local.card.choose"), true, function () {
       localConnect(agent, function (added) { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: added ? "connected" : "cancelled" }).then(function () { loadCards(); refreshSoon(); }, failed); });
     }));
-    else box.appendChild(kept(el("div", "why", t("ui.local.card.askElsewhere", { name: name })))); // what can be done here, always shown
+    else {
+      box.appendChild(kept(el("div", "why", t("ui.local.card.askElsewhere", { name: name })))); // what can be done here, always shown
+      box.appendChild(kept(el("div", "local-cli-hint", t("ui.local.cliFallback"))));
+    }
     acts.appendChild(button(t("ui.local.card.notNow"), false, function () { postJson("/api/this-computer/asks/answer", { id: approval.id, choice: "not-now" }).then(function () { loadCards(); refreshSoon(); }, failed); }));
     box.appendChild(acts);
     return box;
