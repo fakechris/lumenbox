@@ -16,6 +16,7 @@ import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
+import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_AUTO_HOOKS_CSS } from "./next-auto-hooks-ui.ts";
@@ -388,6 +389,9 @@ body.electron-mac .side { padding-top: 40px; }
 .needbox textarea { width: 100%; margin-top: 10px; min-height: 64px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; font: inherit; background: var(--surface); }
 .file { display: flex; justify-content: space-between; gap: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 6px 0; font-size: 13px; text-decoration: none; }
 .file span:last-child { color: var(--muted); flex: none; }
+.file-type-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; color: var(--muted); }
+.file-type-icon svg { display: block; width: 18px; height: 18px; }
+.file .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tallies { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 8px 0; }
 .tally { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
 .tally b { display: block; font-size: 20px; }
@@ -583,6 +587,7 @@ ${NEXT_VIEWS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
+${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_JS}

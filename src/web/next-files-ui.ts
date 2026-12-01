@@ -62,14 +62,17 @@ function renderFiles(view) {
       var path = folder.replace(/\\/$/, "") + "/" + entry.name;
       if (workFileType(entry) === "directory") {
         var open = el("button", "file", entry.name + "/");
+        open.prepend(fileTypeIcon(entry.name, "directory"));
         open.addEventListener("click", function () { readWorkFiles(active.id, path); render(); });
         list.appendChild(open);
       } else {
-        var row = el("div", "file"), name = el("span", "", entry.name + (entry.type === "file" ? " · " + bytes(entry.size) : ""));
+        var row = el("div", "file"), name = el("span", "file-name", entry.name + (entry.type === "file" ? " · " + bytes(entry.size) : ""));
         var keep = el("a", "act", t("ui.next.template.download"));
+        row.appendChild(fileTypeIcon(entry.name, workFileType(entry)));
+        row.appendChild(name);
         keep.href = "/api/file?boxId=" + encodeURIComponent(active.id) + "&path=" + encodeURIComponent(path);
         keep.setAttribute("aria-label", t("ui.next.files.download", { name: entry.name }));
-        row.appendChild(name); row.appendChild(keep); list.appendChild(row);
+        row.appendChild(keep); list.appendChild(row);
       }
     });
   }

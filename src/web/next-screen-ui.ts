@@ -152,11 +152,13 @@ function filesBlock() {
     if (entry.type === "directory") {
       row = el("button", "file");
       row.addEventListener("click", function () { loadFiles(path); });
-      row.appendChild(el("span", "", entry.name + "/")); row.appendChild(el("span", "", ""));
+      row.appendChild(fileTypeIcon(entry.name, "directory"));
+      row.appendChild(el("span", "file-name", entry.name + "/")); row.appendChild(el("span", "file-size", ""));
     } else {
       row = el("button", "file");
       row.addEventListener("click", function () { selectScreenFile(path); renderScreen(); });
-      row.appendChild(el("span", "", entry.name)); row.appendChild(el("span", "", bytes(entry.size || 0)));
+      row.appendChild(fileTypeIcon(entry.name, entry.type));
+      row.appendChild(el("span", "file-name", entry.name)); row.appendChild(el("span", "file-size", bytes(entry.size || 0)));
     }
     box.appendChild(row);
   });
