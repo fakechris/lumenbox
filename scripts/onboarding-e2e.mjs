@@ -15,12 +15,15 @@
  * user-data dir and box container (with its own volumes and network); its environment is built
  * from nothing, so no key or AGENTBOX_* setting from the operator's shell leaks in — the key is
  * typed into Settings like a person would, read from the variable named by --key-env, and never
- * written anywhere. Nothing is deleted: the run ends by listing what it created, and `--cleanup`
- * removes exactly that list, only with `--yes` after a person has read it.
+ * written anywhere. When a run ends (pass, fail, or SIGINT/SIGTERM) it removes its own box
+ * container, volumes and network, keeping the run directory (report, logs, screenshots) and cached
+ * Docker image; pass `--keep-box` to leave the box for inspection. `--cleanup` removes any
+ * leftovers (and, with `--remove-image`, an image pulled by the run), only with `--yes` after a
+ * person has read the list.
  *
  *   node scripts/onboarding-e2e.mjs --version 0.3.8 [--phases nodocker,full] [--provider minimax]
  *        [--key-env MINIMAX_API_KEY] [--port 7796] [--cdp-port 9341] [--run-dir DIR] [--dmg FILE]
- *        [--box-timeout-min 40] [--reply-timeout-min 6] [--allow-unnotarized]
+ *        [--box-timeout-min 40] [--reply-timeout-min 6] [--allow-unnotarized] [--keep-box]
  *   node scripts/onboarding-e2e.mjs --version 0.4.12 --dmg FILE --sums FILE --upgrade-from 0.4.11 [--downgrade-check]
  *        [--from-dmg FILE --from-sums FILE] …
  *   node scripts/onboarding-e2e.mjs --cleanup DIR [--yes] [--remove-image]
@@ -46,7 +49,11 @@ export const IMAGE_REPO = "fakechris/lumenbox";
 // ── pure parts (tested) ───────────────────────────────────────────────────────────────
 
 export function parseArgs(argv) {
-  const out = { phases: ["nodocker", "full"], provider: "minimax", port: 7796, cdpPort: 9341, boxTimeoutMin: 40, replyTimeoutMin: 6, yes: false, removeImage: false, allowUnnotarized: false, downgradeCheck: false };
+  const out = {
+    phases: ["nodocker", "full"], provider: "minimax", port: 7796, cdpPort: 9341,
+    boxTimeoutMin: 40, replyTimeoutMin: 6, yes: false, removeImage: false,
+    allowUnnotarized: false, downgradeCheck: false, keepBox: false,
+  };
   let phasesGiven = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -76,6 +83,7 @@ export function parseArgs(argv) {
       case "--yes": out.yes = true; break;
       case "--remove-image": out.removeImage = true; break;
       case "--allow-unnotarized": out.allowUnnotarized = true; break;
+      case "--keep-box": out.keepBox = true; break;
       default: throw new Error(`unknown argument ${arg}`);
     }
   }
@@ -251,7 +259,13 @@ class Run {
     this.dir = resolve(options.runDir ?? join(homedir(), "lumenbox-onboarding", `${options.upgradeFrom !== undefined ? `${options.upgradeFrom}-to-` : ""}${options.version}-${stamp}`));
     this.container = `lumenbox-onboard-${stamp.slice(5, 16).replace(/[-T]/g, "").toLowerCase()}`;
     this.steps = [];
-    this.manifest = { createdAt: new Date().toISOString(), version: options.version, runDir: this.dir, box: boxResources(this.container), image: `${IMAGE_REPO}:${options.version}`, imageWasCached: undefined, appProcesses: [], logs: [], ...(options.upgradeFrom !== undefined ? { upgradeFrom: options.upgradeFrom, previousImage: `${IMAGE_REPO}:${options.upgradeFrom}`, previousImageWasCached: undefined } : {}) };
+    this.activeApps = new Set();
+    this.manifest = {
+      createdAt: new Date().toISOString(), version: options.version, runDir: this.dir,
+      box: boxResources(this.container), boxCleanedUp: false, image: `${IMAGE_REPO}:${options.version}`,
+      imageWasCached: undefined, appProcesses: [], logs: [],
+      ...(options.upgradeFrom !== undefined ? { upgradeFrom: options.upgradeFrom, previousImage: `${IMAGE_REPO}:${options.upgradeFrom}`, previousImageWasCached: undefined } : {}),
+    };
   }
 
   async step(name, fn) {
@@ -299,8 +313,17 @@ class Run {
       "|---|---|---|---|",
       ...this.steps.map(s => `| ${s.name} | ${s.status} | ${(s.ms / 1000).toFixed(1)}s | ${s.detail.replace(/\|/g, "\\|").replace(/\n/g, " ").slice(0, 300)} |`),
       "",
-      "Created (nothing was deleted; see the runbook before running --cleanup):",
-      `- box container ${this.manifest.box.container}, volumes ${this.manifest.box.volumes.join(", ")}, network ${this.manifest.box.network}`,
+      ...(this.manifest.boxCleanedUp
+        ? [
+          "Box resources (removed at end of run):",
+          `- container ${this.manifest.box.container}, volumes ${this.manifest.box.volumes.join(", ")}, network ${this.manifest.box.network}`,
+          "",
+          "Kept (delete the run directory once the report is filed; use --cleanup --remove-image --yes for a newly pulled image):",
+        ]
+        : [
+          "Kept (see the runbook before running --cleanup):",
+          `- box container ${this.manifest.box.container}, volumes ${this.manifest.box.volumes.join(", ")}, network ${this.manifest.box.network}`,
+        ]),
       `- image ${this.manifest.image} (${this.manifest.imageWasCached ? "was already on this machine" : "pulled by this run"})`,
       ...(this.manifest.previousImage !== undefined && this.manifest.previousImage !== this.manifest.image ? [`- image ${this.manifest.previousImage} (${this.manifest.previousImageWasCached ? "was already on this machine" : "pulled by this run"})`] : []),
       `- run directory ${this.dir}`,
@@ -335,6 +358,7 @@ class App {
     this.run.recordLogs(this.logs);
     const log = join(this.run.dir, this.phase, "app.log");
     this.child = spawn(binary, [`--user-data-dir=${this.userData}`, `--remote-debugging-port=${options.cdpPort}`], { env, stdio: ["ignore", "pipe", "pipe"], detached: false });
+    this.run.activeApps?.add(this);
     this.run.recordProcess(this.child.pid);
     const out = [];
     this.child.stdout.on("data", chunk => out.push(chunk));
@@ -441,6 +465,7 @@ class App {
   }
 
   async stop() {
+    this.run.activeApps?.delete(this);
     try { this.ws?.close(); } catch {}
     if (this.child && this.child.exitCode === null) {
       this.child.kill("SIGTERM");
@@ -650,6 +675,45 @@ async function firstUse(run, app, label) {
 }
 
 /**
+ * Stops and removes the run's own box container, volumes and network (INV-2531). Refuses any
+ * name that does not start with `lumenbox-onboard-`. Continues past individual failures so one
+ * stuck resource does not leave the rest behind; returns `{ removed, errors }`.
+ */
+export function removeBoxResources(box, io = {}) {
+  const { sh: run = sh, shOk: ok = shOk } = io;
+  const { container, volumes, network } = box;
+  if (!container.startsWith("lumenbox-onboard-")) throw new Error(`refusing: ${container} is not a name this script makes`);
+  const removed = [];
+  const errors = [];
+  const fail = (label, error) => errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+  if (ok("docker", ["container", "inspect", container])) {
+    try { run("docker", ["stop", container]); } catch {}
+    if (ok("docker", ["container", "inspect", container])) {
+      try {
+        run("docker", ["container", "rm", "-f", container]);
+        removed.push(`container ${container}`);
+      } catch (error) { fail(`container ${container}`, error); }
+    } else {
+      removed.push(`container ${container}`);
+    }
+  }
+  for (const volume of volumes) {
+    if (!ok("docker", ["volume", "inspect", volume])) continue;
+    try {
+      run("docker", ["volume", "rm", volume]);
+      removed.push(`volume ${volume}`);
+    } catch (error) { fail(`volume ${volume}`, error); }
+  }
+  if (ok("docker", ["network", "inspect", network])) {
+    try {
+      run("docker", ["network", "rm", network]);
+      removed.push(`network ${network}`);
+    } catch (error) { fail(`network ${network}`, error); }
+  }
+  return { removed, errors };
+}
+
+/**
  * Lists what a run created and, with `--yes`, removes it. `io` is the Docker side (`sh`, `shOk`)
  * and where the list goes (`log`); the processes are always the machine's own.
  */
@@ -682,10 +746,8 @@ export async function cleanup(options, io = {}) {
     if (!entry.stop) continue;
     try { process.kill(entry.pid, "SIGTERM"); log(`Stopped process ${entry.pid}.`); } catch {}
   }
-  if (ok("docker", ["container", "inspect", container])) run("docker", ["stop", container]);
-  if (ok("docker", ["container", "inspect", container])) run("docker", ["container", "rm", container]);
-  for (const volume of volumes) if (ok("docker", ["volume", "inspect", volume])) run("docker", ["volume", "rm", volume]);
-  if (ok("docker", ["network", "inspect", network])) run("docker", ["network", "rm", network]);
+  const boxResult = removeBoxResources(manifest.box, { sh: run, shOk: ok });
+  if (boxResult.errors.length > 0) throw new Error(`failed to remove box resources: ${boxResult.errors.join("; ")}`);
   if (options.removeImage && !manifest.imageWasCached) run("docker", ["image", "rm", manifest.image]);
   if (options.removeImage && manifest.previousImage !== undefined && manifest.previousImage !== manifest.image && !manifest.previousImageWasCached && ok("docker", ["image", "inspect", manifest.previousImage])) run("docker", ["image", "rm", manifest.previousImage]);
   log("Removed the run's box resources. The run directory is kept; delete it yourself once the report is filed.");
@@ -701,6 +763,29 @@ async function main() {
     console.log("Preflight failed; nothing was started.");
     return 1;
   }
+  let interrupted = false;
+  const onSignal = async signal => {
+    if (interrupted) return;
+    interrupted = true;
+    process.stderr.write(`\nReceived ${signal}; stopping apps and cleaning up box resources…\n`);
+    for (const app of [...run.activeApps]) {
+      try { await app.stop(); } catch {}
+    }
+    if (!options.keepBox) {
+      try {
+        const result = removeBoxResources(run.manifest.box);
+        run.manifest.boxCleanedUp = result.errors.length === 0;
+        if (result.errors.length > 0) process.stderr.write(`Box cleanup incomplete: ${result.errors.join("; ")}\n`);
+      } catch (error) {
+        process.stderr.write(`Box cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
+    run.note("interrupted", `stopped on ${signal}`);
+    try { run.save(); } catch {}
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   try {
     // Both apps are fetched first, so a missing or tampered DMG fails before half an hour of use.
     const previousReady = options.upgradeFrom === undefined || (await fetchArtifacts(run, { version: options.upgradeFrom, dmg: options.fromDmg, sums: options.fromSums, into: join(run.dir, "previous"), label: "previous" }));
@@ -711,14 +796,32 @@ async function main() {
       if (options.phases.includes("upgrade")) await phaseUpgrade({ run, App, firstUse, sh, appEnv });
     }
   } finally {
-    await run.step("nothing else touched", async () => {
-      const changed = disturbed(run.before ?? [], containers());
-      if (changed.length > 0) throw new Error(`containers that existed before the run were removed or restarted: ${changed.join(", ")}`);
-      return `${(run.before ?? []).length} pre-existing containers unchanged`;
-    });
-    const summary = run.save();
-    console.log(`\n${summary.passed ? "PASS" : `FAIL: ${summary.failed.join(", ")}`} — report ${join(run.dir, "report.md")}`);
-    console.log(`Created and kept: container ${run.container} (+ volumes, network), run dir ${run.dir}. Clean up with --cleanup ${run.dir} after reading the list.`);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    if (!interrupted) {
+      if (options.keepBox) {
+        run.note("cleanup", `kept box resources (--keep-box); remove with --cleanup ${run.dir} --yes`);
+      } else {
+        await run.step("cleanup: box removed", () => {
+          const result = removeBoxResources(run.manifest.box);
+          if (result.errors.length > 0) throw new Error(result.errors.join("; "));
+          run.manifest.boxCleanedUp = true;
+          return result.removed.length === 0 ? "no box resources existed" : `removed ${result.removed.join(", ")}`;
+        });
+      }
+      await run.step("nothing else touched", async () => {
+        const changed = disturbed(run.before ?? [], containers());
+        if (changed.length > 0) throw new Error(`containers that existed before the run were removed or restarted: ${changed.join(", ")}`);
+        return `${(run.before ?? []).length} pre-existing containers unchanged`;
+      });
+      const summary = run.save();
+      console.log(`\n${summary.passed ? "PASS" : `FAIL: ${summary.failed.join(", ")}`} — report ${join(run.dir, "report.md")}`);
+      if (run.manifest.boxCleanedUp) {
+        console.log(`Removed box container ${run.container} (+ volumes, network). Run dir kept: ${run.dir}.`);
+      } else {
+        console.log(`Box container ${run.container} (+ volumes, network) kept; run dir ${run.dir}. Clean up with --cleanup ${run.dir} after reading the list.`);
+      }
+    }
   }
   return summarize(run.steps).passed ? 0 : 1;
 }

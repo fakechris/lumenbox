@@ -2,7 +2,7 @@
      title: Onboarding acceptance: a new user's first run on the published release
      family: guide
      status: current
-     updated: 2026-11-28
+     updated: 2026-12-01
 -->
 # Onboarding acceptance: a new user's first run on the published release
 
@@ -30,6 +30,7 @@ This page is the runbook for the agent that runs it.
 | full: Start the box | Start pressed on the notice above the agent list, and the box connects within `--box-timeout-min` (default 40). The time includes the image pull when the image was not cached |
 | full: green dot | the notice that the box is not running goes away (the rebuilt page has no dot: a computer that is up says nothing) |
 | full: first message answered | a message sent from the chat box gets a non-empty assistant reply within `--reply-timeout-min` (default 6) |
+| cleanup: box removed | the run's own box container, both volumes and network are stopped and removed at the end of the run (skipped with a note when `--keep-box` is passed) |
 | nothing else touched | every container that existed before the run has the same id and start time after it |
 
 Each step is photographed to `<run-dir>/shots/`. The full phase stops at its first failure;
@@ -72,6 +73,7 @@ with `--sums FILE` it is checked against a local `SHA256SUMS`, which is how a ca
 walked before it is published. A new machine is first asked what it is for: the script answers
 "personal", as a person setting up their own computer does.
 `--allow-unnotarized` is for releases from before notarization (0.3.8 and earlier).
+`--keep-box` skips the automatic box removal at the end of the run so you can inspect the container.
 Expect 10–40 minutes, most of it the first pull.
 
 Exit 0 is PASS, 1 is a failed step, 2 is a script error. The report is
@@ -134,7 +136,13 @@ the first question is whether a person would have hit it, not whether the script
 
 ## Cleaning up
 
-Nothing is deleted by a run. To see what a run created:
+By default, a run stops and removes its own box container, two volumes (`-work`, `-config`)
+and network (`-net`) when it finishes — whether it passes, fails, or receives `SIGINT`/`SIGTERM`
+— while keeping the run directory (report, screenshots, logs) and the cached Docker image. Pass
+`--keep-box` to leave the box behind for post-mortem inspection.
+
+To inspect or remove leftovers from a `--keep-box` or killed run (or to remove an image this
+run pulled):
 
 ```sh
 node scripts/onboarding-e2e.mjs --cleanup ~/lumenbox-onboarding/<run>
