@@ -1,3 +1,4 @@
+import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 /**
  * The conversation with one agent — the page's main line (INV-1825).
  *
@@ -7,7 +8,9 @@
  * between agents are one folded line each, opened on demand; the host's own notes are not shown.
  */
 export const NEXT_CHAT_JS = `
+${CHAT_SYNC_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
+  pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
@@ -275,11 +278,28 @@ function unreadBubbles(thread, agent) {
 function sendQueuedNow(messageId) {
   var live = chat.live;
   if (!live || live.stopping || live.interrupting || watchOnly()) return;
+  var pending = { key: chatTarget(), agentId: chat.agentId, conversation: chat.conversation, messageId: messageId, executionId: live.executionId };
+  chat.pendingSendNow.set(pending.key, pending);
   live.interrupting = true; render();
   postJson("/api/send-now", { agent: chat.agentId, conversation: chat.conversation, messageId: messageId }).catch(function (error) {
-    if (chat.live === live) { live.interrupting = false; render(); loadThread(); }
+    if (chat.pendingSendNow.get(pending.key) === pending) {
+      chat.pendingSendNow.delete(pending.key);
+      if (chatTarget() === pending.key) {
+        if (chat.live === live || (pending.executionId && chat.live && chat.live.executionId === pending.executionId)) chat.live.interrupting = false;
+        render(); loadThread();
+      }
+    }
     if (error.status !== 404) failed(error);
   });
+}
+function chatSendNowEvent(event) {
+  if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
+  var key = JSON.stringify([event.agentId, event.conversation || "main"]), pending = chat.pendingSendNow.get(key);
+  if (!pending) return;
+  if (event.type === "steered") {
+    if (Array.isArray(event.messageIds) && event.messageIds.indexOf(pending.messageId) < 0) return;
+    chat.pendingSendNow.delete(key);
+  } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") chat.pendingSendNow.delete(key);
 }
 function fold(summary, lines) {
   var box = el("details", "fold"), list = el("ul");
@@ -544,6 +564,11 @@ function noteSent(agentId, conversation, messageId, text, handed) {
   if (!agentId || !messageId || (!text && !(handed && handed.length)) || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
   var row = { agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text || "", at: new Date().toISOString() };
   chat.sent = chat.sent.concat([handed && handed.length ? Object.assign(row, { handed: handed }) : row]);
+  if (agentId === chat.agentId && (conversation || "main") === chat.conversation &&
+      !chat.entries.concat(chat.unread).some(function (entry) { return (entry.causedBy || []).includes(messageId); })) {
+    chat.unread = chat.unread.concat([Object.assign({ kind: "text", role: "user", sending: true, causedBy: [messageId] }, row)]);
+    if (next.view === "chat") render();
+  }
 }
 
 /** An id for a message this page sends, so the record's copy of it can be recognised (INV-2367). */
@@ -553,22 +578,26 @@ function newMessageId() {
 }
 
 function loadThread() {
-  var id = chat.agentId, request = ++chat.request;
+  var id = chat.agentId;
   if (!id) return;
+  var read = chatReadBegin(); if (!read) return;
+  var request = ++chat.request;
   chat.loading = id;
-  getJson("/api/transcript?sent=1&requests=1&unread=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (entries) {
-    if (chat.agentId !== id || request !== chat.request) return; // a newer read is on its way
+  getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
+    if (!chatReadCurrent(read)) return;
+    chatReadFinish(read, snapshot, function (entries) {
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: doingNow(next.agents[id]) } : null; }
     var merged = withSent(entries, chat.sent, id, chat.conversation, next.agents[id] && next.agents[id].running); chat.sent = merged.sent; // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
     chat.loadedFor = id; chat.loading = "";
+    });
     if (next.view === "chat") render();
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
     loadConversations(id, 0);
-  }, function (error) { if (request === chat.request) chat.loading = ""; failed(error); });
+  }, function (error) { if (!chatReadCurrent(read)) return; chat.loading = ""; chatReadFailed(read); failed(error); });
 }
 
 /** The step a running turn is on, as the live line said it before a reload (INV-2398): "" until the first step, as live. */
@@ -672,13 +701,14 @@ async function sendMessage(now) {
 }
 
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
-function chatEvent(event) {
+function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId || next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
-    if (chat.live && chat.live.interrupting) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
+    var pending = chat.pendingSendNow.get(chatTarget());
+    if (chat.live && chat.live.interrupting && (!pending || !Array.isArray(event.messageIds) || event.messageIds.indexOf(pending.messageId) >= 0)) { chat.live.interrupting = false; chat.live.doing = ""; render(); }
     loadThread();
   }
   else if (event.type === "step_interrupted" && chat.live) {

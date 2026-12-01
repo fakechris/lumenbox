@@ -74,3 +74,8 @@ export function withHandedFiles<T extends { text: string }>(said: T): T & { hand
   const { text, files } = handedFilesIn(said.text);
   return files.length === 0 ? said : { ...said, text, handed: files };
 }
+
+/** Captured synchronously with the transcript and the SSE publication boundary. */
+export function threadSnapshot(params: URLSearchParams, entries: unknown, cursor: string, live: import("./conversation-live.ts").ConversationLiveState | null) {
+  return params.get("sync") === "1" ? { entries, cursor, live } : entries;
+}
