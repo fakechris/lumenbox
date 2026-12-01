@@ -1,0 +1,134 @@
+export const NEXT_CHAT_PATH_LINKIFIER_JS = `
+var workspacePathRoots = new Map();
+var workspacePathRootRequests = new Map();
+
+function linkifyWorkspacePaths(target, boxId) {
+  if (!target || !boxId || typeof openSandboxFile !== "function") return;
+  var textNodes = workspacePathTextNodes(target);
+  if (textNodes.length === 0) return;
+  workspacePathRoot(boxId).then(function (root) {
+    if (!root || target.isConnected === false) return;
+    var agent = next.agents[chat.agentId];
+    if (!agent || agent.boxId !== boxId) return;
+    textNodes.forEach(function (textNode) {
+      if (!textNode.parentNode || !workspacePathContains(target, textNode)) return;
+      workspacePathReplaceText(textNode, root, boxId);
+    });
+  }, function () {});
+}
+
+function workspacePathRoot(boxId) {
+  if (workspacePathRoots.has(boxId)) return Promise.resolve(workspacePathRoots.get(boxId));
+  if (workspacePathRootRequests.has(boxId)) return workspacePathRootRequests.get(boxId);
+  var request = getJson("/api/files?boxId=" + encodeURIComponent(boxId)).then(function (listing) {
+    var root = listing && typeof listing.root === "string" ? listing.root.replace(/\\/+$/, "") : "";
+    if (root.length > 1 && root.charAt(0) === "/") workspacePathRoots.set(boxId, root);
+    workspacePathRootRequests.delete(boxId);
+    return root.length > 1 && root.charAt(0) === "/" ? root : "";
+  }, function () {
+    workspacePathRootRequests.delete(boxId);
+    return "";
+  });
+  workspacePathRootRequests.set(boxId, request);
+  return request;
+}
+
+function workspacePathTextNodes(target) {
+  var nodes = [];
+  function visit(node) {
+    if (node.nodeType === 3) {
+      var parent = node.parentNode;
+      while (parent && parent !== target) {
+        var ancestor = String(parent.tagName || "").toLowerCase();
+        if (ancestor === "a" || ancestor === "pre") return;
+        parent = parent.parentNode;
+      }
+      if (parent === target && node.nodeValue) nodes.push(node);
+      return;
+    }
+    var tag = String(node.tagName || "").toLowerCase();
+    if (tag === "a" || tag === "pre") return;
+    var children = node.childNodes || [];
+    for (var index = 0; index < children.length; index++) visit(children[index]);
+  }
+  visit(target);
+  return nodes;
+}
+
+function workspacePathContains(target, node) {
+  for (var current = node; current; current = current.parentNode) if (current === target) return true;
+  return false;
+}
+
+function workspacePathBoundary(character) {
+  var code = character.charCodeAt(0);
+  return /\\s/.test(character) || code === 34 || code === 39 || code === 96 || "([{<“‘,:;!?：，。；！？、（「『".indexOf(character) >= 0;
+}
+
+function workspacePathDelimiter(character) {
+  var code = character.charCodeAt(0);
+  return /\\s/.test(character) || code === 34 || code === 39 || code === 96 || "<>()[]{}，。；：！？、（）「」『』【】,;:!?".indexOf(character) >= 0;
+}
+
+function workspacePathFenceRanges(text) {
+  var ranges = [], lines = text.split(String.fromCharCode(10)), offset = 0, open = null;
+  lines.forEach(function (line, index) {
+    var indent = /^ {0,3}/.exec(line)[0].length, code = line.charCodeAt(indent), length = 0;
+    while (line.charCodeAt(indent + length) === code) length++;
+    var end = offset + line.length + (index < lines.length - 1 ? 1 : 0);
+    if (length >= 3 && (code === 96 || code === 126)) {
+      if (!open) open = { code: code, length: length, start: offset };
+      else if (open.code === code && length >= open.length && line.slice(indent + length).trim() === "") {
+        ranges.push({ start: open.start, end: end });
+        open = null;
+      }
+    }
+    offset = end;
+  });
+  if (open) ranges.push({ start: open.start, end: text.length });
+  return ranges;
+}
+
+function workspacePathMatches(text, root) {
+  var prefix = root + "/", matches = [], fences = workspacePathFenceRanges(text), fenceIndex = 0, from = 0;
+  while (from < text.length) {
+    var start = text.indexOf(prefix, from);
+    if (start < 0) break;
+    while (fenceIndex < fences.length && start >= fences[fenceIndex].end) fenceIndex++;
+    if (fenceIndex < fences.length && start >= fences[fenceIndex].start) { from = fences[fenceIndex].end; continue; }
+    var before = start > 0 ? text.charAt(start - 1) : "";
+    if (before && !workspacePathBoundary(before)) { from = start + prefix.length; continue; }
+    var end = start + prefix.length;
+    while (end < text.length && !workspacePathDelimiter(text.charAt(end))) end++;
+    var path = text.slice(start, end).replace(/[.,;:!?，。；：！？、）】」』”’]+$/, "");
+    if (path.length > prefix.length) {
+      var segments = path.slice(prefix.length).split("/");
+      if (segments.some(function (segment) { return segment === "" || segment === "." || segment === ".."; })) { from = start + path.length; continue; }
+      matches.push({ start: start, end: start + path.length, path: path });
+      from = start + path.length;
+    } else from = start + prefix.length;
+  }
+  return matches;
+}
+
+function workspacePathReplaceText(textNode, root, boxId) {
+  var text = textNode.nodeValue, matches = workspacePathMatches(text, root);
+  if (matches.length === 0) return;
+  var fragment = document.createDocumentFragment(), cursor = 0;
+  matches.forEach(function (match) {
+    fragment.appendChild(document.createTextNode(text.slice(cursor, match.start)));
+    var link = document.createElement("a");
+    link.href = "#"; link.className = "workspace-file-path"; link.setAttribute("role", "button"); link.setAttribute("aria-label", match.path);
+    link.textContent = match.path;
+    link.addEventListener("click", function (event) {
+      event.preventDefault();
+      var agent = next.agents[chat.agentId];
+      if (agent && agent.boxId === boxId && typeof openSandboxFile === "function") openSandboxFile(match.path);
+    });
+    fragment.appendChild(link);
+    cursor = match.end;
+  });
+  fragment.appendChild(document.createTextNode(text.slice(cursor)));
+  textNode.parentNode.replaceChild(fragment, textNode);
+}
+`;
