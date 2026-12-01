@@ -106,6 +106,10 @@ test("personal mode: pair from the QR code's fragment, resume through a relay pr
   assert.equal(typeof (await phoneA.ok<{ durableSeq: number }>("getChanges", { query: { since: 0 } })).durableSeq, "number");
   const agents = await phoneA.ok<{ items: { id: string; name: string }[] }>("listAgents");
   assert.deepEqual(agents.items.map(agent => agent.name), ["Ada"]);
+  const desktop = { agentId: agents.items[0]!.id };
+  assert.deepEqual(await phoneA.ok("desktopClipboard", { params: desktop, body: { text: "From the phone", paste: true } }), { text: "From the phone", pasted: true });
+  assert.deepEqual(await phoneA.ok("desktopClipboard", { params: desktop, body: {} }), { text: "From the phone" });
+  await phoneA.refused("desktopClipboard", "api-not-found", { params: { agentId: "unknown-agent" }, body: {} });
   const conversations = await phoneA.ok<{ items: { id: string; agentId: string }[] }>("listConversations");
   const conversation = conversations.items.find(item => item.agentId === agents.items[0]!.id)!;
   // Write: a message to the agent, sent once whatever the retries.
@@ -200,6 +204,7 @@ test("organisation mode: PKCE through the DingTalk door, rotation and a late cop
   assert.equal(ticket.mode, "view");
   assert.match(await upgrade(box.base, ticket.path), /^HTTP\/1\.1 101 /, "the ticket opens the desktop");
   assert.doesNotMatch(await upgrade(box.base, ticket.path), /^HTTP\/1\.1 101 /, "once");
+  assert.deepEqual(await phone.ok("desktopClipboard", { params: { agentId: box.ids.writer }, body: {} }), { text: "From the desktop" });
 
   // Dee leaves the organisation: an Admin removes her, and every call the phone makes answers access-removed.
   assert.equal((await fetch(`${box.base}/api/principals/remove`, { method: "POST", headers: box.operator, body: JSON.stringify({ principalId: "dee" }) })).status, 200);

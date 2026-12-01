@@ -16,6 +16,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import type { BoxClient } from "../../box/client.ts";
+import { mayDrive } from "../auth.ts";
+import { desktopClipboard } from "../desktop-clipboard.ts";
 import { type Call, refuse } from "./frame.ts";
 import { apiTime } from "./times.ts";
 import { sightOf } from "./visibility.ts";
@@ -36,6 +39,8 @@ export interface DesktopAccess {
   /** Where an agent's desktop is: its box and display; undefined when its sandbox has none to watch now. */
   desktopOf(agentId: string): { boxId: string; display: number; path: string; relayPath: string } | undefined;
   issue(ticket: Omit<ClientTicket, "expiresAt" | "used">): { ticket: string; expiresAt: number };
+  clipboardMember(agentId: string, personId: string): boolean;
+  boxClient(agentId: string): BoxClient | undefined;
 }
 
 /** The live client tickets, in memory: a restart forgets every one, which is right for a credential a minute long. */
@@ -97,4 +102,22 @@ export function issueDesktopTicket(call: Call) {
     ticket, path: `${desktop.path}?ticket=${ticket}`, relayPath: `${desktop.relayPath}?ticket=${ticket}`, mode: "view",
     expiresInSeconds: DESKTOP_TICKET_TTL_MS / 1000, expiresAt: apiTime(new Date(expiresAt).toISOString()),
   };
+}
+
+export async function useDesktopClipboard(call: Call) {
+  const agentId = String(call.params.agentId);
+  const desktop = call.deps.desktops.desktopOf(agentId);
+  if (desktop === undefined) return refuse("desktop-unavailable");
+  const answer = await desktopClipboard(call.deps.desktops.boxClient(agentId), desktop.display, call.body);
+  if (answer.status === 503) return refuse("desktop-unavailable");
+  if (answer.status !== 200 || !("text" in answer.body)) return refuse("desktop-clipboard-failed");
+  const { text, pasted } = answer.body;
+  return { text, ...(pasted === true ? { pasted } : {}) };
+}
+
+export function authorizeDesktopClipboard(call: Call): void {
+  const { person } = call.caller!;
+  const agentId = String(call.params.agentId);
+  if (!call.deps.desktops.clipboardMember(agentId, person.id) || !sightOf(call).agent(agentId)) refuse("api-not-found");
+  if (!mayDrive({ userId: person.id, role: person.role })) refuse("desktop-clipboard-refused");
 }

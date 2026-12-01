@@ -16,7 +16,8 @@
       "chat:write",
       "files:read",
       "devices:manage",
-      "desktop:view"
+      "desktop:view",
+      "desktop:clipboard"
     ]
   },
   "me": {
@@ -35,7 +36,8 @@
         "chat:write",
         "files:read",
         "devices:manage",
-        "desktop:view"
+        "desktop:view",
+        "desktop:clipboard"
       ],
       "createdAt": "2026-11-28T10:00:00Z",
       "expiresAt": "2026-11-28T10:15:00Z"

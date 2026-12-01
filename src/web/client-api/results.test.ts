@@ -91,7 +91,7 @@ async function server(t: TestContext) {
     socket.once("data", chunk => resolve({ status: chunk.toString("utf8").split("\r\n")[0]!, socket }));
     socket.once("error", reject);
   });
-  return { home, base: () => base, writer, patBot, mine, theirs, report, broken, hidden, tasksFile, box, mint, call, read, phone, socketTo, operator };
+  return { home, base: () => base, registry, writer, patBot, mine, theirs, report, broken, hidden, tasksFile, box, mint, call, read, phone, socketTo, operator };
 }
 
 test("a deliverable is read where its work may be, and its link answers the kept bytes for five minutes while its credential and its person's access last", async t => {
@@ -182,5 +182,40 @@ test("a desktop ticket opens the view-only stream once, for its device, on the r
     ["opened", "dee", "view", "ticket", `device:${tokens.deviceId}`, "-"],
     ["opened", "dee", "view", "ticket", `token:${script.credential.id}`, "-"], ["closed", "dee", "view", "ticket", `token:${script.credential.id}`, "revoked"],
     ["closed", "dee", "view", "ticket", `device:${tokens.deviceId}`, "revoked"],
+  ]);
+});
+
+test("paired desktop clipboard uses the agent's display and checks scope, box membership and drive role", async t => {
+  const box = await server(t);
+  const { accessToken: token } = await box.phone();
+  const url = `${box.base()}/api/v1/desktops/${box.writer.id}/clipboard`;
+  const paste = { text: "From the phone", paste: true };
+  const keyedRead = () => fetch(url, { method: "POST", headers: { authorization: `Bearer ${token}`, "idempotency-key": "clipboard-read" } });
+  const copied = await keyedRead();
+  assert.equal(copied.status, 200);
+  assert.equal(copied.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await copied.json(), { text: "From the desktop" });
+  assert.deepEqual(await box.read("desktopClipboard", { token, id: box.writer.id, body: paste }), { text: paste.text, pasted: true });
+  assert.deepEqual(await box.read("desktopClipboard", { token, id: box.writer.id, body: { text: "" } }), { text: "" });
+  assert.deepEqual(await box.read("desktopClipboard", { token, id: box.writer.id, body: {} }), { text: "" });
+  const foreign = await box.call("desktopClipboard", { token, id: box.patBot.id, body: paste });
+  assert.equal(foreign.status, 404);
+  assert.equal((await foreign.json() as { code: string }).code, "api-not-found");
+  const viewerToken = await box.mint({ principalId: "dee", scopes: ["desktop:view"] });
+  const missingScope = await box.call("desktopClipboard", { token: viewerToken.token, id: box.writer.id, body: {} });
+  assert.equal(missingScope.status, 403);
+  assert.equal((await missingScope.json() as { code: string }).code, "api-scope-needed");
+  const { Principals } = await import("../../host/principals.ts");
+  const people = new Principals();
+  people.save(people.list().map(person => person.id === "dee" ? { ...person, role: "viewer" } : person));
+  const downgraded = await keyedRead();
+  assert.equal(downgraded.status, 403, "role is checked before replaying clipboard text");
+  assert.equal((await downgraded.json() as { code: string }).code, "desktop-clipboard-refused");
+  const display = box.registry.displayIndexFor(box.writer.id);
+  assert.deepEqual(box.box.clipboard.calls, [
+    { path: "/clipboard/read", body: { display } },
+    { path: "/clipboard/write", body: { display, ...paste } },
+    { path: "/clipboard/write", body: { display, text: "" } },
+    { path: "/clipboard/read", body: { display } },
   ]);
 });

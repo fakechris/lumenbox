@@ -157,7 +157,7 @@ const STREAM = Symbol("stream");
 export const stream = (open: Stream["open"]): Stream & { [STREAM]: true } => ({ open, [STREAM]: true });
 const isStream = (value: unknown): value is Stream => typeof value === "object" && value !== null && STREAM in value;
 
-export type Handler = (call: Call) => unknown;
+export type Handler = ((call: Call) => unknown) & { authorize?(call: Call): void };
 export type Handlers = { readonly [K in OperationId]: Handler };
 
 /** What a handler throws to refuse: a code from `schema.ts`, and the blanks of its words. */
@@ -313,6 +313,7 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
         operation, params: read.values, body: body.values, ...(upload !== undefined ? { upload } : {}), ...(caller !== undefined ? { caller } : {}), deps, requestId, locale: requestLocaleOf(req), stillValid, track,
         signInFailed: reason => deps.signIns.failed(req, reason), signInSucceeded: account => deps.signIns.succeeded(req, account),
       };
+      handler.authorize?.(call); // Resource access can change before an idempotent replay.
       // A stream, or a file's bytes: the handler writes the answer itself once the frame has said yes.
       if (operation.stream === true || operation.download === true) {
         const opened = await handler(call);

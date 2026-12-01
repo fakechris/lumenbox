@@ -50,6 +50,8 @@ export const ERRORS = {
   "link-expired": { status: 410, meaning: "This download link's five minutes are over, or its credential or its person's access ended: ask `GET /deliverables/{id}` for a new one." },
   "deliverable-missing": { status: 409, meaning: "The deliverable is on the record but its kept copy is missing or does not match its digest." },
   "desktop-control-refused": { status: 403, meaning: "Driving a desktop is not offered through v1: a ticket is `view` only." },
+  "desktop-clipboard-refused": { status: 403, meaning: "Using a desktop clipboard takes a driver or an Admin." },
+  "desktop-clipboard-failed": { status: 502, meaning: "The sandbox could not complete the desktop clipboard operation." },
   "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
