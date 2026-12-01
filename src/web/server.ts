@@ -104,6 +104,7 @@ import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
+import { organisationDiscoveryQr } from "./organisation-discovery.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import { originRefusal, securityHeaders } from "./browser-guard.ts";
@@ -4648,10 +4649,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return;
           invites.dropWhere(invite => invite.expiresAt < Date.now());
           const publicUrl = configuredPublicUrl();
+          const discoveryQr = principals.installation().mode === "organisation" ? organisationDiscoveryQr(publicUrl) : undefined;
           send(res, 200, {
             bootstrapPending: caller.userId === undefined && bootstrapPending(),
             publicUrl: publicUrl ?? "",
             publicUrlLocked: configCredentialSource("AGENTBOX_PUBLIC_URL") === "environment",
+            ...(discoveryQr !== undefined ? { organisationDiscoveryQr: discoveryQr } : {}),
             feishuCallbackTemplate: signInCallbackUrl(publicUrl, "CHANNEL_ID"),
             channels: channels.list(localeOf(req, url)), // each status in the reader's language (INV-1702)
             // The doors as records (docs/22 §2): what the settings dialog edits.

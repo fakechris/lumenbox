@@ -41,7 +41,39 @@ function organisationAddressBlock(data) {
   var section = el("section", "setting");
   organisationHead(section, t("ui.org.publicAddress"), t(data.publicUrl ? "ui.org.state.set" : "ui.org.state.notSet"), data.publicUrl ? "done" : "need");
   section.appendChild(publicUrlBlock(data));
+  section.appendChild(organisationDiscoveryBlock(data));
   return section;
+}
+
+function organisationDiscoveryBlock(data) {
+  var qr = data.organisationDiscoveryQr, box = el("div", "needbox");
+  box.appendChild(el("h3", "", t("ui.org.discoveryQr")));
+  if (!qr || !qr.link) {
+    box.appendChild(el("p", "why", t(qr && qr.unavailableReason === "too-long" ? "ui.org.discoveryTooLong" : "ui.org.discoveryNeedsHttps")));
+    return box;
+  }
+  var image = el("img", "pair-qr"), actions = el("div", "acts");
+  image.src = "data:image/svg+xml;base64," + btoa(qr.qrSvg);
+  image.alt = t("ui.org.discoveryAlt");
+  box.appendChild(image);
+  box.appendChild(el("p", "why", t("ui.org.discoveryDestination")));
+  box.appendChild(el("code", "", qr.serverOrigin));
+  box.appendChild(el("p", "why", t("ui.org.discoveryNote")));
+  box.appendChild(el("code", "", qr.link));
+  var copy = el("button", "act", t("ui.org.discoveryCopyLink"));
+  copy.addEventListener("click", function () {
+    if (!navigator.clipboard) { copy.textContent = t("ui.org.discoveryCopyFailed"); return; }
+    navigator.clipboard.writeText(qr.link).then(function () {
+      copy.textContent = t("ui.org.discoveryCopied");
+    }, function () { copy.textContent = t("ui.org.discoveryCopyFailed"); });
+  });
+  var download = el("a", "act", t("ui.org.discoveryDownload"));
+  download.href = "data:image/svg+xml;base64," + btoa(qr.qrSvg);
+  download.download = "lumenbox-organisation-server.svg";
+  actions.appendChild(copy);
+  actions.appendChild(download);
+  box.appendChild(actions);
+  return box;
 }
 
 function organisationActivateBlock() {

@@ -227,18 +227,28 @@ test("INV-2311: Settings → Organisation is the Admin's on an organisation: the
   const opened: string[] = [], moved = { publicUrl: 0, directory: 0 };
   const doors = { data: { records: [{ id: "ding", type: "dingtalk", name: "Acme", credentialsSet: true }], channels: [{ name: "ding", running: true }], publicUrl: "" } as Record<string, unknown>, error: "", note: "" };
   const globals: Record<string, unknown> = {
-    el: fakeEl, t: (key: string) => key, doors, directory: { data: { doors: [] } }, openSettingsPane: (pane: string) => opened.push(pane), loadDoors() {}, selectOf: () => fakeEl("select"),
+    el: fakeEl, btoa, t: (key: string) => key, doors, directory: { data: { doors: [] } }, openSettingsPane: (pane: string) => opened.push(pane), loadDoors() {}, selectOf: () => fakeEl("select"),
     publicUrlBlock: () => { moved.publicUrl++; return fakeEl("div", "fact", "publicUrlBlock"); }, directoryBlock: () => { moved.directory++; return null; },
     settings: { setup: { edition: "organisation" }, me: { role: "admin" } }, SETTING_PANES: ["model", "boxes", "doors"], shellPanes: () => [],
   };
   const page = pageFunctions(["isOrganisation", "canOperateInstallation", "canDriveAgents", "settingsPanes", "organisationApps", "organisationHead", "organisationAppBlock",
-    "organisationAddressBlock", "organisationActivateBlock", "appConnected", "renderOrganisationPane", "channelsBlock"], globals);
+    "organisationAddressBlock", "organisationDiscoveryBlock", "organisationActivateBlock", "appConnected", "renderOrganisationPane", "channelsBlock"], globals);
   assert.deepEqual([...page.settingsPanes!()], ["organisation", "model", "boxes", "doors"]);
   const view = fakeEl("div");
   page.renderOrganisationPane!(view);
   assert.deepEqual(view.kids.map(section => texts(section.kids[0]).join("")), ["ui.org.channelApp · ui.org.state.connected", "ui.org.publicAddress · ui.org.state.notSet", "ui.org.activate · ui.org.state.needsApp"]);
+  assert.ok(texts(view.kids[1]).includes("ui.org.discoveryQr"));
+  assert.ok(texts(view.kids[1]).includes("ui.org.discoveryNeedsHttps"), "the QR is unavailable until the HTTPS public address is set");
   assert.deepEqual(moved, { publicUrl: 1, directory: 1 }, "the public address and activation are the very blocks Channels and Team had");
   assert.deepEqual(texts(view.kids[0]).slice(3, 4), ["Acme · ui.org.state.connected"], "an app by its name and state, no id or vendor code");
+  const distribution = page.organisationDiscoveryBlock!({ organisationDiscoveryQr: {
+    link: "lumenbox://org#server=https%3A%2F%2Forg.example.test",
+    qrSvg: "<svg></svg>",
+  } }) as Fake;
+  assert.ok(texts(distribution).includes("ui.org.discoveryCopyLink"));
+  assert.ok(texts(distribution).includes("ui.org.discoveryDownload"));
+  assert.ok(texts(distribution).includes("ui.org.discoveryNote"), "show Android scan instructions beside the QR");
+  assert.ok(texts(distribution).includes("lumenbox://org#server=https%3A%2F%2Forg.example.test"));
   for (const kid of view.kids.flatMap(section => section.kids)) kid.press?.();
   assert.deepEqual(opened, ["doors", "doors"], "the channel app is edited where every channel is");
 
