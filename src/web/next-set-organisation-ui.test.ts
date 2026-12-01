@@ -5,7 +5,7 @@ import { tr } from "../i18n/messages.ts";
 import { NEXT_SET_AUDIT_JS } from "./next-set-audit-ui.ts";
 import { NEXT_SET_CLIENT_TOKENS_JS } from "./next-set-client-tokens-ui.ts";
 import { NEXT_SET_PHONES_JS } from "./next-set-phones-ui.ts";
-import { NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
+import { NEXT_SET_ORGANISATION_CSS, NEXT_SET_ORGANISATION_JS } from "./next-set-organisation-ui.ts";
 
 class Node {
   children: Node[] = [];
@@ -141,7 +141,8 @@ test("the security overview reads public token metadata and API-shaped audit row
       view: { allAgents: true, agentIds: [], allWork: true, workIds: [], conversationText: false },
     }], scopes: ["agents:read"], serviceScopes: ["agents:read"], maxDays: 365,
   }, { rows: auditRows, kinds: ["people"] });
-  admin.draw();
+  const overview = admin.draw();
+  assert.ok(overview.all().some(node => node.cls.split(" ").includes("org-security")));
   await admin.settle();
   const rendered = admin.draw().text();
 
@@ -203,4 +204,7 @@ test("empty, failed, and signed-out overview reads have distinct retry and sign-
 test("the new organisation labels have Chinese and English wording", () => {
   assert.equal(tr("ui.org.admin.title", "zh"), "组织管理");
   assert.equal(tr("ui.org.security.title", "en"), "Security overview");
+  assert.match(NEXT_SET_ORGANISATION_CSS, /\.org-security \.fact \{[^}]*flex-direction: column/);
+  assert.match(NEXT_SET_ORGANISATION_CSS, /\.org-security \.fact > \.title, \.org-security \.fact > \.why \{[^}]*overflow-wrap: anywhere/);
+  assert.match(NEXT_SET_ORGANISATION_CSS, /@media \(max-width: 560px\)/);
 });

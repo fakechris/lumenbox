@@ -9,6 +9,8 @@
  */
 export const NEXT_SET_ORGANISATION_CSS = `
 .org-part .why { white-space: normal; } .org-part .fact > div:first-child { flex: 1; min-width: 0; } .org-part .fact .acts { align-items: flex-start; }
+.org-security .fact > .title, .org-security .fact > .why { min-width: 0; max-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .org-security .fact { flex-direction: column; align-items: stretch; gap: 4px; } }
 `;
 
 export const NEXT_SET_ORGANISATION_JS = `
@@ -150,7 +152,7 @@ function organisationAuditSummary(row) {
 }
 
 function organisationSecurityList(title, rows, error, empty, renderRow) {
-  var section = el("section", "setting");
+  var section = el("section", "setting org-security");
   section.appendChild(el("h3", "group", title));
   if (error) section.appendChild(el("p", "needbox", error));
   else if (!organisationSecurity.loaded) return section;
