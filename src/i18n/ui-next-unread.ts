@@ -29,7 +29,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.review.showAll": ["查看本对话全部改动", "Show all conversation changes"],
   "ui.local.hostOnline": ["{name} · 本机已连接", "{name} · This computer connected"],
   "ui.local.hostOffline": ["{name} · 本机离线", "{name} · This computer offline"],
-  "ui.local.cliFallback": ["也可以在本机终端挂载目录：agentbox host up my-mac --repo /path/to/folder", "Or attach a folder from your terminal: agentbox host up my-mac --repo /path/to/folder"],
+  "ui.local.cliFallback": ["在桌面端打开此对话或前往「设置 → 本机」即可选择目录并授权。", "Open this conversation in the desktop app or go to Settings → This computer to connect a folder."],
   "ui.next.chat.interrupting": ["正在打断…", "Interrupting…"],
   "ui.next.chat.interruptingStep": ["等{name}完成「{step}」…", "Waiting for {name} to finish {step}…"],
   "ui.next.chat.notDelivered": ["{name}没有收到这条", "{name} did not get this"],

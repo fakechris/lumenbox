@@ -2527,6 +2527,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
     openReviewPane: (ref: string) => { screen2.reviewRef = ref; },
     chat: { entries: [] }, next: { rows: [] },
   };
+  reviewGlobals.extractEntityRefs = extractEntityRefs;
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
   reviewGlobals.countDiffStats = pageFunction("countDiffStats", reviewGlobals);
   reviewGlobals.matchReviewTask = pageFunction("matchReviewTask", reviewGlobals);
@@ -2577,25 +2578,30 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
     }],
   };
 
-  // Unmatched ref does not misattribute another task's contents; offers Show all button.
-  screen2.reviewRef = "other/repo#999";
+  // Unmatched & substring-only refs (lumenbox#100 must not match lumenbox#1000) do not misattribute another task's contents.
+  screen2.reviewRef = "lumenbox#100";
   const unmatched = reviewBlock({ id: "ada", name: "Ada" });
-  assert.equal(unmatched.kids[0]!.kids[0]!.text, "other/repo#999");
-  assert.equal(unmatched.kids[1]!.text, "ui.next.review.noMatch(other/repo#999)");
+  assert.equal(unmatched.kids[0]!.kids[0]!.text, "lumenbox#100");
+  assert.equal(unmatched.kids[1]!.text, "ui.next.review.noMatch(lumenbox#100)");
   assert.equal(unmatched.kids[2]!.text, "ui.next.review.showAll");
 
-  // Matching ref binds to t1 (not t0), renders real report parts via reportBlock, and excludes failed/incomplete edits.
+  // Matching ref binds strictly to t1 (not t0), renders real report parts via reportBlock, and links to conversation-wide changes instead of misattributing them.
   screen2.reviewRef = "lumenbox#1000";
   const filled = reviewBlock({ id: "ada", name: "Ada" });
   assert.equal(filled.kids[0]!.kids[0]!.text, "lumenbox#1000");
   assert.equal(filled.kids[1]!.kids[1]!.text, "Delivered review tab | 552 tests pass");
-  assert.equal(filled.kids[2]!.kids.length, 2, "only the 1 applied diff file (heading + 1 details), excluding error & pending edits");
-  const diffDetails = filled.kids[2]!.kids[1]!;
-  assert.equal(diffDetails.cls, "diff-file");
-  assert.deepEqual(diffDetails.kids[0]!.kids.map(k => k.text), ["src/web/next-review-ui.ts", "+2", "-1"]);
+  assert.equal(filled.kids[2]!.text, "ui.next.review.showAll");
   const deliverableLink = filled.kids[3]!.kids[1]! as Fake & { href?: string };
   assert.equal(deliverableLink.text, "report.md");
   assert.equal(deliverableLink.href, "/api/tasks/deliverable?task=t1&id=d1");
+
+  // Conversation-wide view (empty reviewRef) shows only applied diffs, excluding error & incomplete edits.
+  screen2.reviewRef = "";
+  const allChanges = reviewBlock({ id: "ada", name: "Ada" });
+  assert.equal(allChanges.kids[2]!.kids.length, 2, "only the 1 applied diff file (heading + 1 details), excluding error & pending edits");
+  const diffDetails = allChanges.kids[2]!.kids[1]!;
+  assert.equal(diffDetails.cls, "diff-file");
+  assert.deepEqual(diffDetails.kids[0]!.kids.map(k => k.text), ["src/web/next-review-ui.ts", "+2", "-1"]);
   const sig1 = (reviewGlobals.reviewSignature as (a: unknown) => string)({ id: "ada" });
   assert.equal(sig1, (reviewGlobals.reviewSignature as (a: unknown) => string)({ id: "ada" }), "signature stays stable across unrelated renders");
 

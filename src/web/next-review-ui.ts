@@ -117,16 +117,17 @@ function countDiffStats(lines) {
   return { add: add, del: del };
 }
 
-/** Resolves a clicked entity reference against the agent's tasks so unrelated work is never shown under it. */
+/** Resolves a clicked entity reference against the agent's tasks using complete parsed references (not substrings). */
 function matchReviewTask(mine, ref) {
   if (!ref) {
     return mine.filter(function (row) { return row.report || (row.deliverables && row.deliverables.length); })[0] || mine[0] || null;
   }
   var needle = String(ref).toLowerCase();
   return mine.filter(function (row) {
-    var partsText = row.report && row.report.parts ? row.report.parts.map(function (p) { return p.text || ""; }).join(" ") : "";
-    var haystack = [row.id, row.title, row.description, row.report && row.report.note, partsText].join(" ").toLowerCase();
-    return haystack.indexOf(needle) >= 0;
+    if (String(row.id || "").toLowerCase() === needle) return true;
+    var partsText = row.report && row.report.parts ? row.report.parts.map(function (p) { return p.text || ""; }).join("\\n") : "";
+    var haystack = [row.title || "", row.description || "", (row.report && row.report.note) || "", partsText].join("\\n");
+    return extractEntityRefs(haystack).some(function (found) { return found.label.toLowerCase() === needle; });
   })[0] || null;
 }
 
@@ -177,7 +178,7 @@ function reviewBlock(agent) {
     box.appendChild(sec);
   }
 
-  if (diffs.length) {
+  if (!ref && diffs.length) {
     var filesSec = el("section", "review-section");
     var openMap = (screen2 && screen2.reviewOpen) || {};
     filesSec.appendChild(el("h4", "", t("ui.next.review.changes", { n: diffs.length })));
@@ -202,6 +203,11 @@ function reviewBlock(agent) {
       filesSec.appendChild(details);
     });
     box.appendChild(filesSec);
+  } else if (ref && diffs.length) {
+    var viewChanges = el("button", "act", t("ui.next.review.showAll"));
+    viewChanges.type = "button";
+    viewChanges.addEventListener("click", function () { openReviewPane(""); });
+    box.appendChild(viewChanges);
   }
 
   var hasDeliverables = !!(target && target.deliverables && target.deliverables.length);
