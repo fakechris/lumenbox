@@ -7,11 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { test } from "node:test";
-import { appEnv, boxResources, cleanup, disturbed, dmgName, expectedDigest, ownProcess, parseArgs, runBundles, summarize } from "./onboarding-e2e.mjs";
+import { appEnv, boxResources, cleanup, disturbed, dmgName, expectedDigest, ownProcess, parseArgs, removeBoxResources, runBundles, summarize } from "./onboarding-e2e.mjs";
 
 test("arguments: a version is required, the default app's port is refused, and cleanup needs no version", () => {
   const run = parseArgs(["--version", "0.3.8", "--key-env", "MINIMAX_API_KEY"]);
-  assert.deepEqual({ phases: run.phases, port: run.port, cdpPort: run.cdpPort, provider: run.provider }, { phases: ["nodocker", "full"], port: 7796, cdpPort: 9341, provider: "minimax" });
+  assert.deepEqual({ phases: run.phases, port: run.port, cdpPort: run.cdpPort, provider: run.provider, keepBox: run.keepBox }, { phases: ["nodocker", "full"], port: 7796, cdpPort: 9341, provider: "minimax", keepBox: false });
+  assert.equal(parseArgs(["--version", "0.3.8", "--keep-box"]).keepBox, true);
   assert.throws(() => parseArgs([]), /--version X\.Y\.Z/);
   assert.throws(() => parseArgs(["--version", "0.3.8", "--port", "7777"]), /7777/);
   assert.throws(() => parseArgs(["--version", "0.3.8", "--phases", "full,teach"]), /unknown phase teach/);
@@ -120,4 +121,71 @@ test("--cleanup --yes leaves alone a process that took a recorded number, and st
   assert.deepEqual(await exited, [null, "SIGTERM"]);
   assert.equal(unrelated.exitCode, null);
   assert.doesNotThrow(() => process.kill(unrelated.pid, 0), "the unrelated process is still running");
+});
+
+test("removeBoxResources stops and removes the run's container, volumes and network in order, refuses other names, and tolerates missing or failing items", () => {
+  const box = boxResources("lumenbox-onboard-1201");
+  const calls = [];
+  const present = new Set([
+    `container:${box.container}`,
+    ...box.volumes.map(v => `volume:${v}`),
+    `network:${box.network}`,
+  ]);
+  const io = {
+    shOk: (_cmd, args, opts) => {
+      assert.equal(opts?.env?.DOCKER_HOST, undefined, "docker inspect uses the app's clean env without DOCKER_HOST");
+      return present.has(`${args[0]}:${args[2]}`);
+    },
+    sh: (cmd, args, opts) => {
+      assert.equal(opts?.env?.DOCKER_HOST, undefined, "docker rm uses the app's clean env without DOCKER_HOST");
+      calls.push([cmd, ...args]);
+      if (args[0] === "container" && args[1] === "rm") present.delete(`container:${args[3]}`);
+      if (args[0] === "volume" && args[1] === "rm") present.delete(`volume:${args[2]}`);
+      if (args[0] === "network" && args[1] === "rm") present.delete(`network:${args[2]}`);
+      return "";
+    },
+  };
+  const res = removeBoxResources(box, io);
+  assert.deepEqual(res.errors, []);
+  assert.deepEqual(res.removed, [
+    `container ${box.container}`,
+    `volume ${box.volumes[0]}`,
+    `volume ${box.volumes[1]}`,
+    `network ${box.network}`,
+  ]);
+  assert.deepEqual(calls, [
+    ["docker", "stop", box.container],
+    ["docker", "container", "rm", "-f", box.container],
+    ["docker", "volume", "rm", box.volumes[0]],
+    ["docker", "volume", "rm", box.volumes[1]],
+    ["docker", "network", "rm", box.network],
+  ]);
+
+  assert.deepEqual(removeBoxResources(box, { shOk: () => false, sh: () => { throw new Error("should not run"); } }), { removed: [], errors: [] });
+
+  assert.throws(
+    () => removeBoxResources(boxResources("agentbox-box"), { shOk: () => true, sh: () => { throw new Error("should not run"); } }),
+    /refusing: agentbox-box/,
+  );
+
+  // One failure (e.g. stop throws and first volume fails) does not skip removing the container, second volume or network.
+  const partialCalls = [];
+  const partial = removeBoxResources(box, {
+    shOk: () => true,
+    sh: (_cmd, args) => {
+      partialCalls.push(args.join(" "));
+      if (args[0] === "stop") throw new Error("already stopped");
+      if (args[0] === "volume" && args[2] === box.volumes[0]) throw new Error("volume in use");
+      return "";
+    },
+  });
+  assert.deepEqual(partial.removed, [
+    `container ${box.container}`,
+    `volume ${box.volumes[1]}`,
+    `network ${box.network}`,
+  ]);
+  assert.equal(partial.errors.length, 1);
+  assert.match(partial.errors[0], /volume in use/);
+  assert.ok(partialCalls.includes(`container rm -f ${box.container}`));
+  assert.ok(partialCalls.includes(`network rm ${box.network}`));
 });
