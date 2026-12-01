@@ -81,11 +81,13 @@ test("links only the active box workspace in prose and inline code, leaving link
 
   const external = element("a", text("https://example.test/report"));
   external.href = "https://example.test/report";
+  const spacedPath = "/home/box/work/examples/demo/annual report (draft 47).md";
   const target = element("div",
     text("Read /home/box/work/examples/demo/report.md， not relative/report.md."),
     text(" Inline `/home/box/work/examples/demo/report.md`, fenced:\n```\n/home/box/work/examples/demo/report.md\n```\n"),
     text(" Rejected: /home/box/work/../outside.md, /home/box/work//../outside.md, /home/box/work/examples/./demo/report.md, /home/box/work/examples//demo/report.md."),
     element("code", text("/home/box/work/examples/demo/report.md")),
+    element("code", text(spacedPath)),
     external,
     element("pre", element("code", text("/home/box/work/examples/demo/report.md"))),
   );
@@ -97,6 +99,7 @@ test("links only the active box workspace in prose and inline code, leaving link
     "/home/box/work/examples/demo/report.md",
     "/home/box/work/examples/demo/report.md",
     "/home/box/work/examples/demo/report.md",
+    spacedPath,
   ]);
   assert.match(target.textContent, /report\.md， not relative\/report\.md/);
   assert.ok(target.textContent.includes("```\n/home/box/work/examples/demo/report.md\n```"));
@@ -104,7 +107,8 @@ test("links only the active box workspace in prose and inline code, leaving link
   assert.equal(descendants(target).filter(node => node.tagName === "PRE").flatMap(descendants).some(node => node.className === "workspace-file-path"), false);
   assert.deepEqual(requests, ["/api/files?boxId=personal"]);
   assert.equal(paths[0]!.click(), true);
-  assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md"]);
+  assert.equal(paths[3]!.click(), true);
+  assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", spacedPath]);
 });
 
 test("keeps workspace roots separate by box and ignores a stale link after switching conversations", async () => {

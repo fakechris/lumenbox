@@ -89,7 +89,7 @@ function workspacePathFenceRanges(text) {
   return ranges;
 }
 
-function workspacePathMatches(text, root) {
+function workspacePathMatches(text, root, inlineCode) {
   var prefix = root + "/", matches = [], fences = workspacePathFenceRanges(text), fenceIndex = 0, from = 0;
   while (from < text.length) {
     var start = text.indexOf(prefix, from);
@@ -98,8 +98,19 @@ function workspacePathMatches(text, root) {
     if (fenceIndex < fences.length && start >= fences[fenceIndex].start) { from = fences[fenceIndex].end; continue; }
     var before = start > 0 ? text.charAt(start - 1) : "";
     if (before && !workspacePathBoundary(before)) { from = start + prefix.length; continue; }
-    var end = start + prefix.length;
-    while (end < text.length && !workspacePathDelimiter(text.charAt(end))) end++;
+    var end = start + prefix.length, parentheses = 0;
+    while (end < text.length) {
+      var character = text.charAt(end);
+      if (character === "\\n" || character === "\\r") break;
+      if (character === "(") { parentheses++; end++; continue; }
+      if (character === ")") { if (parentheses === 0) break; parentheses--; end++; continue; }
+      if (/\\s/.test(character)) {
+        if (parentheses > 0 || (inlineCode && !/\\.[A-Za-z0-9]{1,20}$/.test(text.slice(start, end).replace(/[.,;:!?，。；：！？、]+$/, "")))) { end++; continue; }
+        break;
+      }
+      if (workspacePathDelimiter(character)) break;
+      end++;
+    }
     var path = text.slice(start, end).replace(/[.,;:!?，。；：！？、）】」』”’]+$/, "");
     if (path.length > prefix.length) {
       var segments = path.slice(prefix.length).split("/");
@@ -111,8 +122,15 @@ function workspacePathMatches(text, root) {
   return matches;
 }
 
+function workspacePathInInlineCode(node) {
+  for (var parent = node.parentNode; parent; parent = parent.parentNode) {
+    if (String(parent.tagName || "").toLowerCase() === "code") return true;
+  }
+  return false;
+}
+
 function workspacePathReplaceText(textNode, root, boxId) {
-  var text = textNode.nodeValue, matches = workspacePathMatches(text, root);
+  var text = textNode.nodeValue, matches = workspacePathMatches(text, root, workspacePathInInlineCode(textNode));
   if (matches.length === 0) return;
   var fragment = document.createDocumentFragment(), cursor = 0;
   matches.forEach(function (match) {
