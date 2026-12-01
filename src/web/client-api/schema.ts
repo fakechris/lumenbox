@@ -21,7 +21,7 @@ import { type Schema, flag, known, list, ref, text, time } from "./schema-types.
 export type { Schema } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 9;
+export const API_REVISION = 10;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -127,6 +127,9 @@ export const SCHEMAS = {
   Meta: object("What this server is and can do. Read before signing in, and to see what the server answers instead of guessing from a version.", {
     api: text('"1.<revision>": the revision rises with every addition to v1.'),
     server: text("The LumenBox version of the server."),
+    build: object("Server artifact identity. Mobile clients keep their own build separately; use api and capabilities for compatibility.", {
+      version: text("Server release."), commit: text("Server commit, or unknown."),
+    }, ["version", "commit"]),
     installation: ref("Installation"),
     capabilities: list(text("An `operationId`."), "Every stable operation this server answers."),
     preview: list(text("An `operationId`."), "Operations this server answers that may change in any release (docs/106 §1)."),

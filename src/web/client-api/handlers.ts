@@ -28,6 +28,7 @@ export const HANDLERS: Handlers = {
   getMeta: ({ deps }) => ({
     api: API_VERSION,
     server: deps.version,
+    build: { version: deps.version, commit: deps.buildCommit || "unknown" },
     installation: { mode: deps.installationMode() },
     capabilities: OPERATIONS.filter(operation => operation.tier === "stable").map(operation => operation.operationId),
     preview: OPERATIONS.filter(operation => (operation.tier as string) === "preview").map(operation => operation.operationId),

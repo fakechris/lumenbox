@@ -1,3 +1,4 @@
+import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
 /**
  * The rebuilt page (INV-1825, docs/99 §6). Its main line is what a person remembers: which agent, on
  * which computer, they talked to. So it opens on the agents and the conversation with one of them;
@@ -576,6 +577,7 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(function () { node.hidden = true; }, 3200);
 }
 function failed(error) { toast(t("ui.next.failed", { error: error && error.message ? error.message : String(error) })); }
+${COMPONENT_VERSIONS_JS}
 ${NEXT_LOGIC_JS}
 ${FIRST_SCREEN_LOGIC_JS}
 ${AGENT_TARGET_LOGIC_JS}

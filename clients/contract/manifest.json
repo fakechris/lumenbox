@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.9.5",
-  "api": "1.9",
+  "version": "1.10.6",
+  "api": "1.10",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "cccd54137cbca0ed51598d70e5bbabb4c788d7cff9b1c4919560b3784b937427",
-      "bytes": 350548
+      "sha256": "d43c35a5a4820498f50b0b56fc8004d85510631209c7cd5c7b043d4dd0f9f602",
+      "bytes": 351155
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -232,8 +232,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "33afd08d0c39d4d1ff2d9c39d12f2e0f70ea56e52a65cf91ebf85d25f68a1b14",
-      "bytes": 883
+      "sha256": "08de4b374aeabcc21069ff97606722edb0f21735f31d954b9f22d4c2e700bfbf",
+      "bytes": 952
     },
     {
       "path": "examples/forward-compat/getMeta.json",
@@ -241,8 +241,8 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "e61316c86a30ed2c46b129452a2f60c806865dfe9c4b3686b96af41a13c25510",
-      "bytes": 1076
+      "sha256": "65446430fac1714b84880bb1166f43098d71d16b6d4c5e2777095c25ac7ab4a4",
+      "bytes": 1245
     },
     {
       "path": "examples/responses/getNotification.json",

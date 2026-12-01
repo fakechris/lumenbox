@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { attachedBox } from "../box/boxes.ts";
+import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { SkillProvenance } from "./skill-provenance.ts";
 import { fakeModel } from "./testing/fake-model.ts";
@@ -200,6 +202,117 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
   } finally {
     delete process.env.AGENTBOX_HOME;
     delete process.env.ANTHROPIC_API_KEY;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an incompatible attached health observation stays visible while disconnected and is cleared when stale", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-multibox-health-"));
+  const previousHome = process.env.AGENTBOX_HOME;
+  const previousApiKey = process.env.ANTHROPIC_API_KEY;
+  const previousBoxdUrl = process.env.AGENTBOX_BOXD_URL;
+  const previousBoxToken = process.env.AGENTBOX_TOKEN;
+  process.env.AGENTBOX_HOME = root;
+  process.env.ANTHROPIC_API_KEY = "test-key";
+  let healthStatus = 200;
+  let healthProtocol = BOXD_PROTOCOL + 1;
+  let healthBuild: { version: string; commit: string } = { version: "0.4.18", commit: "abcdef01" };
+  const server = createServer((_request, response) => {
+    response.statusCode = healthStatus;
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ ok: healthStatus === 200, protocol: healthProtocol, build: healthBuild }));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const tokenFile = join(root, "box.token");
+    writeFileSync(tokenFile, "t\n");
+    const registry = new AgentRegistry(join(root, "agents"));
+    const box = attachedBox({ name: "legacy", baseUrl, tokenFile, displayFloor: 1 });
+    const orchestrator = new Orchestrator({
+      registry, client: fakeModel(() => message([text("unused")])),
+      inbox: null, turns: null, steps: null, pendingWork: null, extensions: null,
+      skillProvenance: null, hooks: null, claims: null, tasks: null, scopes: null, mcp: null,
+    });
+
+    process.env.AGENTBOX_BOXD_URL = baseUrl;
+    process.env.AGENTBOX_TOKEN = "t";
+    const primary = await orchestrator.connectBox();
+    assert.equal(primary.connected, false);
+    assert.equal(primary.identityChanged, true);
+    const primaryStatus = () => orchestrator.boxStatus().find(entry => entry.id === registry.box.id);
+    assert.equal(primaryStatus()?.identity?.protocol, BOXD_PROTOCOL + 1);
+    assert.equal(orchestrator.boxClient(registry.box.id), undefined);
+
+    const attached = await orchestrator.attachBox(box);
+    assert.equal(attached.connected, false);
+    assert.match(attached.detail, /newer than this host/);
+    const status = () => orchestrator.boxStatus().find(entry => entry.id === box.id);
+    assert.equal(status()?.connected, false);
+    assert.equal(status()?.identity?.protocol, BOXD_PROTOCOL + 1);
+    assert.deepEqual(status()?.identity?.build, { version: "0.4.18", commit: "abcdef01" });
+    assert.ok(status()?.identity?.observedAt);
+
+    healthProtocol = BOXD_PROTOCOL + 2;
+    healthBuild = { version: "0.4.19", commit: "fedcba98" };
+    const changed = await orchestrator.checkAttachedBoxes();
+    assert.deepEqual(changed.map(change => [change.connected, change.identityOnly]), [[false, true]]);
+    assert.equal(status()?.identity?.protocol, healthProtocol);
+    assert.deepEqual(status()?.identity?.build, healthBuild);
+    assert.deepEqual(await orchestrator.checkAttachedBoxes(), [], "a timestamp-only observation does not refresh again");
+
+    const primaryChanged = await orchestrator.connectBox();
+    assert.equal(primaryChanged.identityChanged, true);
+    assert.equal(primaryStatus()?.identity?.protocol, healthProtocol);
+
+    const moved = await orchestrator.updateBox(box.id, { endpoint: { baseUrl: "http://127.0.0.1:1", tokenFile: join(root, "missing.token") } });
+    assert.equal(moved.connected, false);
+    assert.equal(status()?.identity, undefined);
+
+    const restored = await orchestrator.updateBox(box.id, { endpoint: { baseUrl, tokenFile } });
+    assert.equal(restored.connected, false);
+    assert.equal(status()?.identity?.protocol, healthProtocol);
+    assert.deepEqual(status()?.identity?.build, healthBuild);
+
+    healthStatus = 503;
+    const stale = await orchestrator.checkAttachedBoxes();
+    assert.deepEqual(stale.map(change => [change.connected, change.identityOnly]), [[false, true]]);
+    assert.equal(status()?.identity, undefined);
+
+    healthStatus = 200;
+    const reobserved = await orchestrator.checkAttachedBoxes();
+    assert.deepEqual(reobserved.map(change => [change.connected, change.identityOnly]), [[false, true]]);
+    assert.ok(status()?.identity);
+
+    healthStatus = 503;
+    const primaryFailed = await orchestrator.connectBox();
+    assert.equal(primaryFailed.connected, false);
+    assert.equal(primaryFailed.identityChanged, true);
+    assert.equal(primaryStatus()?.connected, false);
+    assert.equal(primaryStatus()?.identity, undefined);
+    assert.equal(status()?.identity, undefined);
+
+    healthStatus = 200;
+    await orchestrator.reconnectBox(restored.box);
+    orchestrator.revokeBox(box.id);
+    assert.equal(status()?.identity, undefined);
+    assert.equal(orchestrator.detachBox(box.id).id, box.id);
+    assert.equal(status(), undefined);
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    if (previousHome === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previousHome;
+    if (previousApiKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previousApiKey;
+    if (previousBoxdUrl === undefined) delete process.env.AGENTBOX_BOXD_URL;
+    else process.env.AGENTBOX_BOXD_URL = previousBoxdUrl;
+    if (previousBoxToken === undefined) delete process.env.AGENTBOX_TOKEN;
+    else process.env.AGENTBOX_TOKEN = previousBoxToken;
     rmSync(root, { recursive: true, force: true });
   }
 });

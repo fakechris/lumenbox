@@ -7,13 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BoxKeeper, type KeeperDeps } from "./box-keeper.ts";
 
-function world(over: Partial<{ held: boolean; recreating: boolean; startFails: boolean }> = {}) {
+function world(over: Partial<{ held: boolean; recreating: boolean; startFails: boolean; identityChanged: boolean }> = {}) {
   let up = true, state = "running", clock = 0;
   const said: string[] = [], logs: string[] = [], woken: string[] = [], interrupted: string[][] = [];
   let starts = 0;
   const deps: KeeperDeps = {
     client: () => ({ health: async () => { if (!up) throw new Error("fetch failed"); return {}; } }) as never,
-    connect: async () => (up ? { connected: true, detail: "box ready" } : { connected: false, detail: "not running" }),
+    connect: async () => (up ? { connected: true, detail: "box ready" } : { connected: false, detail: "not running", ...(over.identityChanged ? { identityChanged: true } : {}) }),
     container: { name: "agentbox-box", status: async () => ({ state, containerName: "agentbox-box" }) as never, start: async () => { starts += 1; if (over.startFails) throw new Error("engine busy"); up = true; state = "running"; } },
     heldDown: () => (over.held ? { by: "agentbox box down", at: "2026-11-03T12:00:00Z" } : undefined),
     recreating: () => over.recreating === true,
@@ -67,10 +67,11 @@ test("starting is bounded: a cooldown between tries, three tries, then admins ar
 });
 
 test("an update or reset recreating the box is downtime somebody chose: nothing is stopped, started or announced", async () => {
-  const w = world({ recreating: true });
+  const w = world({ recreating: true, identityChanged: true });
   await w.keeper.tick();
   w.stop();
-  await w.keeper.tick();
+  const result = await w.keeper.tick();
+  assert.equal(result.identityChanged, true);
   assert.deepEqual([w.starts(), w.said.length, w.interrupted.length], [0, 0, 0]);
 });
 
