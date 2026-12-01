@@ -10,6 +10,7 @@ function chatCursor(value) {
   return match ? { epoch: match[1], seq: Number(match[2]) } : null;
 }
 function chatSyncReset() {
+  if (chatSync.timer) clearTimeout(chatSync.timer);
   chatSync = { key: chatTarget(), generation: chatSync.generation + 1, phase: "ready", pending: [], cursor: null, live: null };
 }
 function chatReadBegin() {
@@ -18,7 +19,11 @@ function chatReadBegin() {
   if (chatSync.phase === "reading") return null;
   chatSync.phase = "reading"; chatSync.pending = [];
   chatSync.live = chat.live ? Object.assign({}, chat.live) : null;
-  return { key: chatSync.key, generation: ++chatSync.generation };
+  var read = { key: chatSync.key, generation: ++chatSync.generation };
+  if (typeof setTimeout === "function") chatSync.timer = setTimeout(function () {
+    if (chatReadCurrent(read)) { chat.loading = ""; chatReadFailed(read); if (next.view === "chat") render(); }
+  }, 15000);
+  return read;
 }
 function chatReadCurrent(read) { return read.key === chatTarget() && read.generation === chatSync.generation; }
 function chatApplyEvent(event, cursor) {
@@ -29,6 +34,7 @@ function chatApplyEvent(event, cursor) {
 }
 function chatReadFinish(read, snapshot, install) {
   if (!chatReadCurrent(read)) return false;
+  if (chatSync.timer) clearTimeout(chatSync.timer);
   var pending = chatSync.pending, live = chatSync.live;
   chatSync.pending = []; chatSync.phase = "ready";
   // An older server has no cross-connection boundary. Retain compatibility, but never invent a cursor.
@@ -48,6 +54,8 @@ function chatReadFinish(read, snapshot, install) {
 }
 function chatReadFailed(read) {
   if (!chatReadCurrent(read)) return;
+  if (chatSync.timer) clearTimeout(chatSync.timer);
+  ++chatSync.generation; // A timed-out response may still arrive: it must never install.
   var pending = chatSync.pending; chatSync.pending = []; chatSync.phase = "ready";
   chatSync.replaying = true;
   pending.forEach(function (row) { chatApplyEvent(row.event, row.cursor); });

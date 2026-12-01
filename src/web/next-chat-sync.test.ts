@@ -8,8 +8,10 @@ const text = (value: string, through = 0) => ({ kind: "text", role: "assistant",
 const user = { kind: "text", role: "user", text: "P", causedBy: ["p"] };
 function fixture() {
   const reads: Array<(snapshot: unknown) => void> = [];
+  const timers = new Map<number, () => void>(); let timer = 0;
   const c = vm.createContext({ window: {}, next: { view: "chat", agents: { ada: { running: true }, rex: { running: true } } },
     getJson: (url: string) => url.startsWith("/api/transcript") ? new Promise(resolve => reads.push(resolve)) : Promise.resolve(null),
+    setTimeout(fn: () => void) { timers.set(++timer, fn); return timer; }, clearTimeout(id: number) { timers.delete(id); },
     render() {}, failed(error: Error) { throw error; } });
   vm.runInContext(NEXT_CHAT_JS, c);
   c.seeChat = () => {}; c.loadConversations = () => {}; c.ownTurn = () => true;
@@ -19,7 +21,7 @@ function fixture() {
   const snapshot = async (seq: number, entries: unknown[], through: number, running = true, liveText = "") => {
     reads.shift()!({ entries, cursor: `epoch:${seq}`, live: running ? { text: liveText, doing: "Read", executionId: "run", textEnd: through + liveText.length } : null }); await tick();
   };
-  return { c, reads, event, words, snapshot };
+  return { c, reads, event, words, snapshot, expire: () => { for (const fn of [...timers.values()]) fn(); } };
 }
 
 test("a snapshot taken before live commits cannot erase them; it replays only uncovered events", async () => {
@@ -89,4 +91,17 @@ test("a snapshot supersedes discarded drafts and previous executions, including 
   f.c.loadThread(); f.event(4, { type: "step_interrupted" });
   await f.snapshot(4, [text("A")], 0);
   assert.deepEqual(f.words(), ["A"]);
+});
+
+
+test("a stalled history read releases buffered events and its late response cannot overwrite them", async () => {
+  const f = fixture(); f.c.loadThread();
+  f.event(2, { type: "text", delta: "B", textStart: 0, textEnd: 1 });
+  f.expire();
+  assert.deepEqual(f.words(), ["A", "B"]);
+  f.event(3, { type: "text", delta: "C", textStart: 1, textEnd: 2 });
+  await f.snapshot(1, [text("obsolete")], 0);
+  assert.deepEqual(f.words(), ["A", "BC"], "late HTTP completion is no longer authoritative");
+  f.c.loadThread(); await f.snapshot(3, [text("A"), text("BC", 2)], 2, false);
+  assert.deepEqual(f.words(), ["A", "BC"]);
 });
