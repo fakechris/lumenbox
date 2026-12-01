@@ -135,6 +135,7 @@ const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", mo
 const files = new Map<string, string>();
 const kept: Record<string, unknown> = {
   uploadFile: async (path: string, base64: string) => { files.set(path, base64); return { path, size: base64.length }; },
+  writeFile: async (path: string, content: string) => { files.set(path, Buffer.from(content).toString("base64")); return { path, size: Buffer.byteLength(content) }; },
   // In parts, as the page's files go (boxd upload-part.ts): appended in order, named on the last.
   uploadPart: async (part: { path: string; id: string; offset: number; base64?: string; done?: boolean; abort?: boolean }) => {
     const key = `${part.path}.${part.id}.part`, had = Buffer.from(files.get(key) ?? "", "base64");
@@ -144,9 +145,19 @@ const kept: Record<string, unknown> = {
     if (part.done === true) { files.delete(key); files.set(part.path, now); } else files.set(key, now);
     return { path: part.path, size: Buffer.from(now, "base64").length };
   },
-  listDir: async (dir: string) => ({ path: dir, entries: [...files.keys()].filter(path => path.startsWith(`${dir}/`)).map(path => ({ name: path.slice(dir.length + 1), type: "file", size: 1 })) }),
+  listDir: async (dir: string) => {
+    const children = new Map<string, string>();
+    for (const path of files.keys()) {
+      if (!path.startsWith(`${dir}/`)) continue;
+      const [name, ...rest] = path.slice(dir.length + 1).split("/");
+      const type = rest.length > 0 ? "directory" : "file";
+      if (children.get(name!) !== "directory") children.set(name!, type);
+    }
+    return { path: dir, entries: [...children].map(([name, type]) => ({ name, type, size: 1 })) };
+  },
   readFile: async (path: string) => {
     if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
+    if (path.endsWith("/SKILL.md") && !files.has(path)) throw new Error("file not found");
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
   },

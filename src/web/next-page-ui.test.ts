@@ -2357,14 +2357,15 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const routineSummary = routine.kids.find(kid => kid.cls === "msg-routine-summary")!;
   const routineBody = routine.kids.find(kid => kid.cls === "msg-body")!;
   const routineToggle = routine.kids.find(kid => kid.cls === "msg-more")!;
-  assert.equal(routine.cls, "msg-me msg-folded");
+  assert.equal(routine.cls, "msg-scheduled-hint msg-folded");
+  assert.equal(routine.kids.some(kid => kid.cls === "routine-source"), false, "the scheduled label is its provenance, without a duplicate routine badge");
   assert.deepEqual([routineSummary.text, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden], ["ui.next.chat.scheduledInstructions", false, true], "scheduled instructions start as a one-line hint with details hidden");
   assert.equal((routineToggle as Fake & { type?: string }).type, "button", "native button activation keeps the toggle keyboard-accessible");
   assert.deepEqual([routineToggle.text, routineToggle.attrs["aria-expanded"]], ["ui.next.chat.readMore", "false"]);
   routineToggle.press!();
-  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineBody.text, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-me", true, false, scheduledText, "ui.next.chat.readLess", "true"]);
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineBody.text, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-scheduled-hint", true, false, scheduledText, "ui.next.chat.readLess", "true"]);
   routineToggle.press!();
-  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-me msg-folded", false, true, "ui.next.chat.readMore", "false"]);
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-scheduled-hint msg-folded", false, true, "ui.next.chat.readMore", "false"]);
 
   const markerText = "[scheduled] Synthetic user note: " + "example ".repeat(70);
   const markedUser = drawBubble({ kind: "text", role: "user", text: markerText, at: "2026-11-30T10:02:00.000Z" }, true);

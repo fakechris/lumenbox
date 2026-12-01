@@ -158,6 +158,12 @@ h2.group:first-child { margin-top: 0; }
 .msg-me.msg-folded .msg-body { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
 .msg-more { display: inline-block; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: inherit; opacity: .88; text-decoration: underline; text-underline-offset: 3px; }
 .msg-more:hover { opacity: 1; }
+.msg-scheduled-hint { align-self: flex-start; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 2px 0; color: var(--muted); font-size: 12.5px; line-height: 1.3; }
+.msg-scheduled-hint .msg-routine-summary { white-space: nowrap; }
+.msg-scheduled-hint .msg-more { flex: none; min-height: 24px; margin: 0; }
+.msg-scheduled-hint:not(.msg-folded) { align-items: flex-start; flex-direction: column; width: 100%; max-width: 82%; }
+.msg-scheduled-hint:not(.msg-folded) .msg-body { order: 1; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-scheduled-hint:not(.msg-folded) .msg-more { order: 2; }
 .unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
 .send-now { margin-inline-start: 4px; min-height: 24px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 .send-now:disabled { color: var(--muted); text-decoration: none; cursor: default; }
