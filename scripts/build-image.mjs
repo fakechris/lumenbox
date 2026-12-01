@@ -21,13 +21,21 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { engineBuildArgs, publicationTarget, publishImage } from "./image-release.mjs";
+import { engineBuildArgs, publicationTarget, publishImage, publishImageDigest } from "./image-release.mjs";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 
 const CONTEXT = "docker/box";
 const REPO = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
 const VERSION = JSON.parse(readFileSync("package.json", "utf8")).version;
+const [mode, platform, metadataFile] = process.argv.slice(2);
+if (mode === "--push-by-digest") {
+  publishImageDigest(args => execFileSync("docker", args, { stdio: "inherit" }), {
+    repo: REPO, platform, metadataFile, context: CONTEXT,
+    buildArgs: engineBuildArgs({ ...process.env, LUMENBOX_RELEASE_IMAGE: "1" }),
+  });
+  process.exit(0);
+}
 const buildArgs = engineBuildArgs(process.env);
 const pushing = process.argv.includes("--push");
 if (pushing) {

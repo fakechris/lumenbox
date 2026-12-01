@@ -1,8 +1,26 @@
 /** The dist wrapper's notarization parts (INV-1450): which credentials notarytool gets, and how its answer is read. */
 
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { test } from "node:test";
-import { notaryCredentials, submissionStatus } from "./dist.mjs";
+import { buildAdhoc, notaryCredentials, submissionStatus } from "./dist.mjs";
+
+test("ad-hoc packaging uses only an empty keychain, with notarization disabled, and cleans up on failure", () => {
+  const calls = [];
+  const failed = new Error("build failed");
+  assert.throws(() => buildAdhoc(["--mac"], { CSC_LINK: "unused", CSC_KEY_PASSWORD: "unused", CSC_NAME: "unused", CSC_KEYCHAIN: "other" },
+    (...args) => {
+      calls.push(args);
+      if (args[0] === "electron-builder") throw failed;
+    }), error => error === failed);
+  const keychain = calls[0][1].at(-1);
+  assert.deepEqual(calls[0].slice(0, 2), ["security", ["create-keychain", "-p", "", keychain]]);
+  assert.deepEqual(calls[1][1], ["--mac", "-c.mac.identity=-", "-c.mac.notarize=false", "-c.mac.hardenedRuntime=false"]);
+  assert.deepEqual(calls[1][2].env, { CSC_IDENTITY_AUTO_DISCOVERY: "false", CSC_KEYCHAIN: keychain });
+  assert.deepEqual(calls[2].slice(0, 2), ["security", ["delete-keychain", keychain]]);
+  assert.equal(existsSync(dirname(keychain)), false);
+});
 
 test("credentials come from the variables electron-builder reads, the keychain profile first, and none means none", () => {
   assert.deepEqual(notaryCredentials({ APPLE_KEYCHAIN_PROFILE: "lumenbox", APPLE_API_KEY: "/k.p8", APPLE_API_KEY_ID: "K", APPLE_API_ISSUER: "I" }), ["--keychain-profile", "lumenbox"]);
