@@ -6,6 +6,9 @@ test("organisation discovery QR contains only a normalized HTTPS origin", () => 
   const shown = organisationDiscoveryQr("https://org.example.test/");
   assert.ok("link" in shown);
   assert.equal(shown.link, "lumenbox://org#server=https%3A%2F%2Forg.example.test");
+  assert.equal(shown.serverOrigin, "https://org.example.test");
+  const encodedServer = shown.link.match(/#server=(.+)$/)?.[1] ?? "";
+  assert.equal(decodeURIComponent(encodedServer), shown.serverOrigin);
   assert.match(shown.qrSvg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
   assert.equal(new URL(shown.link).host, "org");
   assert.equal(new URLSearchParams(new URL(shown.link).hash.slice(1)).size, 1);

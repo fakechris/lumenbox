@@ -56,6 +56,8 @@ function organisationDiscoveryBlock(data) {
   image.src = "data:image/svg+xml;base64," + btoa(qr.qrSvg);
   image.alt = t("ui.org.discoveryAlt");
   box.appendChild(image);
+  box.appendChild(el("p", "why", t("ui.org.discoveryDestination")));
+  box.appendChild(el("code", "", qr.serverOrigin));
   box.appendChild(el("p", "why", t("ui.org.discoveryNote")));
   box.appendChild(el("code", "", qr.link));
   var copy = el("button", "act", t("ui.org.discoveryCopyLink"));

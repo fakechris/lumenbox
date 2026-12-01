@@ -247,6 +247,7 @@ test("INV-2311: Settings → Organisation is the Admin's on an organisation: the
   } }) as Fake;
   assert.ok(texts(distribution).includes("ui.org.discoveryCopyLink"));
   assert.ok(texts(distribution).includes("ui.org.discoveryDownload"));
+  assert.ok(texts(distribution).includes("ui.org.discoveryNote"), "show Android scan instructions beside the QR");
   assert.ok(texts(distribution).includes("lumenbox://org#server=https%3A%2F%2Forg.example.test"));
   for (const kid of view.kids.flatMap(section => section.kids)) kid.press?.();
   assert.deepEqual(opened, ["doors", "doors"], "the channel app is edited where every channel is");
