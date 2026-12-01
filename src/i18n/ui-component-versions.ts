@@ -5,7 +5,7 @@ export const UI_COMPONENT_VERSIONS: Record<string, readonly [string, string]> = 
   "ui.versions.server": ["服务端", "Server"],
   "ui.versions.api": ["API版本", "API version"],
   "ui.versions.pageApi": ["页面构建时API", "Page build API"],
-  "ui.versions.protocol": ["Box协议", "Box protocol"],
+  "ui.versions.protocol": ["沙盒协议", "Sandbox protocol"],
   "ui.versions.unknown": ["未知，尚不能确认一致性", "Unknown; consistency is not established"],
   "ui.versions.same": ["同一构建", "Same build"],
   "ui.versions.compatible": ["协议兼容，构建不同", "Compatible protocol, different build"],
