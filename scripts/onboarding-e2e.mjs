@@ -35,7 +35,7 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statfsSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
@@ -257,7 +257,7 @@ class Run {
     this.options = options;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     this.dir = resolve(options.runDir ?? join(homedir(), "lumenbox-onboarding", `${options.upgradeFrom !== undefined ? `${options.upgradeFrom}-to-` : ""}${options.version}-${stamp}`));
-    this.container = `lumenbox-onboard-${stamp.slice(5, 16).replace(/[-T]/g, "").toLowerCase()}`;
+    this.container = `lumenbox-onboard-${stamp.slice(5, 19).replace(/[-T]/g, "").toLowerCase()}-${randomBytes(2).toString("hex")}`;
     this.steps = [];
     this.activeApps = new Set();
     this.manifest = {
