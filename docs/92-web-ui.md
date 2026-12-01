@@ -291,8 +291,9 @@ A new control on a default surface has to be something a person decides or needs
 over, a card it drew: each is a card in that agent's conversation, and a question or an approval is
 also a row in the inbox with its buttons on the row. Nothing that passed between agents is shown as
 a message: it is one folded line. Pending tool approvals render inline at the end of the thread with
-a split primary button (*Allow once* plus a chevron for broader scopes) beside *Refuse* and collapse
-to a single-line receipt once answered; long user messages fold with *Read more*; and while an agent
+*Allow once* (and, when broader scopes are permitted, a split chevron for session/always choices)
+beside *Refuse*, collapsing to a single-line receipt once answered; long user messages fold with
+*Read more*; and while an agent
 works, the composer names both keys — `Enter` queues, `⌘+Enter` (`Ctrl+Enter`) interrupts and sends
 now ([docs/115](115-conversation-interaction-polish.md)).
 

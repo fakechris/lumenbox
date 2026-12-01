@@ -2311,6 +2311,17 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
   const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
   assert.deepEqual([inlineApprovalCards({ id: "ada", name: "Ada" }).length, pendingCards({ id: "ada", name: "Ada" }).length], [1, 0]);
+  // Dismissing split menus clears both cards.splitOpen and localUi.always and hides menus even if splitOpen was already cleared.
+  const localUiState = { always: "ap2" };
+  menu.hidden = false;
+  caretBtn.attrs["aria-expanded"] = "true";
+  cardsState.splitOpen = "";
+  const closeSplitMenus = pageFunction("closeSplitMenus", {
+    cards: cardsState, localUi: localUiState,
+    document: { querySelectorAll: (sel: string) => (sel === ".split-menu" ? [menu] : sel === ".split-caret" ? [caretBtn] : []) },
+  }) as () => void;
+  closeSplitMenus();
+  assert.deepEqual([cardsState.splitOpen, localUiState.always, menu.hidden, caretBtn.attrs["aria-expanded"]], ["", "", true, "false"]);
 
   // 3. Long user message (>8 lines or >500 chars) folds with Read more and preserves open state across redraws.
   const chatState = { expandedMsgs: {} as Record<string, boolean> };

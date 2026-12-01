@@ -232,8 +232,8 @@ function cardsEvent(event) {
 }
 
 function closeSplitMenus() {
-  if (!cards.splitOpen) return;
   cards.splitOpen = "";
+  if (typeof localUi !== "undefined") localUi.always = "";
   document.querySelectorAll(".split-menu").forEach(function (node) { node.hidden = true; });
   document.querySelectorAll(".split-caret").forEach(function (node) { node.setAttribute("aria-expanded", "false"); });
 }
