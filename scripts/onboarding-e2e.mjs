@@ -727,7 +727,8 @@ export function removeBoxResources(box, io = {}) {
  * and where the list goes (`log`); the processes are always the machine's own.
  */
 export async function cleanup(options, io = {}) {
-  const { sh: run = sh, shOk: ok = shOk, log = console.log } = io;
+  const { sh: run = sh, shOk: ok = shOk, log = console.log, env = cleanEnv(process.env, {}) } = io;
+  const dockerOpts = { env };
   const dir = resolve(options.cleanup);
   const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
   const { container, volumes, network } = manifest.box;
@@ -735,9 +736,9 @@ export async function cleanup(options, io = {}) {
   const judge = entry => ownProcess(entry, processNow(typeof entry === "number" ? entry : entry.pid), bundles);
   const processes = () => (manifest.appProcesses ?? []).map(judge);
   const list = [
-    `container ${container}${ok("docker", ["inspect", container]) ? "" : " (absent)"}`,
-    ...volumes.map(v => `volume    ${v}${ok("docker", ["volume", "inspect", v]) ? "" : " (absent)"}`),
-    `network   ${network}${ok("docker", ["network", "inspect", network]) ? "" : " (absent)"}`,
+    `container ${container}${ok("docker", ["inspect", container], dockerOpts) ? "" : " (absent)"}`,
+    ...volumes.map(v => `volume    ${v}${ok("docker", ["volume", "inspect", v], dockerOpts) ? "" : " (absent)"}`),
+    `network   ${network}${ok("docker", ["network", "inspect", network], dockerOpts) ? "" : " (absent)"}`,
     ...(options.removeImage ? [`image     ${manifest.image}${manifest.imageWasCached ? " — WAS ALREADY ON THIS MACHINE before the run; it is not this run's to remove" : ""}`] : []),
     ...(options.removeImage && manifest.previousImage !== undefined && manifest.previousImage !== manifest.image ? [`image     ${manifest.previousImage}${manifest.previousImageWasCached ? " — WAS ALREADY ON THIS MACHINE before the run; it is not this run's to remove" : ""}`] : []),
     ...processes().map(entry => `process   ${entry.pid} — ${entry.why}`),
@@ -755,10 +756,10 @@ export async function cleanup(options, io = {}) {
     if (!entry.stop) continue;
     try { process.kill(entry.pid, "SIGTERM"); log(`Stopped process ${entry.pid}.`); } catch {}
   }
-  const boxResult = removeBoxResources(manifest.box, { sh: run, shOk: ok });
+  const boxResult = removeBoxResources(manifest.box, { sh: run, shOk: ok, env });
   if (boxResult.errors.length > 0) throw new Error(`failed to remove box resources: ${boxResult.errors.join("; ")}`);
-  if (options.removeImage && !manifest.imageWasCached) run("docker", ["image", "rm", manifest.image]);
-  if (options.removeImage && manifest.previousImage !== undefined && manifest.previousImage !== manifest.image && !manifest.previousImageWasCached && ok("docker", ["image", "inspect", manifest.previousImage])) run("docker", ["image", "rm", manifest.previousImage]);
+  if (options.removeImage && !manifest.imageWasCached) run("docker", ["image", "rm", manifest.image], dockerOpts);
+  if (options.removeImage && manifest.previousImage !== undefined && manifest.previousImage !== manifest.image && !manifest.previousImageWasCached && ok("docker", ["image", "inspect", manifest.previousImage], dockerOpts)) run("docker", ["image", "rm", manifest.previousImage], dockerOpts);
   log("Removed the run's box resources. The run directory is kept; delete it yourself once the report is filed.");
   return 0;
 }
