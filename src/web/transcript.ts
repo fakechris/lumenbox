@@ -1,3 +1,4 @@
+import { withTold } from "./said-in-thread.ts";
 /**
  * Turns a stored transcript into something a person can read.
  *
@@ -441,7 +442,7 @@ export function toDisplayEntries(
       asked.reported = display.slice(index + 1).some(later => later.kind === "peer" && later.messages.some(message => message.from === asked.to));
     }
   });
-  return display;
+  return withTold(display, entries, saidOf);
 }
 
 /**

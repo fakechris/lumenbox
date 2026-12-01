@@ -429,7 +429,7 @@ function nextStart() {
     }
     if ((kind === "task_changed" || kind === "task_execution") && event.taskId) panelChanged(event.taskId);
     if (kind === "turn_started" || kind === "turn_finished" || kind === "turn_failed") { var who = next.agents[event.agentId]; if (who) who.running = kind === "turn_started"; }
-    chatEvent(event);
+    chatEvent(event, message.lastEventId);
     cardsEvent(event);
     boxSetupEvent(event);
     directoryEvent(event); // a computer an activation asked for moved (INV-2220)

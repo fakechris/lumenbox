@@ -562,7 +562,7 @@ test("where the host recorded what the agent said in a turn, that record decides
       .filter(entry => entry.kind === "text" && entry.role === "assistant") as { text: string; aside?: true; opening?: true; told?: true; files?: { name: string }[] }[];
     assert.deepEqual(shown.map(entry => [entry.text.slice(0, 12), entry.opening === true ? "opening" : entry.told === true ? "told" : entry.aside === true ? "aside" : "reply"]),
       [["Checking bot", "opening"], ["The first on", "told"], ["Note to self", "aside"], ["The second o", "reply"]]);
-    assert.deepEqual(shown[1], { kind: "text", role: "assistant", text: "The first one needs [held] to run.", told: true, files: [{ name: "bench.csv", path: "/home/box/work/bench.csv" }], at, turnId: "turn-1" },
+    assert.deepEqual(shown[1], { kind: "text", role: "assistant", text: "The first one needs [held] to run.", told: true, files: [{ name: "bench.csv", path: "/home/box/work/bench.csv" }], at: said("turn-1").find(row => row.kind === "told")!.at, turnId: "turn-1" },
       "what was told is a message of its own, in the words that were delivered and with its file; a Tell that was refused is not");
     assert.equal(replyForMessage(entries, "m1", said), "The second one, by about 3x.", "and the chat is sent the same words, read from the same record");
     assert.equal(replyForMessage(entries, "m1"), "Note to self: rerun with -O2.\n\nThe second one, by about 3x.", "which the transcript alone gets wrong");
