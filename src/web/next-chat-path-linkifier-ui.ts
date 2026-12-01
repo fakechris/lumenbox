@@ -105,7 +105,12 @@ function workspacePathMatches(text, root, inlineCode) {
       if (character === "(") { parentheses++; end++; continue; }
       if (character === ")") { if (parentheses === 0) break; parentheses--; end++; continue; }
       if (/\\s/.test(character)) {
-        if (parentheses > 0 || (inlineCode && !/\\.[A-Za-z0-9]{1,20}$/.test(text.slice(start, end).replace(/[.,;:!?，。；：！？、]+$/, "")))) { end++; continue; }
+        if (inlineCode) {
+          var next = end;
+          while (next < text.length && /\\s/.test(text.charAt(next))) next++;
+          if (text.slice(next, next + prefix.length) === prefix) break;
+        }
+        if (parentheses > 0 || inlineCode) { end++; continue; }
         break;
       }
       if (workspacePathDelimiter(character)) break;
