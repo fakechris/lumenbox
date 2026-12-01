@@ -202,3 +202,16 @@ test("desktop preflight rechecks a replaced daemon and rejects missing native ca
     assert.equal(posts, 1, "unsupported or undiscoverable batches must not be dispatched");
   } finally { server.close(); }
 });
+
+test("health identifies the daemon artifact, and a failed probe cannot leave a stale current identity", async t => {
+  let status = 200;
+  const { server, url } = await serve((_path, respond) => respond(status, JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL, version: "0.4.19", build: { version: "0.4.19", commit: "12345678" } })));
+  t.after(() => server.close());
+  const client = new BoxClient({ baseUrl: url, token: "test" });
+  await client.health();
+  assert.deepEqual(client.identity?.build, { version: "0.4.19", commit: "12345678" });
+  assert.ok(client.identity?.observedAt);
+  status = 503;
+  await assert.rejects(client.health());
+  assert.equal(client.identity, undefined);
+});

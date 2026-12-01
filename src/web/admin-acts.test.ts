@@ -63,6 +63,7 @@ test("every Admin route writes its act first, and is refused with nothing change
 
   const operator = { "content-type": "application/json", authorization: `Bearer ${TOKEN}` };
   const ana = { "content-type": "application/json", cookie: sessionCookie("web:ana", sessionKey(TOKEN)).split(";")[0]! };
+  const bo = { "content-type": "application/json", cookie: sessionCookie("web:bo", sessionKey(TOKEN)).split(";")[0]! };
   const post = async (path: string, body: unknown, headers: Record<string, string> = operator) => {
     const reply = await fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
     return { status: reply.status, body: (await reply.json().catch(() => ({}))) as Record<string, unknown> };
@@ -70,6 +71,14 @@ test("every Admin route writes its act first, and is refused with nothing change
   const ledger = join(home, "administration.jsonl"), tokens = join(home, "tokens.jsonl");
   const lines = () => existsSync(ledger) ? readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, string>) : [];
   const promptKey = ((await (await fetch(`${base}/api/prompt-parts`, { headers: operator })).json()) as { parts: { key: string }[] }).parts[0]!.key;
+
+  assert.equal((await post("/api/channels/public-url", { publicUrl: "https://org.example.test" }, ana)).status, 200);
+  const organisationSettingsResponse = await fetch(`${base}/api/channels`, { headers: ana });
+  const organisationSettings = await organisationSettingsResponse.json() as { organisationDiscoveryQr?: { link?: string; qrSvg?: string } };
+  assert.equal(organisationSettingsResponse.status, 200);
+  assert.equal(organisationSettings.organisationDiscoveryQr?.link, "lumenbox://org#server=https%3A%2F%2Forg.example.test");
+  assert.match(organisationSettings.organisationDiscoveryQr?.qrSvg ?? "", /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+  assert.equal((await fetch(`${base}/api/channels`, { headers: bo })).status, 403, "only an Admin can read the organization distribution QR");
 
   // Files the server writes on its own while a request is in flight (the client API's change feed, logs): not an act's effect.
   const background = (rel: string) => rel === "administration.jsonl" || rel === "tokens.jsonl" || /\.unwritten$|changes\.jsonl|\.log$|activity/.test(rel);

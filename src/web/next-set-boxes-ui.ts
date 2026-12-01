@@ -253,10 +253,19 @@ function regionBlock() {
 }
 
 function renderBoxesPane(view) {
-  if (boxSet.config === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadBoxSet(); return; }
+  if (boxSet.config === null) {
+    var loading = el("p", "empty", t("ui.next.auto.reading"));
+    loading.id = "org-admin-boxes"; loading.setAttribute("tabindex", "-1");
+    view.appendChild(loading);
+    if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
+    loadBoxSet(); return;
+  }
   if (boxSet.error) view.appendChild(el("p", "why", boxSet.error));
   var backend = boxSet.list && boxSet.list.backend;
-  var blocks = backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), imageBlock(), limitsAndResetBlock(), hostBlock()] : [];
-  blocks.concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
+  var blocks = (backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), imageBlock(), limitsAndResetBlock(), hostBlock()] : [])
+    .concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).filter(function (block) { return !!block; });
+  if (blocks.length) { blocks[0].id = "org-admin-boxes"; blocks[0].setAttribute("tabindex", "-1"); }
+  blocks.forEach(function (block) { view.appendChild(block); });
+  if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 `;

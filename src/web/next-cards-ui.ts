@@ -24,16 +24,38 @@ html[data-theme="dark"] .split-act .split-caret { border-left-color: rgba(15,18,
 
 export const NEXT_CARDS_JS = `
 var cards = { approvals: [], secrets: [], handovers: [], credentials: {}, surfaces: {}, vendor: "idle", waiting: [], splitOpen: "" };
+var secretListSequence = 0, secretListError = false;
+var cardRefreshInFlight = false, cardRefreshQueued = false;
 
-function loadCards() {
-  var none = function () { return {}; };
-  Promise.all([getJson("/api/policy").catch(none), getJson("/api/secrets/requests").catch(none), getJson("/api/handover").catch(none)]).then(function (got) {
-    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers]), now = got[0].pending || [];
+function loadCards(invalidate) {
+  if (cardRefreshInFlight) {
+    if (invalidate) secretListSequence++;
+    cardRefreshQueued = true;
+    if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
+    return;
+  }
+  var sequence = ++secretListSequence, none = function () { return {}; };
+  cardRefreshInFlight = true;
+  var secrets = getJson("/api/secrets/requests").then(function (value) { return { value: value }; }, function () { return { failed: true }; });
+  Promise.all([getJson("/api/policy").catch(none), secrets, getJson("/api/handover").catch(none)]).then(function (got) {
+    if (sequence !== secretListSequence) return;
+    var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]), previousSecrets = cards.secrets, now = got[0].pending || [];
     // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
     var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
-    cards.approvals = now; cards.secrets = got[1].requests || []; cards.handovers = got[2].pending || [];
-    if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers]) && next.view === "chat") render();
+    cards.approvals = now; cards.handovers = got[2].pending || [];
+    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) secretListError = true;
+    else {
+      cards.secrets = got[1].value.requests.filter(function (row) { return typeof secretAskWasCompleted !== "function" || !secretAskWasCompleted(row); });
+      secretListError = false;
+      if (typeof secretAskForgetGone === "function") secretAskForgetGone(previousSecrets, cards.secrets);
+      if (typeof secretAskClearCompleted === "function") secretAskClearCompleted();
+    }
+    if (typeof secretAskRefreshStatus === "function") secretAskRefreshStatus();
+    if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]) && next.view === "chat") render();
     if (settled && next.view === "chat") loadThread();
+  }).finally(function () {
+    cardRefreshInFlight = false;
+    if (cardRefreshQueued) { cardRefreshQueued = false; loadCards(); }
   });
   if (next.view === "chat" && localAvailable()) loadThisComputer(); // the chips: a folder connected, changed or offline since
 }
@@ -69,7 +91,7 @@ function approvalCard(approval, agent) {
   more.appendChild(exact);
   var approveScope = function (scope) {
     if (typeof cards !== "undefined") cards.splitOpen = "";
-    postJson("/api/approve", { id: approval.id, scope: scope }).then(function () { toast(t("ui.next.done.approved")); loadCards(); refreshSoon(); }, failed);
+    postJson("/api/approve", { id: approval.id, scope: scope }).then(function () { toast(t("ui.next.done.approved")); loadCards(true); refreshSoon(); }, failed);
   };
   if (approval.onceOnly) {
     var once = el("button", "act-primary", t("ui.next.card.allow.once"));
@@ -104,7 +126,7 @@ function approvalCard(approval, agent) {
   refuse.type = "button";
   refuse.addEventListener("click", function () {
     if (typeof cards !== "undefined") cards.splitOpen = "";
-    postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadCards(); refreshSoon(); }, failed);
+    postJson("/api/deny", { id: approval.id }).then(function () { toast(t("ui.next.done.denied")); loadCards(true); refreshSoon(); }, failed);
   });
   acts.appendChild(refuse);
   box.appendChild(acts);
@@ -117,7 +139,7 @@ function handoverCard(handover, agent) {
   box.appendChild(kept(el("div", "", handover.instruction)));
   var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack")), more = cardMore(box);
   open.href = handover.desktopPath || agent.desktopUrl || "#"; open.target = "_blank"; open.rel = "noopener";
-  back.addEventListener("click", function () { postJson("/api/handover/back", { agent: agent.id }).then(function () { loadCards(); refreshSoon(); }, failed); });
+  back.addEventListener("click", function () { postJson("/api/handover/back", { agent: agent.id }).then(function () { loadCards(true); refreshSoon(); }, failed); });
   acts.appendChild(open); acts.appendChild(back);
   box.appendChild(acts);
   more.appendChild(el("div", "why", t("ui.next.card.handoverNote")));
@@ -146,7 +168,9 @@ function inlineApprovalCards(agent) {
 /** Non-approval items this agent waits on the person for, as cards in the waiting entry. */
 function pendingCards(agent) {
   var mine = function (row) { return row.agentId === agent.id; }, out = [];
-  secretAskCards(agent).forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
+  var asks = secretAskCards(agent);
+  asks.forEach(function (node) { out.push(node); }); // one card per AskSecret call (next-ask-ui.ts, INV-2496)
+  if (secretListError && asks.length === 0) out.push(secretAskRefreshCard());
   cards.handovers.filter(mine).forEach(function (row) { out.push(handoverCard(row, agent)); });
   Object.keys(cards.credentials).forEach(function (key) { if (mine(cards.credentials[key])) out.push(credentialsCard(cards.credentials[key], agent)); });
   return out;
@@ -221,7 +245,7 @@ function feedSurface(id, title, messages, whole, conversation) {
 
 function cardsEvent(event) {
   var kind = event.type;
-  if (kind === "approval_pending" || kind === "approval_settled" || kind === "secret_requested" || kind === "handover_pending") loadCards();
+  if (kind === "approval_pending" || kind === "approval_settled" || kind === "secret_requested" || kind === "handover_pending") loadCards(true);
   else if (kind === "credentials_needed") { cards.credentials[event.key] = event; if (next.view === "chat") render(); }
   else if (kind === "credentials_covered") { delete cards.credentials[event.key]; if (next.view === "chat") render(); }
   else if (kind === "surface" && event.agentId === chat.agentId && (event.conversation || "main") === chat.conversation) {

@@ -1,6 +1,7 @@
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
+import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { governanceResources } from "./work-governance-resources.ts";
 import { governanceRoute } from "./work-governance-routes.ts";
 import { surfaceActionWork } from "../host/surface-action.ts";
@@ -103,6 +104,7 @@ import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
+import { organisationDiscoveryQr } from "./organisation-discovery.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 import { originRefusal, securityHeaders } from "./browser-guard.ts";
@@ -2514,15 +2516,19 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // that rebooted) is dialled again every tick and announced only on the change.
     void orchestrator.checkAttachedBoxes().then(transitions => {
       for (const change of transitions) {
-        log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
         const boxId = registry.boxByName(change.name)?.id ?? "";
+        if (change.identityOnly) {
+          if (boxId) broadcast({ type: "box_status", boxId });
+          continue;
+        }
+        log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
         broadcast({ type: "error", boxId, message: change.connected ? `Box ${change.name} is back.` : `Box ${change.name} stopped answering: ${change.detail}` });
         if (kubernetes && boxId) broadcast({ type: "box_status", boxId });
       }
     }).catch(() => {});
     if (!kubernetes || provisioner.kind === "attached") void keeper.tick().then(state => {
       const changed = state.connected !== box.connected; box = state;
-      if (changed) broadcast({ type: "box_status", boxId: registry.box.id });
+      if (changed || state.identityChanged) broadcast({ type: "box_status", boxId: registry.box.id });
     }).catch(error => log(`box watch: ${error instanceof Error ? error.message : String(error)}`));
   }, envNumber("AGENTBOX_BOX_WATCH_MS", 30_000));
   boxWatch.unref?.();
@@ -3098,7 +3104,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     transcriptLength: (id, conversation) => registry.readTranscript(id, conversation).length, replySince: (id, from, conversation) => orchestrator.replySince(id, from, conversation),
     admitted: event => { questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, soleAdmin(principals.list())); broadcast({ type: "prompt", ...withHandedFiles(event) }); },
     failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
-  const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
+  const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending,
     onTask: listener => { orchestrator.tasks?.onChange(listener); orchestrator.tasks?.onCreate(listener); }, // the change ledger hears the board (change-ledger.ts)
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
@@ -4643,10 +4649,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refusedRole("admin")) return;
           invites.dropWhere(invite => invite.expiresAt < Date.now());
           const publicUrl = configuredPublicUrl();
+          const discoveryQr = principals.installation().mode === "organisation" ? organisationDiscoveryQr(publicUrl) : undefined;
           send(res, 200, {
             bootstrapPending: caller.userId === undefined && bootstrapPending(),
             publicUrl: publicUrl ?? "",
             publicUrlLocked: configCredentialSource("AGENTBOX_PUBLIC_URL") === "environment",
+            ...(discoveryQr !== undefined ? { organisationDiscoveryQr: discoveryQr } : {}),
             feishuCallbackTemplate: signInCallbackUrl(publicUrl, "CHANNEL_ID"),
             channels: channels.list(localeOf(req, url)), // each status in the reader's language (INV-1702)
             // The doors as records (docs/22 §2): what the settings dialog edits.
@@ -5734,7 +5742,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const waits = await agentWaits(decisionWorld, viewerOf(me, readable), me === undefined || roleAtLeast(principals.roleOf(me.id), "admin") ? listedItem.spendLimits(spendLimits.pausedForSpend(), decisionWorld.nameOf) : []); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
-            build,
+            build, protocols: { box: BOXD_PROTOCOL },
             usageToday: caller.userId === undefined ? orchestrator.usage.totalsSince(midnight.getTime()) : orchestrator.usage.sum(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(record => Date.parse(record.at) >= midnight.getTime() && mayReadAgent(record.agentId))),
             // Broken out by person, with a readable name where the id is a principal.
             usageByPrincipal: orchestrator.usage

@@ -1,3 +1,4 @@
+import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
 /**
  * The rebuilt page (INV-1825, docs/99 §6). Its main line is what a person remembers: which agent, on
  * which computer, they talked to. So it opens on the agents and the conversation with one of them;
@@ -583,7 +584,10 @@ function el(tag, className, text) {
 }
 function getJson(path) {
   return fetch(path, { headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
-    return res.json().then(function (body) { if (!res.ok) throw new Error(body && body.error ? body.error : String(res.status)); return body; });
+    return res.json().then(function (body) {
+      if (!res.ok) { var problem = new Error(body && body.error ? body.error : String(res.status)); problem.data = body || {}; problem.status = res.status; throw problem; }
+      return body;
+    });
   });
 }
 function postJson(path, body) {
@@ -603,6 +607,7 @@ function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(function () { node.hidden = true; }, 3200);
 }
 function failed(error) { toast(t("ui.next.failed", { error: error && error.message ? error.message : String(error) })); }
+${COMPONENT_VERSIONS_JS}
 ${NEXT_LOGIC_JS}
 ${FIRST_SCREEN_LOGIC_JS}
 ${AGENT_TARGET_LOGIC_JS}

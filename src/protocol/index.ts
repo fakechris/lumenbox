@@ -516,6 +516,8 @@ export interface ListDirResult {
 }
 
 export interface HealthResult {
+  /** Identity embedded in the daemon artifact; absent on older daemons. */
+  build?: { version: string; commit: string };
   /** Explicit opt-in contract discovery; absence identifies legacy desktop behavior. */
   desktop_driver?: DesktopCapabilities;
   desktop_contract?: { version: 1; snapshot_refs: true; final_observation: true; batch_progress: true };

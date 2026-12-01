@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { tr } from "../i18n/messages.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_ASK_JS } from "./next-ask-ui.ts";
 
 const FAKE = "FAKE-KEY-0123456789abcdef";
@@ -37,7 +38,7 @@ function page(lang: Locale, rows: Record<string, unknown>[]) {
     cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
     cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
     postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
-    toast: (text: string) => { toasts.push(text); }, loadCards: () => {}, failed: () => {}, URL,
+    toast: (text: string) => { toasts.push(text); }, loadCards: () => {}, failed: () => {}, URL, next: { view: "chat" }, render: () => {}, secretListError: false,
   };
   vm.createContext(globals);
   vm.runInContext(NEXT_ASK_JS, globals);
@@ -93,7 +94,84 @@ for (const lang of ["en", "zh"] as const) {
   });
 }
 
-test("a secret saved for its sandbox carries the choice; the whole card put off; an item withdrawn leaves the others and what was typed in them", () => {
+test("a failed save can be retried; a late list cannot restore it over a new request, and GET failure keeps that request editable", async () => {
+  const oldRequest = { agentId: "ada", agentName: "Security operations", id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "copilot API key", group: "ask-old" };
+  type AskRow = typeof oldRequest;
+  const newRequest = { ...oldRequest, group: "ask-new" };
+  let resolveOld!: (value: { requests: AskRow[] }) => void;
+  const oldList = new Promise<{ requests: AskRow[] }>(resolve => { resolveOld = resolve; });
+  let listReads = 0, serverRequests: AskRow[] = [oldRequest], rejectFirst!: (error: Error) => void, resolveRetry!: (value: unknown) => void, resolveQueuedList!: (value: { requests: AskRow[] }) => void;
+  const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
+  const globals: Record<string, unknown> = {
+    el, URL, Promise, JSON, chat: { agentId: "ada" }, next: { view: "chat" }, render: () => {}, loadThread: () => {}, localAvailable: () => false, loadThisComputer: () => {},
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
+    cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
+    cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
+    getJson: (path: string) => {
+      if (path === "/api/policy") return Promise.resolve({ pending: [] });
+      if (path === "/api/handover") return Promise.resolve({ pending: [] });
+      if (path !== "/api/secrets/requests") return Promise.resolve({});
+      listReads++;
+      if (listReads === 1) return oldList;
+      if (listReads === 2) return new Promise(resolve => { resolveQueuedList = resolve; });
+      return Promise.reject(new Error("synthetic network failure"));
+    },
+    postJson: (path: string, body: Record<string, unknown>) => {
+      posts.push({ path, body: JSON.parse(JSON.stringify(body)) });
+      return new Promise((resolve, reject) => { if (posts.length === 1) rejectFirst = reject; else resolveRetry = resolve; });
+    },
+    toast: (text: string) => { toasts.push(text); }, failed: () => {},
+  };
+  const context = vm.createContext(globals);
+  vm.runInContext(NEXT_CARDS_JS + "\n" + NEXT_ASK_JS, context);
+  const cards = globals.cards as { secrets: AskRow[] };
+  cards.secrets = [oldRequest];
+  const loadCards = globals.loadCards as () => void, draw = globals.secretAskCards as (agent: unknown) => Node[];
+  loadCards(); // This list began before the answer and deliberately arrives last.
+  const oldCard = draw({ id: "ada", name: "Security operations" })[0]!;
+  const oldInput = all(oldCard).find(node => node.tag === "input")!, save = find(oldCard, node => node.textContent === "Save");
+  const oldStatus = find(oldCard, node => node.cls.includes("ask-status"));
+  oldInput.value = FAKE;
+  save.on.click!();
+  assert.equal(oldInput.value, "", "the field clears while the answer is in flight");
+  assert.equal(oldStatus.textContent, tr("ui.next.ask.saving", "en"));
+  assert.equal(save.disabled, true, "the pending save cannot be submitted twice");
+
+  rejectFirst(new Error("synthetic failure"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cards.secrets[0]!.group, "ask-old", "a failed first attempt stays pending");
+  assert.equal(oldInput.value, FAKE, "the failed value is restored for retry");
+  assert.equal(oldStatus.textContent, tr("ui.next.ask.answerFailed", "en"));
+  assert.equal(save.disabled, false);
+
+  save.on.click!();
+  assert.equal(oldInput.value, "", "the retry clears the field while pending");
+  assert.equal(save.disabled, true);
+  resolveRetry({});
+  serverRequests = [newRequest];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cards.secrets.length, 0, "the completed request is removed before its queued refresh");
+
+  resolveOld({ requests: [oldRequest] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cards.secrets.length, 0, "the late snapshot cannot restore the completed request before the fresh read");
+  resolveQueuedList({ requests: serverRequests });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cards.secrets.map(row => row.group), ["ask-new"], "the late snapshot is discarded and the queued refresh keeps the new group");
+  const newCard = draw({ id: "ada", name: "Security operations" })[0]!, newInput = all(newCard).find(node => node.tag === "input")!;
+  assert.equal(newInput.disabled, false, "a fresh request for the same id remains editable");
+  newInput.value = "FAKE-NEW-0123456789abcdef";
+
+  loadCards();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cards.secrets.map(row => row.group), ["ask-new"], "a failed GET preserves the latest pending list");
+  assert.equal(newInput.value, "FAKE-NEW-0123456789abcdef", "a failed GET preserves the new request's input");
+  assert.equal(find(newCard, node => node.cls.includes("ask-status")).textContent, tr("ui.next.ask.refreshFailed", "en"));
+  assert.equal((globals.secretListError as boolean), true);
+  assert.equal(posts.length, 2);
+});
+
+test("a secret saved for its sandbox carries the choice; the whole card put off; an item withdrawn leaves the others and what was typed in them", async () => {
   const view = page("en", ROWS.slice(0, 2));
   let card = view.draw()[0]!;
   const key = all(card).filter(node => node.tag === "input")[1]!;
@@ -107,7 +185,8 @@ test("a secret saved for its sandbox carries the choice; the whole card put off;
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Save").on.click!();
   assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }], skip: [] });
-  view.set(ROWS.slice(0, 2));
+  await new Promise(resolve => setImmediate(resolve));
+  view.set(ROWS.slice(0, 2).map(row => ({ ...row, group: "ask-reopened" })));
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Not now").on.click!();
   assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: ["AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY"] });

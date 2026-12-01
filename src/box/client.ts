@@ -231,6 +231,8 @@ export class BoxClient {
     return this.post("/token/confirm", { overlap_seconds: overlapSeconds });
   }
 
+  identity?: { build?: HealthResult["build"]; protocol?: number; observedAt: string };
+
   async health(timeoutMs = 5000): Promise<HealthResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -241,8 +243,11 @@ export class BoxClient {
       if (!response.ok) {
         throw new BoxError(`health: HTTP ${response.status}`, response.status);
       }
-      return (await response.json()) as HealthResult;
+      const health = (await response.json()) as HealthResult;
+      this.identity = { build: health.build, protocol: health.protocol, observedAt: new Date().toISOString() };
+      return health;
     } catch (error) {
+      this.identity = undefined;
       if (error instanceof BoxError) throw error;
       throw new BoxError(
         `health failed: ${error instanceof Error ? error.message : String(error)}`

@@ -1,5 +1,7 @@
+import { UI_COMPONENT_VERSIONS } from "./ui-component-versions.ts";
 /** The words of the rebuilt page (INV-1825, docs/99 §6): what a person needs to know or decide, and nothing else by default. */
 export const UI_NEXT: Record<string, readonly [string, string]> = {
+  ...UI_COMPONENT_VERSIONS,
   "ui.next.title": ["LumenBox", "LumenBox"],
   "ui.next.nav.inbox": ["收件", "Inbox"],
   "ui.next.nav.work": ["工作", "Work"],

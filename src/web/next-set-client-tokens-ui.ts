@@ -194,6 +194,7 @@ function serviceTokensBlock() {
   if (!canOperateInstallation()) return null;
   if (clientTokens.list === null) { clientTokens.list = []; loadClientTokens(); }
   var box = el("section", "setting"), acts = el("div", "acts"), issue = el("button", "act-primary", t("ui.next.apitok.issueService"));
+  box.id = "org-admin-tokens"; box.setAttribute("tabindex", "-1");
   box.setAttribute("data-tokens", "");
   box.appendChild(el("h2", "group", t("ui.next.apitok.service")));
   box.appendChild(el("p", "why", t("ui.next.apitok.serviceNote")));

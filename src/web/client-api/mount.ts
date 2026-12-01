@@ -47,6 +47,7 @@ export function mountClientApi(server: {
   principals: Principals;
   homeOf(personId: string): { id: string } | undefined;
   version: string;
+  buildCommit?: string;
   /** The limiter as it is now: it is replaced when the exposure level is read, after this is built. */
   signIns(): SignInGuard;
   attemptFrom(req: IncomingMessage, door: SignInDoor): Attempt;
@@ -264,7 +265,7 @@ export function mountClientApi(server: {
       return person === undefined ? undefined : { id: person.id, name: person.name, role: person.role };
     },
     installationMode: () => server.principals.installation().mode,
-    version: server.version,
+    version: server.version, buildCommit: server.buildCommit,
     homeAgentOf: id => server.homeOf(id)?.id,
     signIns: {
       blocked: req => server.signIns().blocked(attempt(req)), failed: (req, reason) => server.signIns().failed(attempt(req), reason),

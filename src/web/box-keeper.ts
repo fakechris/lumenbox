@@ -21,7 +21,7 @@ import type { BoxStatus } from "../box/docker.ts";
 
 export interface KeeperDeps {
   client: () => BoxClient | undefined;
-  connect: () => Promise<{ connected: boolean; detail: string }>;
+  connect: () => Promise<{ connected: boolean; detail: string; identityChanged?: boolean }>;
   /** The local container, when this installation's box is one; undefined otherwise. */
   container?: { status: () => Promise<BoxStatus>; start: () => Promise<void>; name: string };
   heldDown: () => { by: string; at: string } | undefined;
@@ -59,7 +59,7 @@ export class BoxKeeper {
   }
 
   /** One watch tick; resolves to what the server should now believe about its box. */
-  async tick(): Promise<{ connected: boolean; detail: string }> {
+  async tick(): Promise<{ connected: boolean; detail: string; identityChanged?: boolean }> {
     const client = this.deps.client();
     if (client !== undefined) {
       try {

@@ -100,6 +100,7 @@ export interface ClientApiDeps {
   installationMode(): "single-machine" | "organisation";
   /** The server's version, as `meta.server`. */
   version: string;
+  buildCommit?: string;
   /** The agent a direct message from this person reaches, if any. */
   homeAgentOf(personId: string): string | undefined;
   /** The sign-in limiter (R4): how long this address must wait, and a try that did not get in. */
