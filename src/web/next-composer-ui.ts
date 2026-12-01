@@ -124,7 +124,7 @@ function composerStart() {
   input.addEventListener("blur", function () { $("composer-menu").hidden = true; });
   // Before the composer's own Enter: with the menu open, Enter chooses instead of sending. Esc is composerEscape's.
   input.addEventListener("keydown", function (event) {
-    if ($("composer-menu").hidden || composer.rows.length === 0) return;
+    if (chatImeActive(event) || $("composer-menu").hidden || composer.rows.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       composer.at = (composer.at + (event.key === "ArrowDown" ? 1 : composer.rows.length - 1)) % composer.rows.length;
       event.preventDefault(); renderComposerMenu();
