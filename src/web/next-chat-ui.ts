@@ -10,7 +10,7 @@ export const NEXT_CHAT_JS = `
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
-var chatComposer = { key: "", drafts: new Map(), pending: new Set(), notices: new Map() };
+var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
@@ -143,11 +143,44 @@ function messageTools(entry) {
   function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
   tool(t("ui.next.msg.quote"), function () {
-    var input = $("composer-text"), quoted = entry.text.split(String.fromCharCode(10)).slice(0, 6).map(function (line) { return "> " + line; }).join(String.fromCharCode(10));
-    input.value = quoted + String.fromCharCode(10, 10) + input.value; input.focus();
+    selectMessageQuote(entry); $("composer-text").focus();
   });
   if (entry.role === "user") tool(t("ui.next.msg.again"), function () { $("composer-text").value = entry.text; $("composer-text").focus(); });
   return bar;
+}
+
+function messageQuoteBody(quote, text) {
+  var quoted = quote.text.split(String.fromCharCode(10)).slice(0, 6).map(function (line) { return "> " + line; }).join(String.fromCharCode(10));
+  return quoted + (text ? String.fromCharCode(10, 10) + text : "");
+}
+
+function renderMessageQuote(key) {
+  var preview = $("composer-quote");
+  if (!preview) return;
+  var target = key || chatComposer.key, quote = chatComposer.quotes.get(target);
+  preview.hidden = target !== chatComposer.key || !quote;
+  if (!quote || target !== chatComposer.key) return;
+  $("composer-quote-author").textContent = quote.author;
+  $("composer-quote-text").textContent = quote.text.split(String.fromCharCode(10)).slice(0, 6).join(String.fromCharCode(10));
+}
+
+function selectMessageQuote(entry) {
+  var agent = next.agents[chat.agentId] || {};
+  var text = typeof entry.text === "string" ? entry.text : "";
+  chatComposer.quotes.set(chatTarget(), {
+    author: entry.role === "user" ? t("ui.next.chat.you") : agent.name || t("ui.next.msg.agent"),
+    text: text.split(String.fromCharCode(10)).slice(0, 6).join(String.fromCharCode(10))
+  });
+  renderMessageQuote(chatComposer.key); renderChatSend();
+}
+
+function clearMessageQuote(key) {
+  var target = key || chatComposer.key;
+  if (!target || !chatComposer.quotes.delete(target)) return false;
+  if (target === chatComposer.key) {
+    renderMessageQuote(target); renderChatSend(); $("composer-text").focus();
+  }
+  return true;
 }
 
 function bubble(entry, bare) {
@@ -566,6 +599,7 @@ function syncChatComposer(key) {
     setChatDraft(key, draft);
     $("composer-menu").hidden = true;
   }
+  renderMessageQuote(key);
   renderChatSend();
 }
 
@@ -578,24 +612,26 @@ function renderChatSend() {
 }
 
 async function sendMessage(now) {
-  var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), files = attachCount() ? attachReady() : null;
-  if ((!text && !files) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
+  var key = chatTarget(), draft = chatDraft(key), text = draft.trim(), quote = chatComposer.quotes.get(key) || null, files = attachCount() ? attachReady() : null;
+  if ((!text && !files && !quote) || !chat.agentId || key !== chatComposer.key || watchOnly() || chatComposer.pending.has(key)) return;
   // Files go with the message once each is up; until then, or while one failed, the message waits and says why (INV-2492).
   if (files && files.wait) { chatComposer.notices.set(key, files.wait); renderChatSend(); return; }
   // Files were put in this agent's sandbox for this conversation: "@Bob" with them stays here.
   var to = files ? null : addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
+  var said = quote ? messageQuoteBody(quote, to ? to.text : text) : to ? to.text : text;
+  if (!said && !files) return;
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
   chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend();
   try {
     if (navigator.onLine !== false && !await composerCanSend(agent)) return;
-    if (!stillHere() || watchOnly() || chatDraft(key) !== draft) return;
+    if (!stillHere() || watchOnly() || chatDraft(key) !== draft || (chatComposer.quotes.get(key) || null) !== quote) return;
     if (navigator.onLine === false) { chatComposer.notices.set(key, t("ui.next.chat.sendOffline")); return; }
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;
     try {
-      var reply = !to && sendReply(text, files && files.ids), messageId = newMessageId(), said = to ? to.text : text; // files go with a reply too
+      var reply = !to && sendReply(said, files && files.ids), messageId = newMessageId(); // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
-      if (now && chat.live && text && !to) body.sendNow = true;
+      if (now && chat.live && said && !to) body.sendNow = true;
       await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
       if (files) attachSent(files.ids);
@@ -607,8 +643,9 @@ async function sendMessage(now) {
       return;
     }
     if (reply && need.replying === replying) need.replying = ""; // one reply per press of Reply
-    if (chatDraft(key) === draft) {
+    if (chatDraft(key) === draft && (chatComposer.quotes.get(key) || null) === quote) {
       setChatDraft(key, "");
+      if (quote) clearMessageQuote(key);
       if (stillHere() && to) openChat(agent);
     }
     if (typeof clearChatJump === "function") clearChatJump();
@@ -663,6 +700,7 @@ function chatImeActive(event) {
 function chatStart() {
   var input = $("composer-text");
   $("composer-form").addEventListener("submit", function (event) { event.preventDefault(); sendMessage(); });
+  $("composer-quote-clear").addEventListener("click", function () { clearMessageQuote(); });
   input.addEventListener("compositionstart", function () { chatComposing = true; });
   input.addEventListener("compositionend", function () { chatComposing = false; chatCompositionEndedAt = Date.now(); });
   input.addEventListener("keydown", function (event) {
