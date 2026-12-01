@@ -7,7 +7,7 @@
  * reimplement. Every call is execFile with an argument array — no shell.
  */
 
-import { agentboxHome, chosenBoxCpus, envNumber, loadConfig } from "../config.ts";
+import { agentboxHome, boxRegionArgs, chosenBoxCpus, envNumber, loadConfig } from "../config.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -20,6 +20,9 @@ import { BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-c
 import { inspectImagePlatformProblem } from "./image-platform.ts";
 import { packageVersion } from "../host/build-info.ts";
 import { isLoopbackPeer } from "../egress/loopback.ts";
+import { dockerEnvironment } from "./docker-environment.ts";
+
+export { dockerEnvironment, type DockerEnvironmentState } from "./docker-environment.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -120,6 +123,8 @@ export interface BoxConfig {
   relayed?: boolean;
   /** Extra `docker run` arguments, e.g. volume mounts. */
   runArgs: string[];
+  /** Resolves the installation's current region settings when a container is created. */
+  regionArgs?: () => string[];
 }
 
 /**
@@ -256,6 +261,7 @@ export function defaultBoxConfig(overrides: Partial<BoxConfig> = {}): BoxConfig 
     displayWidth: envNumber("AGENTBOX_WIDTH", 1280),
     displayHeight: envNumber("AGENTBOX_HEIGHT", 800),
     runArgs: [],
+    regionArgs: boxRegionArgs,
     withHost: process.env.AGENTBOX_HOST_ENABLED === "1",
     ...overrides,
   };
@@ -469,20 +475,6 @@ function tokenFile(name: string): string {
   return token;
 }
 
-/**
- * The box region and timezone, from config or environment. The entrypoint reads these on every
- * start to configure apt mirrors, npm/pip registries and /etc/localtime.
- */
-function boxRegionArgs(): string[] {
-  const cfg = loadConfig();
-  const region = process.env.AGENTBOX_BOX_REGION ?? cfg.boxRegion;
-  const timezone = process.env.AGENTBOX_BOX_TIMEZONE ?? cfg.boxTimezone ?? (region === "cn" ? "Asia/Shanghai" : region === "global" ? "UTC" : undefined);
-  return [
-    ...(region ? ["--env", `BOX_REGION=${region}`] : []),
-    ...(timezone ? ["--env", `BOX_TIMEZONE=${timezone}`] : []),
-  ];
-}
-
 function hostCredentialArgs(): string[] {
   const names = [
     "ANTHROPIC_API_KEY",
@@ -500,39 +492,6 @@ function hostCredentialArgs(): string[] {
     const value = process.env[name];
     return value ? ["--env", `${name}=${value}`] : [];
   });
-}
-
-/**
- * What this machine's Docker situation actually is, in a shape a person can act on.
- *
- * A boolean "docker available" folds together the two ways a fresh machine fails, and they
- * want opposite first steps: no `docker` command means *install* Docker Desktop or
- * OrbStack; a command whose engine does not answer means *start* it. A new user pressing
- * *Start the box* on a machine with neither got one error naming `docker version`, which
- * is the product handing them a terminal (INV-855).
- */
-export type DockerEnvironmentState =
-  | { state: "no-binary"; detail: string }
-  | { state: "no-engine"; detail: string }
-  | { state: "ok"; detail: string };
-
-export async function dockerEnvironment(timeoutMs = 15_000): Promise<DockerEnvironmentState> {
-  try {
-    const { stdout } = await execFileAsync("docker", ["version", "--format", "{{.Server.Version}}"], {
-      timeout: timeoutMs,
-      maxBuffer: 1024 * 1024,
-    });
-    return { state: "ok", detail: `engine ${stdout.trim()}` };
-  } catch (error) {
-    const failure = error as { code?: string; stderr?: string; message?: string };
-    if (failure.code === "ENOENT") {
-      return { state: "no-binary", detail: "the docker command is not on PATH" };
-    }
-    const detail = String(failure.stderr ?? failure.message ?? "")
-      .trim()
-      .replace(/\n[\s\S]*$/, "");
-    return { state: "no-engine", detail: detail || "the docker engine did not answer" };
-  }
 }
 
 /**
@@ -680,10 +639,7 @@ export class BoxManager {
       `DISPLAY_WIDTH=${config.displayWidth}`,
       "--env",
       `DISPLAY_HEIGHT=${config.displayHeight}`,
-      // The region and timezone the box runs in: mirrors, locale, and clock. Decided once during
-      // onboarding, or in Settings → Boxes; applied by entrypoint.sh on every start so the same
-      // image is fast on a Chinese campus and correct on an overseas laptop.
-      ...boxRegionArgs(),
+      ...(config.regionArgs?.() ?? []),
       // Chrome and friends need more than Docker's default 64MB of /dev/shm.
       "--shm-size",
       "1g",

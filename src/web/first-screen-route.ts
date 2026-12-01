@@ -43,8 +43,8 @@ export interface SetupDeps {
   search(): boolean;
   /** The bootstrap code is unredeemed and the caller is the token holder. */
   bootstrapPending(): boolean;
-  /** Whether the box region has been configured (`cn` or `global`). */
-  regionConfigured(): boolean;
+  /** Whether a region was chosen, or undefined for a box this installation does not create. */
+  regionConfigured(): boolean | undefined;
 }
 
 /** `GET /api/setup`: undefined for any other route. */

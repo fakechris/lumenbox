@@ -1,6 +1,7 @@
 import { configCredentialSource } from "../config.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
+import { SEARCH_PROVIDERS } from "../host/web.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
 /**
@@ -20,6 +21,19 @@ export function modelSettingsEnv(body: { vision?: unknown; summaryModel?: unknow
     env.AGENTBOX_USER_AGENT = userAgent;
   }
   return { env };
+}
+
+export function searchSettingsEnv(body: Record<string, unknown>): { env: Record<string, string | null> } | { refused: ApiError } {
+  const { searchProvider, searchKey } = body;
+  if (searchProvider === undefined && searchKey === undefined) return { env: {} };
+  const chosen = typeof searchProvider === "string" ? searchProvider : "";
+  const key = searchKey === null ? null : typeof searchKey === "string" && searchKey.trim() !== "" ? searchKey.trim() : undefined;
+  // A blank key keeps the named provider's credential. No provider clears the stored keys.
+  if (chosen === "") return key !== undefined ? { refused: apiError("search-needs-provider") }
+    : { env: Object.fromEntries(SEARCH_PROVIDERS.map(provider => [provider.keyEnv, null])) };
+  const provider = SEARCH_PROVIDERS.find(candidate => candidate.name === chosen);
+  if (!provider) return { refused: apiError("search-provider-unknown", { provider: chosen, known: SEARCH_PROVIDERS.map(p => p.name).join(", ") }) };
+  return { env: key === undefined ? {} : { [provider.keyEnv]: key } };
 }
 
 /** What Settings shows of the User-Agent: the saved one, if any, and LumenBox's own for the placeholder. */

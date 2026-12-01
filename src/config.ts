@@ -19,6 +19,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { MINIMAX_CN_KEY, migrateMinimaxGlobalKey } from "./config-migrations.ts";
+import { readInvolute } from "./config-involute.ts";
 
 export interface AgentboxConfig {
   /**
@@ -81,23 +82,9 @@ export interface AgentboxConfig {
   boxImage?: string;
   /** How many of the engine's cores the box may use, e.g. "6" (INV-1552). Unset: half the engine's, at least 2. */
   boxCpus?: string;
-  /**
-   * The region the box runs in: `cn` (China mainland) or `global` (overseas).
-   *
-   * Decides the mirrors the box uses for apt, npm, pip and other package managers, and the
-   * default timezone when `boxTimezone` is absent. The image is the same everywhere; this
-   * setting makes it fast and correct on whatever network it lands on.
-   *
-   * Absent means unconfigured: the entrypoint keeps the image defaults, and the onboarding
-   * card asks the person to pick.
-   */
+  /** Package mirrors for new Docker sandboxes. Absent keeps the image defaults. */
   boxRegion?: "cn" | "global";
-  /**
-   * The IANA timezone inside the box, e.g. `Asia/Shanghai` or `America/New_York`.
-   *
-   * Absent falls back to the region default (`Asia/Shanghai` for `cn`, `UTC` for `global`),
-   * then to `UTC`. Applies at container start: a running box picks it up on the next restart.
-   */
+  /** IANA timezone for new Docker sandboxes. Defaults to Asia/Shanghai in cn, UTC otherwise. */
   boxTimezone?: string;
   /**
    * Environment variables applied at startup, under the real environment: a variable
@@ -374,6 +361,9 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
   // reported to the user twice.
   const boxes = readBoxes(raw.boxes, onWarn);
   const connectorVersions = readConnectorVersions(raw.connectorVersions, onWarn);
+  const { boxRegion, boxTimezone } = raw;
+  if (boxRegion !== undefined && !isBoxRegion(boxRegion)) onWarn('config: boxRegion must be "cn" or "global", ignoring it');
+  if (boxTimezone !== undefined && !isBoxTimezone(boxTimezone)) onWarn("config: boxTimezone must be an IANA timezone, ignoring it");
   return {
     activityLimit: readInteger(raw.activityLimit, DEFAULT_CONFIG.activityLimit, { min: 1, max: MAX_ACTIVITY_LIMIT }, "activityLimit", onWarn),
     ...(raw.tellGapMinutes !== undefined ? { tellGapMinutes: readInteger(raw.tellGapMinutes, 2, { min: 0, max: 720 }, "tellGapMinutes", onWarn) } : {}),
@@ -422,60 +412,30 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(readString(raw.memberTemplate, "memberTemplate", onWarn) !== undefined ? { memberTemplate: readString(raw.memberTemplate, "memberTemplate", onWarn) } : {}),
     ...(typeof raw.reviewersPerClaim === "number" && raw.reviewersPerClaim >= 1 ? { reviewersPerClaim: Math.floor(raw.reviewersPerClaim) } : {}),
     ...(readInvolute(raw.involute, onWarn) !== undefined ? { involute: readInvolute(raw.involute, onWarn) } : {}),
-    ...(readBoxRegion(raw.boxRegion, onWarn) !== undefined ? { boxRegion: readBoxRegion(raw.boxRegion, onWarn) } : {}),
-    ...(readString(raw.boxTimezone, "boxTimezone", onWarn) !== undefined ? { boxTimezone: readString(raw.boxTimezone, "boxTimezone", onWarn) } : {}),
+    ...(isBoxRegion(boxRegion) ? { boxRegion } : {}),
+    ...(isBoxTimezone(boxTimezone) ? { boxTimezone: boxTimezone.trim() } : {}),
   };
 }
 
-function readInvolute(value: unknown, warn: (message: string) => void): AgentboxConfig["involute"] {
-  if (value === undefined) return undefined;
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    warn("config: involute must be an object of {url, agents}, ignoring it");
-    return undefined;
-  }
-  const raw = value as Record<string, unknown>;
-  const url = typeof raw.url === "string" ? raw.url.trim() : "";
-  if (url === "") {
-    warn("config: involute.url is required, ignoring the section");
-    return undefined;
-  }
-  const agents: NonNullable<AgentboxConfig["involute"]>["agents"] = [];
-  for (const entry of Array.isArray(raw.agents) ? raw.agents : []) {
-    if (entry === null || typeof entry !== "object") continue;
-    const row = entry as Record<string, unknown>;
-    const agentId = typeof row.agentId === "string" ? row.agentId.trim() : "";
-    const handle = typeof row.handle === "string" ? row.handle.trim().replace(/^@/, "") : "";
-    const secretId = typeof row.secretId === "string" ? row.secretId.trim() : "";
-    // All three or none: an entry missing its credential would fall back to whatever
-    // token the process holds, which is the shared-identity failure this exists to end.
-    if (agentId === "" || handle === "" || secretId === "") {
-      warn(`config: involute.agents entry needs agentId, handle and secretId; ignoring ${agentId || handle || "it"}`);
-      continue;
-    }
-    // Who answers when this one cannot (INV-556): `@handle` for another agent here, any
-    // other text for a person to go and ask. Names who the thread is told to expect; the
-    // hand-off itself is the ledger's, from `successorActorId` on the actor over there, so
-    // the two should name the same one (INV-582).
-    const successor = typeof row.successor === "string" && row.successor.trim() !== "" ? row.successor.trim() : undefined;
-    agents.push({ agentId, handle, secretId, ...(successor !== undefined ? { successor } : {}) });
-  }
-  const askers = Array.isArray(raw.askers) ? raw.askers.filter((id): id is string => typeof id === "string" && id.trim() !== "") : undefined;
-  const pollSeconds = typeof raw.pollSeconds === "number" && Number.isFinite(raw.pollSeconds) ? Math.max(15, Math.floor(raw.pollSeconds)) : undefined;
-  const capacity = typeof raw.capacity === "number" && Number.isFinite(raw.capacity) ? Math.max(1, Math.floor(raw.capacity)) : undefined;
-  return {
-    url,
-    agents,
-    ...(askers !== undefined ? { askers } : {}),
-    ...(pollSeconds !== undefined ? { pollSeconds } : {}),
-    ...(capacity !== undefined ? { capacity } : {}),
-  };
+export function isBoxRegion(value: unknown): value is NonNullable<AgentboxConfig["boxRegion"]> {
+  return value === "cn" || value === "global";
 }
 
-function readBoxRegion(value: unknown, warn: (message: string) => void): AgentboxConfig["boxRegion"] {
-  if (value === undefined) return undefined;
-  if (value === "cn" || value === "global") return value;
-  warn("config: boxRegion must be \"cn\" or \"global\", ignoring it");
-  return undefined;
+export function isBoxTimezone(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value.trim())) return false;
+  try { new Intl.DateTimeFormat("en", { timeZone: value.trim() }); return true; } catch { return false; }
+}
+
+export function boxRegionSettings(config = loadConfig(), env = process.env) {
+  const boxRegion = isBoxRegion(env.AGENTBOX_BOX_REGION) ? env.AGENTBOX_BOX_REGION : config.boxRegion;
+  const boxTimezone = isBoxTimezone(env.AGENTBOX_BOX_TIMEZONE) ? env.AGENTBOX_BOX_TIMEZONE.trim() : config.boxTimezone;
+  return { boxRegion, boxTimezone };
+}
+
+export function boxRegionArgs(): string[] {
+  const { boxRegion, boxTimezone } = boxRegionSettings();
+  const timezone = boxTimezone ?? (boxRegion === "cn" ? "Asia/Shanghai" : boxRegion === "global" ? "UTC" : undefined);
+  return [...(boxRegion ? ["--env", `BOX_REGION=${boxRegion}`] : []), ...(timezone ? ["--env", `BOX_TIMEZONE=${timezone}`] : [])];
 }
 
 export function isPersonalBoxQuota(value: unknown): value is number {
@@ -856,9 +816,7 @@ export function saveConfig(
     personalBoxQuota?: number | null; longWork?: AgentboxConfig["longWork"] | null; effort?: AgentboxConfig["effort"] | null; // the unattended ceiling (INV-1823), and the level it follows (INV-1844)
     personBoxQuotas?: Record<string, number | null>;
     departmentBoxQuotas?: Record<string, number | null>;
-    /** The box region: "cn" | "global" | null (clear). Applied on the next container start. */
-    boxRegion?: "cn" | "global" | null;
-    /** IANA timezone for the box, e.g. "Asia/Shanghai". null clears. */
+    boxRegion?: AgentboxConfig["boxRegion"] | null;
     boxTimezone?: string | null;
   }
 ): string {
@@ -876,7 +834,7 @@ export function saveConfig(
     }
   }
 
-  for (const key of ["provider", "model", "baseUrl", "boxImage", "boxCpus"] as const) {
+  for (const key of ["provider", "model", "baseUrl", "boxImage", "boxCpus", "boxRegion", "boxTimezone"] as const) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];
@@ -940,14 +898,6 @@ export function saveConfig(
     // false is written, not deleted: the desktop shell leaves an absent key alone.
     if (changes.startupItem === null) delete raw.startupItem;
     else raw.startupItem = changes.startupItem;
-  }
-  if (changes.boxRegion !== undefined) {
-    if (changes.boxRegion === null) delete raw.boxRegion;
-    else raw.boxRegion = changes.boxRegion;
-  }
-  if (changes.boxTimezone !== undefined) {
-    if (changes.boxTimezone === null) delete raw.boxTimezone;
-    else raw.boxTimezone = changes.boxTimezone;
   }
   if (changes.env !== undefined) {
     const current =

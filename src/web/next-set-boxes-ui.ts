@@ -225,7 +225,7 @@ function strandedBlock() {
 /** The box region and timezone: which mirrors and clock the box uses. */
 function regionBlock() {
   var config = boxSet.config || {}, saved = config.config || {}, box = el("section", "setting");
-  if (!(settings.me && settings.me.role === "admin")) return null;
+  if (!canOperateInstallation() || saved.boxRegion === undefined) return null;
   box.appendChild(el("h2", "group", t("ui.next.boxset.region")));
   box.appendChild(el("p", "guidance", t("ui.next.boxset.regionNote")));
   var region = el("select"), tz = el("input"), save = el("button", "act-primary", t("ui.next.settings.save"));
@@ -239,8 +239,9 @@ function regionBlock() {
   save.addEventListener("click", function () {
     var body = { boxRegion: region.value || null, boxTimezone: tz.value.trim() || null };
     postJson("/api/config", body).then(function (got) {
-      toast(got.restartNeeded ? t("ui.next.doors.restart") : t("ui.next.settings.saved2"));
+      toast(t(got.recreateNeeded ? "ui.next.boxset.regionSaved" : "ui.next.settings.saved2"));
       loadBoxSet();
+      refreshSoon();
     }, failed);
   });
   box.appendChild(save);

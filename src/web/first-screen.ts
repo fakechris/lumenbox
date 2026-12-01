@@ -96,8 +96,8 @@ interface PersonState {
   agent: { id: string; name: string } | undefined;
   /** Their agent's conversation has been opened once. */
   opened: boolean;
-  /** Whether the box region has been chosen (`cn` or `global`). False means not yet set. */
-  region: boolean;
+  /** Whether the box region has been chosen. Undefined means it is not a Docker box. */
+  region?: boolean;
 }
 
 const DOCKER_DESKTOP = "https://www.docker.com/products/docker-desktop/";
@@ -120,7 +120,7 @@ function gettingStartedOf(person: PersonState): Step[] {
       : { key: "model", done: false, words: "ui.first.model.member" });
   }
   // The region decides the mirrors and timezone inside the sandbox, so it goes before the sandbox itself.
-  if (person.admin && !person.region) {
+  if (person.admin && person.region === false) {
     steps.push({ key: "region", done: false, words: "ui.first.step.region", act: { words: "ui.first.region.choose", to: { pane: "boxes" } } });
   }
   const box = person.yours;

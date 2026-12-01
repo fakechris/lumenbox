@@ -3,7 +3,6 @@
     "limit": 1000,
     "files": {
       "src/agents/registry.ts": 1510,
-      "src/box/docker.ts": 1021,
       "src/boxd/browser-service.ts": 2045,
       "src/boxd/displays.ts": 1301,
       "src/boxd/main.ts": 1315,
@@ -29,7 +28,6 @@
     },
     "chars": {
       "src/agents/registry.ts": 53315,
-      "src/box/docker.ts": 34496,
       "src/boxd/browser-service.ts": 75931,
       "src/boxd/displays.ts": 47103,
       "src/boxd/main.ts": 50830,

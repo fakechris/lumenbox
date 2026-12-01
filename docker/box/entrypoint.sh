@@ -68,64 +68,21 @@ for dir in /home/box/work /home/box/.config /home/box/Desktop /home/box/.local /
   chown box:box "${dir}" 2>/dev/null || true
 done
 
-# ── region configuration: mirrors, timezone, locale ─────────────────────────────────────
-# The image is the same everywhere. BOX_REGION (cn | global) and BOX_TIMEZONE (IANA name)
-# arrive from the host's config and are applied here on every start, so a region change
-# takes effect the next time the container comes up. The original sources.list is kept as
-# sources.list.default; reverting to global restores it.
-#
-# Idempotent: re-running with the same values touches nothing but the timestamp.
-if [[ -n "${BOX_REGION:-}" ]]; then
-  log "region ${BOX_REGION}"
-
-  # ── apt mirrors ──────────────────────────────────────────────────────────────
-  if [[ ! -f /etc/apt/sources.list.default ]]; then
-    cp /etc/apt/sources.list /etc/apt/sources.list.default 2>/dev/null || true
-  fi
-  if [[ "${BOX_REGION}" == "cn" ]]; then
-    sed 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org/debian-security|mirrors.tuna.tsinghua.edu.cn/debian-security|g' \
-      /etc/apt/sources.list.default > /etc/apt/sources.list
-    log "apt mirror: mirrors.tuna.tsinghua.edu.cn"
-  else
-    cp /etc/apt/sources.list.default /etc/apt/sources.list
-    log "apt mirror: default"
-  fi
-
-  # ── npm registry ─────────────────────────────────────────────────────────────
-  # npmmirror is the only viable China mirror; npm Inc. rate-limits mirrors (429s
-  # since 2024), so --prefer-offline reduces round-trips when the cache already has
-  # the tarball.
-  if [[ "${BOX_REGION}" == "cn" ]]; then
-    as_user box npm config set registry https://registry.npmmirror.com 2>/dev/null || true
-    as_user box npm config set prefer-offline true 2>/dev/null || true
-    log "npm registry: registry.npmmirror.com (prefer-offline)"
-  else
-    as_user box npm config delete registry 2>/dev/null || true
-    as_user box npm config delete prefer-offline 2>/dev/null || true
-    log "npm registry: default"
-  fi
-
-  # ── pip index ────────────────────────────────────────────────────────────────
-  mkdir -p /home/box/.config/pip
-  if [[ "${BOX_REGION}" == "cn" ]]; then
-    printf '%s\n' '[global]' 'index-url = https://pypi.tuna.tsinghua.edu.cn/simple' \
-      'trusted-host = pypi.tuna.tsinghua.edu.cn' > /home/box/.config/pip/pip.conf
-    log "pip index: pypi.tuna.tsinghua.edu.cn"
-  else
-    rm -f /home/box/.config/pip/pip.conf
-    log "pip index: default"
-  fi
-  chown -R box:box /home/box/.config/pip 2>/dev/null || true
+# Region-specific defaults belong to this container, not the person's persisted config.
+if [[ "${BOX_REGION:-}" == "cn" ]]; then
+  sed -i -E '/^URIs: /s|https?://deb\.debian\.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' /etc/apt/sources.list.d/debian.sources
+  export npm_config_registry=https://registry.npmmirror.com npm_config_prefer_offline=true
+  export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+  log "region cn: using mainland package mirrors"
 fi
 
-# ── timezone ───────────────────────────────────────────────────────────────────
 if [[ -n "${BOX_TIMEZONE:-}" ]]; then
-  if [[ -f "/usr/share/zoneinfo/${BOX_TIMEZONE}" ]]; then
+  if [[ "${BOX_TIMEZONE}" =~ ^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/${BOX_TIMEZONE}" ]]; then
     ln -sfn "/usr/share/zoneinfo/${BOX_TIMEZONE}" /etc/localtime
     echo "${BOX_TIMEZONE}" > /etc/timezone
     log "timezone: ${BOX_TIMEZONE}"
   else
-    log "timezone: ${BOX_TIMEZONE} not found in zoneinfo, keeping UTC"
+    log "configured timezone not found in zoneinfo, keeping the image default"
   fi
 fi
 

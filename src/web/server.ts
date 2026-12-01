@@ -98,7 +98,8 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts";
 import { describeProvider, providerForChoice, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { modelPresets, modelSettingsEnv, modelTestError, userAgentSettings } from "./model-settings.ts";
+import { modelPresets, modelSettingsEnv, modelTestError, searchSettingsEnv, userAgentSettings } from "./model-settings.ts";
+import { boxSettingsChange } from "./box-settings.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
@@ -175,7 +176,10 @@ function readToolList(value: unknown): readonly string[] | null | undefined | Er
  */
 export const RESTART_EXIT_CODE = 75;
 
-import { agentboxHome, configCredentialSource, egressRelayFromEnv, holdHostToken, isPersonalBoxQuota, trustsGatewayIdentity, loadConfig, lockedConfigEnv, reapplyConfigEnv, saveConfig, type AgentboxConfig } from "../config.ts";
+import {
+  agentboxHome, boxRegionSettings, configCredentialSource, egressRelayFromEnv, holdHostToken, isPersonalBoxQuota,
+  trustsGatewayIdentity, loadConfig, lockedConfigEnv, reapplyConfigEnv, saveConfig, type AgentboxConfig,
+} from "../config.ts";
 
 type AgentboxConfigHostExec = NonNullable<AgentboxConfig["hostExec"]>;
 import { ChannelManager } from "../channels/manager.ts";
@@ -5262,7 +5266,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           mayReadBox, agents: () => registry.list().filter(agent => mayReadAgent(agent.id) && !agent.profile.hidden).map(agent => ({ id: agent.id, boxId: registry.boxOf(agent.id).id })),
           hasTranscript: id => registry.readTranscript(id).length > 0, modelConfigured: () => modelConfigured(orchestrator.provider), autoBox: id => autoBoxes.view(id),
           reviewed: () => new Set((orchestrator.tasks?.list() ?? []).filter(task => task.status === "review" || task.status === "done").map(task => task.assigneeId ?? "")),
-          door: () => channelRecords.some(channelCredentialsSet), search: () => configuredProviders().length > 0, regionConfigured: () => loadConfig().boxRegion !== undefined, bootstrapPending: () => caller.userId === undefined && bootstrapPending() });
+          door: () => channelRecords.some(channelCredentialsSet), search: () => configuredProviders().length > 0, bootstrapPending: () => caller.userId === undefined && bootstrapPending(),
+          regionConfigured: () => !kubernetes && provisioner.kind === "docker" ? boxRegionSettings().boxRegion !== undefined : undefined });
         if (setup !== undefined) { send(res, setup.status, setup.body); return; }
 
         // For the composer's "/" menu. Names and descriptions only — the same index the agent gets,
@@ -5473,8 +5478,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               baseUrl: config.baseUrl ?? null,
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
-              boxRegion: config.boxRegion ?? null,
-              boxTimezone: config.boxTimezone ?? null,
+              ...(!kubernetes && provisioner.kind === "docker" ? { boxRegion: config.boxRegion ?? null, boxTimezone: config.boxTimezone ?? null } : {}),
             },
             // The host door, and why it is or is not usable right now.
             hostExec: {
@@ -5551,51 +5555,18 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           const settingsEnv = modelSettingsEnv(body); // vision, the summary model and the User-Agent (model-settings.ts)
           if ("refused" in settingsEnv) { send(res, 400, settingsEnv.refused); return; }
-          const envChange: Record<string, string | null> = { ...settingsEnv.env };
+          const search = searchSettingsEnv(body);
+          if ("refused" in search) { send(res, 400, search.refused); return; }
+          const envChange = { ...settingsEnv.env, ...search.env };
           if (key !== undefined && key !== null) {
             const name = typeof providerValue === "string" ? providerValue : loadConfig().provider;
             const profile = name ? providerForChoice(name, orchestrator.provider) : orchestrator.provider;
             envChange[profile.keyEnv] = key;
           }
-          // The search key, under the chosen provider's variable — the same one-variable
-          // rule as the model key, so the page still cannot write arbitrary variables.
-          // An empty choice ("none") clears whichever of the three is set, because a key
-          // nobody wanted is worse than none; a named choice with a blank key changes
-          // nothing, matching the model key's "leave blank to keep" above.
-          if (body.searchProvider !== undefined || body.searchKey !== undefined) {
-            const chosen = typeof body.searchProvider === "string" ? body.searchProvider : "";
-            const searchKey = field(body.searchKey);
-            if (chosen === "") {
-              if (searchKey !== undefined) {
-                send(res, 400, apiError("search-needs-provider"));
-                return;
-              }
-              for (const provider of SEARCH_PROVIDERS) envChange[provider.keyEnv] = null;
-            } else {
-              const provider = SEARCH_PROVIDERS.find(candidate => candidate.name === chosen);
-              if (provider === undefined) {
-                send(res, 400, {
-                  ...apiError("search-provider-unknown", { provider: chosen, known: SEARCH_PROVIDERS.map(p => p.name).join(", ") }),
-                });
-                return;
-              }
-              if (searchKey !== undefined) envChange[provider.keyEnv] = searchKey;
-            }
-          }
-
           const before = loadConfig();
+          const box = boxSettingsChange(body, before);
+          if ("refused" in box) { send(res, 400, box.refused); return; }
           if (adminActRefused({ act: "model.settings", subject: configChangeNames(body, envChange) })) return; // what changed, by name: never a key
-          // The box region and timezone (the mirrors and clock inside the sandbox), applied on the
-          // next container start. `null` clears back to unconfigured.
-          let boxRegionChange: "cn" | "global" | null | undefined;
-          if (body.boxRegion !== undefined) {
-            boxRegionChange = body.boxRegion === "cn" || body.boxRegion === "global" ? body.boxRegion : null;
-          }
-          let boxTimezoneChange: string | null | undefined;
-          if (body.boxTimezone !== undefined) {
-            const value = typeof body.boxTimezone === "string" ? body.boxTimezone.trim() : "";
-            boxTimezoneChange = value !== "" ? value : null;
-          }
           const path = saveConfig({
             provider: providerValue === null ? null : field(providerValue)?.toLowerCase(),
             model: body.model === null ? null : field(body.model),
@@ -5603,11 +5574,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             ...(boxImageChange !== undefined ? { boxImage: boxImageChange } : {}),
             ...(hostExecChange !== undefined ? { hostExec: hostExecChange } : {}),
             ...(startupItemChange !== undefined ? { startupItem: startupItemChange } : {}),
-            ...(boxRegionChange !== undefined ? { boxRegion: boxRegionChange } : {}),
-            ...(boxTimezoneChange !== undefined ? { boxTimezone: boxTimezoneChange } : {}),
+            ...box.changes,
             ...(Object.keys(envChange).length > 0 ? { env: envChange } : {}),
           });
           log(`config saved to ${path}`);
+          if (box.only) { send(res, 200, { saved: true, applied: false, recreateNeeded: box.recreate }); return; }
 
           // Apply the model side now (INV-1268). The file is already written; what can still
           // fail is resolving it, and then the old runtime stays and the page hears why.
@@ -5635,15 +5606,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const restartNeeded =
             (hostExecChange !== undefined && JSON.stringify(hostExecChange ?? null) !== JSON.stringify(before.hostExec ?? null)) ||
             (startupItemChange !== undefined && (startupItemChange ?? false) !== (before.startupItem ?? false)) ||
-            (boxImageChange !== undefined && (boxImageChange ?? null) !== (before.boxImage ?? null)) ||
-            (boxRegionChange !== undefined && (boxRegionChange ?? null) !== (before.boxRegion ?? null)) ||
-            (boxTimezoneChange !== undefined && (boxTimezoneChange ?? null) !== (before.boxTimezone ?? null));
+            (boxImageChange !== undefined && (boxImageChange ?? null) !== (before.boxImage ?? null));
           send(res, 200, {
             saved: true,
             applied: !sameRuntime,
             current: describeProvider(orchestrator.provider),
             locked,
             restartNeeded,
+            ...(box.recreate ? { recreateNeeded: true } : {}),
             note: restartNeeded
               ? "Model settings are in force now; a change to host execution, the startup item or the box image takes effect when the server restarts."
               : locked.length > 0
