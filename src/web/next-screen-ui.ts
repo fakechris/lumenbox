@@ -62,6 +62,21 @@ function keepPreviewContext(rendered) {
   });
 }
 
+function resolvePreviewImages(rendered) {
+  var origin = "http://sandbox.invalid", parent = screen2.preview.slice(0, screen2.preview.lastIndexOf("/") + 1);
+  var base = origin + parent.split("/").map(function (segment) { return encodeURIComponent(segment); }).join("/");
+  rendered.querySelectorAll("img[src]").forEach(function (image) {
+    var src = image.getAttribute("src") || "", colon = src.indexOf(":"), slash = src.indexOf("/");
+    if (!src || src.charAt(0) === "/" || src.charAt(0) === "#" || src.charAt(0) === "?" || (colon >= 0 && (slash < 0 || colon < slash))) return;
+    var url;
+    try { url = new URL(src, base); } catch (error) { return; }
+    if (url.origin !== origin) return;
+    var path;
+    try { path = decodeURIComponent(url.pathname); } catch (error) { return; }
+    image.setAttribute("src", fileHref(path) + url.hash);
+  });
+}
+
 /** A file from the person's machine into the folder being looked at; the agent finds it there. */
 function uploadFile(file) {
   // Where it goes is decided now: the folder shown may change before the file has been read.
@@ -127,7 +142,7 @@ function previewBlock() {
       }
       box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     } else if (kind === "markdown" && !screen2.previewRaw && typeof markdown !== "undefined" && markdown) {
-      var rendered = el("div", "report"); rendered.innerHTML = markdown.render(screen2.text); keepPreviewContext(rendered); box.appendChild(rendered);
+      var rendered = el("div", "report"); rendered.innerHTML = markdown.render(screen2.text); keepPreviewContext(rendered); resolvePreviewImages(rendered); box.appendChild(rendered);
     } else { var shown = el("pre", "raw"); shown.textContent = screen2.text; box.appendChild(shown); }
   } else box.appendChild(el("p", "why", t("ui.next.screen.noPreview")));
   if (screen2.previewTruncated) box.appendChild(el("p", "why", t("ui.next.screen.previewTruncated")));

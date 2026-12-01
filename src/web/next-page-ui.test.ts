@@ -1631,16 +1631,26 @@ test("sandbox file links open in the current conversation's Files pane with rend
     tag: string; cls: string; text: string; kids: FakeNode[]; events: Record<string, () => void>;
     href?: string; src?: string; alt?: string; target?: string; rel?: string; textContent?: string; innerHTML?: string;
     appendChild(child: FakeNode): void; addEventListener(event: string, run: () => void): void; setAttribute(name: string, value: string): void;
-    querySelectorAll(selector: string): { getAttribute(name: string): string | null; target?: string; rel?: string }[];
+    querySelectorAll(selector: string): { getAttribute(name: string): string | null; setAttribute?(name: string, value: string): void; target?: string; rel?: string }[];
   };
   const previewLink = { href: "https://example.test/preview", target: "", rel: "", getAttribute(name: string) { return name === "href" ? this.href : null; } };
+  const previewImage = (src: string) => ({
+    src,
+    getAttribute(name: string) { return name === "src" ? this.src : null; },
+    setAttribute(name: string, value: string) { if (name === "src") this.src = value; },
+  });
+  const previewImages = [previewImage("../images/cover-47.png"), previewImage("https://example.test/remote-47.png")];
   const el = (tag: string, cls = "", text = ""): FakeNode => {
     const node: FakeNode = {
       tag, cls, text, kids: [], events: {},
       appendChild(child) { this.kids.push(child); },
       addEventListener(event, run) { this.events[event] = run; },
       setAttribute() {},
-      querySelectorAll(selector) { return cls === "report" && selector === "a[href]" ? [previewLink] : []; },
+      querySelectorAll(selector) {
+        if (cls !== "report") return [];
+        if (selector === "a[href]") return [previewLink];
+        return selector === "img[src]" ? previewImages : [];
+      },
     };
     return node;
   };
@@ -1656,13 +1666,14 @@ test("sandbox file links open in the current conversation's Files pane with rend
     const contents: { url: string; resolve: (result: { ok: boolean; text: () => Promise<string> }) => void }[] = [];
     const globals = {
       screen2, chat, boxes, next,
+      URL,
       boxById: (id: string) => boxes.list.find(box => box.id === id),
       getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
       fetch: (url: string) => new Promise<{ ok: boolean; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -1702,7 +1713,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
   const noteRow = find(fileListView, item => item.tag === "button" && item.kids.some(child => child.text === "note-47.md"))!;
   noteRow.events.click!();
   assert.equal(fileListPage.screen2.preview, "/work/note-47.md", "file icon leaves selection intact");
-  const page = makeHarness(), content = "## Invented result 47\n\n**Ready**\n\n[External documentation](https://example.test/preview)\n\n<img src=x onerror=alert(1)>";
+  const page = makeHarness(), content = "## Invented result 47\n\n**Ready**\n\n[External documentation](https://example.test/preview)\n\n![Sibling image](../images/cover-47.png)\n\n![Remote image](https://example.test/remote-47.png)\n\n<img src=x onerror=alert(1)>";
   assert.equal(page.ui.previewKind("notes-47.md"), "markdown");
   assert.equal(page.ui.previewKind("notes-47.markdown"), "markdown");
   assert.equal(page.ui.openSandboxFile("relative/notes-47.md"), false);
@@ -1720,10 +1731,13 @@ test("sandbox file links open in the current conversation's Files pane with rend
   let rendered = find(shown, item => item.cls === "report")!;
   assert.match(rendered.innerHTML!, /<h2>Invented result 47<\/h2>/);
   assert.match(rendered.innerHTML!, /<a href="https:\/\/example\.test\/preview">External documentation<\/a>/);
+  assert.match(rendered.innerHTML!, /<img src="\.\.\/images\/cover-47\.png" alt="Sibling image">/);
   assert.match(rendered.innerHTML!, /&lt;img src=x/);
   assert.doesNotMatch(rendered.innerHTML!, /<img src=x/);
   assert.equal(previewLink.target, "_blank", "an external Markdown link leaves the current preview and composer open");
   assert.equal(previewLink.rel, "noopener noreferrer");
+  assert.equal(previewImages[0]!.src, "/api/file?boxId=box-a&path=%2Fwork%2Fimages%2Fcover-47.png", "a sibling image resolves from the Markdown file's directory via the current Box");
+  assert.equal(previewImages[1]!.src, "https://example.test/remote-47.png", "external image URLs remain external");
   let acts = shown.kids[1]!;
   assert.equal(acts.kids[0]!.text, "ui.next.screen.showRaw");
   assert.equal(acts.kids[1]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=0");
