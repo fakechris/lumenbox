@@ -179,7 +179,7 @@ test("INV-2311: a member whose sandbox failed is told why in plain words, and Tr
   // Being prepared: the same person a moment earlier.
   const preparing = firstScreen.sandboxesOf([], { edition: "organisation", admin: false, own: "default", starting: false, failed: "", docker: "", auto: { state: "preparing" } });
   assert.deepEqual(preparing.map(box => [box.yours, box.state, box.act]), [[true, "preparing", undefined]]);
-  const steps = firstScreen.gettingStartedOf({ admin: false, key: true, door: false, yours: preparing[0], quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false });
+  const steps = firstScreen.gettingStartedOf({ admin: false, key: true, door: false, yours: preparing[0], quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false, region: true });
   assert.deepEqual(steps.map(step => [step.key, step.state, step.act]), [["sandbox", "preparing", undefined]], "progress, no button, and no agent step before there is an agent");
 });
 
@@ -190,7 +190,7 @@ test("INV-2311: state words are four, a failed sandbox always has its reason and
   const theirs = firstScreen.sandboxesOf([{ id: "p1", name: "Alice's", personal: true }, { id: "vm", name: "Grok Bot" }], { ...facts, edition: "organisation", admin: false });
   assert.deepEqual(theirs.map(box => [box.name, box.state, box.reason, box.act]), [["Alice's", "failed", "noAnswer", undefined], ["Grok Bot", "stopped", undefined, undefined]]);
   for (const raw of ["ImagePullBackOff", "0/3 nodes: Insufficient memory", "connect ECONNREFUSED", "exit 137"]) assert.ok(tr(`ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, "en") !== `ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, raw);
-  const member = { admin: false, key: true, door: false, quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false };
+  const member = { admin: false, key: true, door: false, quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false, region: true };
   const model = (admin: boolean) => firstScreen.gettingStartedOf({ ...member, admin, key: false, yours: undefined, door: true }).map(step => [step.words, step.act?.to]);
   assert.deepEqual([model(true), model(false)], [[["ui.first.model.none", { pane: "model" }]], [["ui.first.model.member", undefined]]], "an Admin opens Settings → Model; a member is told, with nothing to press");
   assert.deepEqual(firstScreen.gettingStartedOf({ ...member, yours: { id: "default", name: "", yours: true, state: "stopped" } }), [], "a member's stopped sandbox they cannot start is the sidebar's to say");

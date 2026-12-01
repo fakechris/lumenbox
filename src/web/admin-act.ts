@@ -43,6 +43,6 @@ export function scopeActs(before: readonly { id: string; name: string }[], after
 
 /** What a model settings save changes, by name: the settings it names and the variables it writes, never their values. */
 export function configChangeNames(body: Record<string, unknown>, env: Record<string, unknown>): string {
-  const settings = ["provider", "model", "baseUrl", "boxImage", "hostExec", "startupItem"].filter(key => body[key] !== undefined);
+  const settings = ["provider", "model", "baseUrl", "boxImage", "hostExec", "startupItem", "boxRegion", "boxTimezone"].filter(key => body[key] !== undefined);
   return [...settings, ...Object.keys(env)].join(", ");
 }

@@ -96,6 +96,8 @@ interface PersonState {
   agent: { id: string; name: string } | undefined;
   /** Their agent's conversation has been opened once. */
   opened: boolean;
+  /** Whether the box region has been chosen (`cn` or `global`). False means not yet set. */
+  region: boolean;
 }
 
 const DOCKER_DESKTOP = "https://www.docker.com/products/docker-desktop/";
@@ -109,13 +111,17 @@ function sandboxActOf(box: Sandbox): Step["act"] {
   return undefined;
 }
 
-/** Getting started, the same list in both editions (docs/112 §4): model, your sandbox, your agent, a chat channel. */
+/** Getting started, the same list in both editions (docs/112 §4): model, region, your sandbox, your agent, a chat channel. */
 function gettingStartedOf(person: PersonState): Step[] {
   const steps: Step[] = [];
   if (person.key === false) {
     steps.push(person.admin
       ? { key: "model", done: false, words: "ui.first.model.none", act: { words: "ui.first.model.choose", to: { pane: "model" } } }
       : { key: "model", done: false, words: "ui.first.model.member" });
+  }
+  // The region decides the mirrors and timezone inside the sandbox, so it goes before the sandbox itself.
+  if (person.admin && !person.region) {
+    steps.push({ key: "region", done: false, words: "ui.first.step.region", act: { words: "ui.first.region.choose", to: { pane: "boxes" } } });
   }
   const box = person.yours;
   if (!person.readyOnce || (box && box.state !== "ready")) {

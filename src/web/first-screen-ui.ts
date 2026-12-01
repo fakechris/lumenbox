@@ -132,7 +132,7 @@ function setupCard() {
   var auto = state.autoBox, organisation = isOrganisation();
   var steps = gettingStartedOf({ admin: admin, key: state.key, door: !!state.door, yours: yours, quota: !!(auto && auto.state === "quota"),
     canCreate: organisation && !yours && !auto && state.hasPersonalBox === false, readyOnce: firstScreenReadyBefore === null ? (firstScreenReadyBefore = firstScreenSeen("ready")) : firstScreenReadyBefore,
-    agent: agent ? { id: agent.id, name: agent.name } : undefined, opened: firstScreenSeen("opened") || !!here.agentTurn });
+    agent: agent ? { id: agent.id, name: agent.name } : undefined, opened: firstScreenSeen("opened") || !!here.agentTurn, region: !!state.region });
   if (yours && yours.state === "ready") firstScreenSee("ready");
   settings.listShowsModel = steps.some(function (step) { return step.key === "model"; });
   if (!steps.some(function (step) { return !step.done; })) { settings.listShowsModel = false; return card.firstChild ? card : null; }

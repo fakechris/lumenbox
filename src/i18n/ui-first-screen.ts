@@ -30,6 +30,8 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.first.step.agent": ["你的智能体", "Your agent"],
   "ui.first.talkTo": ["和{name}对话", "Talk to {name}"],
   "ui.first.addAgent": ["添加一个智能体", "Add an agent"],
+  "ui.first.step.region": ["选择区域", "Choose region"],
+  "ui.first.region.choose": ["选择区域和时区", "Choose region and timezone"],
   "ui.first.step.channel": ["聊天渠道", "Chat channel"],
   "ui.first.connectChannel": ["连接钉钉或飞书", "Connect DingTalk or Feishu"],
   // Settings → Organisation: the organisation's own setup, each part with its state (docs/112 §4).

@@ -43,6 +43,8 @@ export interface SetupDeps {
   search(): boolean;
   /** The bootstrap code is unredeemed and the caller is the token holder. */
   bootstrapPending(): boolean;
+  /** Whether the box region has been configured (`cn` or `global`). */
+  regionConfigured(): boolean;
 }
 
 /** `GET /api/setup`: undefined for any other route. */
@@ -63,6 +65,6 @@ export async function setupRoute(route: string, deps: SetupDeps): Promise<{ stat
   return { status: 200, body: {
     installationId, edition, ...(admin ? byBox[installationId] : {}), byBox, key: await deps.modelConfigured(), hasPersonalBox: own,
     ...(deps.person !== undefined && own === false ? { autoBox: deps.autoBox(deps.person) } : {}),
-    ...(admin ? { door: deps.door(), search: deps.search(), bootstrapPending: deps.bootstrapPending() } : {}),
+    ...(admin ? { door: deps.door(), search: deps.search(), region: deps.regionConfigured(), bootstrapPending: deps.bootstrapPending() } : {}),
   } };
 }

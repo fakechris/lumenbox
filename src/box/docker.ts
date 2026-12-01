@@ -469,6 +469,20 @@ function tokenFile(name: string): string {
   return token;
 }
 
+/**
+ * The box region and timezone, from config or environment. The entrypoint reads these on every
+ * start to configure apt mirrors, npm/pip registries and /etc/localtime.
+ */
+function boxRegionArgs(): string[] {
+  const cfg = loadConfig();
+  const region = process.env.AGENTBOX_BOX_REGION ?? cfg.boxRegion;
+  const timezone = process.env.AGENTBOX_BOX_TIMEZONE ?? cfg.boxTimezone ?? (region === "cn" ? "Asia/Shanghai" : region === "global" ? "UTC" : undefined);
+  return [
+    ...(region ? ["--env", `BOX_REGION=${region}`] : []),
+    ...(timezone ? ["--env", `BOX_TIMEZONE=${timezone}`] : []),
+  ];
+}
+
 function hostCredentialArgs(): string[] {
   const names = [
     "ANTHROPIC_API_KEY",
@@ -666,6 +680,10 @@ export class BoxManager {
       `DISPLAY_WIDTH=${config.displayWidth}`,
       "--env",
       `DISPLAY_HEIGHT=${config.displayHeight}`,
+      // The region and timezone the box runs in: mirrors, locale, and clock. Decided once during
+      // onboarding, or in Settings → Boxes; applied by entrypoint.sh on every start so the same
+      // image is fast on a Chinese campus and correct on an overseas laptop.
+      ...boxRegionArgs(),
       // Chrome and friends need more than Docker's default 64MB of /dev/shm.
       "--shm-size",
       "1g",

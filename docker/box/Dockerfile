@@ -41,6 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-venv \
       poppler-utils \
       sudo tini snoopy \
+      tzdata \
     && rm -rf /var/lib/apt/lists/* \
     # ripgrep starts one thread per core by default, so on a twelve-core engine every agent scan
     # ran seven (2026-11-04). Two by default; an explicit -j still wins (INV-1557).

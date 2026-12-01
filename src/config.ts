@@ -82,6 +82,24 @@ export interface AgentboxConfig {
   /** How many of the engine's cores the box may use, e.g. "6" (INV-1552). Unset: half the engine's, at least 2. */
   boxCpus?: string;
   /**
+   * The region the box runs in: `cn` (China mainland) or `global` (overseas).
+   *
+   * Decides the mirrors the box uses for apt, npm, pip and other package managers, and the
+   * default timezone when `boxTimezone` is absent. The image is the same everywhere; this
+   * setting makes it fast and correct on whatever network it lands on.
+   *
+   * Absent means unconfigured: the entrypoint keeps the image defaults, and the onboarding
+   * card asks the person to pick.
+   */
+  boxRegion?: "cn" | "global";
+  /**
+   * The IANA timezone inside the box, e.g. `Asia/Shanghai` or `America/New_York`.
+   *
+   * Absent falls back to the region default (`Asia/Shanghai` for `cn`, `UTC` for `global`),
+   * then to `UTC`. Applies at container start: a running box picks it up on the next restart.
+   */
+  boxTimezone?: string;
+  /**
    * Environment variables applied at startup, under the real environment: a variable
    * already set in the shell always wins. This is where an API key lives when it is not
    * exported in a profile — the file is written 0600 and stays on this machine; nothing
@@ -404,6 +422,8 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(readString(raw.memberTemplate, "memberTemplate", onWarn) !== undefined ? { memberTemplate: readString(raw.memberTemplate, "memberTemplate", onWarn) } : {}),
     ...(typeof raw.reviewersPerClaim === "number" && raw.reviewersPerClaim >= 1 ? { reviewersPerClaim: Math.floor(raw.reviewersPerClaim) } : {}),
     ...(readInvolute(raw.involute, onWarn) !== undefined ? { involute: readInvolute(raw.involute, onWarn) } : {}),
+    ...(readBoxRegion(raw.boxRegion, onWarn) !== undefined ? { boxRegion: readBoxRegion(raw.boxRegion, onWarn) } : {}),
+    ...(readString(raw.boxTimezone, "boxTimezone", onWarn) !== undefined ? { boxTimezone: readString(raw.boxTimezone, "boxTimezone", onWarn) } : {}),
   };
 }
 
@@ -449,6 +469,13 @@ function readInvolute(value: unknown, warn: (message: string) => void): Agentbox
     ...(pollSeconds !== undefined ? { pollSeconds } : {}),
     ...(capacity !== undefined ? { capacity } : {}),
   };
+}
+
+function readBoxRegion(value: unknown, warn: (message: string) => void): AgentboxConfig["boxRegion"] {
+  if (value === undefined) return undefined;
+  if (value === "cn" || value === "global") return value;
+  warn("config: boxRegion must be \"cn\" or \"global\", ignoring it");
+  return undefined;
 }
 
 export function isPersonalBoxQuota(value: unknown): value is number {
@@ -829,6 +856,10 @@ export function saveConfig(
     personalBoxQuota?: number | null; longWork?: AgentboxConfig["longWork"] | null; effort?: AgentboxConfig["effort"] | null; // the unattended ceiling (INV-1823), and the level it follows (INV-1844)
     personBoxQuotas?: Record<string, number | null>;
     departmentBoxQuotas?: Record<string, number | null>;
+    /** The box region: "cn" | "global" | null (clear). Applied on the next container start. */
+    boxRegion?: "cn" | "global" | null;
+    /** IANA timezone for the box, e.g. "Asia/Shanghai". null clears. */
+    boxTimezone?: string | null;
   }
 ): string {
   const path = configPath();
@@ -909,6 +940,14 @@ export function saveConfig(
     // false is written, not deleted: the desktop shell leaves an absent key alone.
     if (changes.startupItem === null) delete raw.startupItem;
     else raw.startupItem = changes.startupItem;
+  }
+  if (changes.boxRegion !== undefined) {
+    if (changes.boxRegion === null) delete raw.boxRegion;
+    else raw.boxRegion = changes.boxRegion;
+  }
+  if (changes.boxTimezone !== undefined) {
+    if (changes.boxTimezone === null) delete raw.boxTimezone;
+    else raw.boxTimezone = changes.boxTimezone;
   }
   if (changes.env !== undefined) {
     const current =

@@ -5262,7 +5262,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           mayReadBox, agents: () => registry.list().filter(agent => mayReadAgent(agent.id) && !agent.profile.hidden).map(agent => ({ id: agent.id, boxId: registry.boxOf(agent.id).id })),
           hasTranscript: id => registry.readTranscript(id).length > 0, modelConfigured: () => modelConfigured(orchestrator.provider), autoBox: id => autoBoxes.view(id),
           reviewed: () => new Set((orchestrator.tasks?.list() ?? []).filter(task => task.status === "review" || task.status === "done").map(task => task.assigneeId ?? "")),
-          door: () => channelRecords.some(channelCredentialsSet), search: () => configuredProviders().length > 0, bootstrapPending: () => caller.userId === undefined && bootstrapPending() });
+          door: () => channelRecords.some(channelCredentialsSet), search: () => configuredProviders().length > 0, regionConfigured: () => loadConfig().boxRegion !== undefined, bootstrapPending: () => caller.userId === undefined && bootstrapPending() });
         if (setup !== undefined) { send(res, setup.status, setup.body); return; }
 
         // For the composer's "/" menu. Names and descriptions only — the same index the agent gets,
@@ -5473,6 +5473,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               baseUrl: config.baseUrl ?? null,
               boxImage: config.boxImage ?? null,
               startupItem: config.startupItem ?? false,
+              boxRegion: config.boxRegion ?? null,
+              boxTimezone: config.boxTimezone ?? null,
             },
             // The host door, and why it is or is not usable right now.
             hostExec: {
@@ -5583,6 +5585,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
           const before = loadConfig();
           if (adminActRefused({ act: "model.settings", subject: configChangeNames(body, envChange) })) return; // what changed, by name: never a key
+          // The box region and timezone (the mirrors and clock inside the sandbox), applied on the
+          // next container start. `null` clears back to unconfigured.
+          let boxRegionChange: "cn" | "global" | null | undefined;
+          if (body.boxRegion !== undefined) {
+            boxRegionChange = body.boxRegion === "cn" || body.boxRegion === "global" ? body.boxRegion : null;
+          }
+          let boxTimezoneChange: string | null | undefined;
+          if (body.boxTimezone !== undefined) {
+            const value = typeof body.boxTimezone === "string" ? body.boxTimezone.trim() : "";
+            boxTimezoneChange = value !== "" ? value : null;
+          }
           const path = saveConfig({
             provider: providerValue === null ? null : field(providerValue)?.toLowerCase(),
             model: body.model === null ? null : field(body.model),
@@ -5590,6 +5603,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             ...(boxImageChange !== undefined ? { boxImage: boxImageChange } : {}),
             ...(hostExecChange !== undefined ? { hostExec: hostExecChange } : {}),
             ...(startupItemChange !== undefined ? { startupItem: startupItemChange } : {}),
+            ...(boxRegionChange !== undefined ? { boxRegion: boxRegionChange } : {}),
+            ...(boxTimezoneChange !== undefined ? { boxTimezone: boxTimezoneChange } : {}),
             ...(Object.keys(envChange).length > 0 ? { env: envChange } : {}),
           });
           log(`config saved to ${path}`);
@@ -5620,7 +5635,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const restartNeeded =
             (hostExecChange !== undefined && JSON.stringify(hostExecChange ?? null) !== JSON.stringify(before.hostExec ?? null)) ||
             (startupItemChange !== undefined && (startupItemChange ?? false) !== (before.startupItem ?? false)) ||
-            (boxImageChange !== undefined && (boxImageChange ?? null) !== (before.boxImage ?? null));
+            (boxImageChange !== undefined && (boxImageChange ?? null) !== (before.boxImage ?? null)) ||
+            (boxRegionChange !== undefined && (boxRegionChange ?? null) !== (before.boxRegion ?? null)) ||
+            (boxTimezoneChange !== undefined && (boxTimezoneChange ?? null) !== (before.boxTimezone ?? null));
           send(res, 200, {
             saved: true,
             applied: !sameRuntime,
