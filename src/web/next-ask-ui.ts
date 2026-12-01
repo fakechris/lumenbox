@@ -178,7 +178,7 @@ function secretAskSend(key, rows, body, values, saved) {
   if (secretAsks.redraw[key]) secretAsks.redraw[key]();
   secretAskUpdateStatus(key);
   postJson("/api/secrets/requests/answer", body).then(function () {
-    secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards();
+    secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards(true);
   }, function () {
     if (!secretAsks.saving[key]) return;
     delete secretAsks.saving[key]; secretAsks.errors[key] = true;
@@ -186,7 +186,7 @@ function secretAskSend(key, rows, body, values, saved) {
       if (cards.secrets.some(function (row) { return secretAskKey(row) === secretAskKey(item.row); })) secretAskInput(item.row).value = item.value;
     });
     if (secretAsks.redraw[key]) secretAsks.redraw[key]();
-    secretAskRefreshStatus(); loadCards();
+    secretAskRefreshStatus(); loadCards(true);
   });
 }
 

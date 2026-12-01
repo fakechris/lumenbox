@@ -100,7 +100,7 @@ test("a failed save can be retried; a late list cannot restore it over a new req
   const newRequest = { ...oldRequest, group: "ask-new" };
   let resolveOld!: (value: { requests: AskRow[] }) => void;
   const oldList = new Promise<{ requests: AskRow[] }>(resolve => { resolveOld = resolve; });
-  let listReads = 0, rejectFirst!: (error: Error) => void, resolveRetry!: (value: unknown) => void;
+  let listReads = 0, serverRequests: AskRow[] = [oldRequest], rejectFirst!: (error: Error) => void, resolveRetry!: (value: unknown) => void, resolveQueuedList!: (value: { requests: AskRow[] }) => void;
   const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
   const globals: Record<string, unknown> = {
     el, URL, Promise, JSON, chat: { agentId: "ada" }, next: { view: "chat" }, render: () => {}, loadThread: () => {}, localAvailable: () => false, loadThisComputer: () => {},
@@ -113,8 +113,7 @@ test("a failed save can be retried; a late list cannot restore it over a new req
       if (path !== "/api/secrets/requests") return Promise.resolve({});
       listReads++;
       if (listReads === 1) return oldList;
-      if (listReads === 2) return Promise.resolve({ requests: [oldRequest] });
-      if (listReads === 3) return Promise.resolve({ requests: [newRequest] });
+      if (listReads === 2) return new Promise(resolve => { resolveQueuedList = resolve; });
       return Promise.reject(new Error("synthetic network failure"));
     },
     postJson: (path: string, body: Record<string, unknown>) => {
@@ -149,15 +148,19 @@ test("a failed save can be retried; a late list cannot restore it over a new req
   assert.equal(oldInput.value, "", "the retry clears the field while pending");
   assert.equal(save.disabled, true);
   resolveRetry({});
+  serverRequests = [newRequest];
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(cards.secrets[0]!.group, "ask-new", "the successful retry removes only the completed request");
-  const newCard = draw({ id: "ada", name: "Security operations" })[0]!, newInput = all(newCard).find(node => node.tag === "input")!;
-  assert.equal(newInput.disabled, false, "a fresh request for the same id remains editable");
-  newInput.value = "FAKE-NEW-0123456789abcdef";
+  assert.equal(cards.secrets.length, 0, "the completed request is removed before its queued refresh");
 
   resolveOld({ requests: [oldRequest] });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(cards.secrets.map(row => row.group), ["ask-new"], "the old snapshot cannot resurrect the completed card");
+  assert.equal(cards.secrets.length, 0, "the late snapshot cannot restore the completed request before the fresh read");
+  resolveQueuedList({ requests: serverRequests });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cards.secrets.map(row => row.group), ["ask-new"], "the late snapshot is discarded and the queued refresh keeps the new group");
+  const newCard = draw({ id: "ada", name: "Security operations" })[0]!, newInput = all(newCard).find(node => node.tag === "input")!;
+  assert.equal(newInput.disabled, false, "a fresh request for the same id remains editable");
+  newInput.value = "FAKE-NEW-0123456789abcdef";
 
   loadCards();
   await new Promise(resolve => setImmediate(resolve));
