@@ -77,6 +77,47 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a scheduled task is a quiet one-line hint that opens, closes and leaves the conversation intact",
+    act: async c => {
+      c.ordinary = "Synthetic ordinary note: the fictional queue has one sample.";
+      await c.send(c.ordinary); await c.idle();
+      const resultBefore = await c.page.locator(".thread .msg").count();
+      const created = await c.api("/api/automations", { name: `Synthetic ${c.lang} scheduled hint ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent });
+      await c.api("/api/schedules/resume", { slug: created.slug });
+      await c.api("/api/schedules/run", { slug: created.slug });
+      await until(c.page, async () => (await c.page.locator(".msg-scheduled-hint").count()) === 1, 30000, 100);
+      const hint = c.page.locator(".msg-scheduled-hint").last();
+      await c.page.setViewportSize({ width: 320, height: 900 });
+      c.hint = await hint.evaluate(node => {
+        const rect = node.getBoundingClientRect(), button = node.querySelector(".msg-more"), body = node.querySelector(".msg-body");
+        return { width: Math.round(rect.width), height: Math.round(rect.height), viewport: { width: window.innerWidth, height: window.innerHeight },
+          label: node.querySelector(".msg-routine-summary")?.textContent?.trim() ?? "", expanded: button?.getAttribute("aria-expanded"),
+          detailsHidden: body?.hidden ?? false, userBubble: node.classList.contains("msg-me"), text: body?.textContent ?? "" };
+      });
+      await hint.locator(".msg-more").click();
+      c.opened = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, detailsHeight: node.querySelector(".msg-body")?.getBoundingClientRect().height ?? 0, text: node.querySelector(".msg-body")?.textContent ?? "" }));
+      await hint.locator(".msg-more").click();
+      c.closed = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, labelVisible: !!node.querySelector(".msg-routine-summary") && !node.querySelector(".msg-routine-summary").hidden }));
+      await c.page.setViewportSize({ width: 1440, height: 900 });
+      await c.idle();
+      await c.api("/api/schedules/pause", { slug: created.slug });
+      const seen = await c.seen();
+      c.resultText = c.lang === "zh" ? "好的。" : "OK.";
+      c.keptVisible = inc(seen.visible, c.ordinary) && inc(seen.visible, c.resultText);
+      c.resultBefore = resultBefore; c.resultAfter = await c.page.locator(".thread .msg").count();
+    },
+    expect: async (c, seen) => [
+      ...want(c.hint?.label === c.t("ui.next.chat.scheduledInstructions"), `the hint label is ${JSON.stringify(c.hint?.label)}`),
+      ...want(c.hint?.height <= 30 && c.hint?.width <= c.hint?.viewport.width, `the collapsed hint measures ${JSON.stringify(c.hint)} at mobile width`),
+      ...want(c.hint?.expanded === "false" && c.hint?.detailsHidden && !c.hint?.userBubble, `the collapsed hint is not quiet and closed: ${JSON.stringify(c.hint)}`),
+      ...want(c.opened?.expanded === "true" && c.opened?.detailsHidden === false && c.opened?.detailsHeight > 24 && c.opened?.text.startsWith("[scheduled]"), `the full scheduled prompt did not open: ${JSON.stringify(c.opened)}`),
+      ...want(c.closed?.expanded === "false" && c.closed?.detailsHidden && c.closed?.labelVisible, `the scheduled hint did not collapse again: ${JSON.stringify(c.closed)}`),
+      ...want(c.keptVisible && c.resultAfter >= c.resultBefore, "the ordinary user message or assistant result disappeared"),
+    ],
+    needs: 0,
+    note: c => `collapsed hint ${c.hint?.width}×${c.hint?.height}px in ${c.hint?.viewport.width}×${c.hint?.viewport.height}px viewport`,
+  },
+  {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",
     act: async c => {
       await c.send(c.w.essay); await until(c.page, async () => (await c.seen()).live.length > 0, 10000);
@@ -479,77 +520,98 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "a conversation workspace path is sent to the Files navigation contract",
+    name: "conversation workspace paths load the current Box in Files",
     act: async c => {
       await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
       const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
       const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
-      c.workspacePath = `${String(listing.root ?? "").replace(/\/+$/, "")}/examples/demo/report.md`;
+      const root = String(listing.root ?? "").replace(/\/+$/, "");
+      c.workspaceBox = boxId;
+      c.workspacePath = `${root}/examples/demo/report.md`;
+      c.accessDeniedPath = `${root}/examples/demo/access-denied-47.txt`;
+      const report = "# Synthetic workspace report\n\nFictional acceptance content.";
+      await c.api("/api/file", { path: c.workspacePath, base64: Buffer.from(report).toString("base64") });
+      await c.api("/api/file", { path: c.accessDeniedPath, base64: Buffer.from("Fictional restricted content.").toString("base64") });
+      const parent = `${root}/examples/demo`;
+      const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
+      c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
       await c.page.evaluate(path => {
-        window.__workspacePathCalls = [];
-        window.__workspacePathOriginal = window.openSandboxFile;
-        window.__workspacePathHadOriginal = typeof window.openSandboxFile === "function";
-        window.openSandboxFile = filePath => { window.__workspacePathCalls.push(filePath); return true; };
         const tick = String.fromCharCode(96);
         chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: `Report: ${path} and ${tick}${path}${tick}。` }]);
         render();
       }, c.workspacePath);
       const link = c.page.locator(".workspace-file-path").last();
       await link.waitFor({ state: "visible", timeout: 5000 });
-      c.pathLinkTexts = await c.page.locator(".workspace-file-path").allTextContents();
+      c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
       await link.click();
-      c.openedWorkspacePath = await c.page.evaluate(() => window.__workspacePathCalls[0] ?? "");
-      await c.page.evaluate(() => {
-        if (window.__workspacePathHadOriginal) window.openSandboxFile = window.__workspacePathOriginal;
-        else delete window.openSandboxFile;
-        delete window.__workspacePathCalls; delete window.__workspacePathOriginal; delete window.__workspacePathHadOriginal;
-      });
+      await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path: c.workspacePath }), 15000, 100);
+      c.openedWorkspacePath = await c.page.evaluate(() => screen2.preview);
+      c.previewHeading = await c.page.locator("#screen-body .report h1").textContent();
+      c.previewBox = await c.page.evaluate(() => screen2.box);
+      c.fileActions = await c.page.locator("#screen-body .files .acts a.act").evaluateAll(nodes => nodes.map(node => node.getAttribute("href")));
+      await c.page.locator("#screen-body .files .acts button.act").click();
+      c.rawPreview = await c.page.locator("#screen-body .files pre.raw").textContent();
+      await c.page.locator("#screen-body .files .acts button.act").click();
+
+      c.missingPath = `${parent}/SKILL.md`;
+      await c.page.evaluate(path => window.openSandboxFile(path), c.missingPath);
+      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("file not found")), 15000, 100);
+      c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
+
+      await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
+      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("permission denied")), 15000, 100);
+      c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
+
+      const slowPath = `${root}/annual.txt`;
+      let beginSlow, releaseSlow;
+      const slowStarted = new Promise(resolve => { beginSlow = resolve; });
+      const slowPending = new Promise(resolve => { releaseSlow = resolve; });
+      const holdSlowPreview = async route => {
+        if (new URL(route.request().url()).searchParams.get("path") === slowPath) {
+          beginSlow();
+          await slowPending;
+        }
+        await route.continue();
+      };
+      await c.page.route(/\/api\/file\?/, holdSlowPreview);
+      let slowStartTimeout;
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), slowPath);
+        await Promise.race([
+          slowStarted,
+          new Promise((_, reject) => { slowStartTimeout = setTimeout(() => reject(new Error("the slow preview request did not start")), 10000); }),
+        ]);
+        const slowResponse = c.page.waitForResponse(response => new URL(response.url()).searchParams.get("path") === slowPath);
+        await c.page.evaluate(box => {
+          const agent = next.agents[chat.agentId];
+          agent.boxId = "synthetic-stale-box";
+          renderScreen();
+          agent.boxId = box;
+          renderScreen();
+        }, boxId);
+        await until(c.page, async () => c.page.evaluate(box => screen2.box === box && !screen2.loading && !screen2.error, boxId), 10000, 100);
+        releaseSlow();
+        await slowResponse;
+        await c.page.waitForTimeout(100);
+        c.staleBoxState = await c.page.evaluate(() => ({ box: screen2.box, preview: screen2.preview, text: screen2.text, error: screen2.error }));
+      } finally {
+        clearTimeout(slowStartTimeout);
+        releaseSlow();
+        await c.page.unroute(/\/api\/file\?/, holdSlowPreview);
+      }
     },
     expect: async c => [
       ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
+      ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
+      ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt"), "synthetic Files were not present in the current Box"),
+      ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
+      ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
+      ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
+      ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
+      ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
       ...want(c.pathLinkTexts.length === 2 && c.pathLinkTexts.every(path => path === c.workspacePath), `the conversation did not link both prose and inline-code paths: ${JSON.stringify(c.pathLinkTexts)}`),
     ],
     needs: 0,
-  },
-  {
-    name: "a scheduled task is a quiet one-line hint that opens, closes and leaves the conversation intact",
-    act: async c => {
-      c.ordinary = "Synthetic ordinary note: the fictional queue has one sample.";
-      await c.send(c.ordinary); await c.idle();
-      const resultBefore = await c.page.locator(".thread .msg").count();
-      const created = await c.api("/api/automations", { name: `Synthetic ${c.lang} scheduled hint ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent });
-      await c.api("/api/schedules/resume", { slug: created.slug });
-      await c.api("/api/schedules/run", { slug: created.slug });
-      await until(c.page, async () => (await c.page.locator(".msg-scheduled-hint").count()) === 1, 30000, 100);
-      const hint = c.page.locator(".msg-scheduled-hint").last();
-      await c.page.setViewportSize({ width: 320, height: 900 });
-      c.hint = await hint.evaluate(node => {
-        const rect = node.getBoundingClientRect(), button = node.querySelector(".msg-more"), body = node.querySelector(".msg-body");
-        return { width: Math.round(rect.width), height: Math.round(rect.height), viewport: { width: window.innerWidth, height: window.innerHeight },
-          label: node.querySelector(".msg-routine-summary")?.textContent?.trim() ?? "", expanded: button?.getAttribute("aria-expanded"),
-          detailsHidden: body?.hidden ?? false, userBubble: node.classList.contains("msg-me"), text: body?.textContent ?? "" };
-      });
-      await hint.locator(".msg-more").click();
-      c.opened = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, detailsHeight: node.querySelector(".msg-body")?.getBoundingClientRect().height ?? 0, text: node.querySelector(".msg-body")?.textContent ?? "" }));
-      await hint.locator(".msg-more").click();
-      c.closed = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, labelVisible: !!node.querySelector(".msg-routine-summary") && !node.querySelector(".msg-routine-summary").hidden }));
-      await c.page.setViewportSize({ width: 1440, height: 900 });
-      await c.idle();
-      await c.api("/api/schedules/pause", { slug: created.slug });
-      const seen = await c.seen();
-      c.resultText = c.lang === "zh" ? "好的。" : "OK.";
-      c.keptVisible = inc(seen.visible, c.ordinary) && inc(seen.visible, c.resultText);
-      c.resultBefore = resultBefore; c.resultAfter = await c.page.locator(".thread .msg").count();
-    },
-    expect: async (c, seen) => [
-      ...want(c.hint?.label === c.t("ui.next.chat.scheduledInstructions"), `the hint label is ${JSON.stringify(c.hint?.label)}`),
-      ...want(c.hint?.height <= 30 && c.hint?.width <= c.hint?.viewport.width, `the collapsed hint measures ${JSON.stringify(c.hint)} at mobile width`),
-      ...want(c.hint?.expanded === "false" && c.hint?.detailsHidden && !c.hint?.userBubble, `the collapsed hint is not quiet and closed: ${JSON.stringify(c.hint)}`),
-      ...want(c.opened?.expanded === "true" && c.opened?.detailsHidden === false && c.opened?.detailsHeight > 24 && c.opened?.text.startsWith("[scheduled]"), `the full scheduled prompt did not open: ${JSON.stringify(c.opened)}`),
-      ...want(c.closed?.expanded === "false" && c.closed?.detailsHidden && c.closed?.labelVisible, `the scheduled hint did not collapse again: ${JSON.stringify(c.closed)}`),
-      ...want(c.keptVisible && c.resultAfter >= c.resultBefore, "the ordinary user message or assistant result disappeared"),
-    ],
-    needs: 0,
-    note: c => `collapsed hint ${c.hint?.width}×${c.hint?.height}px in ${c.hint?.viewport.width}×${c.hint?.viewport.height}px viewport`,
   },
 ];

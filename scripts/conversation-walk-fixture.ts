@@ -153,7 +153,7 @@ const kept: Record<string, unknown> = {
       const type = rest.length > 0 ? "directory" : "file";
       if (children.get(name!) !== "directory") children.set(name!, type);
     }
-    return { path: dir, entries: [...children].map(([name, type]) => ({ name, type, size: 1 })) };
+    return { path: dir, entries: [...children].map(([name, type]) => ({ name, type, size: 1 })), work_only: true };
   },
   readFile: async (path: string) => {
     if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
@@ -161,7 +161,11 @@ const kept: Record<string, unknown> = {
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
   },
-  downloadFile: async (path: string) => ({ path, size: 0, media_type: "text/plain", base64: files.get(path) ?? "" }),
+  downloadFile: async (path: string) => {
+    if (path.endsWith("/SKILL.md") && !files.has(path)) throw new Error("file not found");
+    if (path.endsWith("/access-denied-47.txt")) throw new Error("permission denied");
+    return { path, size: 0, media_type: "text/plain", base64: files.get(path) ?? "" };
+  },
 };
 const fakeBox = new Proxy({} as Record<string, unknown>, {
   get: (_t, name) => name === "then" ? undefined

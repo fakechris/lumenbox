@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
+import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { withDesktopClipboard } from "./desktop-clipboard.ts";
 import { NEXT_SET_BOXES_JS } from "./next-set-boxes-ui.ts";
 import { NEXT_SET_DOORS_JS } from "./next-set-doors-ui.ts";
@@ -94,6 +95,7 @@ test("an offline local computer has in-panel recovery actions instead of desktop
     boxById: () => box, canOperateInstallation: () => true, getJson: () => { throw new Error("a stopped sandbox is not asked for its files"); },
     startBox: () => { starts++; }, navigateView: (key: string) => { view = key; },
   });
+  vm.runInContext(NEXT_FILE_ICONS_JS, context);
   vm.runInContext(NEXT_SCREEN_JS, context);
   for (const tab of ["desktop", "files"]) {
     vm.runInContext(`screen2.open = true; screen2.tab = "${tab}"; renderScreen()`, context);
@@ -300,6 +302,7 @@ test("the panel's Files tab reads the open agent's sandbox and says what it is, 
     boxById: (id: string) => sandboxes.find(box => box.id === id), bytes: (n: number) => `${n} B`,
     getJson: (path: string) => new Promise((answer, refuse) => asked.push({ path, answer, refuse })),
   });
+  vm.runInContext(NEXT_FILE_ICONS_JS, context);
   vm.runInContext(NEXT_SCREEN_JS, context);
   vm.runInContext(`screen2.open = true; screen2.tab = "files"; renderScreen()`, context);
   assert.deepEqual(asked.map(row => row.path), ["/api/files?boxId=grok"], "the sandbox the Desktop tab shows, not the installation's own");
