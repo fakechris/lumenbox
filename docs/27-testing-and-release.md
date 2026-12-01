@@ -86,9 +86,12 @@ Leave **publish** off to create a draft GitHub release. Native Linux runners bui
 architecture without emulation, then assemble the version and `latest` tags on Docker Hub and
 verify the version tag. **The Docker Hub tags are pushed even for a GitHub draft**; a draft is
 not a dry run.
-A macOS runner builds the Apple Silicon and Intel installers, signs and notarizes them, and
-runs the rest of `release-check`, including the conversation walk. The release includes both
-DMGs, both ZIPs, their post-stapling `SHA256SUMS`, and `third-party-licenses.txt`. Use the draft
+A macOS runner builds and signs the Apple Silicon and Intel installers, then runs the rest of
+`release-check`, including the conversation walk. With all three Apple notarization secrets,
+it also notarizes and staples them. Without `APPLE_API_KEY_P8`, the workflow warns and skips
+only the notarization check; Gatekeeper may block downloaded copies. Developer ID signing
+is always checked. The release includes both DMGs, both ZIPs, their `SHA256SUMS` (after stapling
+if notarized), and `third-party-licenses.txt`. Use the draft
 assets for the upgrade/downgrade acceptance run (step 4), then publish the draft. Set
 **publish** only if intentionally publishing immediately after the automated checks; it does
 not run the upgrade/downgrade acceptance run.
@@ -100,11 +103,18 @@ New repository secret**:
 | --- | --- |
 | `DOCKERHUB_USERNAME` | Docker Hub account that can push to `fakechris/lumenbox`. |
 | `DOCKERHUB_TOKEN` | Docker Hub → Account settings → Personal access tokens: create a token with Read & Write access. Use the token, not the account password. |
-| `MACOS_CERTIFICATE_P12_BASE64` | In Keychain Access, export the **Developer ID Application** certificate and its private key for team `A69VRB2X6U` as a password-protected `.p12`. Paste the output of `base64 -i cert.p12`. |
+| `MACOS_CERTIFICATE_P12_BASE64` | The existing **Developer ID Application** certificate and private key for team `A69VRB2X6U`, exported together as a password-protected `.p12`. Paste the output of `base64 -i cert.p12`. |
 | `MACOS_CERTIFICATE_PASSWORD` | The password chosen for that `.p12` export. |
-| `APPLE_API_KEY_P8` | In App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, generate a team key with the **Developer** role under team `A69VRB2X6U`. Paste the entire downloaded `AuthKey_<ID>.p8` file, including its BEGIN/END lines. |
-| `APPLE_API_KEY_ID` | Key ID shown next to that App Store Connect team key. |
-| `APPLE_API_ISSUER` | Issuer ID shown on the App Store Connect Team Keys page (not the Apple Developer Team ID). |
+| `APPLE_API_KEY_P8` (optional) | In App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, generate a team key with the **Developer** role under team `A69VRB2X6U`. Paste the entire downloaded `AuthKey_<ID>.p8` file, including its BEGIN/END lines. |
+| `APPLE_API_KEY_ID` (required with the `.p8`) | Key ID shown next to that App Store Connect team key. |
+| `APPLE_API_ISSUER` (required with the `.p8`) | Issuer ID shown on the App Store Connect Team Keys page (not the Apple Developer Team ID). |
+
+On the Mac that already signs releases, open **Keychain Access → My Certificates** in the
+keychain that holds the signing identity. Expand **Developer ID Application** for team
+`A69VRB2X6U` to confirm that the private key is present. Select the certificate and its
+private key, choose **File → Export Items**, select **Personal Information Exchange (.p12)**,
+and set an export password. Use the file and password for the two `MACOS_CERTIFICATE_*` secrets.
+An ad-hoc or self-signed certificate cannot substitute for Developer ID.
 
 In the same Actions settings, use **Variables → New repository variable** for the exact npm
 versions going into the release image: `OPENCODE_VERSION` (`opencode-ai`),
