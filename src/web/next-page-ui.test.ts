@@ -2477,3 +2477,122 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   sideList.kids[0]!.press!();
   assert.deepEqual(jumped, ["chat:ada", "focus:t1"]);
 });
+
+test("in-conversation entity pills, structured Review / Diff pane, and local host status + CLI fallback (INV-2547)", () => {
+  const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const makeEl = (tag: string, cls = "", text = "") => {
+    const node = fakeEl(tag, cls, text) as Fake & { classList: { added: string[]; add(n: string): void }; childNodes: Fake[]; open?: boolean; href?: string; title?: string };
+    node.classList = { added: [], add(name: string) { this.added.push(name); } };
+    node.childNodes = node.kids;
+    return node;
+  };
+
+  // 1. Entity extraction outside code fences & inline code.
+  const extractEntityRefs = pageFunction("extractEntityRefs", {}) as (text: string) => Array<{ kind: string; label: string }>;
+  const sample = [
+    "Opened fakechris/lumenbox#763 and lumenbox#1000 for INV-2547 (see PR #1006).",
+    "Ignore `fakechris/ignored#99` and `INV-9999` inside inline code.",
+    "```ts",
+    "// fakechris/fenced#88 and INV-8888 should not match",
+    "```",
+  ].join("\n");
+  assert.equal(
+    JSON.stringify(extractEntityRefs(sample)),
+    JSON.stringify([
+      { kind: "pr", label: "fakechris/lumenbox#763" },
+      { kind: "pr", label: "lumenbox#1000" },
+      { kind: "pr", label: "PR #1006" },
+      { kind: "issue", label: "INV-2547" },
+    ]),
+  );
+
+  // 2. Entity pills click opens the Review pane with that ref.
+  const openedRefs: string[] = [];
+  const renderEntityPills = pageFunction("renderEntityPills", {
+    el: makeEl, extractEntityRefs, openReviewPane: (ref: string) => openedRefs.push(ref),
+  }) as (node: Fake, text: string) => void;
+  const msg = makeEl("div", "msg");
+  renderEntityPills(msg, "See lumenbox#1000 and INV-2547");
+  assert.equal(msg.kids[0]!.cls, "entity-strip");
+  assert.equal(msg.kids[0]!.kids.length, 2);
+  msg.kids[0]!.kids[0]!.press!();
+  assert.deepEqual(openedRefs, ["lumenbox#1000"]);
+
+  // 3. Review pane: empty state vs populated report + diffs + deliverables.
+  const screen2 = { open: true, tab: "review", reviewRef: "" };
+  const reviewGlobals: Record<string, unknown> = {
+    el: makeEl, t, clip: (s: string) => s, screen2,
+    chat: { entries: [] }, next: { rows: [] },
+  };
+  reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
+  reviewGlobals.countDiffStats = pageFunction("countDiffStats", reviewGlobals);
+  const reviewBlock = pageFunction("reviewBlock", reviewGlobals) as (agent: unknown) => Fake;
+
+  const emptyReview = reviewBlock({ id: "ada", name: "Ada" });
+  assert.equal(emptyReview.kids[0]!.text, "ui.next.review.empty");
+
+  screen2.reviewRef = "lumenbox#1000";
+  reviewGlobals.next = {
+    rows: [{
+      id: "t1", assigneeId: "ada", title: "Ship review pane",
+      report: { summary: "Adds right-hand diff walkthrough", body: "Detailed analysis text" },
+      deliverables: [{ id: "d1", name: "report.md" }],
+    }],
+  };
+  reviewGlobals.chat = {
+    entries: [{
+      kind: "tools",
+      tools: [{
+        name: "edit_file",
+        diff: {
+          path: "src/web/next-review-ui.ts",
+          lines: [
+            { op: " ", text: "const x = 1;" },
+            { op: "-", text: "return x;" },
+            { op: "+", text: "return x + 1;" },
+            { op: "+", text: "// done" },
+          ],
+        },
+      }],
+    }],
+  };
+  const filled = reviewBlock({ id: "ada", name: "Ada" });
+  assert.equal(filled.kids[0]!.kids[0]!.text, "lumenbox#1000");
+  assert.equal(filled.kids[1]!.kids[1]!.text, "Detailed analysis text");
+  const diffDetails = filled.kids[2]!.kids[1]!;
+  assert.equal(diffDetails.cls, "diff-file");
+  assert.deepEqual(diffDetails.kids[0]!.kids.map(k => k.text), ["src/web/next-review-ui.ts", "+2", "-1"]);
+  const deliverableLink = filled.kids[3]!.kids[1]! as Fake & { href?: string };
+  assert.equal(deliverableLink.text, "report.md");
+  assert.equal(deliverableLink.href, "/api/tasks/deliverable?task=t1&id=d1");
+
+  // 4. Local host status tag in renderLocalBand + CLI fallback in remote folder ask card.
+  const band = Object.assign(makeEl("div"), { hidden: false, replaceChildren() { band.kids.length = 0; } });
+  let localViewState = { enabled: true, online: true, computerName: "Chris-MBP.local", grants: [{ id: "g1", agentId: "ada", name: "repo", path: "/Users/c/repo", display: "~/repo", mode: "ro", rules: { commands: [] } }] };
+  const localGlobals: Record<string, unknown> = {
+    $: () => band, next: { view: "chat" }, localUi: { open: "", more: false, confirm: "", always: "" }, el: makeEl, t,
+    folderIcon: () => makeEl("svg"), document: { createTextNode: (text: string) => makeEl("#text", "", text) },
+    tcName: (v: { computerName: string }) => v.computerName, tcShell: () => undefined,
+    thisComputer: { get view() { return localViewState; } },
+    cardBox: (_tone: string, head: string) => makeEl("div", "card-need", head), cardMore, kept,
+    postJson: () => Promise.resolve({}), toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
+  };
+  localGlobals.localView = pageFunction("localView", localGlobals);
+  localGlobals.localGrants = pageFunction("localGrants", localGlobals);
+  localGlobals.localUp = pageFunction("localUp", localGlobals);
+  localGlobals.localChip = pageFunction("localChip", localGlobals);
+  localGlobals.localPopover = () => makeEl("div", "lpop");
+  const renderLocalBand = pageFunction("renderLocalBand", localGlobals) as (agent: unknown) => void;
+  renderLocalBand({ id: "ada", name: "Ada" });
+  assert.equal(band.kids[0]!.cls, "local-host-tag");
+  assert.equal(band.kids[0]!.text, "ui.local.hostOnline(Chris-MBP.local)");
+  localViewState = { ...localViewState, online: false };
+  renderLocalBand({ id: "ada", name: "Ada" });
+  assert.deepEqual((band.kids[0] as unknown as { classList: { added: string[] } }).classList.added, ["host-off"]);
+  assert.equal(band.kids[0]!.text, "ui.local.hostOffline(Chris-MBP.local)");
+
+  const localCard = pageFunction("localCard", localGlobals) as (approval: unknown, agent: unknown) => Fake;
+  const folderCard = localCard({ id: "a9", local: { kind: "folder", folder: "/Users/c/repo", target: "README.md" } }, { id: "ada", name: "Ada" });
+  const cliHint = folderCard.kids.find(kid => kid.cls === "local-cli-hint");
+  assert.ok(cliHint && cliHint.text === "ui.local.cliFallback", "remote folder ask card shows CLI fallback hint");
+});
