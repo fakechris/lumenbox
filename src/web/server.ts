@@ -1,3 +1,4 @@
+import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
@@ -202,7 +203,7 @@ import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
-import { threadAnswer, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
+import { threadAnswer, threadSnapshot, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
@@ -573,7 +574,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   };
 
   let tellClients: (event: OutboundEvent) => void = () => {}; // /api/v1: a conversation's live stream and its change records (client-api/chat-access.ts)
+  const conversationLive = new ConversationLive();
   const broadcast = (event: OutboundEvent) => {
+    conversationLive.event(event);
     remember(event);
     events.publish(event);
     tellClients(event);
@@ -5813,8 +5816,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
           const shown = displayOf(id, conversation), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
-          send(res, 200, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)),
-            () => unreadIn(orchestrator.bus, id, conversation, owner)));
+          send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)),
+            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.isActive(id, conversation))));
           return;
         }
 

@@ -735,7 +735,7 @@ test("a message the agent has not taken in says so until the queue lets it go, e
 
 test("only my queued message has Send now; it immediately waits on the current step, then clears without Stop (INV-2497)", async () => {
   const f = chatComposerTest(), run = (code: string) => vm.runInContext(code, f.context);
-  f.chat.live = { text: "unfinished", doing: "Reading annual.txt" };
+  f.chat.live = { text: "unfinished", doing: "Reading annual.txt", executionId: "run" };
   const unread = [{ text: "mine", canSendNow: true, causedBy: ["m1"], unread: true }, { text: "theirs", unread: true }];
   Object.assign(f.context, { unreadThread: fakeEl("div"), unreadAgent: { name: "Ada", running: true }, bubble: () => fakeEl("div") });
   Object.assign(f.chat, { unread });
@@ -744,18 +744,28 @@ test("only my queued message has Send now; it immediately waits on the current s
   assert.equal(theirs?.kids[0]?.kids.length, 0);
   const press = mine?.kids[0]?.kids[0];
   assert.equal(press?.text, "ui.next.chat.sendAllNow");
+  const read = run("chatReadBegin()"); Object.assign(f.context, { pendingRead: read });
   press!.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0]!.body)), { agent: "ada", conversation: "main", messageId: "m1" });
   assert.equal(run("chat.live.interrupting"), true, "before the server answers");
+  for (const type of ["turn_failed", "turn_interrupted"]) {
+    run(`chatEvent({ type: "${type}", agentId: "ada" })`);
+    assert.equal(run("chat.pendingSendNow.size"), 1, "an agent-wide notice cannot settle this conversation's pending Send now");
+  }
   Object.assign(f.context, { pendingThread: fakeEl("div") });
   run("unreadBubbles(pendingThread, unreadAgent)");
   const pending = (f.context.pendingThread as Fake).kids[0]?.kids[0]?.kids[0];
   assert.equal((pending as Fake & { disabled: boolean }).disabled, true);
+  run('chatReadFinish(pendingRead, { entries: [], cursor: "epoch:1", live: { text: "unfinished", doing: "Reading annual.txt", executionId: "run" } }, function () {})');
+  assert.equal(run("chat.live.interrupting"), true, "an older snapshot cannot clear the pending Send now action");
+  run('chatEvent({ type: "steered", agentId: "ada", conversation: "main", messageIds: ["other"] })');
+  assert.equal(run("chat.live.interrupting"), true, "an unrelated steering event cannot settle this queued message");
   run('chatEvent({ type: "step_interrupted", agentId: "ada" })');
   assert.deepEqual([run("chat.live.text"), run("chat.live.doing")], ["", "Reading annual.txt"], "partial text goes; the current step remains");
-  run('chatEvent({ type: "steered", agentId: "ada" })');
+  run('chatEvent({ type: "steered", agentId: "ada", conversation: "main", messageIds: ["m1"] })');
   assert.equal(run("chat.live.interrupting"), false);
-  assert.deepEqual(f.loaded, ["ada"], "re-read the queue");
+  assert.equal(run("chat.pendingSendNow.size"), 0);
+  assert.deepEqual(f.loaded, ["ada", "ada"], "each steering event re-reads the queue");
   f.posts[0]!.accept();
   f.input.value = "and return the total";
   const sent = run("sendMessage(true)") as Promise<void>;
@@ -763,6 +773,12 @@ test("only my queued message has Send now; it immediately waits on the current s
   assert.equal((f.posts[1]!.body as { sendNow: boolean }).sendNow, true);
   f.posts[1]!.accept();
   await sent;
+  const failedRead = run("chatReadBegin()"); Object.assign(f.context, { pendingRead: failedRead });
+  run("sendQueuedNow('m2')");
+  run('chatReadFinish(pendingRead, { entries: [], cursor: "epoch:2", live: { text: "unfinished", doing: "Reading annual.txt", executionId: "run" } }, function () {})');
+  assert.equal(run("chat.live.interrupting"), true);
+  f.posts[2]!.reject(new Error("send now failed")); await f.settle();
+  assert.equal(run("chat.live.interrupting"), false, "a failed action clears the local pending state after snapshot replacement");
 });
 
 // INV-2369: Ada's row said one unread and her conversation had nothing new. A read was a look only on a fresh read

@@ -30,6 +30,8 @@ export type Speaker =
 
 /** What an agent said to the person in a turn, as the host filed it: the line it opened with, something it told them while working (INV-1853), or its reply (INV-1845). */
 export interface SaidRow {
+  /** Stable tool call identity for a delivered Tell, independent of failed or queued siblings. */
+  callId?: string;
   turnId: string;
   at: string;
   conversation: string;
@@ -68,11 +70,12 @@ export class HeardRecord {
    * from — so the conversation and the chat take the agent's words from one record rather than each from its own
    * reading of the transcript.
    */
-  said(agentId: string, conversation: string, turnId: string, text: string, kind: SaidRow["kind"], root?: string, files?: SaidRow["files"]): void {
+  said(agentId: string, conversation: string, turnId: string, text: string, kind: SaidRow["kind"], root?: string, files?: SaidRow["files"], callId?: string): void {
     if (text.trim() === "") return;
     try {
       mkdirSync(this.dir, { recursive: true });
-      const row: SaidRow = { turnId, at: new Date().toISOString(), conversation, kind, text, ...(root !== undefined ? { root } : {}), ...(files !== undefined && files.length > 0 ? { files } : {}) };
+      const row: SaidRow = { ...(callId !== undefined ? { callId } : {}), turnId, at: new Date().toISOString(), conversation, kind, text,
+        ...(root !== undefined ? { root } : {}), ...(files !== undefined && files.length > 0 ? { files } : {}) };
       appendLine(this.pathFor(agentId), JSON.stringify({ said: true, ...row }));
       const turns = this.saidRows(agentId);
       turns.set(turnId, [...(turns.get(turnId) ?? []), row]);
