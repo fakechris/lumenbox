@@ -10,6 +10,7 @@
 export const WORDS = {
   zh: {
     report: "生成季度报告", essay: "写一段很长的总结",
+    quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
     ask: "问我一个问题", askAnswer: "欧洲",
     park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
@@ -24,6 +25,7 @@ export const WORDS = {
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
+    quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
     ask: "Ask me something", askAnswer: "Europe",
     park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",

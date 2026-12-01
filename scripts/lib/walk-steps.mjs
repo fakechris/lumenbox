@@ -41,6 +41,41 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "quoting a message shows its author and excerpt, can be replaced or canceled without losing the draft, and is sent",
+    act: async c => {
+      const assistant = c.page.locator(".thread .msg").filter({ hasText: c.s.reportDone }).first();
+      await c.page.fill("#composer-text", c.w.quoteDraft);
+      await assistant.hover();
+      await assistant.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quoteAgentAuthor = await c.page.locator("#composer-quote-author").innerText();
+      c.quoteAgentText = await c.page.locator("#composer-quote-text").innerText();
+      c.quoteDraftAfterSelect = await c.page.locator("#composer-text").inputValue();
+      const person = c.page.locator(".thread .msg-me").filter({ hasText: c.w.report }).first();
+      await person.hover();
+      await person.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quotePersonAuthor = await c.page.locator("#composer-quote-author").innerText();
+      c.quoteDraftAfterReplace = await c.page.locator("#composer-text").inputValue();
+      await c.page.keyboard.press("Escape");
+      c.quoteCanceled = await c.page.locator("#composer-quote").isHidden();
+      c.quoteDraftAfterCancel = await c.page.locator("#composer-text").inputValue();
+      await assistant.hover();
+      await assistant.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quoteSentText = `> ${c.s.reportDone}\n\n${c.w.quoteReply}`;
+      await c.send(c.w.quoteReply, c.quoteSentText);
+      c.quoteSent = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.quoteSentText.replace(/\s+/g, " ").trim()), 5000, 50);
+      c.quoteCleared = await c.page.locator("#composer-quote").isHidden() && await c.page.locator("#composer-text").inputValue() === "";
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.quoteAgentAuthor === "Ada" && c.quoteAgentText === c.s.reportDone, `the assistant quote preview has the wrong source: ${JSON.stringify([c.quoteAgentAuthor, c.quoteAgentText])}`),
+      ...want(c.quoteDraftAfterSelect === c.w.quoteDraft && c.quoteDraftAfterReplace === c.w.quoteDraft && c.quoteDraftAfterCancel === c.w.quoteDraft, "selecting, replacing, or canceling the quote changed the draft"),
+      ...want(c.quotePersonAuthor === c.t("ui.next.chat.you"), `the replaced quote is not attributed to ${c.t("ui.next.chat.you")}: ${c.quotePersonAuthor}`),
+      ...want(c.quoteCanceled && c.quoteCleared, "cancel or successful send left a quote preview behind"),
+      ...want(c.quoteSent, `the sent message did not include the quote and reply: ${c.quoteSentText}`),
+    ],
+    needs: 0,
+  },
+  {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",
     act: async c => {
       await c.send(c.w.essay); await until(c.page, async () => (await c.seen()).live.length > 0, 10000);

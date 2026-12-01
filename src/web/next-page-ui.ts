@@ -180,6 +180,18 @@ h2.group:first-child { margin-top: 0; }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+.composer-quote {
+  width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
+  display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
+}
+.composer-quote[hidden] { display: none; }
+.composer-quote-copy { flex: 1; min-width: 0; }
+.composer-quote-author { color: var(--text); font-size: 12px; font-weight: 600; }
+.composer-quote-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 2px 0 0;
+  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: 12.5px; line-height: 1.35;
+}
+.composer-quote-clear { flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
 .composer textarea:disabled, .composer button:disabled { opacity: .45; cursor: not-allowed; } /* a viewer: shut, and looking it (INV-2047) */
 .ask { align-self: flex-start; max-width: 82%; background: var(--warn-soft); border-radius: 14px; padding: 10px 14px; }
 .ask .acts { margin-top: 8px; flex-wrap: wrap; }
@@ -501,6 +513,10 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
+    <div class="composer-quote" id="composer-quote" role="group" aria-label="{{ui.next.msg.quotePreview}}" hidden>
+      <div class="composer-quote-copy"><div class="composer-quote-author" id="composer-quote-author"></div><div class="composer-quote-text" id="composer-quote-text"></div></div>
+      <button type="button" class="composer-quote-clear" id="composer-quote-clear" aria-label="{{ui.next.msg.cancelQuote}}" title="{{ui.next.msg.cancelQuote}}">×</button>
+    </div>
     <div class="why" id="composer-watch" role="status" hidden></div>
     <div class="reply-to" id="composer-send-status" role="status" hidden></div>
     <div class="plusmenu" id="plus-menu" hidden></div>

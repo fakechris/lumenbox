@@ -64,7 +64,7 @@ async function walk(lang, browser, words) {
     page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [],
     t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
     seen: () => read(page),
-    send: async text => { if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape"); await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(text); await page.waitForTimeout(250); },
+    send: async (text, recorded = text) => { if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape"); await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(recorded); await page.waitForTimeout(250); },
     idle: async () => { await until(page, async () => (await page.locator(".livebar").count()) === 0, 45000, 150); await page.waitForTimeout(500); },
     openNeed: async () => {
       if (await page.locator("#need-focus").isHidden()) {
