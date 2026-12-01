@@ -190,6 +190,13 @@ test("paired desktop clipboard uses the agent's display and checks scope, box me
   const { accessToken: token } = await box.phone();
   const url = `${box.base()}/api/v1/desktops/${box.writer.id}/clipboard`;
   const paste = { text: "From the phone", paste: true };
+  box.box.desktop.running = false;
+  const unavailable = await box.call("desktopClipboard", { token, id: box.writer.id, body: paste });
+  assert.equal(unavailable.status, 409);
+  assert.equal((await unavailable.json() as { code: string }).code, "desktop-unavailable");
+  assert.equal(box.box.desktop.started, 0);
+  assert.deepEqual(box.box.clipboard.calls, []);
+  box.box.desktop.running = true;
   const keyedRead = () => fetch(url, { method: "POST", headers: { authorization: `Bearer ${token}`, "idempotency-key": "clipboard-read" } });
   const copied = await keyedRead();
   assert.equal(copied.status, 200);

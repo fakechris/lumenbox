@@ -29,7 +29,7 @@ import type { DecisionAccess } from "./inbox.ts";
 import type { PushAccess } from "./push.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
-import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
+import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId, type Scope } from "./schema.ts";
 
 /** The person a credential acts for, as the roster has them now. */
 export interface ClientPerson {
@@ -240,12 +240,13 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
   }
 
   /** The same credential, judged again without counting a try: still issued, still in time, its person still there. */
-  function recheck(req: IncomingMessage, caller: Caller): boolean {
+  function recheck(req: IncomingMessage, caller: Caller, scope?: Scope): boolean {
     const bearer = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? "")?.[1];
     const found = deps.tokens.clientFor(bearer, now());
     if ("refused" in found || found.credential.id !== caller.credential.id) return false;
     const person = deps.person(found.credential.principalId);
-    return person !== undefined && !(found.credential.kind === "service" && person.role !== "admin");
+    return person !== undefined && !(found.credential.kind === "service" && person.role !== "admin")
+      && (scope === undefined || (person.id === caller.person.id && person.role === caller.person.role && found.credential.scopes.includes(scope)));
   }
 
   function limited(key: string, limit: number): void {
@@ -313,7 +314,7 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       }
       // This request is a use: what it answers already says so.
       if (caller !== undefined) caller = { ...caller, credential: { ...caller.credential, lastUsedAt: deps.tokens.touch(caller.credential.id, now()) } };
-      const stillValid = (): boolean => { try { return caller === undefined || recheck(req, caller); } catch { return false; } };
+      const stillValid = (): boolean => { try { return caller === undefined || recheck(req, caller, handler.authorize === undefined ? undefined : operation.scope); } catch { return false; } };
       const track = (end: () => void) => { const entry = { stillValid, end }; streams.add(entry); return () => { streams.delete(entry); }; };
       const call: Call = {
         operation, params: read.values, body: body.values, ...(upload !== undefined ? { upload } : {}), ...(caller !== undefined ? { caller } : {}), deps, requestId, locale: requestLocaleOf(req), stillValid, track,

@@ -12,6 +12,7 @@ import { BOXD_PROTOCOL } from "../../../protocol/index.ts";
 export async function fakeBox(t: TestContext) {
   const uploads = new Map<string, Buffer>();
   const clipboard = { calls: [] as { path: string; body: unknown }[], text: "From the desktop", fail: false };
+  const desktop = { running: true, started: 0 };
   const parts = new Map<string, { size: number; sha256: string; largest: number }>(), writing = new Map<string, { size: number; hash: ReturnType<typeof createHash>; largest: number }>();
   const daemon = createServer(async (req, res) => {
     let raw = "";
@@ -19,6 +20,11 @@ export async function fakeBox(t: TestContext) {
     const body = raw ? JSON.parse(raw) as Record<string, string> : {};
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ ok: true, protocol: BOXD_PROTOCOL })); return; }
+    if (req.url === "/displays") {
+      res.end(JSON.stringify(desktop.running ? Array.from({ length: 12 }, (_, index) => ({ index })) : []));
+      return;
+    }
+    if (req.url === "/displays/ensure") desktop.started += 1;
     if (req.url === "/clipboard/read" || req.url === "/clipboard/write") {
       clipboard.calls.push({ path: req.url, body });
       if (clipboard.fail) { res.statusCode = 400; res.end(JSON.stringify({ error: "Clipboard unavailable" })); return; }
@@ -53,7 +59,7 @@ export async function fakeBox(t: TestContext) {
   });
   await new Promise<void>(resolve => daemon.listen(0, "127.0.0.1", resolve));
   t.after(() => { for (const held of sockets) held.socket.destroy(); daemon.closeAllConnections(); daemon.close(); });
-  return { uploads, parts, sockets, clipboard, port: (daemon.address() as { port: number }).port };
+  return { uploads, parts, sockets, clipboard, desktop, port: (daemon.address() as { port: number }).port };
 }
 
 /** The card the scripted model draws, and its one action. */

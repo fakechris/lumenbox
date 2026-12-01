@@ -108,8 +108,13 @@ export async function useDesktopClipboard(call: Call) {
   const agentId = String(call.params.agentId);
   const desktop = call.deps.desktops.desktopOf(agentId);
   if (desktop === undefined) return refuse("desktop-unavailable");
-  const answer = await desktopClipboard(call.deps.desktops.boxClient(agentId), desktop.display, call.body);
-  if (answer.status === 503) return refuse("desktop-unavailable");
+  const client = call.deps.desktops.boxClient(agentId);
+  if (client === undefined) return refuse("desktop-unavailable");
+  const displays = await client.listDisplays().catch(() => []);
+  if (!displays.some(display => display.index === desktop.display)) return refuse("desktop-unavailable");
+  if (!call.stillValid()) return refuse("access-removed");
+  authorizeDesktopClipboard(call);
+  const answer = await desktopClipboard(client, desktop.display, call.body);
   if (answer.status !== 200 || !("text" in answer.body)) return refuse("desktop-clipboard-failed");
   const { text, pasted } = answer.body;
   return { text, ...(pasted === true ? { pasted } : {}) };
