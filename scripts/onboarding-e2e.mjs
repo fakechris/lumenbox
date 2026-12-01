@@ -464,24 +464,30 @@ class App {
     return file;
   }
 
-  async stop() {
-    this.run.activeApps?.delete(this);
-    try { this.ws?.close(); } catch {}
-    if (this.child && this.child.exitCode === null) {
-      this.child.kill("SIGTERM");
-      for (let i = 0; i < 30 && this.child.exitCode === null; i += 1) await sleep(500);
-      if (this.child.exitCode === null) this.child.kill("SIGKILL");
-    }
-    this.flushLog?.();
-    // The shell's server is its own process. An upgrade starts the next app on the same port, so
-    // what this app left running is stopped — only processes of this run's own installed app.
-    const bundle = join(this.appRoot, "LumenBox.app", "Contents");
-    for (let i = 0; i < 20; i += 1) {
-      const left = processesOf(bundle);
-      if (left.length === 0) break;
-      for (const pid of left) { try { process.kill(pid, i < 10 ? "SIGTERM" : "SIGKILL"); } catch {} }
-      await sleep(500);
-    }
+  stop() {
+    this.stopping ??= (async () => {
+      try {
+        try { this.ws?.close(); } catch {}
+        if (this.child && this.child.exitCode === null) {
+          this.child.kill("SIGTERM");
+          for (let i = 0; i < 30 && this.child.exitCode === null; i += 1) await sleep(500);
+          if (this.child.exitCode === null) this.child.kill("SIGKILL");
+        }
+        this.flushLog?.();
+        // The shell's server is its own process. An upgrade starts the next app on the same port, so
+        // what this app left running is stopped — only processes of this run's own installed app.
+        const bundle = join(this.appRoot, "LumenBox.app", "Contents");
+        for (let i = 0; i < 20; i += 1) {
+          const left = processesOf(bundle);
+          if (left.length === 0) break;
+          for (const pid of left) { try { process.kill(pid, i < 10 ? "SIGTERM" : "SIGKILL"); } catch {} }
+          await sleep(500);
+        }
+      } finally {
+        this.run.activeApps?.delete(this);
+      }
+    })();
+    return this.stopping;
   }
 }
 
