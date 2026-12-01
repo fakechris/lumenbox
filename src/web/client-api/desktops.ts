@@ -39,7 +39,6 @@ export interface DesktopAccess {
   /** Where an agent's desktop is: its box and display; undefined when its sandbox has none to watch now. */
   desktopOf(agentId: string): { boxId: string; display: number; path: string; relayPath: string } | undefined;
   issue(ticket: Omit<ClientTicket, "expiresAt" | "used">): { ticket: string; expiresAt: number };
-  clipboardMember(agentId: string, personId: string): boolean;
   boxClient(agentId: string): BoxClient | undefined;
 }
 
@@ -90,9 +89,14 @@ export class ClientDesktopTickets {
   }
 }
 
-export function issueDesktopTicket(call: Call) {
+function reachableDesktopAgent(call: Call): string {
   const agentId = String(call.params.agentId);
   if (!call.deps.world.agents().some(agent => agent.id === agentId) || !sightOf(call).agent(agentId)) return refuse("api-not-found");
+  return agentId;
+}
+
+export function issueDesktopTicket(call: Call) {
+  const agentId = reachableDesktopAgent(call);
   if (call.body.mode === "control") return refuse("desktop-control-refused");
   const desktop = call.deps.desktops.desktopOf(agentId);
   if (desktop === undefined) return refuse("desktop-unavailable");
@@ -122,7 +126,6 @@ export async function useDesktopClipboard(call: Call) {
 
 export function authorizeDesktopClipboard(call: Call): void {
   const { person } = call.caller!;
-  const agentId = String(call.params.agentId);
-  if (!call.deps.desktops.clipboardMember(agentId, person.id) || !sightOf(call).agent(agentId)) refuse("api-not-found");
+  reachableDesktopAgent(call);
   if (!mayDrive({ userId: person.id, role: person.role })) refuse("desktop-clipboard-refused");
 }

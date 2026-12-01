@@ -64,18 +64,21 @@ test("resource authorization sees revocation and demotion while a POST body is s
   async function post(change: () => void): Promise<{ status: number | undefined; code: string }> {
     const initial = new Promise<void>(resolve => { authenticated = resolve; });
     const body = '{"refreshToken":"body"}';
-    const { promise, resolve, reject } = Promise.withResolvers<{ status: number | undefined; code: string }>();
-    const req = request(`${box.base}/things`, { method: "POST", headers: { ...box.auth, "content-length": body.length } }, res => {
-      let raw = "";
-      res.on("data", chunk => { raw += chunk; });
-      res.on("end", () => resolve({ status: res.statusCode, code: JSON.parse(raw).code }));
-      res.on("error", reject);
+    let sendRest = () => {};
+    const promise = new Promise<{ status: number | undefined; code: string }>((resolve, reject) => {
+      const req = request(`${box.base}/things`, { method: "POST", headers: { ...box.auth, "content-length": body.length } }, res => {
+        let raw = "";
+        res.on("data", chunk => { raw += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode, code: JSON.parse(raw).code }));
+        res.on("error", reject);
+      });
+      req.on("error", reject);
+      req.write(body.slice(0, 1));
+      sendRest = () => req.end(body.slice(1));
     });
-    req.on("error", reject);
-    req.write(body.slice(0, 1));
     await initial;
     change();
-    req.end(body.slice(1));
+    sendRest();
     return promise;
   }
   assert.deepEqual(await post(() => { auth.role = "viewer"; }), { status: 403, code: "desktop-clipboard-refused" });

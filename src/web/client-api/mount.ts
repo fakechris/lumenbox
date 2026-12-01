@@ -31,7 +31,6 @@ import { type DeliverableLink, type FileAccess, deliverableRefs } from "./delive
 import { ClientDesktopTickets, type DesktopAccess } from "./desktops.ts";
 import { desktopIndexOn } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
-import { mayEnterBox } from "../../box/membership.ts";
 import type { TaskDeliverable } from "../../host/task-deliverables.ts";
 import { CHANGES_LEDGER, ChangeLedger } from "./change-ledger.ts";
 import { type ClientApiDeps, type ClientWorld, clientApi } from "./frame.ts";
@@ -240,7 +239,6 @@ export function mountClientApi(server: {
       return { boxId, display, path: `/desktop/${boxId === registry.box.id ? "" : `b/${boxId}/`}${display}/websockify`, relayPath: `/vnc-ro/${display}/websockify` };
     },
     issue: ticket => tickets.issue(ticket),
-    clipboardMember: (agentId, personId) => registry.has(agentId) && mayEnterBox(registry.boxOf(agentId), personId),
     boxClient: server.boxClient,
   };
   /** A client's ticket's holder may watch while the credential works and the person may still enter the box. */
