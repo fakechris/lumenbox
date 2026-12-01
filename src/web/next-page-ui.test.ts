@@ -2324,12 +2324,13 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   closeSplitMenus();
   assert.deepEqual([cardsState.splitOpen, localUiState.always, menu.hidden, caretBtn.attrs["aria-expanded"]], ["", "", true, "false"]);
 
-  // 3. Long user message (>8 lines or >500 chars) folds with Read more and preserves open state across redraws.
+  // 3. Long user messages and routine briefs fold with Read more and preserve open state across redraws.
   const chatState = { expandedMsgs: {} as Record<string, boolean> };
   const makeEl = (_tag: string, cls = "", text = "") => {
     const classes = new Set(cls ? cls.split(" ") : []);
     const node = Object.assign(fakeEl(_tag, cls, text), {
       querySelectorAll: () => [],
+      insertBefore(kid: Fake) { node.kids.unshift(kid); },
       classList: { toggle(name: string, force?: boolean) { if (force === undefined ? !classes.has(name) : force) classes.add(name); else classes.delete(name); node.cls = [...classes].join(" "); } },
     });
     Object.defineProperty(node, "textContent", { get: () => node.text, set: (value: string) => { node.text = value; } });
@@ -2337,7 +2338,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   };
   const drawBubble = pageFunction("bubble", {
     el: makeEl, t, chat: chatState, clip: (text: string) => text,
-    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: () => null,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: (source: string) => source === "routine" ? makeEl("div", "routine-source") : null,
   }) as (entry: unknown, bare?: boolean) => Fake;
   const longText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}: handoff context`).join("\n");
   const entry = { kind: "text", role: "user", text: longText, at: "2026-11-30T10:00:00.000Z" };
@@ -2349,6 +2350,27 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual([folded.cls, folded.kids[1]!.text, folded.kids[1]!.attrs["aria-expanded"]], ["msg-me", "ui.next.chat.readLess", "true"]);
   const redrawn = drawBubble(entry, true);
   assert.equal(redrawn.cls, "msg-me", "expanded state survives thread redraw");
+
+  const scheduledText = "Synthetic routine brief: review the fictional queue and draft a daily summary.";
+  const routineEntry = { kind: "text", role: "user", source: "routine", text: scheduledText, at: "2026-11-30T10:01:00.000Z" };
+  const routine = drawBubble(routineEntry, true);
+  const routineSummary = routine.kids.find(kid => kid.cls === "msg-routine-summary")!;
+  const routineBody = routine.kids.find(kid => kid.cls === "msg-body")!;
+  const routineToggle = routine.kids.find(kid => kid.cls === "msg-more")!;
+  assert.equal(routine.cls, "msg-me msg-folded");
+  assert.deepEqual([routineSummary.text, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden], ["ui.next.chat.scheduledInstructions", false, true], "scheduled instructions start as a one-line hint with details hidden");
+  assert.equal((routineToggle as Fake & { type?: string }).type, "button", "native button activation keeps the toggle keyboard-accessible");
+  assert.deepEqual([routineToggle.text, routineToggle.attrs["aria-expanded"]], ["ui.next.chat.readMore", "false"]);
+  routineToggle.press!();
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineBody.text, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-me", true, false, scheduledText, "ui.next.chat.readLess", "true"]);
+  routineToggle.press!();
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-me msg-folded", false, true, "ui.next.chat.readMore", "false"]);
+
+  const markerText = "[scheduled] Synthetic user note: " + "example ".repeat(70);
+  const markedUser = drawBubble({ kind: "text", role: "user", text: markerText, at: "2026-11-30T10:02:00.000Z" }, true);
+  assert.deepEqual([markedUser.cls, markedUser.kids[0]!.text], ["msg-me msg-folded", markerText], "ordinary user text is not classified by a similar marker");
+  const taskResult = drawBubble({ kind: "text", role: "assistant", source: "routine", text: "Synthetic result: the example routine completed." }, true) as Fake & { innerHTML?: string };
+  assert.deepEqual([taskResult.cls, taskResult.innerHTML], ["msg", "<p>Synthetic result: the example routine completed.</p>"], "task results remain ordinary assistant messages");
 });
 
 test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks retry, and sidebar previews pending + today counts (INV-2546)", async () => {

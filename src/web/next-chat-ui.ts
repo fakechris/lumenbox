@@ -153,26 +153,38 @@ function messageTools(entry) {
 function bubble(entry, bare) {
   if (entry.aside && !entry.live) return el("div", "aside", entry.text);
   var isLong = entry.role === "user" && typeof entry.text === "string" && (entry.text.length > 500 || entry.text.split("\\n").length > 8);
-  var msgKey = isLong ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
+  var isRoutineBrief = entry.role === "user" && entry.source === "routine";
+  var isFoldable = isLong || isRoutineBrief;
+  var msgKey = isFoldable ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
   var expandedMap = typeof chat !== "undefined" && chat.expandedMsgs ? chat.expandedMsgs : null;
-  var isExpanded = !!(isLong && expandedMap && expandedMap[msgKey]);
+  var isExpanded = !!(isFoldable && expandedMap && expandedMap[msgKey]);
   var baseCls = entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
-  var node = el("div", isLong && !isExpanded ? baseCls + " msg-folded" : baseCls);
+  var node = el("div", isFoldable && !isExpanded ? baseCls + " msg-folded" : baseCls);
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
   if (entry.role === "user") {
-    if (isLong) {
+    if (isFoldable) {
+      var summary = isRoutineBrief ? el("span", "msg-routine-summary", t("ui.next.chat.scheduledInstructions")) : null;
       var body = el("div", "msg-body", entry.text);
+      if (summary) {
+        summary.hidden = isExpanded;
+        body.hidden = !isExpanded;
+        node.appendChild(summary);
+      }
       var toggle = el("button", "msg-more", t(isExpanded ? "ui.next.chat.readLess" : "ui.next.chat.readMore"));
       toggle.type = "button";
       toggle.setAttribute("aria-expanded", String(isExpanded));
       toggle.addEventListener("click", function () {
         var nowOpen = !(expandedMap && expandedMap[msgKey]);
         if (expandedMap) expandedMap[msgKey] = nowOpen;
+        if (summary) summary.hidden = nowOpen;
+        if (isRoutineBrief) body.hidden = !nowOpen;
         if (node.classList && node.classList.toggle) node.classList.toggle("msg-folded", !nowOpen);
         toggle.textContent = t(nowOpen ? "ui.next.chat.readLess" : "ui.next.chat.readMore");
         toggle.setAttribute("aria-expanded", String(nowOpen));
       });
-      node.appendChild(body); node.appendChild(toggle);
+      if (isRoutineBrief) node.appendChild(toggle);
+      node.appendChild(body);
+      if (!isRoutineBrief) node.appendChild(toggle);
     } else node.textContent = entry.text;
   } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
