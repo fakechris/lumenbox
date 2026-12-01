@@ -12,7 +12,7 @@
  * The verdict is pure so it is tested on what the tools print, captured from a real 0.3.8 run.
  */
 
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -59,11 +59,8 @@ function firstLine(text) {
 }
 
 function run(command, args) {
-  try {
-    return { code: 0, output: execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 }) };
-  } catch (error) {
-    return { code: typeof error.status === "number" ? error.status : 1, output: `${error.stdout ?? ""}${error.stderr ?? ""}` };
-  }
+  const { status, error, stdout, stderr } = spawnSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+  return { code: error ? status || 1 : status ?? 1, output: `${stdout ?? ""}${stderr ?? ""}` };
 }
 
 /** Reads one artifact with the real tools. macOS only. */

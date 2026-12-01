@@ -1,7 +1,8 @@
 /** The notarization gate (INV-1450): the verdict on what stapler and spctl print, and which artifacts it reads. */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -17,6 +18,20 @@ const notarized = { code: 0, output: "LumenBox.app: accepted\nsource=Notarized D
 
 test("a notarized, stapled artifact passes", () => {
   assert.deepEqual(notarizationVerdict(stapled, notarized), { ok: true, problems: [] });
+});
+
+test("assessment reads a successful Gatekeeper verdict from stderr", { skip: process.platform === "win32" }, t => {
+  const dir = mkdtempSync(join(tmpdir(), "notarize-tools-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "xcrun"), '#!/bin/sh\nprintf "%s" "$STAPLED"\n', { mode: 0o700 });
+  writeFileSync(join(dir, "spctl"), '#!/bin/sh\nprintf "%s" "$VERDICT" >&2\n', { mode: 0o700 });
+  const tool = new URL("./notarization.mjs", import.meta.url);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { assess } from ${JSON.stringify(tool.href)};
+    console.log(JSON.stringify(assess({ kind: "app", path: "/x/LumenBox.app" })));
+  `], { encoding: "utf8", env: { PATH: dir, STAPLED: stapled.output, VERDICT: notarized.output } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { ok: true, problems: [] });
 });
 
 test("0.3.8 as shipped fails, and says why in Gatekeeper's own words", () => {
