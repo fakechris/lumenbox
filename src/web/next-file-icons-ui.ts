@@ -40,7 +40,7 @@ function fileTypeIcon(name, type) {
     archive: '<path d="M2 4h12v9.5H2zM1.5 2.5h13v2h-13zM6.5 4.5v2h3v-2M8 6.5v1.1M8 9v.8M8 11v.8"/>',
     code: '<path d="M3.2 1.5h6.1L13 5.2v9.3H3.2zM9.3 1.5v3.7H13"/><path d="m6.7 7.7-1.5 1.5 1.5 1.5M9.4 7.7l1.5 1.5-1.5 1.5"/>',
     text: '<path d="M3.2 1.5h6.1L13 5.2v9.3H3.2zM9.3 1.5v3.7H13"/><path d="M5 7.2h6M8 7.2v3.1M5 12h6"/>',
-    generic: '<path d="M3.2 1.5h6.1L13 5.2v9.3H3.2zM9.3 1.5v3.7H13"/><path d="M5.2 8h5.6M5.2 10h5.6M5.2 12h3.5"/>'
+    generic: '<circle cx="8" cy="8" r="6.3"/><path d="M5.9 6a2.2 2.2 0 1 1 3.6 1.7c-.9.7-1.5 1-1.5 2.3M8 12.3h.01"/>'
   };
   var icon = el("span", "file-type-icon file-type-icon--" + kind);
   icon.setAttribute("aria-hidden", "true");

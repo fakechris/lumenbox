@@ -133,6 +133,11 @@ test("Files opens in the main view and downloads from the selected box", async (
   for (const kind of ["directory", "markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic"]) {
     assert.match(fileList, new RegExp("file-type-icon--" + kind), "standalone Files draws the " + kind + " icon");
   }
+  const documentIcon = vm.runInContext("fileTypeIcon('letter-47.docx', 'file').innerHTML", context) as string;
+  const genericIcon = vm.runInContext("fileTypeIcon('mystery-47.bin', 'file').innerHTML", context) as string;
+  assert.match(documentIcon, /M5\.2 7\.5h5\.6/, "documents retain a lined page icon");
+  assert.match(genericIcon, /<circle cx="8" cy="8" r="6\.3"\/>/, "unknown formats use a circled question mark");
+  assert.notEqual(documentIcon, genericIcon, "documents and unknown formats are visually distinct");
   const kindOf = (name: string, type: string) => vm.runInContext("fileTypeKind(" + JSON.stringify(name) + ", " + JSON.stringify(type) + ")", context);
   assert.deepEqual([
     kindOf("guide-47.markdown", "file"), kindOf("image-47.avif", "file"), kindOf("letter-47.odt", "file"),
