@@ -7,7 +7,7 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { IdempotencyStore } from "../idempotency.ts";
 import type { ClientCredential } from "../mcp-tokens.ts";
 import { clientApi, refuse, Window, type Handler } from "./frame.ts";
@@ -32,13 +32,18 @@ const OPS: Operation[] = [
   { operationId: "breakThing", method: "GET", path: "/broken", auth: "none", tier: "stable", response: "Meta", summary: "", description: "" },
 ];
 
-async function frame(t: TestContext, handlers: Record<string, Handler>, clock: { ms: number } = { ms: Date.now() }) {
+async function frame(t: TestContext, handlers: Record<string, Handler>, clock: { ms: number } = { ms: Date.now() }, auth = {
+  used: () => {}, revoked: false, role: "driver" as "driver" | "viewer",
+}) {
   const logs: string[] = [];
   const api = clientApi({
     world: { reachOf: () => ({ box: () => true, agent: () => true, task: () => true }), agents: () => [], tasks: () => [], attention: () => ({ mine: [], theirs: [] }), actor: () => undefined,
       changes: { latest: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {} },
-    tokens: { clientFor: presented => (presented === "lbxp_good" ? { credential } : { refused: "invalid" }), touch: () => "2026-11-28T00:00:00.000Z" },
-    person: id => (id === "dee" ? { id, name: "Dee", role: "driver" } : undefined),
+    tokens: { clientFor: presented => {
+      auth.used();
+      return presented !== "lbxp_good" ? { refused: "invalid" } : auth.revoked ? { refused: "removed" } : { credential };
+    }, touch: () => "2026-11-28T00:00:00.000Z" },
+    person: id => (id === "dee" ? { id, name: "Dee", role: auth.role } : undefined),
     installationMode: () => "organisation", version: "0.0.0", homeAgentOf: () => undefined,
     signIns: { blocked: () => undefined, failed: () => {}, succeeded: () => {} }, address: () => "127.0.0.1", devices: {} as never, decisions: {} as never, chat: {} as never, files: {} as never, desktops: {} as never, push: {} as never,
     idempotency: new IdempotencyStore({ ttlMs: 24 * 60 * 60_000 }), secretIdempotency: new IdempotencyStore({ ttlMs: 30_000, now: () => clock.ms }), log: line => logs.push(line),
@@ -47,9 +52,36 @@ async function frame(t: TestContext, handlers: Record<string, Handler>, clock: {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1`;
-  const auth = { authorization: "Bearer lbxp_good" };
-  return { base, auth, logs };
+  return { base, auth: { authorization: "Bearer lbxp_good" }, logs };
 }
+
+test("resource authorization sees revocation and demotion while a POST body is still arriving", async t => {
+  let authenticated = () => {};
+  const auth = { used: () => authenticated(), revoked: false, role: "driver" as "driver" | "viewer" };
+  const box = await frame(t, { makeThing: Object.assign(() => assert.fail("the mutation must not run"), {
+    authorize: ({ caller }: Parameters<Handler>[0]) => { if (caller?.person.role !== "driver") refuse("desktop-clipboard-refused"); },
+  }) }, undefined, auth);
+  async function post(change: () => void): Promise<{ status: number | undefined; code: string }> {
+    const initial = new Promise<void>(resolve => { authenticated = resolve; });
+    const body = '{"refreshToken":"body"}';
+    const { promise, resolve, reject } = Promise.withResolvers<{ status: number | undefined; code: string }>();
+    const req = request(`${box.base}/things`, { method: "POST", headers: { ...box.auth, "content-length": body.length } }, res => {
+      let raw = "";
+      res.on("data", chunk => { raw += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode, code: JSON.parse(raw).code }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.write(body.slice(0, 1));
+    await initial;
+    change();
+    req.end(body.slice(1));
+    return promise;
+  }
+  assert.deepEqual(await post(() => { auth.role = "viewer"; }), { status: 403, code: "desktop-clipboard-refused" });
+  auth.role = "driver";
+  assert.deepEqual(await post(() => { auth.revoked = true; }), { status: 401, code: "access-removed" });
+});
 
 test("the route table is pure and denies by default: an unlisted path, an unlisted method and a malformed segment are refused before anything runs", () => {
   assert.deepEqual(matchRoute("GET", "/api/v1/things/t%2F1", OPS), { kind: "operation", operation: OPS[1], pathParams: { id: "t/1" } });

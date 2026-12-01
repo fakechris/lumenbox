@@ -303,10 +303,16 @@ export function clientApi(deps: ClientApiDeps, table: { operations: readonly Ope
       const raw = upload !== undefined ? { query: read.values, type: upload.type, sha256: createHash("sha256").update(upload.bytes).digest("hex") } : operation.method === "POST" || operation.method === "PUT" ? await readJsonBody(req) : {};
       const body = upload !== undefined ? { values: {} } : readBody(operation, raw);
       if ("code" in body) throw new Refused(body.code, { name: body.vars.name, why: body.vars.why ?? "" });
-      // This request is a use: what it answers already says so.
-      if (caller !== undefined) caller = { ...caller, credential: { ...caller.credential, lastUsedAt: deps.tokens.touch(caller.credential.id, now()) } };
       const handler = table.handlers[operation.operationId];
       if (handler === undefined) throw new Error(`no handler for ${operation.operationId}`);
+      if (caller !== undefined && handler.authorize !== undefined) {
+        const current = authenticate(req);
+        if (current.credential.id !== caller.credential.id || current.person.id !== caller.person.id) throw new Refused("access-removed");
+        if (operation.scope !== undefined && !current.credential.scopes.includes(operation.scope)) throw new Refused("api-scope-needed", { scope: operation.scope });
+        caller = current;
+      }
+      // This request is a use: what it answers already says so.
+      if (caller !== undefined) caller = { ...caller, credential: { ...caller.credential, lastUsedAt: deps.tokens.touch(caller.credential.id, now()) } };
       const stillValid = (): boolean => { try { return caller === undefined || recheck(req, caller); } catch { return false; } };
       const track = (end: () => void) => { const entry = { stillValid, end }; streams.add(entry); return () => { streams.delete(entry); }; };
       const call: Call = {
