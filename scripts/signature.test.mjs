@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { developerIdProblems, signatureVerdict, signingRefusal } from "./signature.mjs";
+import { macSigningPolicy, signatureProblems, signatureVerdict, signingRefusal } from "./signature.mjs";
 import { signingFailure } from "./dist.mjs";
 
 const verified = { code: 0, output: "" };
@@ -32,6 +32,27 @@ const otherTeam = { code: 0, output: developerId.output.replaceAll("A69VRB2X6U",
 
 test("a Developer ID app of the project's team that verifies deep and strict is accepted", () => {
   assert.deepEqual(signatureVerdict(verified, developerId), { ok: true, problems: [], causes: [] });
+});
+
+test("an explicit own-team signature must match the configured team, never the internal one", () => {
+  const env = { LUMENBOX_MAC_SIGNING: "developer-id" };
+  assert.throws(() => macSigningPolicy(env), /Set MAC_SIGNING_TEAM_ID/);
+  assert.throws(() => macSigningPolicy({ ...env, MAC_SIGNING_TEAM_ID: "A69VRB2X6U" }), /internal builds only/);
+  assert.throws(() => macSigningPolicy({ ...env, LUMENBOX_MAC_SIGNING: "" }), /must be adhoc or developer-id/);
+  const policy = macSigningPolicy({ ...env, MAC_SIGNING_TEAM_ID: "Q7ZX4KJ2PL" });
+  assert.equal(signatureVerdict(verified, otherTeam, policy).ok, true);
+  assert.match(signatureVerdict(verified, developerId, policy).problems[0], /not Q7ZX4KJ2PL/);
+  assert.equal(signatureVerdict(verified, adhoc, policy).ok, false);
+});
+
+test("ad-hoc mode requires a verifying signature with no certificate authority", () => {
+  const policy = macSigningPolicy({ LUMENBOX_MAC_SIGNING: "adhoc" });
+  const sealedAdhoc = { code: 0, output: "Signature=adhoc\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=7768\n" };
+  assert.deepEqual(signatureVerdict(verified, sealedAdhoc, policy), { ok: true, problems: [], causes: [] });
+  assert.deepEqual(signatureVerdict(noResources, adhoc, policy).causes, ["invalid"]);
+  assert.match(signatureVerdict(verified, developerId, policy).problems[0], /expected an ad-hoc signature.*Developer ID Application/);
+  assert.equal(signatureVerdict(verified, { code: 0, output: sealedAdhoc.output + developerId.output }, policy).ok, false);
+  assert.equal(signatureVerdict(verified, { code: 0, output: "" }, policy).ok, false);
 });
 
 test("ad-hoc, missing resources and the wrong team are each refused, saying what was found and why", () => {
@@ -76,7 +97,7 @@ test("the app inside a dmg is read from a read-only mount that is detached after
   const app = join(dist, "mac-arm64", "LumenBox.app");
   const dmg = join(dist, "LumenBox-0.4.12-arm64.dmg");
   const calls = [];
-  const found = developerIdProblems([{ kind: "app", path: app }, { kind: "dmg", path: dmg }], dist, {
+  const found = signatureProblems([{ kind: "app", path: app }, { kind: "dmg", path: dmg }], dist, {
     run: fakeTools({ [app]: [verified, developerId], [dmg]: [noResources, adhoc] }, calls),
     mountRoot,
   });
@@ -84,7 +105,11 @@ test("the app inside a dmg is read from a read-only mount that is detached after
   const attach = calls.find(call => call[1] === "attach");
   assert.ok(attach.includes("-readonly") && attach.includes("-nobrowse"));
   assert.ok(calls.some(call => call[0] === "hdiutil" && call[1] === "detach" && call[2] === attach[attach.indexOf("-mountpoint") + 1]));
-  assert.deepEqual(developerIdProblems([{ kind: "app", path: app }], dist, { run: fakeTools({ [app]: [verified, developerId] }) }).problems, []);
+  assert.deepEqual(signatureProblems([{ kind: "app", path: app }], dist, { run: fakeTools({ [app]: [verified, developerId] }) }).problems, []);
+  const adhocFound = signatureProblems([{ kind: "app", path: app }, { kind: "dmg", path: dmg }], dist, {
+    mode: "adhoc", run: fakeTools({ [app]: [verified, adhoc], [dmg]: [verified, developerId] }), mountRoot,
+  });
+  assert.match(adhocFound.problems[0], /LumenBox-0\.4\.12-arm64\.dmg.*expected an ad-hoc signature/);
 });
 
 test("dist fails a --mac build that is not Developer-ID signed, unless DIST_SKIP_SIGNING_CHECK=1 says it is never published", () => {
@@ -94,6 +119,7 @@ test("dist fails a --mac build that is not Developer-ID signed, unless DIST_SKIP
   assert.match(signingFailure({}, dist, "0.4.12", refuse), /NOT SIGNED WITH THE DEVELOPER ID .*ad-hoc signed.*keychain/);
   assert.equal(signingFailure({}, dist, "0.4.12", () => ({ problems: [], causes: [] })), undefined);
   assert.equal(signingFailure({ DIST_SKIP_SIGNING_CHECK: "1" }, dist, "0.4.12", refuse), undefined);
+  assert.match(signingFailure({ LUMENBOX_MAC_SIGNING: "adhoc", DIST_SKIP_SIGNING_CHECK: "1" }, dist, "0.4.12", refuse), /NOT SIGNED WITH AN AD-HOC SIGNATURE/);
   assert.match(signingFailure({}, join(dist, "absent"), "0.4.12", refuse), /no LumenBox 0\.4\.12 app or dmg/);
 });
 
@@ -112,10 +138,10 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
   writeFileSync(`${answers}.describe`, adhoc.output);
   writeFileSync(
     join(bin, "codesign"),
-    `#!/bin/sh\nif [ "$1" = "--verify" ]; then cat '${answers}.verify' >&2; exit 1; fi\ncat '${answers}.describe' >&2\n`,
+    `#!/bin/sh\nif [ "$1" = "--verify" ]; then cat '${answers}.verify' >&2; test ! -s '${answers}.verify'; exit $?; fi\ncat '${answers}.describe' >&2\n`,
   );
   chmodSync(join(bin, "codesign"), 0o755);
-  const run = spawnSync(process.execPath, [join(root, "scripts", "release-check.mjs")], {
+  const check = extra => spawnSync(process.execPath, [join(root, "scripts", "release-check.mjs")], {
     encoding: "utf8",
     timeout: 110_000,
     env: {
@@ -125,10 +151,19 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
       AGENTBOX_DIST_DIR: dist,
       RELEASE_CHECK_SKIP_NOTARIZE: "1",
       RELEASE_CHECK_SKIP_IMAGE: "1",
+      RELEASE_CHECK_SKIP_WALK: "1",
+      ...extra,
     },
   });
+  const run = check();
   assert.equal(run.status, 1);
   assert.match(run.stdout, /FAIL every macOS app and dmg of this version is signed with the Developer ID of team A69VRB2X6U/);
   assert.match(run.stdout, /mac-arm64\/LumenBox\.app: ad-hoc signed \(Signature=adhoc, TeamIdentifier=not set\)/);
   assert.match(run.stdout, /notarization gate skipped \(spctl and stapler only/);
+  const brokenAdhoc = check({ LUMENBOX_MAC_SIGNING: "adhoc" });
+  assert.match(brokenAdhoc.stdout, /FAIL every macOS app and dmg of this version is signed with an ad-hoc signature/);
+  writeFileSync(`${answers}.verify`, "");
+  const validAdhoc = check({ LUMENBOX_MAC_SIGNING: "adhoc", RELEASE_CHECK_SKIP_NOTARIZE: "0" });
+  assert.match(validAdhoc.stdout, /ok +every macOS app and dmg of this version is signed with an ad-hoc signature/);
+  assert.match(validAdhoc.stdout, /Ad-hoc signing — notarization gate skipped/);
 });

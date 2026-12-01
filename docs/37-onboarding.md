@@ -2,7 +2,7 @@
      title: Getting started, every way in
      family: guide
      status: current
-     updated: 2026-11-24
+     updated: 2026-12-01
 -->
 # 37 — Getting started, every way in
 
@@ -28,14 +28,14 @@ Download `LumenBox-<version>-<arch>.dmg` from the
 [releases page](https://github.com/fakechris/lumenbox/releases), open it, drag LumenBox to
 Applications.
 
-**The first launch on macOS.** The app is signed with a Developer ID certificate but is not
-notarized yet (`spctl -a -vv /Applications/LumenBox.app` says *Unnotarized Developer ID*), so
-Gatekeeper says it "cannot be checked for malicious software". Either right-click the app in
-Applications and choose *Open* (once), or run in Terminal:
+**The first launch on macOS.** If your release is ad-hoc signed, the app is not signed by an
+Apple-identified developer, so Gatekeeper blocks the first open. To open the copy you downloaded
+from the official releases page:
 
-```
-xattr -dr com.apple.quarantine /Applications/LumenBox.app
-```
+- **macOS 14 and earlier:** Control-click (or right-click) LumenBox in Applications, choose
+  **Open**, then confirm with **Open**.
+- **macOS 15 and later:** Try opening LumenBox once. Then open **System Settings → Privacy & Security**
+  and click **Open Anyway**. Right-click **Open** no longer overrides Gatekeeper.
 
 Then open it normally. It shows a window on `http://127.0.0.1:7777` and sits in the menu bar;
 quitting the window keeps the sandbox running.

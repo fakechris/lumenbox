@@ -86,12 +86,22 @@ Leave **publish** off to create a draft GitHub release. Native Linux runners bui
 architecture without emulation, then assemble the version and `latest` tags on Docker Hub and
 verify the version tag. **The Docker Hub tags are pushed even for a GitHub draft**; a draft is
 not a dry run.
-A macOS runner builds and signs the Apple Silicon and Intel installers, then runs the rest of
-`release-check`, including the conversation walk. With all three Apple notarization secrets,
-it also notarizes and staples them. Without `APPLE_API_KEY_P8`, the workflow warns and skips
-only the notarization check; Gatekeeper may block downloaded copies. Developer ID signing
-is always checked. The release includes both DMGs, both ZIPs, their `SHA256SUMS` (after stapling
-if notarized), and `third-party-licenses.txt`. Use the draft
+A macOS runner builds and ad-hoc signs the Apple Silicon and Intel installers by default,
+without an Apple account or any Mac secrets. `release-check` verifies every app, including
+the app in each DMG, and skips only the notarization check. With a Developer ID from your
+own Apple account, the workflow can sign with that identity and optionally notarize and
+staple the installers. **Never use the company Developer ID (team `A69VRB2X6U`) for public
+releases, on GitHub or on a local Mac.**
+
+An ad-hoc build is not signed by an Apple-identified developer, so Gatekeeper blocks its first
+open. After copying LumenBox to Applications:
+
+- **macOS 14 and earlier:** Control-click (or right-click) LumenBox, choose **Open**, then **Open** again.
+- **macOS 15 and later:** Try opening LumenBox once, then go to **System Settings → Privacy & Security**
+  and click **Open Anyway**. Right-click **Open** no longer overrides Gatekeeper.
+
+The release includes both DMGs, both ZIPs, their `SHA256SUMS` (after stapling if notarized),
+and `third-party-licenses.txt`. Use the draft
 assets for the upgrade/downgrade acceptance run (step 4), then publish the draft. Set
 **publish** only if intentionally publishing immediately after the automated checks; it does
 not run the upgrade/downgrade acceptance run.
@@ -103,18 +113,18 @@ New repository secret**:
 | --- | --- |
 | `DOCKERHUB_USERNAME` | Docker Hub account that can push to `fakechris/lumenbox`. |
 | `DOCKERHUB_TOKEN` | Docker Hub → Account settings → Personal access tokens: create a token with Read & Write access. Use the token, not the account password. |
-| `MACOS_CERTIFICATE_P12_BASE64` | The existing **Developer ID Application** certificate and private key for team `A69VRB2X6U`, exported together as a password-protected `.p12`. Paste the output of `base64 -i cert.p12`. |
-| `MACOS_CERTIFICATE_PASSWORD` | The password chosen for that `.p12` export. |
-| `APPLE_API_KEY_P8` (optional) | In App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, generate a team key with the **Developer** role under team `A69VRB2X6U`. Paste the entire downloaded `AuthKey_<ID>.p8` file, including its BEGIN/END lines. |
+| `MACOS_CERTIFICATE_P12_BASE64` (optional) | **Developer ID Application** certificate and private key from your own Apple Developer team, exported as a password-protected `.p12`. Paste the output of `base64 -i cert.p12`. |
+| `MACOS_CERTIFICATE_PASSWORD` (required with the `.p12`) | The password chosen for that `.p12` export. |
+| `APPLE_API_KEY_P8` (optional with the `.p12`) | In App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, generate a **Developer** role key for your own team. Paste the entire downloaded `AuthKey_<ID>.p8` file, including its BEGIN/END lines. |
 | `APPLE_API_KEY_ID` (required with the `.p8`) | Key ID shown next to that App Store Connect team key. |
 | `APPLE_API_ISSUER` (required with the `.p8`) | Issuer ID shown on the App Store Connect Team Keys page (not the Apple Developer Team ID). |
 
-On the Mac that already signs releases, open **Keychain Access → My Certificates** in the
-keychain that holds the signing identity. Expand **Developer ID Application** for team
-`A69VRB2X6U` to confirm that the private key is present. Select the certificate and its
-private key, choose **File → Export Items**, select **Personal Information Exchange (.p12)**,
-and set an export password. Use the file and password for the two `MACOS_CERTIFICATE_*` secrets.
-An ad-hoc or self-signed certificate cannot substitute for Developer ID.
+If you switch to your own Developer ID, select that certificate and its private key under
+**Keychain Access → My Certificates → File → Export Items** and choose **Personal Information
+Exchange (.p12)**. Set an export password and use the file and password for the two
+`MACOS_CERTIFICATE_*` secrets. Also set the Actions repository variable `MAC_SIGNING_TEAM_ID`
+to the 10-character Team ID from your own Apple Developer account. Leave all these settings and
+the Apple notarization secrets unset for ad-hoc builds.
 
 In the same Actions settings, use **Variables → New repository variable** for the exact npm
 versions going into the release image: `OPENCODE_VERSION` (`opencode-ai`),
@@ -212,16 +222,18 @@ installers with three packages in node_modules and every new user's first launch
    **The signing identity is checked always, and cannot be skipped** (INV-2309). After a `--mac`
    build, `scripts/dist.mjs` reads every built app and the app inside every dmg with
    `codesign --verify --deep --strict` and `codesign -dv --verbose=2`, and fails unless each
-   verifies and names `Authority=Developer ID Application: …` with `TeamIdentifier=A69VRB2X6U`
-   (the constant in `scripts/signature.mjs`; `build.mac` names no identity). Only
-   `DIST_SKIP_SIGNING_CHECK=1`, for a build that will never be published, lets it through, and the
-   build says so first and last. `release:check` reads the same and has no switch for it:
+   verifies and matches the configured identity. `LUMENBOX_MAC_SIGNING=adhoc` requires
+   `Signature=adhoc` with no signing authority; `developer-id` requires a Developer ID Application
+   authority for the team in `MAC_SIGNING_TEAM_ID` (not the company team). With no signing mode
+   set, the local default still expects the internal team `A69VRB2X6U` and must not be published.
+   Only that default permits `DIST_SKIP_SIGNING_CHECK=1`, for a local build that will never
+   be published. `release:check` reads the same and has no switch to skip signing:
    `RELEASE_CHECK_SKIP_NOTARIZE=1` skips `spctl` and the stapler only. A refusal names what was
    found (ad-hoc, another team, not signed, a bundle that does not verify) and the likely cause —
    usually the shell that ran electron-builder could not reach the Developer ID certificate in the
    keychain, which electron-builder answers with ad-hoc signing and one warning line. To confirm by
    hand before uploading, for each app and each dmg's app (`hdiutil attach -nobrowse -readonly`):
-   `codesign -dv --verbose=2 <app>` must show that authority and team and no `Signature=adhoc`;
+   `codesign -dv --verbose=2 <app>` must match the chosen signing mode;
    `codesign --verify --deep --strict <app>` must print nothing and exit 0; and once notarized,
    `spctl --assess --type execute -vv <app>` must say `accepted`.
    *The 0.4.12 incident (2026-11-28):* v0.4.12 was published with four mac packages that were

@@ -14,15 +14,15 @@
  * every release through 0.3.8 went out that way and was blocked on first open. It does not
  * notarize the dmg. So on --mac this wrapper says plainly, first and last, whether the build
  * is notarized, and with credentials submits each new dmg to the notary service and staples
- * the ticket. release:check refuses anything not notarized; SHA256SUMS is made after this,
- * since stapling changes the dmg.
+ * the ticket. Explicit ad-hoc builds do not notarize. SHA256SUMS is made after any stapling,
+ * since it changes the dmg.
  *
  * Signing identity (INV-2309): when the shell running electron-builder cannot reach the Developer
  * ID certificate in the keychain, it signs ad-hoc with one warning line and the build succeeds —
  * 0.4.12 was published that way and every download opened as "damaged". So after a --mac build
  * this wrapper reads every built app with codesign (scripts/signature.mjs) and fails unless all are
- * Developer-ID signed by the project's team. DIST_SKIP_SIGNING_CHECK=1 lets a local build that will
- * never be published through, and says so first and last; release:check refuses it either way.
+ * signed for the selected mode. DIST_SKIP_SIGNING_CHECK=1 lets a local build with no explicit
+ * mode through, and says so first and last; release:check still applies the signing gate.
  *
  * The box daemon (INV-2390): the app starts this computer's native environment (`host up`, an
  * organisation node) from docker/box/boxd.cjs, which is built, not committed. 0.4.15 packed none,
@@ -34,11 +34,12 @@
  */
 import { writeThirdPartyLicenses } from "./third-party-licenses.mjs";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { macArtifacts } from "./notarization.mjs";
-import { DEVELOPER_ID_TEAM, developerIdProblems, signingRefusal } from "./signature.mjs";
+import { macSigningPolicy, signatureProblems, signingIdentity, signingRefusal } from "./signature.mjs";
 
 /**
  * notarytool's credential arguments from the same variables electron-builder reads, or
@@ -68,20 +69,43 @@ const UNNOTARIZED =
 
 const UNCHECKED_SIGNATURE =
   `[dist] SIGNING NOT CHECKED: DIST_SKIP_SIGNING_CHECK=1. This build may be ad-hoc signed; it is for this machine only. ` +
-  "A download of an ad-hoc app opens as \"damaged\", and release:check refuses it.";
+  "The default release signing check will still refuse it.";
 
 /**
- * Whether the --mac build just made may stand: undefined when every app is Developer-ID signed, the
- * refusal otherwise. With DIST_SKIP_SIGNING_CHECK=1 nothing is read. `read` is the seam the tests fake.
+ * Whether the --mac build just made may stand: undefined when every app matches the signing policy.
+ * Only a local build without an explicit signing mode can use DIST_SKIP_SIGNING_CHECK=1.
  */
-export function signingFailure(env, distDir, version, read = developerIdProblems) {
-  if (env.DIST_SKIP_SIGNING_CHECK === "1") return undefined;
+export function signingFailure(env, distDir, version, read = signatureProblems) {
+  const policy = macSigningPolicy(env);
+  if (env.LUMENBOX_MAC_SIGNING === undefined && env.DIST_SKIP_SIGNING_CHECK === "1") return undefined;
   const artifacts = macArtifacts(distDir, version);
   if (artifacts.length === 0) return `[dist] NOT SIGNED AS A RELEASE: no LumenBox ${version} app or dmg in ${distDir} to read the signature of.`;
-  const found = read(artifacts, distDir);
+  const found = read(artifacts, distDir, policy);
   if (found.problems.length === 0) return undefined;
-  return `[dist] NOT SIGNED WITH THE DEVELOPER ID of team ${DEVELOPER_ID_TEAM}: ${signingRefusal(found)} ` +
+  const expected = policy.mode === "adhoc" ? "AN AD-HOC SIGNATURE" : `THE DEVELOPER ID of team ${policy.team}`;
+  return `[dist] NOT SIGNED WITH ${expected}: ${signingRefusal(found)} ` +
     "This build is not a release. Fix the signing and rebuild, or set DIST_SKIP_SIGNING_CHECK=1 for a build that will never be published.";
+}
+
+export function buildAdhoc(args, env, run = execFileSync) {
+  const dir = mkdtempSync(join(tmpdir(), "lumenbox-adhoc-"));
+  const keychain = join(dir, "empty.keychain-db");
+  const { CSC_LINK, CSC_KEY_PASSWORD, CSC_NAME, ...builderEnv } = env;
+  let created = false;
+  try {
+    run("security", ["create-keychain", "-p", "", keychain], { stdio: "inherit" });
+    created = true;
+    // electron-builder can search for a matching certificate even with an explicit "-" identity.
+    run("electron-builder", [...args, "-c.mac.identity=-", "-c.mac.notarize=false", "-c.mac.hardenedRuntime=false"], {
+      stdio: "inherit", env: { ...builderEnv, CSC_IDENTITY_AUTO_DISCOVERY: "false", CSC_KEYCHAIN: keychain },
+    });
+  } finally {
+    try {
+      if (created) run("security", ["delete-keychain", keychain], { stdio: "inherit" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 function notarizeDmgs(distDir, version, credentials) {
@@ -120,16 +144,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
   const args = process.argv.slice(2);
   const mac = args.includes("--mac");
-  const credentials = notaryCredentials(process.env);
-  const skipSigning = process.env.DIST_SKIP_SIGNING_CHECK === "1";
+  const policy = mac ? macSigningPolicy(process.env) : undefined;
+  const adhoc = policy?.mode === "adhoc";
+  const credentials = adhoc ? undefined : notaryCredentials(process.env);
+  const skipSigning = process.env.LUMENBOX_MAC_SIGNING === undefined && process.env.DIST_SKIP_SIGNING_CHECK === "1";
   if (mac && skipSigning) console.warn(UNCHECKED_SIGNATURE);
-  if (mac && credentials === undefined) console.warn(UNNOTARIZED);
+  if (mac && !adhoc && credentials === undefined) console.warn(UNNOTARIZED);
   if (commit !== "") args.push(`-c.extraMetadata.buildCommit=${commit}`);
   // The list of what the app carries goes in it, made from the tree being packed (docs/106 §5 R10).
   const listed = writeThirdPartyLicenses(fileURLToPath(new URL("..", import.meta.url)));
   console.log(`[dist] ${listed.count} third-party components listed in dist/third-party-licenses.txt`);
   execFileSync("npm", ["run", "build:boxd"], { stdio: "inherit" });
-  execFileSync("electron-builder", args, { stdio: "inherit" });
+  if (adhoc) buildAdhoc(args, process.env);
+  else execFileSync("electron-builder", args, { stdio: "inherit" });
 
   if (mac) {
     const root = fileURLToPath(new URL("..", import.meta.url));
@@ -143,9 +170,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       console.error(failure);
       process.exit(1);
     }
-    if (credentials === undefined) console.warn(UNNOTARIZED);
+    if (adhoc) console.warn("[dist] NOT NOTARIZED: ad-hoc signatures cannot be notarized.");
+    else if (credentials === undefined) console.warn(UNNOTARIZED);
     else notarizeDmgs(distDir, manifest.version, credentials);
     if (skipSigning) console.warn(UNCHECKED_SIGNATURE);
-    else console.log(`[dist] every app is signed with the Developer ID of team ${DEVELOPER_ID_TEAM}`);
+    else console.log(`[dist] every app is signed with ${signingIdentity(policy)}`);
   }
 }

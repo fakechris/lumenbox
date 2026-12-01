@@ -28,7 +28,7 @@
  *   - the image tag this app pulls at its version exists on Docker Hub, because a fresh
  *     install's first "Start the box" pulls exactly that tag (skippable per environment)
  *   - every macOS app, and the app inside every dmg, of this version passes
- *     `codesign --verify --deep --strict` and is signed with this project's Developer ID — with
+ *     `codesign --verify --deep --strict` and matches the requested signing mode — with
  *     no switch, because 0.4.12 shipped ad-hoc signed past a skipped notarization gate (INV-2309)
  *   - every macOS app and dmg of this version is notarized and stapled, because Gatekeeper
  *     blocks a downloaded app that is not, and the build skips notarizing without a word
@@ -50,7 +50,7 @@ import { fileURLToPath } from "node:url";
 import { assess, macArtifacts } from "./notarization.mjs";
 import { FRAGMENT_DIR, legacyNotes, PLACEHOLDER, readFragments, RELEASES_DIR } from "./release-notes.mjs";
 import { SHIPPED_DEV_DEPENDENCIES } from "./third-party-licenses.mjs";
-import { DEVELOPER_ID_TEAM, developerIdProblems, signingRefusal } from "./signature.mjs";
+import { macSigningPolicy, signatureProblems, signingIdentity, signingRefusal } from "./signature.mjs";
 import { boxdBundleRelative, extracted, packagedBundles, packingProblem, startsHeadless } from "./packaged-boxd.mjs";
 import { publishedEngineContract, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
@@ -340,7 +340,9 @@ function checkEngineContract() {
 }
 checkEngineContract();
 
-check(`every macOS app and dmg of this version is signed with the Developer ID of team ${DEVELOPER_ID_TEAM}`, () => {
+const signing = macSigningPolicy(process.env);
+const identity = signingIdentity(signing);
+check(`every macOS app and dmg of this version is signed with ${identity}`, () => {
   // Not skippable, and not by RELEASE_CHECK_SKIP_NOTARIZE either: the publishing machine sets that
   // on every release, which is how 0.4.12 shipped ad-hoc signed with no check reading it (INV-2309).
   const artifacts = macArtifacts(distDir, version);
@@ -348,15 +350,19 @@ check(`every macOS app and dmg of this version is signed with the Developer ID o
     note(`no macOS artifacts for ${version} in ${distDir}; signing-identity gate has nothing to read`);
     return;
   }
-  const found = developerIdProblems(artifacts, distDir);
-  if (found.problems.length > 0) throw new Error(`${signingRefusal(found)} Every download of this would open as "LumenBox is damaged": do not publish it.`);
-  for (const artifact of artifacts) note(`${artifact.path.slice(distDir.length + 1)}: Developer ID, team ${DEVELOPER_ID_TEAM}, verifies deep and strict`);
+  const found = signatureProblems(artifacts, distDir, signing);
+  if (found.problems.length > 0) throw new Error(`${signingRefusal(found)} Do not publish these artifacts.`);
+  for (const artifact of artifacts) note(`${artifact.path.slice(distDir.length + 1)}: ${identity}, verifies deep and strict`);
 });
 
 check("every macOS app and dmg of this version is notarized and stapled", () => {
   const artifacts = macArtifacts(distDir, version);
   if (artifacts.length === 0) {
     note(`no macOS artifacts for ${version} in ${distDir}; notarization gate skipped`);
+    return;
+  }
+  if (signing.mode === "adhoc") {
+    note("Ad-hoc signing — notarization gate skipped; Gatekeeper may block first open");
     return;
   }
   if (process.env.RELEASE_CHECK_SKIP_NOTARIZE === "1") {
