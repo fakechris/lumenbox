@@ -79,6 +79,11 @@ test("links only the active box workspace in prose and inline code, leaving link
   });
   vm.runInContext(NEXT_CHAT_PATH_LINKIFIER_JS, context);
 
+  const ordinary = element("div", text("An ordinary reply with no workspace path."));
+  vm.runInContext("linkifyWorkspacePaths(ordinary, 'personal')", Object.assign(context, { ordinary }));
+  await settle();
+  assert.deepEqual(requests, [], "ordinary chat text does not request a workspace root");
+
   const external = element("a", text("https://example.test/report"));
   external.href = "https://example.test/report";
   const spacedPath = "/home/box/work/examples/demo/annual.v2 report (draft 47).md";

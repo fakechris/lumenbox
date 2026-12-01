@@ -5,7 +5,9 @@ var workspacePathRootRequests = new Map();
 function linkifyWorkspacePaths(target, boxId) {
   if (!target || !boxId || typeof openSandboxFile !== "function") return;
   var textNodes = workspacePathTextNodes(target);
-  if (textNodes.length === 0) return;
+  if (textNodes.length === 0 || !textNodes.some(function (textNode) {
+    return workspacePathCandidate(textNode.nodeValue || "");
+  })) return;
   workspacePathRoot(boxId).then(function (root) {
     if (!root || target.isConnected === false) return;
     var agent = next.agents[chat.agentId];
@@ -53,6 +55,18 @@ function workspacePathTextNodes(target) {
   }
   visit(target);
   return nodes;
+}
+
+function workspacePathCandidate(text) {
+  for (var start = 0; start < text.length; start++) {
+    if (text.charAt(start) !== "/") continue;
+    var before = start > 0 ? text.charAt(start - 1) : "";
+    if (before && !workspacePathBoundary(before)) continue;
+    var slash = text.indexOf("/", start + 1);
+    if (slash <= start + 1 || slash + 1 >= text.length) continue;
+    if (text.charAt(slash + 1) !== "/" && !/\\s/.test(text.charAt(slash + 1))) return true;
+  }
+  return false;
 }
 
 function workspacePathContains(target, node) {
