@@ -191,7 +191,7 @@ function bubble(entry, bare) {
   var msgKey = isFoldable ? ((entry.causedBy && entry.causedBy[0]) || (entry.at ? entry.at + ":" + entry.text.slice(0, 32) : entry.text.slice(0, 64))) : "";
   var expandedMap = typeof chat !== "undefined" && chat.expandedMsgs ? chat.expandedMsgs : null;
   var isExpanded = !!(isFoldable && expandedMap && expandedMap[msgKey]);
-  var baseCls = entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
+  var baseCls = isRoutineBrief ? "msg-scheduled-hint" : entry.role === "user" ? (entry.unread ? "msg-me unread" : "msg-me") : "msg";
   var node = el("div", isFoldable && !isExpanded ? baseCls + " msg-folded" : baseCls);
   var pathContent = node;
   if (!bare) node.tabIndex = 0; // reachable by keyboard, so its tools are too
@@ -236,7 +236,7 @@ function bubble(entry, bare) {
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
   // Where a request came from when it was not typed here: the chat it arrived through, or a routine.
-  if (entry.source) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
+  if (entry.source && !isRoutineBrief) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
   // What a Tell carried (INV-1853): each file a card that downloads it, from the box or from the task's kept copy.
   (entry.files || []).forEach(function (file) {
     var card = el("a", "file", file.name);
