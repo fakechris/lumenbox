@@ -28,7 +28,7 @@ process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
 
 function home(t: { after(fn: () => void): void }, env: Record<string, string | undefined>): string {
   const dir = mkdtempSync(join(tmpdir(), "first-screen-"));
-  const all = { AGENTBOX_HOME: dir, AGENTBOX_BOX_BACKEND: undefined, AGENTBOX_K8S_NAMESPACE: undefined, ...env };
+  const all = { AGENTBOX_HOME: dir, AGENTBOX_BOX_BACKEND: undefined, AGENTBOX_K8S_NAMESPACE: undefined, AGENTBOX_BOX_REGION: undefined, ...env };
   const previous = Object.fromEntries(Object.keys(all).map(key => [key, process.env[key]]));
   for (const [key, value] of Object.entries(all)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   t.after(() => {
@@ -137,7 +137,23 @@ for (const roster of ["recorded", "before editions"] as const) test(`INV-2311: t
   assert.match(steps, /Chat channel \(optional\) \| Connect DingTalk or Feishu/);
   const walked = screen.walk();
   assert.equal(walked.length, screen.steps.length, "every step has its one button");
+  assert.match(steps, /Choose region \| Choose region and timezone[\s\S]+Your sandbox/);
+  assert.deepEqual(walked.find(to => to.pane === "boxes"), { pane: "boxes" });
   for (const to of walked) await assertNoRefusal(request, undefined, screen, to);
+
+  const saved = await request("/api/config", undefined, { boxRegion: "cn", boxTimezone: "Asia/Shanghai" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.recreateNeeded, true);
+  assert.equal((await request("/api/setup")).data.region, true);
+  assert.ok(!(await firstScreenOf(request, undefined)).steps.some(step => step.includes("Choose region")));
+  for (const [body, code] of [[{ boxRegion: "other" }, "box-region-invalid"], [{ boxTimezone: "../../etc/passwd" }, "box-timezone-invalid"]] as const) {
+    const invalid = await request("/api/config", undefined, body);
+    assert.deepEqual([invalid.status, invalid.data.code], [400, code]);
+  }
+  const config = (await request("/api/config")).data.config;
+  assert.deepEqual([config.boxRegion, config.boxTimezone], ["cn", "Asia/Shanghai"]);
+  assert.equal((await request("/api/config", undefined, { boxRegion: null, boxTimezone: null })).status, 200);
+  assert.equal((await request("/api/setup")).data.region, false);
 });
 
 test("INV-2311: an organisation's Admin and member — each their own sandbox; the member's list has no button for the model; no button refuses", async (t) => {
@@ -147,6 +163,8 @@ test("INV-2311: an organisation's Admin and member — each their own sandbox; t
   assert.equal(JSON.parse(readFileSync(join(process.env.AGENTBOX_HOME!, "principals.json"), "utf8")).installation, undefined, "a server's roster from before editions is not rewritten (INV-2423)");
   for (const screen of [admin, member]) {
     assert.equal(screen.setup.edition, "organisation");
+    assert.equal(screen.setup.region, undefined, "the Docker region setting cannot configure Kubernetes");
+    assert.ok(!screen.steps.some(step => step.includes("Choose region")));
     assert.equal(screen.headings.length, 1, "their own sandbox only: not the installation's, not the other person's");
     assert.match(screen.headings[0]!, /^Your sandbox · (Ready|Failed)$/);
     assert.equal(screen.agents.length, 1, "their one agent under it");
@@ -185,7 +203,7 @@ test("INV-2311: a member whose sandbox failed is told why in plain words, and Tr
   // Being prepared: the same person a moment earlier.
   const preparing = firstScreen.sandboxesOf([], { edition: "organisation", admin: false, own: "default", starting: false, failed: "", docker: "", auto: { state: "preparing" } });
   assert.deepEqual(preparing.map(box => [box.yours, box.state, box.act]), [[true, "preparing", undefined]]);
-  const steps = firstScreen.gettingStartedOf({ admin: false, key: true, door: false, yours: preparing[0], quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false });
+  const steps = firstScreen.gettingStartedOf({ admin: false, key: true, door: false, yours: preparing[0], quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false, region: true });
   assert.deepEqual(steps.map(step => [step.key, step.state, step.act]), [["sandbox", "preparing", undefined]], "progress, no button, and no agent step before there is an agent");
 });
 
@@ -197,7 +215,7 @@ test("INV-2311: state words are four, a failed sandbox always has its reason and
   assert.deepEqual(theirs.map(box => [box.name, box.state, box.reason, box.act]), [["Alice's", "failed", "noAnswer", undefined], ["Grok Bot", "stopped", undefined, undefined]]);
   assert.deepEqual(firstScreen.sandboxesOf([{ id: "default", name: "Default", connected: true }, { id: "tc", name: "this-computer", kind: "host", connected: true, members: [] }], facts).map(box => box.name), ["Default"], "a box nobody may use — this computer's native environment — has no heading");
   for (const raw of ["ImagePullBackOff", "0/3 nodes: Insufficient memory", "connect ECONNREFUSED", "exit 137"]) assert.ok(tr(`ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, "en") !== `ui.first.why.${firstScreen.sandboxReasonOf(raw)}`, raw);
-  const member = { admin: false, key: true, door: false, quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false };
+  const member = { admin: false, key: true, door: false, quota: false, canCreate: false, readyOnce: false, agent: undefined, opened: false, region: true };
   const model = (admin: boolean) => firstScreen.gettingStartedOf({ ...member, admin, key: false, yours: undefined, door: true }).map(step => [step.words, step.act?.to]);
   assert.deepEqual([model(true), model(false)], [[["ui.first.model.none", { pane: "model" }]], [["ui.first.model.member", undefined]]], "an Admin opens Settings → Model; a member is told, with nothing to press");
   assert.deepEqual(firstScreen.gettingStartedOf({ ...member, yours: { id: "default", name: "", yours: true, state: "stopped" } }), [], "a member's stopped sandbox they cannot start is the sidebar's to say");

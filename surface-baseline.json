@@ -1522,6 +1522,8 @@
   "config/baseUrl": "string, optional",
   "config/boxCpus": "string, optional",
   "config/boxImage": "string, optional",
+  "config/boxRegion": "\"cn\" | \"global\", optional",
+  "config/boxTimezone": "string, optional",
   "config/boxes": "Record<string, { access: BoxAccess; group?: string }>, optional",
   "config/channelAllow": "string[], optional",
   "config/connectorVersions": "Record<string, string>, optional",
