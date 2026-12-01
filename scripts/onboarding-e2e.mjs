@@ -192,7 +192,8 @@ export function summarize(steps) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function sh(command, args, options = {}) {
-  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
+  const env = options.env ?? (command === "docker" ? cleanEnv(process.env, {}) : undefined);
+  return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options, ...(env ? { env } : {}) }).trim();
 }
 
 function shOk(command, args, options = {}) {
