@@ -76,6 +76,7 @@ function openReviewPane(refLabel) {
   screen2.open = true;
   screen2.tab = "review";
   screen2.reviewRef = refLabel || "";
+  screen2.reviewSig = "";
   renderScreen();
 }
 
@@ -94,12 +95,13 @@ function renderEntityPills(node, text) {
   node.appendChild(strip);
 }
 
-/** Collects file diffs recorded on edit_file tool steps in the open conversation. */
+/** Collects completed, non-error file diffs recorded on edit_file tool steps in the open conversation. */
 function collectThreadDiffs() {
   var byPath = {}, order = [];
   (chat.entries || []).forEach(function (entry) {
     if (entry.kind !== "tools") return;
     (entry.tools || []).forEach(function (tool) {
+      if (tool.isError || tool.result === undefined) return;
       if (!tool.diff || !tool.diff.lines || !tool.diff.lines.length) return;
       var path = tool.diff.path || tool.name || "";
       if (!byPath[path]) { byPath[path] = { path: path, lines: [] }; order.push(path); }
@@ -115,36 +117,75 @@ function countDiffStats(lines) {
   return { add: add, del: del };
 }
 
-/** Structured Review tab in the right pane: summary, logical walkthrough parts, and collapsible file diffs (INV-2547). */
+/** Resolves a clicked entity reference against the agent's tasks so unrelated work is never shown under it. */
+function matchReviewTask(mine, ref) {
+  if (!ref) {
+    return mine.filter(function (row) { return row.report || (row.deliverables && row.deliverables.length); })[0] || mine[0] || null;
+  }
+  var needle = String(ref).toLowerCase();
+  return mine.filter(function (row) {
+    var partsText = row.report && row.report.parts ? row.report.parts.map(function (p) { return p.text || ""; }).join(" ") : "";
+    var haystack = [row.id, row.title, row.description, row.report && row.report.note, partsText].join(" ").toLowerCase();
+    return haystack.indexOf(needle) >= 0;
+  })[0] || null;
+}
+
+/** Stable signature for the Review tab so streaming chat deltas do not tear down expanded files or scroll position. */
+function reviewSignature(agent) {
+  var mine = (next.rows || []).filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var target = matchReviewTask(mine, screen2.reviewRef || "");
+  var diffs = collectThreadDiffs();
+  var diffSig = diffs.map(function (f) { return f.path + ":" + f.lines.length; }).join("|");
+  var taskSig = target ? [target.id, target.updatedAt || "", target.report ? target.report.at || "" : "", (target.deliverables || []).length].join(":") : "";
+  return [agent ? agent.id : "", screen2.reviewRef || "", taskSig, diffSig].join("::");
+}
+
+/** Structured Review tab in the right pane: delivery report via reportBlock() and collapsible applied file diffs (INV-2547). */
 function reviewBlock(agent) {
   var box = el("div", "review-pane");
   var mine = (next.rows || []).filter(function (row) { return agent && row.assigneeId === agent.id; });
-  var latest = mine.filter(function (row) { return row.report || (row.deliverables && row.deliverables.length); })[0] || mine[0] || null;
+  var ref = screen2.reviewRef || "";
+  var target = matchReviewTask(mine, ref);
   var diffs = collectThreadDiffs();
 
-  if (screen2.reviewRef || latest) {
-    var head = el("div", "review-head");
-    head.appendChild(el("h3", "", screen2.reviewRef || (latest ? latest.title : "")));
-    if (latest && latest.report && latest.report.summary) {
-      head.appendChild(el("div", "why", clip(latest.report.summary, 180)));
+  if (ref && !target) {
+    var missHead = el("div", "review-head");
+    missHead.appendChild(el("h3", "", ref));
+    box.appendChild(missHead);
+    box.appendChild(el("p", "why", t("ui.next.review.noMatch", { ref: ref })));
+    if (diffs.length || mine.length) {
+      var showAll = el("button", "act", t("ui.next.review.showAll"));
+      showAll.type = "button";
+      showAll.addEventListener("click", function () { openReviewPane(""); });
+      box.appendChild(showAll);
     }
+    return box;
+  }
+
+  if (ref || target) {
+    var head = el("div", "review-head");
+    head.appendChild(el("h3", "", ref || (target ? target.title : "")));
     box.appendChild(head);
   }
 
-  if (latest && latest.report && (latest.report.body || latest.report.summary)) {
+  var hasReport = !!(target && target.report && ((target.report.parts && target.report.parts.length) || target.report.note));
+  if (hasReport) {
     var sec = el("section", "review-section");
     sec.appendChild(el("h4", "", t("ui.next.review.analysis")));
-    sec.appendChild(el("div", "review-summary", latest.report.body || latest.report.summary));
+    if (typeof reportBlock === "function") sec.appendChild(reportBlock(target.report, typeof REPORT_ORDER !== "undefined" ? REPORT_ORDER : ["result", "verification", "limits"]));
+    else sec.appendChild(el("div", "review-summary", target.report.note || ""));
     box.appendChild(sec);
   }
 
   if (diffs.length) {
     var filesSec = el("section", "review-section");
+    var openMap = (screen2 && screen2.reviewOpen) || {};
     filesSec.appendChild(el("h4", "", t("ui.next.review.changes", { n: diffs.length })));
     diffs.forEach(function (file, index) {
       var stats = countDiffStats(file.lines);
       var details = el("details", "diff-file");
-      if (index === 0) details.open = true;
+      details.open = openMap[file.path] !== undefined ? !!openMap[file.path] : index === 0;
+      details.addEventListener("toggle", function () { if (screen2 && screen2.reviewOpen) screen2.reviewOpen[file.path] = details.open; });
       var sum = el("summary", "");
       sum.appendChild(el("span", "diff-path", file.path));
       if (stats.add) sum.appendChild(el("span", "diff-add-stat", "+" + stats.add));
@@ -163,18 +204,19 @@ function reviewBlock(agent) {
     box.appendChild(filesSec);
   }
 
-  if (latest && latest.deliverables && latest.deliverables.length) {
+  var hasDeliverables = !!(target && target.deliverables && target.deliverables.length);
+  if (hasDeliverables) {
     var delSec = el("section", "review-section");
-    delSec.appendChild(el("h4", "", t("ui.next.review.deliverables", { n: latest.deliverables.length })));
-    latest.deliverables.forEach(function (file) {
+    delSec.appendChild(el("h4", "", t("ui.next.review.deliverables", { n: target.deliverables.length })));
+    target.deliverables.forEach(function (file) {
       var link = el("a", "file", file.name);
-      link.href = "/api/tasks/deliverable?task=" + encodeURIComponent(latest.id) + "&id=" + encodeURIComponent(file.id);
+      link.href = "/api/tasks/deliverable?task=" + encodeURIComponent(target.id) + "&id=" + encodeURIComponent(file.id);
       delSec.appendChild(link);
     });
     box.appendChild(delSec);
   }
 
-  if (!box.childNodes.length || (!diffs.length && !(latest && (latest.report || (latest.deliverables && latest.deliverables.length))))) {
+  if (!diffs.length && !hasReport && !hasDeliverables) {
     box.appendChild(el("p", "empty", t("ui.next.review.empty")));
   }
   return box;

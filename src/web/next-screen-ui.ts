@@ -6,7 +6,7 @@
  * button in the conversation's header, and the same desktop and file endpoints the classic page uses.
  */
 export const NEXT_SCREEN_JS = `
-var screen2 = { open: false, tab: "desktop", box: "", dir: "", root: "", entries: [], error: "", mine: {}, recording: {}, pinned: {}, preview: "", text: null, reviewRef: "" };
+var screen2 = { open: false, tab: "desktop", box: "", dir: "", root: "", entries: [], error: "", mine: {}, recording: {}, pinned: {}, preview: "", text: null, reviewRef: "", reviewOpen: {}, reviewSig: "" };
 
 /** The sandbox the open agent lives in: the one its Desktop tab shows, so both tabs ask the server about the same one (INV-2493). */
 function screenBox() { var agent = next.agents[chat.agentId]; return (agent && agent.boxId) || boxes.own || ""; }
@@ -128,7 +128,12 @@ function renderScreen() {
   if (!shown) { body.replaceChildren(); return; }
   document.querySelectorAll("[data-screen]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab)); });
   if (screen2.tab === "review") {
+    var sig = typeof reviewSignature === "function" ? reviewSignature(agent) : "";
+    if (body.firstChild && body.firstChild.className === "review-pane" && screen2.reviewSig === sig) return;
+    var savedScroll = body.scrollTop || 0;
+    screen2.reviewSig = sig;
     body.replaceChildren(typeof reviewBlock === "function" ? reviewBlock(agent) : el("p", "empty", t("ui.next.review.empty")));
+    body.scrollTop = savedScroll;
     return;
   }
   if (screen2.tab === "files") {

@@ -2518,53 +2518,86 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   msg.kids[0]!.kids[0]!.press!();
   assert.deepEqual(openedRefs, ["lumenbox#1000"]);
 
-  // 3. Review pane: empty state vs populated report + diffs + deliverables.
-  const screen2 = { open: true, tab: "review", reviewRef: "" };
+  // 3. Review pane: empty state, unmatched ref explicit notice, real delivery-report schema via reportBlock(), applied-only diffs, and stable signature across redraws.
+  const screen2 = { open: true, tab: "review", reviewRef: "", reviewOpen: {} as Record<string, boolean>, reviewSig: "" };
   const reviewGlobals: Record<string, unknown> = {
     el: makeEl, t, clip: (s: string) => s, screen2,
+    REPORT_ORDER: ["result", "verification", "limits"],
+    reportBlock: (report: { note?: string; parts?: Array<{ key: string; text: string }> }) => makeEl("div", "parts", report.parts ? report.parts.map(p => p.text).join(" | ") : (report.note || "")),
+    openReviewPane: (ref: string) => { screen2.reviewRef = ref; },
     chat: { entries: [] }, next: { rows: [] },
   };
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
   reviewGlobals.countDiffStats = pageFunction("countDiffStats", reviewGlobals);
+  reviewGlobals.matchReviewTask = pageFunction("matchReviewTask", reviewGlobals);
+  reviewGlobals.reviewSignature = pageFunction("reviewSignature", reviewGlobals);
   const reviewBlock = pageFunction("reviewBlock", reviewGlobals) as (agent: unknown) => Fake;
 
   const emptyReview = reviewBlock({ id: "ada", name: "Ada" });
   assert.equal(emptyReview.kids[0]!.text, "ui.next.review.empty");
 
-  screen2.reviewRef = "lumenbox#1000";
   reviewGlobals.next = {
-    rows: [{
-      id: "t1", assigneeId: "ada", title: "Ship review pane",
-      report: { summary: "Adds right-hand diff walkthrough", body: "Detailed analysis text" },
-      deliverables: [{ id: "d1", name: "report.md" }],
-    }],
+    rows: [
+      { id: "t0", assigneeId: "ada", title: "Unrelated task", report: { at: "2026-12-01T00:00:00Z", by: "ada", note: "Old note" } },
+      {
+        id: "t1", assigneeId: "ada", title: "Ship lumenbox#1000 review pane",
+        report: {
+          at: "2026-12-01T01:00:00Z", by: "ada", note: "Adds right-hand diff walkthrough",
+          parts: [{ key: "result", text: "Delivered review tab" }, { key: "verification", text: "552 tests pass" }],
+        },
+        deliverables: [{ id: "d1", name: "report.md" }],
+      },
+    ],
   };
   reviewGlobals.chat = {
     entries: [{
       kind: "tools",
-      tools: [{
-        name: "edit_file",
-        diff: {
-          path: "src/web/next-review-ui.ts",
-          lines: [
-            { op: " ", text: "const x = 1;" },
-            { op: "-", text: "return x;" },
-            { op: "+", text: "return x + 1;" },
-            { op: "+", text: "// done" },
-          ],
+      tools: [
+        {
+          name: "edit_file", result: "denied", isError: true,
+          diff: { path: "src/web/failed.ts", lines: [{ op: "+", text: "should not appear" }] },
         },
-      }],
+        {
+          name: "edit_file", // incomplete (no result)
+          diff: { path: "src/web/pending.ts", lines: [{ op: "+", text: "not applied yet" }] },
+        },
+        {
+          name: "edit_file", result: "ok", isError: false,
+          diff: {
+            path: "src/web/next-review-ui.ts",
+            lines: [
+              { op: " ", text: "const x = 1;" },
+              { op: "-", text: "return x;" },
+              { op: "+", text: "return x + 1;" },
+              { op: "+", text: "// done" },
+            ],
+          },
+        },
+      ],
     }],
   };
+
+  // Unmatched ref does not misattribute another task's contents; offers Show all button.
+  screen2.reviewRef = "other/repo#999";
+  const unmatched = reviewBlock({ id: "ada", name: "Ada" });
+  assert.equal(unmatched.kids[0]!.kids[0]!.text, "other/repo#999");
+  assert.equal(unmatched.kids[1]!.text, "ui.next.review.noMatch(other/repo#999)");
+  assert.equal(unmatched.kids[2]!.text, "ui.next.review.showAll");
+
+  // Matching ref binds to t1 (not t0), renders real report parts via reportBlock, and excludes failed/incomplete edits.
+  screen2.reviewRef = "lumenbox#1000";
   const filled = reviewBlock({ id: "ada", name: "Ada" });
   assert.equal(filled.kids[0]!.kids[0]!.text, "lumenbox#1000");
-  assert.equal(filled.kids[1]!.kids[1]!.text, "Detailed analysis text");
+  assert.equal(filled.kids[1]!.kids[1]!.text, "Delivered review tab | 552 tests pass");
+  assert.equal(filled.kids[2]!.kids.length, 2, "only the 1 applied diff file (heading + 1 details), excluding error & pending edits");
   const diffDetails = filled.kids[2]!.kids[1]!;
   assert.equal(diffDetails.cls, "diff-file");
   assert.deepEqual(diffDetails.kids[0]!.kids.map(k => k.text), ["src/web/next-review-ui.ts", "+2", "-1"]);
   const deliverableLink = filled.kids[3]!.kids[1]! as Fake & { href?: string };
   assert.equal(deliverableLink.text, "report.md");
   assert.equal(deliverableLink.href, "/api/tasks/deliverable?task=t1&id=d1");
+  const sig1 = (reviewGlobals.reviewSignature as (a: unknown) => string)({ id: "ada" });
+  assert.equal(sig1, (reviewGlobals.reviewSignature as (a: unknown) => string)({ id: "ada" }), "signature stays stable across unrelated renders");
 
   // 4. Local host status tag in renderLocalBand + CLI fallback in remote folder ask card.
   const band = Object.assign(makeEl("div"), { hidden: false, replaceChildren() { band.kids.length = 0; } });
