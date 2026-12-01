@@ -9,6 +9,7 @@ function fileTypeKind(name, type) {
   if (hasExt(["md", "markdown", "mdown", "mkd", "mdx"])) return "markdown";
   if (hasExt(["png", "jpg", "jpeg", "jfif", "gif", "webp", "svg", "bmp", "ico", "avif", "heic", "jxl", "psd", "tif", "tiff"])) return "image";
   if (ext === "pdf") return "pdf";
+  if (hasExt(["txt", "text", "log"])) return "text";
   if (hasExt(["doc", "docx", "docm", "odt", "rtf", "pages"])) return "document";
   if (hasExt(["xls", "xlsx", "xlsm", "xlsb", "ods", "csv", "tsv", "numbers"])) return "spreadsheet";
   if (hasExt(["ppt", "pptx", "pptm", "pps", "ppsx", "potx", "odp", "key"])) return "presentation";
@@ -16,7 +17,7 @@ function fileTypeKind(name, type) {
   if (hasExt(["mp4", "mov", "webm", "mkv", "avi", "mpeg", "mpg", "m4v", "wmv", "flv", "3gp"])) return "video";
   if (hasExt(["tar", "zip", "tgz", "gz", "bz2", "xz", "7z", "rar", "zst", "lz", "lz4", "lzma", "cab", "arj", "iso"])) return "archive";
   if (hasExt([
-    "txt", "text", "log", "json", "jsonl", "ndjson", "yaml", "yml", "xml", "html", "css", "scss",
+    "json", "jsonl", "ndjson", "yaml", "yml", "xml", "html", "css", "scss",
     "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "pyi", "sh", "bash", "zsh", "fish", "sql",
     "toml", "ini", "env", "conf", "cfg", "properties", "go", "rs", "java", "kt", "c", "h",
     "cpp", "hpp", "cs", "rb", "php", "swift", "dart", "vue", "svelte", "graphql", "proto", "diff", "patch",
@@ -38,6 +39,7 @@ function fileTypeIcon(name, type) {
     video: '<rect x="1.5" y="3" width="9.7" height="10" rx="1.2"/><path d="m11.2 6 3.3-1.7v7.4L11.2 10zM5.2 5.5v5l3.8-2.5z"/>',
     archive: '<path d="M2 4h12v9.5H2zM1.5 2.5h13v2h-13zM6.5 4.5v2h3v-2M8 6.5v1.1M8 9v.8M8 11v.8"/>',
     code: '<path d="M3.2 1.5h6.1L13 5.2v9.3H3.2zM9.3 1.5v3.7H13"/><path d="m6.7 7.7-1.5 1.5 1.5 1.5M9.4 7.7l1.5 1.5-1.5 1.5"/>',
+    text: '<path d="M3.2 1.5h6.1L13 5.2v9.3H3.2zM9.3 1.5v3.7H13"/><path d="M5 7.2h6M8 7.2v3.1M5 12h6"/>',
     generic: '<path d="M3.2 1.5h6.1L13 5.2v9.3H3.2zM9.3 1.5v3.7H13"/><path d="M5.2 8h5.6M5.2 10h5.6M5.2 12h3.5"/>'
   };
   var icon = el("span", "file-type-icon file-type-icon--" + kind);

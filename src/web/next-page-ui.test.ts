@@ -79,8 +79,12 @@ test("Files opens in the main view and downloads from the selected box", async (
   const node = (tag: string, cls = "", text = "") => ({
     tag, cls, text, kids: [] as unknown[], classList: { add() {} },
     appendChild(child: unknown) { this.kids.push(child); },
-    prepend(child: unknown) { this.kids.unshift(child); },
-    addEventListener(event: string, run: () => void) { if (event === "click") clicks.set(text, run); },
+    addEventListener(event: string, run: () => void) {
+      if (event === "click") {
+        const childText = this.kids.map((child: unknown) => (child as { text?: string }).text || "").find(Boolean);
+        clicks.set(text || childText || "", run);
+      }
+    },
     setAttribute() {},
   });
   let view = node("main");
@@ -99,6 +103,7 @@ test("Files opens in the main view and downloads from the selected box", async (
   pending[0]!.resolve({ root: "/work", path: "/work", entries: [{ name: "private.md", type: "file", size: 1 }] });
   pending[1]!.resolve({ root: "/work", path: "/work", entries: [
     { name: "one turn.md", type: "file", size: 47 },
+    { name: "readme-47.txt", type: "file", size: 48 },
     { name: "picture-47.png", type: "file", size: 48 },
     { name: "letter-47.docx", type: "file", size: 49 },
     { name: "budget-47.xlsx", type: "file", size: 50 },
@@ -125,7 +130,7 @@ test("Files opens in the main view and downloads from the selected box", async (
   assert.ok(clicks.has("archive-link/"), "an in-root directory alias is a folder button, not a download");
   clicks.get("archive-link/")!();
   assert.equal(pending[2]!.path, "/api/files?boxId=shared&dir=%2Fwork%2Farchive-link");
-  for (const kind of ["directory", "markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "generic"]) {
+  for (const kind of ["directory", "markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic"]) {
     assert.match(fileList, new RegExp("file-type-icon--" + kind), "standalone Files draws the " + kind + " icon");
   }
   const kindOf = (name: string, type: string) => vm.runInContext("fileTypeKind(" + JSON.stringify(name) + ", " + JSON.stringify(type) + ")", context);
@@ -133,8 +138,8 @@ test("Files opens in the main view and downloads from the selected box", async (
     kindOf("guide-47.markdown", "file"), kindOf("image-47.avif", "file"), kindOf("letter-47.odt", "file"),
     kindOf("budget-47.tsv", "file"), kindOf("deck-47.key", "file"), kindOf("manual-47.pdf", "file"),
     kindOf("sound-47.wav", "file"), kindOf("clip-47.webm", "file"), kindOf("archive-47.7z", "file"),
-    kindOf("source-47.rs", "file"), kindOf("unknown-47.bin", "file"), kindOf("directory-47.md", "directory"),
-  ], ["markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "generic", "directory"]);
+    kindOf("source-47.rs", "file"), kindOf("readme-47.txt", "file"), kindOf("unknown-47.bin", "file"), kindOf("directory-47.md", "directory"),
+  ], ["markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic", "directory"]);
 });
 
 test("automation refresh shows discovery, ignores an old response and renders the new paused routine", async () => {
@@ -1652,18 +1657,21 @@ test("sandbox file links open in the current conversation's Files pane with rend
   fileListPage.screen2.entries = [
     { name: "folder-47", type: "directory" },
     { name: "note-47.md", type: "file", size: 47 },
+    { name: "readme-47.txt", type: "file", size: 48 },
     { name: "image-47.png", type: "file", size: 48 },
     { name: "manual-47.pdf", type: "file", size: 49 },
   ];
   const fileListView = fileListPage.ui.filesBlock() as FakeNode, fileListText = JSON.stringify(fileListView);
-  for (const kind of ["directory", "markdown", "image", "pdf"]) {
+  for (const kind of ["directory", "markdown", "text", "image", "pdf"]) {
     assert.match(fileListText, new RegExp("file-type-icon--" + kind), "sandbox Files draws the " + kind + " icon");
   }
   assert.deepEqual([
     fileListPage.ui.fileTypeKind("guide-47.md", "file"),
+    fileListPage.ui.fileTypeKind("readme-47.txt", "file"),
+    fileListPage.ui.fileTypeKind("source-47.ts", "file"),
     fileListPage.ui.fileTypeKind("unknown-47.bin", "file"),
     fileListPage.ui.fileTypeKind("folder-47", "directory"),
-  ], ["markdown", "generic", "directory"]);
+  ], ["markdown", "text", "code", "generic", "directory"]);
   const folderRow = find(fileListView, item => item.tag === "button" && item.kids.some(child => child.text === "folder-47/"))!;
   folderRow.events.click!();
   assert.equal(fileListPage.listings[0]!.url, "/api/files?boxId=box-a&dir=%2Fwork%2Ffolder-47", "folder icon leaves directory navigation intact");

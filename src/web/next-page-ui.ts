@@ -388,7 +388,7 @@ body.electron-mac .side { padding-top: 40px; }
 .needbox .acts { margin-top: 10px; flex-wrap: wrap; }
 .needbox textarea { width: 100%; margin-top: 10px; min-height: 64px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; font: inherit; background: var(--surface); }
 .file { display: flex; justify-content: space-between; gap: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 6px 0; font-size: 13px; text-decoration: none; }
-.file span:last-child { color: var(--muted); flex: none; }
+.file .file-size { color: var(--muted); flex: none; }
 .file-type-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; color: var(--muted); }
 .file-type-icon svg { display: block; width: 18px; height: 18px; }
 .file .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -61,8 +61,9 @@ function renderFiles(view) {
     entries.forEach(function (entry) {
       var path = folder.replace(/\\/$/, "") + "/" + entry.name;
       if (workFileType(entry) === "directory") {
-        var open = el("button", "file", entry.name + "/");
-        open.prepend(fileTypeIcon(entry.name, "directory"));
+        var open = el("button", "file");
+        open.appendChild(fileTypeIcon(entry.name, "directory"));
+        open.appendChild(el("span", "file-name", entry.name + "/"));
         open.addEventListener("click", function () { readWorkFiles(active.id, path); render(); });
         list.appendChild(open);
       } else {
