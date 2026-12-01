@@ -1,6 +1,6 @@
-import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
+import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { governanceResources } from "./work-governance-resources.ts";
 import { governanceRoute } from "./work-governance-routes.ts";
 import { surfaceActionWork } from "../host/surface-action.ts";
