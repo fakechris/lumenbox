@@ -11,6 +11,8 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import type { ForkChild, ForkStatus } from "../host/fork-events.ts";
 import { cancelForkById } from "../host/fork-tool.ts";
 import type { PendingWork } from "../host/pending-work.ts";
+import type { UsageRecord } from "../host/usage.ts";
+import { type ForkMode, type ForkUsageBreakdown, summariseForkUsage } from "../host/worktree-isolation.ts";
 import { apiError } from "./api-error.ts";
 import type { ConversationLive, ConversationLiveState } from "./conversation-live.ts";
 
@@ -28,14 +30,26 @@ export interface ForkSummaryView {
   doNotTouch?: string[];
   doneWhen?: string;
   forwardedRequest?: string;
+  mode?: ForkMode;
+  model?: string;
+  worktreeBranch?: string;
+  worktreePath?: string;
+  worktreeStatus?: string;
+  tokens?: number;
+  calls?: number;
   startedAt: string;
   lastAt: string;
   stepsCount: number;
   doing?: string | Record<string, string>;
 }
 
-/** Projects one `ForkChild` plus optional live step state into the wire shape `next-ui` reads. */
-export function serializeForkSummary(fork: ForkChild, live?: ConversationLiveState | null): ForkSummaryView {
+/** Projects one `ForkChild` plus optional live step state and usage into the wire shape `next-ui` reads. */
+export function serializeForkSummary(
+  fork: ForkChild,
+  live?: ConversationLiveState | null,
+  usage?: ForkUsageBreakdown
+): ForkSummaryView {
+  const model = usage?.model ?? fork.model;
   return {
     id: fork.id,
     child: fork.child,
@@ -50,6 +64,12 @@ export function serializeForkSummary(fork: ForkChild, live?: ConversationLiveSta
     ...(fork.doNotTouch !== undefined ? { doNotTouch: fork.doNotTouch } : {}),
     ...(fork.doneWhen !== undefined ? { doneWhen: fork.doneWhen } : {}),
     ...(fork.forwardedRequest !== undefined ? { forwardedRequest: fork.forwardedRequest } : {}),
+    ...(fork.mode !== undefined ? { mode: fork.mode } : {}),
+    ...(model !== undefined && model !== "" ? { model } : {}),
+    ...(fork.worktreeBranch !== undefined ? { worktreeBranch: fork.worktreeBranch } : {}),
+    ...(fork.worktreePath !== undefined ? { worktreePath: fork.worktreePath } : {}),
+    ...(fork.worktreeStatus !== undefined ? { worktreeStatus: fork.worktreeStatus } : {}),
+    ...(usage !== undefined ? { tokens: usage.totalTokens, calls: usage.calls } : {}),
     startedAt: fork.steps[0]?.at ?? fork.lastAt,
     lastAt: fork.lastAt,
     stepsCount: fork.steps.length,
@@ -63,17 +83,20 @@ export function forksForConversation(
   live: ConversationLive,
   bus: Pick<AgentBus, "isActive">,
   agentId: string,
-  parentConversation: string
+  parentConversation: string,
+  usageRecords?: () => readonly UsageRecord[]
 ): ForkSummaryView[] {
   const children = pendingWork?.forks?.children(agentId) ?? [];
-  return children
-    .filter(fork => fork.parent === parentConversation)
-    .slice(-24)
-    .map(fork => {
-      const running = bus.isActive(agentId, fork.child);
-      const childLive = running ? live.snapshot(agentId, fork.child, [], true) : null;
-      return serializeForkSummary(fork, childLive);
-    });
+  const visible = children.filter(fork => fork.parent === parentConversation).slice(-24);
+  const byFork = new Map<string, ForkUsageBreakdown>();
+  if (visible.length > 0 && usageRecords !== undefined) {
+    for (const row of summariseForkUsage(usageRecords())) byFork.set(row.forkId, row);
+  }
+  return visible.map(fork => {
+    const running = bus.isActive(agentId, fork.child);
+    const childLive = running ? live.snapshot(agentId, fork.child, [], true) : null;
+    return serializeForkSummary(fork, childLive, byFork.get(fork.id));
+  });
 }
 
 export interface ForkUpdateEvent {
@@ -88,11 +111,13 @@ export function bindForkBroadcast(
   pendingWork: PendingWork | undefined,
   live: ConversationLive,
   bus: Pick<AgentBus, "isActive">,
-  broadcast: (event: ForkUpdateEvent) => void
+  broadcast: (event: ForkUpdateEvent) => void,
+  usageRecords?: () => readonly UsageRecord[]
 ): void {
   pendingWork?.forks?.onEvent((_event, fork) => {
     const childLive = bus.isActive(fork.agentId, fork.child) ? live.snapshot(fork.agentId, fork.child, [], true) : null;
-    broadcast({ type: "fork_update", agentId: fork.agentId, conversation: fork.parent, fork: serializeForkSummary(fork, childLive) });
+    const usage = usageRecords ? summariseForkUsage(usageRecords()).find(row => row.forkId === fork.id) : undefined;
+    broadcast({ type: "fork_update", agentId: fork.agentId, conversation: fork.parent, fork: serializeForkSummary(fork, childLive, usage) });
   });
 }
 
