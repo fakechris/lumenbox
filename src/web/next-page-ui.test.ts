@@ -1843,7 +1843,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
   }));
   await settle();
   const oldBoxError = oldBox.ui.filesBlock() as FakeNode;
-  assert.equal(find(oldBoxError, item => item.tag === "p" && item.text !== "ui.next.screen.filesNote")?.text, "err.work-browsing-needs-update");
+  assert.equal(find(oldBoxError, item => item.tag === "p" && item.text !== "ui.next.screen.filesNote")?.text, "Update the sandbox to browse subfolders in its work folder.");
   assert.equal(find(oldBoxError, item => item.text === "ui.next.screen.fileUnavailable"), undefined, "an explicit version requirement is not an offline Box");
   const traverseOnly = makeHarness();
   traverseOnly.ui.openSandboxFile("/work/private-47/report-47.txt");

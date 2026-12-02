@@ -106,7 +106,7 @@ function previewKind(name) {
 }
 
 function fileErrorText(code, status, fallback) {
-  if (code === "work-browsing-needs-update") return t("err.work-browsing-needs-update");
+  if (code === "work-browsing-needs-update") return fallback || t("ui.next.screen.previewFailed");
   if (code === "file-not-found" || status === 404) return t("ui.next.screen.fileNotFound");
   if (code === "file-access-denied" || status === 403) return t("ui.next.screen.fileAccessDenied");
   if (code === "file-unavailable" || code === "box-unavailable" || code === "box-not-running" || status === 503) return t("ui.next.screen.fileUnavailable");
