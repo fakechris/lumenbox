@@ -702,6 +702,29 @@ export const STEPS = [
       }, { forkId: c.workerId, started: c.s.workerStarted, followup: c.w.workerFollowup });
 
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
+      const viewport = c.page.viewportSize();
+      await c.page.setViewportSize({ width: 640, height: viewport.height });
+      await c.page.locator("#view").evaluate(node => node.scrollTo({ top: 0 }));
+      const jump = c.page.locator("#chat-jump");
+      await jump.waitFor({ state: "visible", timeout: 5000 });
+      c.workerJumpBeforeDrawer = await jump.isVisible();
+      await chip.click();
+      await c.page.locator(".fork-pane").waitFor({ state: "visible", timeout: 5000 });
+      c.workerJumpCoveredByDrawer = await jump.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return !!top && !!top.closest("#screen");
+      });
+      await c.page.locator("#screen-close").click();
+      await until(c.page, async () => c.page.locator("#screen").evaluate(node => node.hidden), 5000, 50);
+      await jump.waitFor({ state: "visible", timeout: 5000 });
+      c.workerJumpAfterClose = await jump.isVisible();
+      await jump.click();
+      await until(c.page, async () => c.page.locator("#view").evaluate(node =>
+        node.scrollHeight - node.scrollTop - node.clientHeight < 80), 5000, 50);
+      c.workerJumpWorksAfterClose = await c.page.locator("#view").evaluate(node =>
+        node.scrollHeight - node.scrollTop - node.clientHeight < 80);
+      await c.page.setViewportSize(viewport);
       await chip.click();
       await until(c.page, async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
       await until(c.page, async () => c.page.evaluate(() =>
@@ -753,6 +776,9 @@ export const STEPS = [
       ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
       ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
       ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
+      ...want(c.workerJumpBeforeDrawer === true, "Latest did not appear when the 640px chat was scrolled up"),
+      ...want(c.workerJumpCoveredByDrawer === true, "Latest remained above the full-screen worker drawer"),
+      ...want(c.workerJumpAfterClose === true && c.workerJumpWorksAfterClose === true, "Latest was not usable after closing the worker drawer"),
       ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
       ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
       ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),

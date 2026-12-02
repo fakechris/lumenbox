@@ -39,6 +39,9 @@ export const NEXT_FORK_CSS = `
 .bg-work-wait { flex: none; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
 .bg-work-hint { flex: none; font-size: 11.5px; color: var(--muted); }
 .fork-pane { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; height: 100%; }
+@media (max-width: 720px) {
+  .screen:not([hidden]):has(.fork-pane) { z-index: 4; }
+}
 .fork-pane-head { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .fork-pane-top { display: flex; align-items: center; gap: 8px; }
 .fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
