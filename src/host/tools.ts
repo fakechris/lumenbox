@@ -47,7 +47,7 @@ import type { AcpDelegates } from "./acp-delegate.ts";
 import { optionLabel } from "./ask-options.ts";
 import type { BundleStore } from "./bundles.ts";
 import { catalogMenu } from "./catalog.ts";
-import { type CreateBeside, createFromCatalog } from "./catalog-install.ts";
+import { type CreateBesideBatch, createFromCatalog } from "./catalog-install.ts";
 import { type Claims, heldElsewhere } from "./claims.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { deliveryInstructions, reportPath } from "./delegate-report.ts";
@@ -338,7 +338,7 @@ export interface ToolContext extends TellContext {
   /** Runs fan-out plans (INV-862). Absent means the Orchestrate tool answers that it is unavailable. */
   orchestrations?: Orchestrations;
   /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
-  createBeside?: CreateBeside;
+  createBesideBatch?: CreateBesideBatch;
   /** The MCP face (docs/33): routes a delegated engine may call the host's MCP tools through. */
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
@@ -4395,7 +4395,7 @@ export async function dispatchTool(
       if (from !== "") {
         return createFromCatalog({
           from, name: String(input.name ?? "").trim(), tags: askedTags, creator: context.agent, registry: context.registry,
-          greet: id => greetNewAgent(context, id), createBeside: context.createBeside,
+          greet: id => greetNewAgent(context, id), createBesideBatch: context.createBesideBatch,
         });
       }
 

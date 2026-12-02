@@ -661,27 +661,18 @@ test("drafts follow the exact agent and conversation, including explicit @ routi
   f.go("ada"); assert.equal(f.input.value, "");
 });
 
-test("an offline send preserves the exact draft and existing turn; retry uses the same Send (INV-2107)", async () => {
+test("navigator.onLine=false does not block a send to the reachable backend (INV-2625)", async () => {
   const f = chatComposerTest();
   const existingLive = { text: "Already responding" }, existingEntries = [{ text: "Already sent" }];
   f.chat.live = existingLive; f.chat.entries = existingEntries;
-  f.input.value = "  Retry this  "; f.navigator.onLine = false;
-  await f.press();
-  assert.equal(f.posts.length, 0, "the fetch is never attempted when the browser is already offline");
-  assert.equal(f.input.value, "  Retry this  ");
-  assert.equal(f.status.textContent, "ui.next.chat.sendOffline");
-  assert.equal(f.status.hidden, false);
-  assert.equal(f.chat.live, existingLive);
-  assert.equal(f.chat.entries, existingEntries);
-  f.go("rex"); assert.equal(f.status.hidden, true);
-  f.go("ada"); assert.equal(f.status.hidden, false);
-  f.navigator.onLine = true;
-  const retry = f.press(); await f.settle();
-  await f.press();
-  assert.equal(f.posts.length, 1);
+  f.input.value = "  Send to the reachable local backend  "; f.navigator.onLine = false;
+  const sent = f.press(); await f.settle();
+  assert.equal(f.posts.length, 1, "the browser's offline hint does not suppress the backend request");
+  assert.equal(f.posts[0]!.path, "/api/prompt");
+  assert.equal((f.posts[0]!.body as { text: string }).text, "Send to the reachable local backend");
   assert.equal(f.send.disabled, true);
-  assert.equal(f.input.value, "  Retry this  ", "the draft stays until acceptance");
-  f.posts[0]!.accept(); await retry;
+  assert.equal(f.input.value, "  Send to the reachable local backend  ", "the draft stays until acceptance");
+  f.posts[0]!.accept(); await sent;
   assert.equal(f.input.value, "");
   assert.equal(f.send.disabled, false);
   assert.equal(f.status.hidden, true);
@@ -866,12 +857,12 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
   assert.equal(typeof handlers["window:focus"], "function", "focusing the window is a return too");
 });
 
-test("a lost response is uncertain, and a late response cannot clear another chat's draft (INV-2107)", async () => {
+test("a real request failure while navigator.onLine=false keeps a recoverable draft (INV-2107, INV-2625)", async () => {
   const f = chatComposerTest();
-  f.input.value = "First message";
+  f.input.value = "First message"; f.navigator.onLine = false;
   const lost = f.press(); await f.settle();
+  assert.equal(f.posts.length, 1, "the request is attempted despite the offline hint");
   f.go("rex"); f.input.value = "Rex's draft";
-  f.navigator.onLine = false;
   f.posts[0]!.reject(new TypeError("Failed to fetch")); await lost;
   assert.equal(f.input.value, "Rex's draft");
   assert.equal(f.status.hidden, true);
@@ -938,6 +929,69 @@ function pageFunction(name: string, globals: Record<string, unknown>): (...args:
   }
   return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
 }
+
+test("staging invalidates a cached same-agent template before Settings is reopened", async () => {
+  const agentConfig = { forId: "cedar", template: { versions: [] as { version: number }[] } };
+  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", { agentConfig });
+  const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
+  const next = { view: "chat", agents: {} };
+  const root = { addEventListener() {} };
+  const nextStart = pageFunction("nextStart", {
+    getJson: () => new Promise(() => {}),
+    document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
+    window: { addEventListener() {} },
+    $: () => root,
+    location: { search: "" },
+    navigator: { userAgent: "" },
+    URLSearchParams,
+    next,
+    panel: { taskId: "", task: null },
+    settings: { pane: "" },
+    EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
+    readViewAddress() {}, panelStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, threadStart() {},
+    screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
+    refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
+    invalidateAgentTemplate,
+  });
+  nextStart();
+  assert.ok(eventStream.onmessage);
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "other" }), lastEventId: "" });
+  assert.deepEqual(agentConfig.template.versions, [], "another agent's template does not invalidate this cache");
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
+  assert.equal(agentConfig.template, null);
+
+  const agentConfigFor = pageFunction("agentConfigFor", { agentConfig, STANDING_NAMES: ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"] });
+  agentConfigFor("cedar");
+  assert.equal(agentConfig.template, null, "reopening the same agent retains the invalidated state");
+
+  type UiNode = {
+    tag: string; cls: string; text: string; kids: UiNode[]; href: string; disabled: boolean;
+    appendChild(child: UiNode): void; replaceChildren(...children: UiNode[]): void; addEventListener(event: string, handler: () => void): void;
+  };
+  const makeNode = (tag: string, cls = "", text = ""): UiNode => ({
+    tag, cls, text, kids: [], href: "", disabled: false,
+    appendChild(child) { this.kids.push(child); },
+    replaceChildren(...children) { this.kids = children; },
+    addEventListener() {},
+  });
+  const requests: string[] = [];
+  const templateFold = pageFunction("templateFold", {
+    agentConfig,
+    member: { id: "cedar" },
+    lazyFold: (_title: string, _key: string, draw: (body: UiNode) => void) => { const body = makeNode("div"); draw(body); return body; },
+    el: makeNode,
+    t: (key: string) => key,
+    getJson: (path: string) => { requests.push(path); return Promise.resolve({ versions: [{ version: 1, name: "Cedar", stagedAt: "2026-12-02T08:00:00Z" }] }); },
+    renderMember() {}, postJson() {}, toast() {}, failed() {}, fact: () => makeNode("div"), encodeURIComponent,
+  }) as (agent: { id: string; name: string }) => UiNode;
+  templateFold({ id: "cedar", name: "Cedar" });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ["/api/templates/mine?agent=cedar"]);
+  const content = templateFold({ id: "cedar", name: "Cedar" });
+  const nodes = (node: UiNode): UiNode[] => [node, ...node.kids.flatMap(nodes)];
+  assert.ok(nodes(content).some(node => node.text.includes("v1 · Cedar ·")));
+  assert.equal(nodes(content).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
+});
 
 test("opening Computers refreshes inventory even if the tab was already open", () => {
   const next = { view: "work" }, settings = { pane: "team" }, visits: string[] = [];
@@ -1676,6 +1730,73 @@ test("a template file is refused by kind and by size before it is sent; a zip go
   assert.deepEqual(plain(templateFileBody("big.zip", 700 * 1024 + 1, "", "")), { problem: "ui.next.new.tooBig" });
 });
 
+test("a duplicate template name can be changed on the preview without changing its document", async () => {
+  type NameInput = Fake & { id?: string; required?: boolean; disabled?: boolean; reportValidity?: () => boolean };
+  const document = "{\n  \"format\": \"lumenbox-template/1\",\n  \"profile\": {\"name\": \"Ada\"}\n}";
+  let validations = 0;
+  const el = (tag: string, cls = "", text = "") => {
+    const node = fakeEl(tag, cls, text) as NameInput;
+    node.reportValidity = () => { validations += 1; return false; };
+    return node;
+  };
+  const all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
+  const inputOf = (root: Fake) => all(root).find(node => (node as NameInput).id === "template-import-name") as NameInput;
+  const buttonOf = (root: Fake) => all(root).find(node => node.cls === "act-primary") as NameInput;
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const errors: string[] = [], created: string[] = [];
+  const member = { boxId: "sandbox" };
+  const makeBlock = (
+    shelf: { shared: unknown; incoming: unknown; importName: string | null },
+    respond: (count: number) => Promise<unknown>
+  ) => pageFunction("importBlock", {
+    el, shelf, member, t: (key: string) => key, clip: (text: string) => text,
+    templateHolds: () => "", memberTargetReady: () => true,
+    postJson: (path: string, body: unknown) => {
+      posts.push({ path, body: JSON.parse(JSON.stringify(body)) as Record<string, unknown> });
+      return respond(posts.length);
+    },
+    shelfMade: (rows: { name: string }[]) => { created.push(rows[0]!.name); },
+    failed: (error: Error) => { errors.push(error.message); },
+  }) as () => Fake;
+  const incoming = (name: string, document: string) => ({ name, document, description: "", skills: [], routines: [], connectors: [] });
+  const state = { shared: null, incoming: incoming("Ada", document), importName: null as string | null };
+  const block = makeBlock(state, count => count === 1
+    ? Promise.reject(new Error("Ada already exists here; pass another name"))
+    : Promise.resolve({ id: "copy", name: "Ada copy", waiting: [] }));
+  let panel = block(), name = inputOf(panel), go = buttonOf(panel);
+  assert.equal(name.value, "Ada");
+  assert.equal(name.required, true);
+  name.value = "   "; name.press!(); go.press!();
+  assert.equal(posts.length, 0, "whitespace is not sent as an import name");
+  assert.equal(name.value, "");
+  assert.equal(validations, 1);
+  go.press!();
+  assert.equal(posts.length, 0, "an empty name is not sent");
+  assert.equal(validations, 2);
+  name.value = "Ada"; name.press!(); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[0], { path: "/api/templates/import", body: { template: document, boxId: "sandbox", name: "Ada" } });
+  assert.deepEqual(errors, ["Ada already exists here; pass another name"]);
+  assert.equal(go.disabled, false, "the failed import can be retried");
+
+  panel = block(); name = inputOf(panel); go = buttonOf(panel);
+  assert.equal(name.value, "Ada", "the editable name survives a redraw after the conflict");
+  name.value = "Ada copy"; name.press!(); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[1], { path: "/api/templates/import", body: { template: document, boxId: "sandbox", name: "Ada copy" } });
+  assert.deepEqual(created, ["Ada copy"]);
+  assert.equal(state.incoming, null);
+  assert.equal(state.importName, null);
+
+  const otherDocument = "{\"template\":\"unchanged\"}";
+  const otherState = { shared: null, incoming: incoming("Vera", otherDocument), importName: null as string | null };
+  const otherPostsStart = posts.length;
+  const otherBlock = makeBlock(otherState, () => Promise.resolve({ id: "vera", name: "Vera", waiting: [] }));
+  panel = otherBlock(); name = inputOf(panel); go = buttonOf(panel);
+  go.press!(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[otherPostsStart], { path: "/api/templates/import", body: { template: otherDocument, boxId: "sandbox", name: "Vera" } }, "a non-conflicting import still uses the previewed name and document");
+});
+
 test("the plus opens on the three ways to make an agent; each way is its own page, and a shared link arrives at Import", () => {
   const made: string[] = [], inner = fakeEl("div"), title = fakeEl("h2");
   const member = { id: "", creating: true, way: "", boxId: "box", paused: {}, allTools: [], open: "" };
@@ -1733,7 +1854,7 @@ test("a managed row says its state, where it came from and when it next acts, an
 test("sandbox file links open in the current conversation's Files pane with rendered Markdown, raw view, and downloads", async () => {
   type FakeNode = {
     tag: string; cls: string; text: string; kids: FakeNode[]; events: Record<string, () => void>;
-    href?: string; src?: string; alt?: string; target?: string; rel?: string; textContent?: string; innerHTML?: string;
+    href?: string; src?: string; alt?: string; target?: string; rel?: string; download?: string; textContent?: string; innerHTML?: string;
     appendChild(child: FakeNode): void; addEventListener(event: string, run: () => void): void; setAttribute(name: string, value: string): void;
     querySelectorAll(selector: string): { getAttribute(name: string): string | null; setAttribute?(name: string, value: string): void; target?: string; rel?: string }[];
   };
@@ -1760,24 +1881,33 @@ test("sandbox file links open in the current conversation's Files pane with rend
   };
   type Listing = { root: string; path: string; entries: { name: string; type: string; size?: number }[] };
   const makeHarness = () => {
+    const objectUrls: { href: string; blob: Blob }[] = [], revokedUrls: string[] = [], timers: { run: () => void; delay: number }[] = [];
+    class PreviewURL extends URL {
+      static override createObjectURL(blob: Parameters<typeof URL.createObjectURL>[0]) {
+        const href = "blob:preview-" + (objectUrls.length + 1); objectUrls.push({ href, blob: blob as Blob }); return href;
+      }
+      static override revokeObjectURL(href: string) { revokedUrls.push(href); }
+    }
     const screen2 = {
-      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "",
-      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewTruncated: false, text: null as string | null,
+      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "", errorCode: "",
+      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewFailure: "", previewReady: false, previewTruncated: false,
+      previewObjectUrl: "", previewObjectUrlUsed: false, text: null as string | null,
     };
     const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
     const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
     const listings: { url: string; resolve: (result: Listing) => void; reject: (error: Error) => void }[] = [];
-    const contents: { url: string; resolve: (result: { ok: boolean; text: () => Promise<string> }) => void }[] = [];
+    const contents: { url: string; resolve: (result: { ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }) => void }[] = [];
     const globals = {
       screen2, chat, boxes, next,
-      URL,
+      URL: PreviewURL,
       boxById: (id: string) => boxes.list.find(box => box.id === id),
       getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
-      fetch: (url: string) => new Promise<{ ok: boolean; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
+      fetch: (url: string) => new Promise<{ ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }>(resolve => contents.push({ url, resolve })),
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
+      setTimeout: (run: () => void, delay: number) => { timers.push({ run, delay }); return timers.length; },
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -1787,10 +1917,21 @@ test("sandbox file links open in the current conversation's Files pane with rend
       filesBlock: functions.filesBlock!,
       fileTypeKind: functions.fileTypeKind!,
     };
-    return { screen2, chat, boxes, listings, contents, ui };
+    return { screen2, chat, boxes, listings, contents, objectUrls, revokedUrls, timers, ui };
   };
   const find = (node: FakeNode, predicate: (candidate: FakeNode) => boolean): FakeNode | undefined => predicate(node) ? node : node.kids.map(child => find(child, predicate)).find(Boolean);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  const failPreview = async (code: string, status: number) => {
+    const page = makeHarness();
+    page.ui.openSandboxFile("/work/reports/failure-47.md");
+    page.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "failure-47.md", type: "file" }] });
+    await settle();
+    const loading = page.ui.previewBlock() as FakeNode;
+    assert.equal(loading.kids.some(item => item.cls === "acts"), false, "preview actions stay hidden until the file is readable");
+    page.contents[0]!.resolve({ ok: false, status, text: async () => JSON.stringify({ code, error: "/fs/download: invented path does not exist. The box hit an internal error mid-request, so the effect is unknown." }) });
+    await settle();
+    return { page, shown: page.ui.previewBlock() as FakeNode };
+  };
   const fileListPage = makeHarness();
   fileListPage.screen2.box = "box-a"; fileListPage.screen2.dir = "/work"; fileListPage.screen2.root = "/work";
   fileListPage.screen2.entries = [
@@ -1852,9 +1993,173 @@ test("sandbox file links open in the current conversation's Files pane with rend
   assert.equal(find(shown, item => item.tag === "pre")!.textContent, content);
   shown.kids[1]!.kids[0]!.events.click!();
   assert.ok(find(page.ui.previewBlock() as FakeNode, item => item.cls === "report"), "Markdown returns to rendered view");
+  const missingPreview = await failPreview("file-not-found", 404);
+  assert.equal(missingPreview.page.screen2.previewFailure, "file-not-found");
+  assert.equal(find(missingPreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileNotFound");
+  assert.equal(find(missingPreview.shown, item => item.tag === "a" || item.cls === "acts"), undefined, "missing files have no Open, Download, or raw-view action");
+  assert.equal(find(missingPreview.shown, item => item.text === "ui.next.screen.retryFile"), undefined, "a missing file offers Back rather than a futile retry");
+  assert.doesNotMatch(JSON.stringify(missingPreview.shown), /\/fs\/download|effect is unknown/);
+  const deniedPreview = await failPreview("file-access-denied", 403);
+  assert.equal(deniedPreview.page.screen2.previewFailure, "file-access-denied");
+  assert.equal(find(deniedPreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileAccessDenied");
+  assert.ok(find(deniedPreview.shown, item => item.text === "ui.next.screen.retryFile"), "access can be retried after permission is restored");
+  const offlinePreview = await failPreview("file-unavailable", 503);
+  assert.equal(offlinePreview.page.screen2.previewFailure, "file-unavailable");
+  assert.equal(find(offlinePreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileUnavailable");
+  assert.ok(find(offlinePreview.shown, item => item.text === "ui.next.screen.retryFile"), "an unavailable Box can be retried");
+  const oldBox = makeHarness();
+  oldBox.ui.openSandboxFile("/work/reports/notes-47.md");
+  oldBox.listings[0]!.reject(Object.assign(new Error("Update the sandbox to browse subfolders in its work folder."), {
+    status: 503, data: { code: "work-browsing-needs-update", root: "/work" },
+  }));
+  await settle();
+  const oldBoxError = oldBox.ui.filesBlock() as FakeNode;
+  assert.equal(find(oldBoxError, item => item.tag === "p" && item.text !== "ui.next.screen.filesNote")?.text, "Update the sandbox to browse subfolders in its work folder.");
+  assert.equal(find(oldBoxError, item => item.text === "ui.next.screen.fileUnavailable"), undefined, "an explicit version requirement is not an offline Box");
+  const traverseOnly = makeHarness();
+  traverseOnly.ui.openSandboxFile("/work/private-47/report-47.txt");
+  traverseOnly.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  traverseOnly.ui.filesBlock();
+  assert.equal(traverseOnly.contents.length, 1, "a denied parent listing does not prevent reading a reachable artifact");
+  assert.equal(traverseOnly.contents[0]!.url, "/api/file?boxId=box-a&path=%2Fwork%2Fprivate-47%2Freport-47.txt");
+  traverseOnly.contents[0]!.resolve({ ok: true, text: async () => "Readable through execute-only parent" });
+  await settle();
+  let traverseView = traverseOnly.ui.filesBlock() as FakeNode;
+  assert.equal(find(traverseView, item => item.tag === "pre")?.textContent, "Readable through execute-only parent");
+  find(traverseView, item => item.tag === "button" && item.text.includes("report-47.txt"))!.events.click!();
+  traverseView = traverseOnly.ui.filesBlock() as FakeNode;
+  assert.equal(find(traverseView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back retains the listing error");
+  assert.ok(find(traverseView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back exposes Up to a readable parent");
+  const readablePdf = makeHarness();
+  readablePdf.ui.openSandboxFile("/work/private-47/readable-47.pdf");
+  readablePdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  let readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
+  assert.equal(readablePdf.contents.length, 1, "a PDF behind a non-listable parent is read before actions are offered");
+  assert.equal(find(readablePdfView, item => item.cls === "acts"), undefined, "a traversable PDF has no actions while its read is pending");
+  readablePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["%PDF-1.4"], { type: "application/pdf" }) });
+  await settle();
+  readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
+  const readablePdfActions = find(readablePdfView, item => item.cls === "acts")!.kids;
+  const pdfOpen = readablePdfActions[0]!, pdfDownload = readablePdfActions[1]!;
+  assert.match(pdfOpen.href!, /^blob:/, "the readable PDF Open action reuses the checked bytes");
+  assert.equal(pdfDownload.href, pdfOpen.href, "Open and Download use the same checked bytes");
+  assert.equal(pdfDownload.download, "readable-47.pdf", "the blob download retains the filename");
+  assert.deepEqual(readablePdf.objectUrls.map(item => item.blob.type), ["application/pdf"], "the blob preserves the response MIME type");
+  assert.equal(readablePdf.contents.length, 1, "creating actions does not fetch the PDF a second time");
+  assert.equal(pdfOpen.target, "_blank");
+  assert.equal(pdfOpen.rel, "noopener");
+  pdfOpen.events.click!();
+  readablePdf.ui.selectScreenFile("");
+  assert.equal(readablePdf.revokedUrls.length, 0, "navigation gives an opened PDF time to finish loading");
+  assert.equal(readablePdf.timers[0]!.delay, 60000);
+  readablePdf.timers[0]!.run();
+  assert.deepEqual(readablePdf.revokedUrls, [pdfOpen.href]);
+  const deniedPdf = makeHarness();
+  deniedPdf.ui.openSandboxFile("/work/private-47/denied-47.pdf");
+  deniedPdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  let deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(deniedPdf.contents.length, 1, "the PDF read is checked even when its parent cannot be listed");
+  assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "an unreadable PDF has no actions while its read is pending");
+  deniedPdf.contents[0]!.resolve({ ok: false, status: 403, text: async () => JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+  await settle();
+  deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(deniedPdf.screen2.previewFailure, "file-access-denied");
+  assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "a denied PDF has no Open or Download action");
+  assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied");
+  assert.ok(find(deniedPdfView, item => item.text === "ui.next.screen.retryFile"), "a denied PDF can be retried after permission is restored");
+  assert.equal(deniedPdf.objectUrls.length, 0, "a denied response creates no blob URL");
+  find(deniedPdfView, item => item.tag === "button" && item.text === "ui.next.screen.retryFile")!.events.click!();
+  deniedPdf.ui.previewBlock();
+  assert.equal(deniedPdf.contents.length, 2, "Retry performs a fresh readable-file check");
+  deniedPdf.contents[1]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["restored"], { type: "application/pdf" }) });
+  await settle();
+  deniedPdfView = deniedPdf.ui.previewBlock() as FakeNode;
+  assert.equal(deniedPdf.objectUrls.length, 1, "the restored PDF receives a usable blob URL");
+  assert.equal(find(deniedPdfView, item => item.tag === "a" && item.target === "_blank")?.href, deniedPdf.objectUrls[0]!.href);
+  find(deniedPdfView, item => item.tag === "button" && item.text.includes("denied-47.pdf"))!.events.click!();
+  deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back restores the parent listing error");
+  assert.ok(find(deniedPdfView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back retains Up recovery for the denied parent listing");
+  assert.equal(deniedPdf.objectUrls.length, 1, "only the successful retry created a blob URL");
+  assert.deepEqual(deniedPdf.revokedUrls, [deniedPdf.objectUrls[0]!.href], "Back revokes an unused URL immediately");
+  const stalePdf = makeHarness();
+  stalePdf.ui.openSandboxFile("/work/private-47/stale-47.pdf");
+  stalePdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  stalePdf.ui.filesBlock();
+  stalePdf.ui.selectScreenFile("/work/private-47/current-47.pdf");
+  stalePdf.ui.previewBlock();
+  stalePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["stale"], { type: "application/pdf" }) });
+  await settle();
+  assert.equal(stalePdf.screen2.preview, "/work/private-47/current-47.pdf");
+  assert.equal(stalePdf.screen2.previewReady, false, "a stale PDF response cannot ready the new selection");
+  assert.equal(stalePdf.objectUrls.length, 0, "a stale PDF response creates no object URL");
+  stalePdf.contents[1]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["current"], { type: "application/pdf" }) });
+  await settle();
+  const currentPdfView = stalePdf.ui.previewBlock() as FakeNode;
+  assert.equal(stalePdf.objectUrls.length, 1);
+  assert.equal(find(currentPdfView, item => item.tag === "a" && item.target === "_blank")?.href, stalePdf.objectUrls[0]!.href);
   page.ui.selectScreenFile("/work/reports/photo-47.png");
   shown = page.ui.previewBlock() as FakeNode;
   assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
+  assert.equal(find(shown, item => item.cls === "acts"), undefined, "an image is not actionable until it loads");
+  find(shown, item => item.tag === "img")!.events.load!();
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "a readable image keeps its Download action");
+  const decodeFailure = makeHarness(); decodeFailure.screen2.box = "box-a"; decodeFailure.ui.selectScreenFile("/work/reports/photo-47.png");
+  shown = decodeFailure.ui.previewBlock() as FakeNode;
+  find(shown, item => item.tag === "img")!.events.error!();
+  assert.equal(decodeFailure.contents.length, 1, "an image decode error verifies whether the file bytes were readable");
+  decodeFailure.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  await settle();
+  shown = decodeFailure.ui.previewBlock() as FakeNode;
+  assert.equal(decodeFailure.screen2.previewFailure, "file-render-failed");
+  assert.equal(find(shown, item => item.text === "ui.next.screen.imagePreviewFailed")?.text, "ui.next.screen.imagePreviewFailed");
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "readable image bytes remain downloadable if decoding fails");
+  assert.equal(find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=0")), undefined, "an undecodable image has no Open action");
+  const unreadableImage = async (code: string, status: number) => {
+    const image = makeHarness(); image.screen2.box = "box-a"; image.ui.selectScreenFile("/work/reports/photo-47.png");
+    const view = image.ui.previewBlock() as FakeNode; find(view, item => item.tag === "img")!.events.error!();
+    image.contents[0]!.resolve({ ok: false, status, text: async () => JSON.stringify({ code, error: "file read refused" }) });
+    await settle();
+    return { image, shown: image.ui.previewBlock() as FakeNode };
+  };
+  for (const [code, status] of [["file-not-found", 404], ["file-access-denied", 403]] as const) {
+    const unreadable = await unreadableImage(code, status);
+    assert.equal(unreadable.image.screen2.previewFailure, code);
+    assert.equal(find(unreadable.shown, item => item.tag === "a" || item.cls === "acts"), undefined, code + " image has no Download or Open action");
+  }
+  const tooLarge = makeHarness(); tooLarge.screen2.box = "box-a"; tooLarge.ui.selectScreenFile("/work/reports/large-47.md");
+  tooLarge.ui.previewBlock();
+  tooLarge.contents[0]!.resolve({ ok: false, status: 413, text: async () => JSON.stringify({ code: "file-too-large", error: "Archive or split this file before previewing it." }) });
+  await settle();
+  const tooLargeView = tooLarge.ui.previewBlock() as FakeNode;
+  assert.equal(tooLarge.screen2.previewFailure, "file-too-large");
+  assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.fileTooLarge")?.text, "ui.next.screen.fileTooLarge");
+  assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.retryFile"), undefined, "a fixed size limit is not recoverable by retrying");
+  assert.equal(find(tooLargeView, item => item.cls === "acts"), undefined, "an oversized unreadable preview has no file actions");
+  const binary = makeHarness(); binary.screen2.box = "box-a"; binary.screen2.preview = "/work/reports/archive-47.zip";
+  shown = binary.ui.previewBlock() as FakeNode;
+  assert.equal(binary.contents.length, 1, "normal binary actions wait for a successful read");
+  assert.equal(find(shown, item => item.cls === "acts"), undefined);
+  binary.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["zip"], { type: "application/zip" }) });
+  await settle();
+  shown = binary.ui.previewBlock() as FakeNode;
+  const binaryActions = find(shown, item => item.cls === "acts")!.kids;
+  assert.match(binaryActions[1]!.href!, /^blob:/, "normal binary downloads reuse the checked bytes");
+  assert.equal(binaryActions[1]!.download, "archive-47.zip");
+  assert.equal(binary.contents.length, 1, "the normal binary file is transferred once");
 
   const longPreview = makeHarness(), longContent = "invented-47 ".repeat(20001);
   longPreview.ui.openSandboxFile("/work/reports/long-47.txt");

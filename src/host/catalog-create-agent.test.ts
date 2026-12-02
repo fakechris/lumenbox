@@ -9,7 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -21,7 +21,7 @@ import { McpManager } from "./mcp.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { SkillProvenance } from "./skill-provenance.ts";
 import { parseSkillFile } from "./skills.ts";
-import { TOOL_TIERS } from "./template.ts";
+import { TOOL_TIERS, recipeDirFor } from "./template.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
 const SKILLS = "/home/box/work/skills";
@@ -100,7 +100,7 @@ function host() {
     inbox: null, turns: null, skillProvenance: new SkillProvenance(join(root, "skill-provenance.jsonl")), hooks: null, claims: null, tasks: null, scopes: null, mcp: new McpManager([]),
   });
   return {
-    orchestrator, registry, files, cues, answers,
+    root, orchestrator, registry, files, cues, answers,
     /** Until the host is quiet and every member's setup turn has ended. */
     quiet: async (setups: number) => {
       for (let i = 0; i < 600 && cues.length < setups; i++) await new Promise(resolve => setTimeout(resolve, 5));
@@ -129,7 +129,7 @@ test("CreateAgent from a team template installs every member through the templat
     const inBox = f.registry.agentsIn(f.registry.boxOf(builder.id).id);
     const shang = inBox.find(agent => agent.profile.name === "Shang");
     const gen = inBox.find(agent => agent.profile.name === "Gen");
-    assert.ok(shang !== undefined && gen !== undefined, `both members exist beside their creator: ${inBox.map(agent => agent.profile.name).join(", ")}`);
+    assert.ok(shang !== undefined && gen !== undefined, `both members exist beside their creator: ${inBox.map(agent => agent.profile.name).join(", ")}; tool results: ${f.answers.join("\n")}`);
     for (const member of [shang, gen]) {
       assert.deepEqual(member.profile.tags, ["sales-desk"], `${member.profile.name} is on the team named after the template`);
       assert.equal(member.profile.ownerUserId, "u-person", "the person the creator was working for owns it");
@@ -172,12 +172,42 @@ test("CreateAgent from a team template installs every member through the templat
   }
 });
 
-test("a turn with no template import says a team template cannot be installed from it, and creates nobody", () => {
+test("CreateAgent rejects a later team recipe conflict without leaving a partial team", async () => {
+  const f = host();
+  try {
+    assert.equal((await f.orchestrator.connectBox()).connected, true);
+    const creator = f.registry.create({ name: "Builder", tools: [...TEAM_TOOLS] });
+    await f.orchestrator.settle();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const members = catalogMembers("sales-desk")!;
+    const box = f.registry.boxOf(creator.id);
+    const conflictDir = recipeDirFor(members[1]!.template.profile.name, box);
+    f.files.set(`${conflictDir}/recipe.json`, "team sentinel bytes");
+    const beforeFiles = [...f.files];
+    const beforeAgents = f.registry.list().map(agent => agent.id);
+    const learningsDir = join(f.root, "learnings");
+    const result = await createFromCatalog({
+      from: "sales-desk", name: "", tags: [], creator, registry: f.registry, greet: () => undefined,
+      createBesideBatch: requests => f.orchestrator.importTemplateBatch(requests.map(({ template, options }) => ({
+        template,
+        options: { ...options, boxId: box.id, connected: [], creatorTools: creator.profile.tools, learningsDir, log: () => undefined },
+      }))),
+    });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /Nothing was created or changed/);
+    assert.deepEqual(f.registry.list().map(agent => agent.id), beforeAgents);
+    assert.deepEqual([...f.files], beforeFiles);
+    assert.equal(f.files.get(`${conflictDir}/recipe.json`), "team sentinel bytes");
+    assert.equal(existsSync(learningsDir), false);
+  } finally { f.cleanup(); }
+});
+
+test("a turn with no template import says a team template cannot be installed from it, and creates nobody", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentbox-create-team-"));
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const creator = registry.create({ name: "Builder", description: "builds the team" });
-    const result = createFromCatalog({ from: "sales-desk", name: "", tags: [], creator, registry, greet: () => assert.fail("nobody to greet") });
+    const result = await createFromCatalog({ from: "sales-desk", name: "", tags: [], creator, registry, greet: () => assert.fail("nobody to greet") });
     assert.equal(result.isError, true);
     assert.match(result.text, /sales-desk/);
     assert.equal(registry.list().length, 1);
@@ -186,21 +216,21 @@ test("a turn with no template import says a team template cannot be installed fr
   }
 });
 
-test("a built-in agent and a team of built-in agents are still made from their personas", () => {
+test("a built-in agent and a team of built-in agents are still made from their personas", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentbox-create-team-"));
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const creator = registry.create({ name: "Builder", description: "builds the team", tools: ["bash", "CreateAgent"], tags: ["home"] });
     const greeted: string[] = [];
-    const one = createFromCatalog({ from: "lin", name: "Lena", tags: [], creator, registry, greet: id => greeted.push(id) });
+    const one = await createFromCatalog({ from: "lin", name: "Lena", tags: [], creator, registry, greet: id => greeted.push(id) });
     assert.equal(one.isError, undefined, one.text);
     const lena = registry.list().find(agent => agent.profile.name === "Lena");
     assert.ok(lena !== undefined);
     assert.deepEqual(lena.profile.tools, [...intersectTools(expertNamed("lin")!.tools, ["bash", "CreateAgent"])]);
     assert.deepEqual(lena.profile.tags, ["home"], "one agent joins its creator's teams");
     assert.deepEqual(greeted, [lena.id]);
-    assert.match(createFromCatalog({ from: "lin", name: "Lena", tags: [], creator, registry, greet: () => {} }).text, /already on the roster \(Lena\)/);
-    assert.match(createFromCatalog({ from: "no-such", name: "", tags: [], creator, registry, greet: () => {} }).text, /No catalog entry named no-such/);
+    assert.match((await createFromCatalog({ from: "lin", name: "Lena", tags: [], creator, registry, greet: () => {} })).text, /already on the roster \(Lena\)/);
+    assert.match((await createFromCatalog({ from: "no-such", name: "", tags: [], creator, registry, greet: () => {} })).text, /No catalog entry named no-such/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

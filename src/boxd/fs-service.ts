@@ -133,7 +133,9 @@ async function requireDownloadable(path: string | undefined, workRoot?: string):
   let real: string;
   try {
     real = await realpath(requested);
-  } catch {
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
     // Report the requested path, not the resolved one: a "no such file" naming a path the caller
     // never typed is a confusing answer to a typo.
     throw new Error(`${requested} does not exist`);

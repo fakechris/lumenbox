@@ -13,7 +13,7 @@ class FakeNode {
   className = "";
   href = "";
   attributes: Record<string, string> = {};
-  listeners = new Map<string, (event: { preventDefault(): void }) => void>();
+  listeners = new Map<string, (event: { preventDefault(): void; key?: string; repeat?: boolean }) => void>();
 
   constructor(tag: string, value = "") {
     this.nodeType = tag === "#text" ? 3 : tag === "#fragment" ? 11 : 1;
@@ -43,11 +43,26 @@ class FakeNode {
     return old;
   }
 
-  setAttribute(name: string, value: string): void { this.attributes[name] = value; }
-  addEventListener(name: string, listener: (event: { preventDefault(): void }) => void): void { this.listeners.set(name, listener); }
+  getAttribute(name: string): string | null { return this.attributes[name] ?? (name === "href" && this.href ? this.href : null); }
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+    if (name === "href") this.href = value;
+    if (name === "class") this.className = value;
+  }
+  removeAttribute(name: string): void {
+    delete this.attributes[name];
+    if (name === "href") this.href = "";
+    if (name === "class") this.className = "";
+  }
+  addEventListener(name: string, listener: (event: { preventDefault(): void; key?: string; repeat?: boolean }) => void): void { this.listeners.set(name, listener); }
   click(): boolean {
     let prevented = false;
     this.listeners.get("click")?.({ preventDefault: () => { prevented = true; } });
+    return prevented;
+  }
+  keydown(key: string, repeat = false): boolean {
+    let prevented = false;
+    this.listeners.get("keydown")?.({ key, repeat, preventDefault: () => { prevented = true; } });
     return prevented;
   }
   get textContent(): string { return this.nodeType === 3 ? this.nodeValue ?? "" : this.childNodes.map(child => child.textContent).join(""); }
@@ -111,6 +126,18 @@ test("links only the active box workspace in prose and inline code, leaving link
   const commaSpaceFilename = "/home/box/work/report, draft.md";
   const commaFilename = "/home/box/work/a,b.md";
   const commaTargets = [...commaSeparatedWithSpace, ...commaSeparatedWithoutSpace, commaSpaceFilename, commaFilename];
+  const generatedArtifact = "/home/box/work/brief-personal-778d.md";
+  const artifactAnchor = element("a", text("Generated brief"));
+  artifactAnchor.setAttribute("href", generatedArtifact);
+  const encodedArtifact = "/home/box/work/examples/demo/encoded brief.md";
+  const encodedAnchor = element("a", text("Encoded artifact"));
+  encodedAnchor.setAttribute("href", "/home/box/work/examples/demo/encoded%20brief.md");
+  const traversalAnchor = element("a", text("Traversal"));
+  traversalAnchor.setAttribute("href", "/home/box/work/examples/demo/%2e%2e/outside.md");
+  const malformedAnchor = element("a", text("Malformed"));
+  malformedAnchor.setAttribute("href", "/home/box/work/%E0%A4%A.md");
+  const boundaryAnchor = element("a", text("Outside root"));
+  boundaryAnchor.setAttribute("href", "/home/box/work-other/outside.md");
   const target = element("div",
     text("Read /home/box/work/examples/demo/report.md, then /home/box/work/examples/demo/summary.md， not relative/report.md."),
     text(" Inline `/home/box/work/examples/demo/report.md`, fenced:\n```\n/home/box/work/examples/demo/report.md\n```\n"),
@@ -129,6 +156,11 @@ test("links only the active box workspace in prose and inline code, leaving link
     element("code", text(commaSpaceFilename)),
     element("code", text(commaFilename)),
     external,
+    artifactAnchor,
+    encodedAnchor,
+    traversalAnchor,
+    malformedAnchor,
+    boundaryAnchor,
     element("pre", element("code", text("/home/box/work/examples/demo/report.md"))),
   );
   vm.runInContext("linkifyWorkspacePaths(target, 'personal')", Object.assign(context, { target }));
@@ -149,10 +181,22 @@ test("links only the active box workspace in prose and inline code, leaving link
     "/home/box/work/LICENSE",
     spacedPath,
     ...commaTargets,
+    "Generated brief",
+    "Encoded artifact",
   ]);
   assert.match(target.textContent, /summary\.md， not relative\/report\.md/);
   assert.ok(target.textContent.includes("```\n/home/box/work/examples/demo/report.md\n```"));
   assert.equal(descendants(target).find(node => node.tagName === "A" && node.href === "https://example.test/report")?.textContent, "https://example.test/report");
+  assert.equal(artifactAnchor.href, "#", "a generated Markdown href must not navigate to the unknown app route");
+  assert.equal(artifactAnchor.getAttribute("role"), "button");
+  assert.equal(artifactAnchor.getAttribute("aria-label"), generatedArtifact);
+  assert.equal(encodedAnchor.getAttribute("aria-label"), encodedArtifact, "a valid percent-encoded path is decoded before opening");
+  assert.equal(traversalAnchor.href, "#");
+  assert.equal(traversalAnchor.getAttribute("aria-disabled"), "true", "encoded traversal segments are rejected");
+  assert.equal(malformedAnchor.href, "#");
+  assert.equal(malformedAnchor.getAttribute("aria-disabled"), "true", "malformed path encoding is rejected");
+  assert.equal(boundaryAnchor.href, "/home/box/work-other/outside.md", "a path sharing the root prefix is not treated as a workspace file");
+  assert.equal(boundaryAnchor.getAttribute("class"), null);
   assert.equal(descendants(target).filter(node => node.tagName === "PRE").flatMap(descendants).some(node => node.className === "workspace-file-path"), false);
   assert.deepEqual(requests.sort(), ["/api/files?boxId=personal", "/api/files?boxId=short"]);
   assert.equal(paths[0]!.click(), true);
@@ -165,20 +209,28 @@ test("links only the active box workspace in prose and inline code, leaving link
     assert.ok(link, "comma path is a separate link: " + path);
     assert.equal(link.click(), true);
   }
-  assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", "/home/box/work/README", "/home/box/work/LICENSE", spacedPath, ...commaTargets]);
+  assert.equal(artifactAnchor.keydown(" "), true, "Space activates the generated button-style link instead of scrolling");
+  assert.equal(encodedAnchor.click(), true);
+  assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", "/home/box/work/README", "/home/box/work/LICENSE", spacedPath, ...commaTargets, generatedArtifact, encodedArtifact]);
 });
 
 test("keeps workspace roots separate by box and ignores a stale link after switching conversations", async () => {
   const requests: string[] = [], opened: string[] = [];
-  const roots: Record<string, string> = { personal: "/home/box/work", host: "/home/box/work/examples" };
+  const roots: Record<string, string> = { personal: "/home/box/work", host: "/home/box/work/examples", pending: "/home/box/work" };
+  let resolvePending: ((listing: { root: string }) => void) | undefined;
   const context = vm.createContext({
     document: {
       createDocumentFragment: () => new FakeNode("#fragment"),
       createTextNode: (value: string) => text(value),
       createElement: (tag: string) => new FakeNode(tag),
     },
-    getJson: (url: string) => { requests.push(url); const box = new URLSearchParams(url.slice(url.indexOf("?") + 1)).get("boxId") ?? ""; return Promise.resolve({ root: roots[box] }); },
-    next: { agents: { ada: { boxId: "personal" }, native: { boxId: "host" } } },
+    getJson: (url: string) => {
+      requests.push(url);
+      const box = new URLSearchParams(url.slice(url.indexOf("?") + 1)).get("boxId") ?? "";
+      if (box === "pending") return new Promise<{ root: string }>(resolve => { resolvePending = resolve; });
+      return Promise.resolve({ root: roots[box] });
+    },
+    next: { agents: { ada: { boxId: "personal" }, native: { boxId: "host" }, waiting: { boxId: "pending" }, waitingMate: { boxId: "pending" } } },
     chat: { agentId: "ada" },
     openSandboxFile: (path: string) => { opened.push(path); return true; },
   });
@@ -199,4 +251,79 @@ test("keeps workspace roots separate by box and ignores a stale link after switc
   vm.runInContext("chat.agentId = 'ada'", context);
   assert.equal(nativeLink.click(), true);
   assert.deepEqual(opened, [], "a path retained from the prior conversation cannot open against the new box");
+
+  const pendingAnchor = element("a", text("Generated report"));
+  pendingAnchor.setAttribute("href", "/home/box/work/generated.md");
+  const pendingTarget = element("div", pendingAnchor);
+  vm.runInContext("chat.agentId = 'waiting'; linkifyWorkspacePaths(pendingTarget, 'pending')", Object.assign(context, { pendingTarget }));
+  assert.equal(pendingAnchor.href, "#", "the raw href is disabled while the Box root is being checked");
+  assert.equal(pendingAnchor.getAttribute("aria-busy"), "true");
+  assert.equal(pendingAnchor.click(), true, "a click while lookup is pending does not navigate");
+  vm.runInContext("chat.agentId = 'waitingMate'", context);
+  assert.ok(resolvePending);
+  resolvePending({ root: roots.pending! });
+  await settle();
+  assert.equal(pendingAnchor.href, "#");
+  assert.equal(pendingAnchor.getAttribute("aria-disabled"), "true", "a late root response cannot bind a stale anchor to another agent");
+  assert.deepEqual(opened, []);
+});
+
+test("keeps a generated artifact link blocked and retryable when the Box root is not ready", async () => {
+  let attempts = 0;
+  const opened: string[] = [], failures: string[] = [];
+  const context = vm.createContext({
+    document: {},
+    getJson: (url: string) => {
+      const boxId = new URLSearchParams(url.slice(url.indexOf("?") + 1)).get("boxId");
+      if (boxId === "offline") {
+        const error = Object.assign(new Error("box is not running"), { status: 503, data: { root: "/home/box/work" } });
+        return Promise.reject(error);
+      }
+      attempts++;
+      return attempts < 3 ? Promise.reject(new Error("workspace lookup unavailable")) : Promise.resolve({ root: "/home/box/work" });
+    },
+    next: { agents: { ada: { boxId: "personal" }, offline: { boxId: "offline" } } },
+    chat: { agentId: "ada" },
+    openSandboxFile: (path: string) => { opened.push(path); return true; },
+    failed: (error: Error) => failures.push(error.message),
+    t: (_key: string, values: { error?: string }) => values.error ?? "",
+  });
+  vm.runInContext(NEXT_CHAT_PATH_LINKIFIER_JS, context);
+
+  const offlinePath = "/home/box/work/brief-offline-778d.md";
+  const offlineAnchor = element("a", text("Generated brief"));
+  offlineAnchor.setAttribute("href", offlinePath);
+  const appAnchor = element("a", text("Settings"));
+  appAnchor.setAttribute("href", "/settings");
+  const offlineTarget = element("div", offlineAnchor, appAnchor);
+  vm.runInContext("chat.agentId = 'offline'; linkifyWorkspacePaths(offlineTarget, 'offline')", Object.assign(context, { offlineTarget }));
+  await settle();
+  assert.equal(offlineAnchor.getAttribute("role"), "button", "the configured root in a Box-offline response still classifies workspace artifacts");
+  assert.equal(appAnchor.href, "/settings", "an unrelated app route keeps its original href when the Box root request returns 503");
+  assert.equal(appAnchor.click(), false, "an unrelated app route is not intercepted after root metadata is read");
+  assert.equal(offlineAnchor.click(), true);
+  assert.deepEqual(opened, [offlinePath]);
+
+  vm.runInContext("chat.agentId = 'ada'", context);
+  const path = "/home/box/work/brief-personal-778d.md";
+  const anchor = element("a", text("Generated brief"));
+  anchor.setAttribute("href", path);
+  const target = element("div", anchor);
+  vm.runInContext("linkifyWorkspacePaths(target, 'personal')", Object.assign(context, { target }));
+  await settle();
+  assert.equal(anchor.href, "#", "a root lookup failure must not restore the route-unknown href");
+  assert.equal(anchor.getAttribute("title"), "workspace lookup unavailable");
+  assert.equal(attempts, 1);
+
+  assert.equal(anchor.click(), true, "retry also stays in the page");
+  assert.equal(anchor.getAttribute("aria-busy"), "true");
+  await settle();
+  assert.equal(attempts, 2);
+  assert.deepEqual(failures, ["workspace lookup unavailable"], "a failed retry is surfaced through the normal error toast");
+  assert.equal(anchor.href, "#");
+
+  assert.equal(anchor.click(), true);
+  await settle();
+  assert.equal(attempts, 3);
+  assert.deepEqual(opened, [offlinePath, path], "Box-offline root metadata still routes the generated link, and a later retry opens the file in Files");
 });

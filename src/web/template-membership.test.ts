@@ -68,9 +68,13 @@ test("template reads and installation respect both source and target box members
     }
     assert.equal((await request("/api/templates/stamp", { agentId: privateAgent.id, boxId: registry.box.id })).status, 403, "shared destination does not authorize a private source");
     assert.equal(count(), before, "denied writes created no agents");
-    assert.equal((await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: "alice-private" }, "feishu:alice")).status, 200);
-    assert.equal((await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: registry.box.id })).status, 200);
-    assert.equal(count(), before + 2, "same catalog share in different boxes creates independent agents");
+    const privateOffline = await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: "alice-private" }, "feishu:alice");
+    assert.equal(privateOffline.status, 503);
+    assert.match(privateOffline.text, /Start Box, then retry/);
+    const sharedOffline = await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: registry.box.id });
+    assert.equal(sharedOffline.status, 503);
+    assert.match(sharedOffline.text, /Start Box, then retry/);
+    assert.equal(count(), before, "an authorized catalog install with an offline target creates no agents");
     const own = new AgentRegistry(join(home, "agents"));
     own.updateBox(own.box.id, { members: ["alice"] });
     // Server's in-memory registry is updated through its own API as well.

@@ -76,6 +76,8 @@ import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts";
 import { classifyBox, auditNotice } from "../box/access.ts";
 import { boxBackendFromEnvironment, configPath, envNumber } from "../config.ts";
 import { SharedBoxStart } from "./shared-box-start.ts";
+import { seedConnectedStarterSkills } from "./starter-skills-on-box-connect.ts";
+import { registerTemplateStagedNotification } from "./template-staged-notification.ts";
 import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
 import { gatewayTrust } from "./gateway-identity.ts";
 import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says a person is (S-4)
@@ -216,6 +218,7 @@ import {
   shelfTemplates, summaryIn,
 } from "../host/catalog.ts";
 import { connectedFor, type CreatedRow, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
+import { templateImportHttpStatus } from "../host/template-import-planner.ts";
 import { rescueMessage, rescueStuck } from "../host/rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
@@ -380,14 +383,13 @@ import { MESSAGES, tr } from "../i18n/messages.ts";
 import { QuestionWatch, spokeSince, type WatchedQuestion } from "../host/question-expiry.ts";
 import { compileSurface, parseActionText, SurfaceLedger, surfaceLedgerPath, type A2uiMessage } from "../host/show-ui.ts";
 import { appendLine } from "../host/jsonl.ts";
-import { seedStarterSkills } from "../host/starter-skills.ts";
 import { chatFilesRoot, firstRunCue } from "../host/prompt.ts";
 import { ChatRoute } from "../host/chat-route.ts";
 import { chatBoxFor, chatFiles } from "./chat-files.ts";
 import { PersonReach } from "../host/reach-person.ts";
 import { attachedBox, tokenOf } from "../box/boxes.ts";
 import { MemberOnboarding } from "./member-onboarding.ts";
-import { catalogTemplate, describeTemplate, parseTemplate, resolveBundleRefs, rewriteFrontmatter, templatesEnabled, unresolvedPlaceholders } from "../host/template.ts";
+import { catalogTemplate, parseTemplate, resolveBundleRefs, rewriteFrontmatter, templatesEnabled, unresolvedPlaceholders } from "../host/template.ts";
 import { readTemplateAt } from "../host/template-directory.ts";
 import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
@@ -968,7 +970,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // A box made for a member came up: reconnected, their agent made, and told if an activation asked for it (INV-2220, member-onboarding.ts).
   const members = new MemberOnboarding({ registry, principals, boxes: personalBoxes, log, locale: localeOfPerson, memberTemplate: () => loadConfig().memberTemplate,
     changed: () => broadcast({ type: "activation_progress" }), reconnectBox: entry => orchestrator.reconnectBox(entry),
-    importTemplate: (template, boxId, owner) => orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log }).agent });
+    importTemplate: async (template, boxId, owner) => (await orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log })).agent });
   const reconnectPersonalBox = (id: string) => members.reconnected(id); // the retry route's box up: its person told if their activation made it and nobody has (INV-2304)
   const autoBoxes = new AutoPersonalBoxes({ home: join(agentboxHome(), "personal-boxes"), boxes: personalBoxes, quota: personalQuota, eligible: mayProvision, log,
     ready: (id, atActivation) => members.boxReady(id, atActivation), changed: () => broadcast({ type: "activation_progress" }),
@@ -2558,8 +2560,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
   // Mutable: the UI can bring the box up after this server started without one.
   for (const id of connectCodes.revokedBoxIds()) orchestrator.revokeBox(id); // revoked stays revoked across a restart: nothing redials it (INV-1697)
+  const seedConnectedSkills = () => seedConnectedStarterSkills(orchestrator, id => skillsDir(registry.boxById(id)), log);
+  registerTemplateStagedNotification(orchestrator, id => registry.tryGet(id)?.profile.name, broadcast, log);
   let box = await orchestrator.connectBox();
-  const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, up: async onOutput => {
+  const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, afterConnected: seedConnectedSkills, up: async onOutput => {
     releaseBoxDown(defaultBoxConfig().containerName);
     await ownManager().up({ onOutput });
     box = await orchestrator.connectBox();
@@ -2634,31 +2638,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     );
   }
 
-  // Every agent's desktop, up front: the point of this UI is that a person can
-  // take over any of them at any moment, which cannot wait on that agent's first
-  // turn. Costs a few seconds at startup and nothing after.
-  if (box.connected) {
-    // Each box gets the starters once; a box somebody else runs is seeded the same way,
-    // under its own `.seeded` marker.
-    for (const status of orchestrator.boxStatus()) {
-      const client = orchestrator.boxClientById(status.id);
-      if (client) void seedStarterSkills(client, line => log(`${status.name}: ${line}`), skillsDir(registry.boxById(status.id)));
-    }
-    orchestrator.onTemplateStaged = staged => {
-      const agentName = registry.tryGet(staged.agentId)?.profile.name ?? staged.agentId;
-      log(`${agentName} staged template version ${staged.version} (${describeTemplate(staged.template)})`);
-      broadcast({
-        type: "template_staged",
-        agentId: staged.agentId,
-        agentName,
-        id: staged.id,
-        version: staged.version,
-        name: staged.template.profile.name,
-        description: staged.template.profile.description,
-        counts: describeTemplate(staged.template),
-      });
-    };
-  }
+  void seedConnectedSkills().catch(error => log(`starter skills: ${error instanceof Error ? error.message : String(error)}`));
 
 
   /**
@@ -3480,13 +3460,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
       let unavailableBoxes: Set<string> | undefined;
       const agentBoxes = new Map<string, string>();
-      // What this caller may read: reach.ts, the same answer the client API gives (docs/106 §4.3).
+      // Read reach: same as the client API (docs/106 §4.3).
       const readable = reachOf(() => readerOf(principals, caller.userId), {
         boxById: id => registry.boxById(id), unavailable: () => (unavailableBoxes ??= unavailableHere()),
         boxIdOf: id => { let boxId = agentBoxes.get(id); if (!boxId && registry.has(id)) { boxId = registry.boxOf(id).id; agentBoxes.set(id, boxId); } return boxId; },
       });
       const mayReadBox = readable.box, mayReadAgent = readable.agent;
-      const seesAgent = (id: string): boolean => callerRole === "admin" || mayReadAgent(id); // an agent's approvals and grants: its box's members, any box for an admin (INV-2083)
+      const mayWrite = (id: string) => roleAtLeast(currentCallerRole(), "driver") && mayReadBox(id);
+      const seesAgent = (id: string): boolean => callerRole === "admin" || mayReadAgent(id); // approvals/grants: box members; admins may see any box (INV-2083)
       const fileRevision = (path: string): string => {
         try { const stat = statSync(path, { bigint: true }); return `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`; }
         catch { return "missing"; }
@@ -5062,25 +5043,18 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 404, apiError("catalog-unknown", { slug }));
             return;
           }
-          const existing = new Set(registry.agentsIn(targetBox).map(agent => agent.profile.name));
-          const created: CreatedRow[] = [];
-          const skipped: string[] = [];
-          for (const row of rows) {
-            if (existing.has(row.name)) { skipped.push(row.name); continue; }
-            // The catalog is the first-party shelf of the same format (docs/29 §6): an expert
-            // is installed the way any template is, so its origin is on its profile and its
-            // first turn is the same first turn. A crew's members arrive on the crew's team.
-            const imported = orchestrator.importTemplate(row.template, {
-              caller,
-              connected: connectedHere(row.template.connectors),
-              shareId: `catalog:${row.slug}`, tags: crewTeam(slug),
-              ...(targetBox !== undefined ? { boxId: targetBox } : {}),
-              log,
-            });
-            existing.add(row.name);
-            created.push(createdRow(row.template, imported));
-            log(`catalog ${slug}: created ${imported.agent.profile.name} (${imported.agent.id})`);
+          let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
+          try {
+            imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
+              caller, authorizeCommit: mayWrite, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
+            } })));
+          } catch (error) {
+            send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
+            return;
           }
+          const created = imported.flatMap((item, index) => item.existing === "same-version" ? [] : [createdRow(rows[index]!.template, item)]);
+          const skipped = imported.flatMap(item => item.existing === "same-version" ? [item.agent.profile.name] : []);
+          for (const item of imported) if (item.existing !== "same-version") log(`catalog ${slug}: created ${item.agent.profile.name} (${item.agent.id})`);
           send(res, 200, { slug, ...createdReply(created), skipped });
           return;
         }
@@ -5111,14 +5085,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const boxId = templateTarget(body.boxId);
           if (boxId === undefined) return;
           const name = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : undefined;
-          // A name that is free: the template's own, or the template's own with a number,
-          // so nobody is asked to invent one (docs/39 §2 — the shelf's verb is one click).
-          const freeName = (wanted: string): string => {
-            const taken = new Set(registry.agentsIn(boxId).map(agent => agent.profile.name));
-            if (!taken.has(wanted)) return wanted;
-            for (let n = 2; n < 100; n += 1) if (!taken.has(`${wanted} ${n}`)) return `${wanted} ${n}`;
-            return `${wanted} ${Date.now()}`;
-          };
           if (typeof body.templateSlug === "string" && body.templateSlug !== "") {
             const entry = shelfTemplates().find(t => t.slug === body.templateSlug);
             if (entry === undefined) {
@@ -5130,35 +5096,34 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               send(res, 400, { error: parsed.problem });
               return;
             }
-            const imported = orchestrator.importTemplate(parsed.template, {
+            let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
+            try { imported = await orchestrator.importTemplate(parsed.template, {
               caller,
               connected: connectedHere(parsed.template.connectors),
               shareId: `shelf:${entry.slug}`,
-              ...(boxId !== undefined ? { boxId } : {}),
-              name: freeName(name ?? entry.name),
+              boxId,
+              authorizeCommit: mayWrite,
+              name: name ?? entry.name,
+              freeName: true,
               log,
-            });
+            }); } catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
             send(res, 200, createdReply([createdRow(parsed.template, imported)]));
             return;
           }
-          if (typeof body.catalogSlug === "string" && body.catalogSlug !== "") {
-            const rows = catalogMembers(body.catalogSlug);
+          const catalogSlug = typeof body.catalogSlug === "string" ? body.catalogSlug : undefined;
+          if (catalogSlug !== undefined && catalogSlug !== "") {
+            const rows = catalogMembers(catalogSlug);
             if (rows === undefined) {
-              send(res, 404, apiError("catalog-unknown", { slug: body.catalogSlug }));
+              send(res, 404, apiError("catalog-unknown", { slug: catalogSlug }));
               return;
             }
-            const created: CreatedRow[] = [];
-            for (const row of rows) {
-              const imported = orchestrator.importTemplate(row.template, {
-                caller,
-                connected: connectedHere(row.template.connectors),
-                shareId: `catalog:${row.slug}`, tags: crewTeam(body.catalogSlug),
-                ...(boxId !== undefined ? { boxId } : {}),
-                ...(name !== undefined && rows.length === 1 ? { name } : {}),
-                log,
-              });
-              created.push(createdRow(row.template, imported));
-            }
+            let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
+            try { imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
+              caller, authorizeCommit: mayWrite, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
+              ...(name !== undefined && rows.length === 1 ? { name } : {}), log,
+            } }))); }
+            catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
+            const created = imported.map((item, index) => createdRow(rows[index]!.template, item));
             send(res, 200, createdReply(created));
             return;
           }
@@ -5167,7 +5132,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, apiError("stamp-needs-source"));
             return;
           }
-          if (!mayReadBox(registry.boxOf(sourceAgent.id).id)) {
+          const sourceBoxId = registry.boxOf(sourceAgent.id).id;
+          if (!mayReadBox(sourceBoxId)) {
             send(res, 403, apiError("template-not-yours")); return;
           }
           const versions = orchestrator.stagedTemplates(sourceAgent.id);
@@ -5181,13 +5147,15 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, { error: parsed.problem });
             return;
           }
-          const imported = orchestrator.importTemplate(parsed.template, {
+          let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
+          try { imported = await orchestrator.importTemplate(parsed.template, {
             caller,
+            authorizeCommit: id => mayWrite(id) && mayReadBox(sourceBoxId),
             connected: connectedHere(parsed.template.connectors),
-            ...(boxId !== undefined ? { boxId } : {}),
+            boxId,
             ...(name !== undefined ? { name } : {}),
             log,
-          });
+          }); } catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
           send(res, 200, createdReply([createdRow(parsed.template, imported)]));
           return;
         }
@@ -5890,8 +5858,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // Every thread an agent has, so the page can offer a switcher. The team room
-        // is always first; the rest are outside chats, newest activity first.
+        // Threads for the page switcher: team room first; outside chats by newest activity.
         if (route === "GET /api/conversations") {
           const id = url.searchParams.get("agent") ?? "";
           if (!registry.has(id)) {
@@ -6256,12 +6223,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           const targetBox = registry.boxById(boxId)!;
           const bundleResolutions = resolveBundleRefs(parsed.template.bundles, orchestrator.bundles.forBox(targetBox));
-          let imported: ReturnType<typeof orchestrator.importTemplate>;
+          let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
           try {
-            imported = orchestrator.importTemplate(parsed.template, {
+            imported = await orchestrator.importTemplate(parsed.template, {
               bundleResolutions,
               ...(body.update === true ? { update: true } : {}),
               caller,
+              authorizeCommit: mayWrite,
               ...(typeof body.name === "string" && body.name.trim() !== "" ? { name: body.name.trim() } : {}),
               ...(shareId !== undefined ? { shareId } : {}),
               boxId,
@@ -6269,7 +6237,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               log,
             });
           } catch (error) {
-            send(res, 409, { error: error instanceof Error ? error.message : String(error) });
+            send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
             return;
           }
           const { agent, pending } = imported;
@@ -6899,9 +6867,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     clearInterval(reminderTimer); clearInterval(directoryRefresh);
     channels.stop();
     orchestrator.scheduler.stop();
+    orchestrator.mcp.stop();
     server.close();
-    process.removeListener("SIGINT", markCleanExit);
-    process.removeListener("SIGTERM", markCleanExit);
+    process.off("SIGINT", markCleanExit);
+    process.off("SIGTERM", markCleanExit);
   };
 }
 

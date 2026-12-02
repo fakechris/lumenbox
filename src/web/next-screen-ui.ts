@@ -9,20 +9,21 @@ export const NEXT_SCREEN_JS = `
 var screen2 = {
   open: false, tab: "desktop", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
-  previewLoading: false, previewError: "", previewTruncated: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
+  previewLoading: false, previewError: "", previewTruncated: false, previewObjectUrl: "", previewObjectUrlUsed: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
 };
 
 /** The sandbox the open agent lives in: the one its Desktop tab shows, so both tabs ask the server about the same one (INV-2493). */
 function screenBox() { var agent = next.agents[chat.agentId]; return (agent && agent.boxId) || boxes.own || ""; }
 function fileHref(path) { return "/api/file?boxId=" + encodeURIComponent(screen2.box) + "&path=" + encodeURIComponent(path); }
 
-function loadFiles(dir) {
+function loadFiles(dir, recoverPreviewParent) {
   var box = screenBox(), request = ++screen2.filesRequest;
   if (box !== screen2.box) {
-    screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.preview = ""; screen2.text = null;
-    screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewTruncated = false; dir = "";
+    revokePreviewObjectUrl();
+    screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.preview = ""; screen2.text = null; screen2.previewReady = false;
+    screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewFailure = ""; screen2.previewTruncated = false; dir = "";
   }
-  screen2.dir = dir; screen2.entries = []; screen2.error = ""; screen2.loading = true;
+  screen2.dir = dir; screen2.entries = []; screen2.error = ""; screen2.errorCode = ""; screen2.loading = true;
   var known = boxById(box);
   if (known && known.connected === false) screen2.loading = false;
   renderScreen();
@@ -33,26 +34,36 @@ function loadFiles(dir) {
     renderScreen();
   }, function (error) {
     if (request !== screen2.filesRequest || screen2.box !== box || screenBox() !== box) return;
-    screen2.loading = false; screen2.error = error.message; renderScreen();
+    if (error && error.data && typeof error.data.root === "string") screen2.root = error.data.root;
+    if (recoverPreviewParent && error && error.status === 404 && dir && dir !== screen2.root) {
+      loadFiles(screen2.root || "");
+      return;
+    }
+    screen2.loading = false; screen2.errorCode = error && error.data && error.data.code || (error && (error.status === 503 || error instanceof TypeError) ? "file-unavailable" : "");
+    screen2.error = fileErrorText(screen2.errorCode, error && error.status, error && error.message); renderScreen();
   });
 }
 
 function openSandboxFile(path) {
   var box = screenBox();
   if (!box || typeof path !== "string" || !path.startsWith("/") || path.endsWith("/") || path.indexOf("\\0") >= 0) return false;
+  revokePreviewObjectUrl();
   var parent = path.slice(0, path.lastIndexOf("/")) || "/";
   if (box !== screen2.box) {
-    screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.error = ""; screen2.loading = false;
+    screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.error = ""; screen2.errorCode = ""; screen2.loading = false;
   }
-  screen2.open = true; screen2.tab = "files"; screen2.preview = path; screen2.text = null;
+  screen2.open = true; screen2.tab = "files"; screen2.preview = path; screen2.text = null; screen2.previewReady = false;
+  screen2.error = ""; screen2.errorCode = "";
   screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewTruncated = false;
-  loadFiles(parent);
+  screen2.previewFailure = "";
+  loadFiles(parent, true);
   return true;
 }
 
 function selectScreenFile(path) {
-  screen2.preview = path; screen2.text = null; screen2.previewRequest++;
-  screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewTruncated = false;
+  revokePreviewObjectUrl();
+  screen2.preview = path; screen2.text = null; screen2.previewReady = false; screen2.previewRequest++;
+  screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewFailure = ""; screen2.previewTruncated = false;
 }
 
 function keepPreviewContext(rendered) {
@@ -97,37 +108,121 @@ function previewKind(name) {
   return ext ? "other" : "text";
 }
 
-/** One file, looked at in place: what it holds when that can be shown, and always the way to open or keep it. */
+function fileErrorText(code, status, fallback) {
+  if (code === "work-browsing-needs-update") return fallback || t("ui.next.screen.previewFailed");
+  if (code === "file-too-large" || status === 413) return t("ui.next.screen.fileTooLarge");
+  if (code === "file-not-found" || status === 404) return t("ui.next.screen.fileNotFound");
+  if (code === "file-access-denied" || status === 403) return t("ui.next.screen.fileAccessDenied");
+  if (code === "file-unavailable" || code === "box-unavailable" || code === "box-not-running" || status === 503) return t("ui.next.screen.fileUnavailable");
+  if (code === "file-read-failed") return t("ui.next.screen.previewFailed");
+  return fallback || t("ui.next.screen.previewFailed");
+}
+
+function fileResponseCode(status) {
+  if (status === 404) return "file-not-found";
+  if (status === 403) return "file-access-denied";
+  if (status === 413) return "file-too-large";
+  if (status === 503) return "file-unavailable";
+  return "";
+}
+
+function revokePreviewObjectUrl() {
+  var url = screen2.previewObjectUrl, used = screen2.previewObjectUrlUsed;
+  screen2.previewObjectUrl = ""; screen2.previewObjectUrlUsed = false;
+  if (!url) return;
+  if (used) setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  else URL.revokeObjectURL(url);
+}
+
+/** One file, looked at in place: what it holds when that can be shown, and always the way back. */
 function previewBlock() {
   var box = el("div", "files"), path = screen2.preview, name = path.split("/").pop(), href = fileHref(path), kind = previewKind(name);
-  var back = el("button", "file", "‹ " + name), open = el("a", "act", t("ui.next.screen.openFile")), keep = el("a", "act", t("ui.next.template.download")), acts = el("div", "acts");
+  var back = el("button", "file", "‹ " + name), acts = el("div", "acts");
   back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
-  open.href = href + "&download=0"; open.target = "_blank"; open.rel = "noopener"; keep.href = href + "&download=1";
-  if (kind === "markdown") {
-    var mode = el("button", "act", t(screen2.previewRaw ? "ui.next.screen.showRendered" : "ui.next.screen.showRaw"));
-    mode.addEventListener("click", function () { screen2.previewRaw = !screen2.previewRaw; renderScreen(); });
-    acts.appendChild(mode);
+  box.appendChild(back);
+  if (screen2.previewError) {
+    box.appendChild(el("p", "why", screen2.previewError));
+    if (screen2.previewFailure === "file-render-failed") {
+      var download = el("a", "act", t("ui.next.template.download"));
+      download.href = href + "&download=1"; acts.appendChild(download); box.appendChild(acts);
+    } else if (screen2.previewFailure !== "file-not-found" && screen2.previewFailure !== "file-too-large") {
+      var retry = el("button", "act", t("ui.next.screen.retryFile"));
+      retry.addEventListener("click", function () {
+        revokePreviewObjectUrl();
+        screen2.previewRequest++; screen2.previewLoading = false; screen2.previewReady = false;
+        screen2.previewError = ""; screen2.previewFailure = ""; screen2.text = null; renderScreen();
+      });
+      box.appendChild(retry);
+    }
+    return box;
   }
-  acts.appendChild(open); acts.appendChild(keep); box.appendChild(back); box.appendChild(acts);
-  if (screen2.previewError) box.appendChild(el("p", "why", screen2.previewError));
-  else if (kind === "image") {
+  var appendActions = function (markdownMode) {
+    if (markdownMode) {
+      var mode = el("button", "act", t(screen2.previewRaw ? "ui.next.screen.showRendered" : "ui.next.screen.showRaw"));
+      mode.addEventListener("click", function () { screen2.previewRaw = !screen2.previewRaw; renderScreen(); });
+      acts.appendChild(mode);
+    }
+    var open = el("a", "act", t("ui.next.screen.openFile")), keep = el("a", "act", t("ui.next.template.download"));
+    open.href = href + "&download=0"; open.target = "_blank"; open.rel = "noopener"; keep.href = href + "&download=1";
+    acts.appendChild(open); acts.appendChild(keep); box.appendChild(acts);
+  };
+  var appendBinaryActions = function (url) {
+    var open = el("a", "act", t("ui.next.screen.openFile")), keep = el("a", "act", t("ui.next.template.download"));
+    var rememberUse = function () { if (screen2.preview === path && screen2.previewObjectUrl === url) screen2.previewObjectUrlUsed = true; };
+    open.href = url; open.target = "_blank"; open.rel = "noopener";
+    keep.href = url; keep.download = name;
+    [open, keep].forEach(function (link) { ["click", "auxclick", "contextmenu"].forEach(function (event) { link.addEventListener(event, rememberUse); }); });
+    acts.appendChild(open); acts.appendChild(keep); box.appendChild(acts);
+  };
+  if (kind === "image") {
     var picture = el("img"), boxId = screen2.box, previewRequest = screen2.previewRequest;
-    picture.src = href; picture.alt = name;
-    picture.addEventListener("error", function () {
-      if (screen2.preview !== path || screen2.box !== boxId || screenBox() !== boxId || screen2.previewRequest !== previewRequest) return;
-      screen2.previewError = t("ui.next.screen.previewFailed"); renderScreen();
+    var currentImage = function () { return screen2.preview === path && screen2.box === boxId && screenBox() === boxId && screen2.previewRequest === previewRequest; };
+    picture.alt = name;
+    picture.addEventListener("load", function () {
+      if (!currentImage() || screen2.previewReady) return;
+      screen2.previewReady = true; renderScreen();
     });
+    picture.addEventListener("error", function () {
+      if (!currentImage()) return;
+      fetch(href).then(function (response) {
+        if (response.ok) return response.blob().then(function () {
+          if (!currentImage()) return;
+          screen2.previewFailure = "file-render-failed"; screen2.previewError = t("ui.next.screen.imagePreviewFailed"); renderScreen();
+        });
+        return response.text().then(function (text) {
+          var body; try { body = JSON.parse(text); } catch (error) {}
+          var problem = new Error(body && body.error ? body.error : String(response.status));
+          problem.code = body && body.code || fileResponseCode(response.status);
+          problem.status = response.status; throw problem;
+        });
+      }).catch(function (error) {
+        if (!currentImage()) return;
+        var code = error && error.code;
+        if (!code && error && error.status === 404) code = "file-not-found";
+        else if (!code && error && error.status === 403) code = "file-access-denied";
+        else if (!code && error && error.status === 413) code = "file-too-large";
+        else if (!code && error && error.status === 503) code = "file-unavailable";
+        else if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
+        screen2.previewFailure = code;
+        screen2.previewError = fileErrorText(code, error && error.status, error instanceof TypeError ? t("ui.next.screen.fileUnavailable") : error && error.message); renderScreen();
+      });
+    });
+    picture.src = href;
+    if (screen2.previewReady) appendActions(false);
     box.appendChild(picture);
+    if (!screen2.previewReady) box.appendChild(el("p", "why", t("ui.next.auto.reading")));
   } else if (kind === "text" || kind === "markdown") {
     if (screen2.text === null) {
       if (!screen2.previewLoading) {
         var boxId = screen2.box, previewRequest = screen2.previewRequest;
         screen2.previewLoading = true;
-        fetch(href).then(function (response) {
+        fetch(href, { headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (response) {
           return response.text().then(function (text) {
             if (!response.ok) {
               var body; try { body = JSON.parse(text); } catch (error) {}
-              throw new Error(body && body.error ? body.error : String(response.status));
+              var problem = new Error(body && body.error ? body.error : String(response.status));
+              problem.code = body && body.code || fileResponseCode(response.status);
+              problem.status = response.status; throw problem;
             }
             return text;
           });
@@ -137,23 +232,87 @@ function previewBlock() {
           screen2.text = screen2.previewTruncated ? text.slice(0, 200000) + "\\n…" : text; screen2.previewLoading = false; renderScreen();
         }).catch(function (error) {
           if (screen2.preview !== path || screen2.box !== boxId || screenBox() !== boxId || screen2.previewRequest !== previewRequest) return;
-          screen2.previewLoading = false; screen2.previewError = error instanceof Error ? error.message : String(error); renderScreen();
+          var code = error && error.code;
+          if (!code && error && error.status === 404) code = "file-not-found";
+          else if (!code && error && error.status === 403) code = "file-access-denied";
+          else if (!code && error && error.status === 503) code = "file-unavailable";
+          else if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
+          screen2.previewLoading = false; screen2.previewFailure = code;
+          screen2.previewError = fileErrorText(code, error && error.status, error instanceof TypeError ? t("ui.next.screen.fileUnavailable") : error && error.message); renderScreen();
         });
       }
       box.appendChild(el("p", "why", t("ui.next.auto.reading")));
-    } else if (kind === "markdown" && !screen2.previewRaw && typeof markdown !== "undefined" && markdown) {
-      var rendered = el("div", "report"); rendered.innerHTML = markdown.render(screen2.text); keepPreviewContext(rendered); resolvePreviewImages(rendered); box.appendChild(rendered);
-    } else { var shown = el("pre", "raw"); shown.textContent = screen2.text; box.appendChild(shown); }
-  } else box.appendChild(el("p", "why", t("ui.next.screen.noPreview")));
+    } else {
+      appendActions(kind === "markdown");
+      if (kind === "markdown" && !screen2.previewRaw && typeof markdown !== "undefined" && markdown) {
+        var rendered = el("div", "report"); rendered.innerHTML = markdown.render(screen2.text); keepPreviewContext(rendered); resolvePreviewImages(rendered); box.appendChild(rendered);
+      } else { var shown = el("pre", "raw"); shown.textContent = screen2.text; box.appendChild(shown); }
+    }
+  } else {
+    var boxId = screen2.box, previewRequest = screen2.previewRequest;
+    var currentFile = function () { return screen2.preview === path && screen2.box === boxId && screenBox() === boxId && screen2.previewRequest === previewRequest; };
+    if (screen2.previewReady) appendBinaryActions(screen2.previewObjectUrl);
+    else {
+      if (!screen2.previewLoading) {
+        screen2.previewLoading = true;
+        fetch(href, { headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (response) {
+          if (response.ok) return response.blob();
+          return response.text().then(function (text) {
+            var body; try { body = JSON.parse(text); } catch (error) {}
+            var problem = new Error(body && body.error ? body.error : String(response.status));
+            problem.code = body && body.code || fileResponseCode(response.status);
+            problem.status = response.status; throw problem;
+          });
+        }).then(function (blob) {
+          if (!currentFile()) return;
+          screen2.previewObjectUrl = URL.createObjectURL(blob); screen2.previewObjectUrlUsed = false;
+          screen2.previewLoading = false; screen2.previewReady = true; renderScreen();
+        }).catch(function (error) {
+          if (!currentFile()) return;
+          revokePreviewObjectUrl();
+          var code = error && error.code || fileResponseCode(error && error.status);
+          if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
+          screen2.previewLoading = false; screen2.previewFailure = code;
+          screen2.previewError = fileErrorText(code, error && error.status, error instanceof TypeError ? t("ui.next.screen.fileUnavailable") : error && error.message); renderScreen();
+        });
+      }
+      box.appendChild(el("p", "why", t("ui.next.auto.reading")));
+    }
+    box.appendChild(el("p", "why", t("ui.next.screen.noPreview")));
+  }
   if (screen2.previewTruncated) box.appendChild(el("p", "why", t("ui.next.screen.previewTruncated")));
   return box;
+}
+
+function filesParentButton() {
+  if (!screen2.dir || !screen2.root || screen2.dir === screen2.root) return null;
+  var up = el("button", "file", "‹ " + screen2.dir.slice(screen2.root.length));
+  up.addEventListener("click", function () { loadFiles(screen2.dir.replace(/\\/[^\\/]+\\/?$/, "") || screen2.root); });
+  return up;
 }
 
 function filesBlock() {
   var box = el("div", "files"), sandbox = boxById(screen2.box);
   if (sandbox && sandbox.connected === false) return offlineScreen(sandbox, true);
   box.appendChild(el("p", "why", t("ui.next.screen.filesNote")));
-  if (screen2.error) { box.appendChild(el("p", "why", screen2.error)); return box; }
+  if (screen2.error) {
+    if (screen2.preview) {
+      if (screen2.errorCode === "file-access-denied" && screen2.root) return previewBlock();
+      var back = el("button", "file", "‹ " + screen2.preview.split("/").pop());
+      back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
+      box.appendChild(back);
+    } else {
+      var errorUp = filesParentButton();
+      if (errorUp) box.appendChild(errorUp);
+    }
+    box.appendChild(el("p", "why", screen2.error));
+    if (screen2.errorCode !== "file-not-found") {
+      var retryFiles = el("button", "act", t("ui.next.screen.retryFile"));
+      retryFiles.addEventListener("click", function () { loadFiles(screen2.dir, !!screen2.preview); });
+      box.appendChild(retryFiles);
+    }
+    return box;
+  }
   if (screen2.loading) { box.appendChild(el("p", "why", t("ui.next.auto.reading"))); return box; }
   if (screen2.preview) return previewBlock();
   // A file sent from here lands in the installation's own sandbox (POST /api/file): offered only beside that one's files.
@@ -164,11 +323,8 @@ function filesBlock() {
     pick.addEventListener("click", function () { input.click(); });
     box.appendChild(pick); box.appendChild(input);
   }
-  if (screen2.dir && screen2.root && screen2.dir !== screen2.root) {
-    var up = el("button", "file", "‹ " + screen2.dir.slice(screen2.root.length) );
-    up.addEventListener("click", function () { loadFiles(screen2.dir.replace(/\\/[^\\/]+\\/?$/, "") || screen2.root); });
-    box.appendChild(up);
-  }
+  var up = filesParentButton();
+  if (up) box.appendChild(up);
   screen2.entries.slice().sort(function (a, b) { return String(b.modified || "").localeCompare(String(a.modified || "")); }).forEach(function (entry) {
     var path = screen2.dir.replace(/\\/$/, "") + "/" + entry.name, row;
     if (entry.type === "directory") {
@@ -192,6 +348,11 @@ function offlineScreen(box, files) {
   var state = el("section", "screen-offline"), actions = el("div", "acts");
   state.appendChild(el("h2", "group", t("ui.next.screen.offline")));
   state.appendChild(el("p", "", t(files ? "ui.next.screen.offlineFiles" : "ui.next.screen.offlineNote", { name: box.name })));
+  if (files && screen2.preview) {
+    var back = el("button", "file", "‹ " + screen2.preview.split("/").pop());
+    back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
+    state.appendChild(back);
+  }
   if (box.id === boxes.own && canOperateInstallation() && !(boxes.state && boxes.state.backend === "kubernetes")) {
     var start = el("button", "act-primary", t(boxes.starting ? "ui.next.box.starting" : "ui.next.box.start"));
     start.disabled = boxes.starting;

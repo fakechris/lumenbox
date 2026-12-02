@@ -42,6 +42,41 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "send with navigator.onLine=false, keep a draft after failure, then retry",
+    act: async c => {
+      const pattern = "**/api/prompt", fail = route => route.abort("failed");
+      await c.page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
+      try {
+        await c.send(c.w.offlineHintFalse);
+        c.offlineSendAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.offlineHintFalse), 10000, 50);
+        await c.idle();
+        await c.page.route(pattern, fail);
+        await c.page.fill("#composer-text", c.w.failedRequestDraft);
+        await c.page.keyboard.press("Enter");
+        c.failureDraftRetained = await until(c.page, async () => {
+          const draft = await c.page.locator("#composer-text").inputValue(), status = await c.page.locator("#composer-send-status").innerText();
+          if (draft !== c.w.failedRequestDraft || !status || await c.page.locator("#composer-send").isDisabled()) return false;
+          c.failureNotice = status;
+          return true;
+        }, 10000, 50);
+        await c.page.unroute(pattern, fail);
+        await c.send(c.w.failedRequestDraft);
+        c.retryAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.failedRequestDraft), 10000, 50);
+        c.retryClearedDraft = await c.page.locator("#composer-text").inputValue() === "";
+        await c.idle();
+      } finally {
+        await c.page.unroute(pattern, fail);
+        await c.page.evaluate(() => { delete navigator.onLine; });
+      }
+    },
+    expect: async c => [
+      ...want(c.offlineSendAccepted, "navigator.onLine=false prevented the reachable backend from accepting a message"),
+      ...want(c.failureDraftRetained && !!c.failureNotice, "the failed request did not leave a recoverable draft and notice"),
+      ...want(c.retryAccepted && c.retryClearedDraft, "retry did not send the retained draft and clear it after acceptance"),
+    ],
+    needs: 0,
+  },
+  {
     name: "quoting a message shows its author and excerpt, can be replaced or canceled without losing the draft, and is sent",
     act: async c => {
       const assistant = c.page.locator(".thread .msg").filter({ hasText: c.s.reportDone }).first();
@@ -678,6 +713,86 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a same-name template import can be renamed without changing the file or source agent",
+    when: c => c.meta.lab,
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      c.importSource = await c.page.evaluate(() => {
+        const agent = next.agents[chat.agentId];
+        return { id: chat.agentId, name: agent?.name ?? "", boxId: agent?.boxId ?? "" };
+      });
+      c.importSourceTemplate = JSON.stringify({
+        format: "lumenbox-template/1",
+        profile: { name: c.importSource.name, title: "walk copy", description: "A synthetic template for the import walk.", tools: "desk" },
+        memory: [], skills: [], routines: [], connectors: [], meta: { createdBy: "walk" },
+      });
+      await c.page.click("#agent-new");
+      await c.page.locator('[data-way="import"]').click();
+      const target = c.page.locator(".member-target select");
+      if (await target.count()) await target.selectOption(c.importSource.boxId);
+      const previewResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/preview") && response.request().method() === "POST");
+      await c.page.locator("#template-file").setInputFiles({
+        name: "same-name.lumenbox-template.json", mimeType: "application/json", buffer: Buffer.from(c.importSourceTemplate),
+      });
+      c.importPreviewDocument = (await (await previewResponse).json()).document;
+      await c.page.locator("#template-import-name").waitFor({ state: "visible" });
+      c.importNameLabel = await c.page.locator("#template-import-name").evaluate(input => input.parentElement?.innerText ?? "");
+      c.importInitialName = await c.page.locator("#template-import-name").inputValue();
+
+      const conflictResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/import"));
+      const conflictRequest = c.page.waitForRequest(request => request.url().endsWith("/api/templates/import"));
+      await c.page.locator('button[data-creates="1"]').click();
+      const [conflict, attempted] = await Promise.all([conflictResponse, conflictRequest]);
+      c.importConflictStatus = conflict.status();
+      c.importConflictError = String((await conflict.json()).error ?? "");
+      c.importConflictBody = attempted.postDataJSON();
+      await c.page.locator("#toast").waitFor({ state: "visible" });
+      c.importConflictToast = await c.page.locator("#toast").innerText();
+      await until(c.page, async () => c.page.locator('button[data-creates="1"]').isEnabled(), 5000, 50);
+      c.importNameAfterConflict = await c.page.locator("#template-import-name").inputValue();
+
+      c.importRenamedName = `${c.importSource.name} copy`;
+      await c.page.locator("#template-import-name").fill(c.importRenamedName);
+      const retryResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/import"));
+      const retryRequest = c.page.waitForRequest(request => request.url().endsWith("/api/templates/import"));
+      await c.page.locator('button[data-creates="1"]').click();
+      const [retry, retried] = await Promise.all([retryResponse, retryRequest]);
+      c.importRetryStatus = retry.status();
+      c.importRetryBody = retried.postDataJSON();
+      await c.page.waitForFunction(name => Object.values(next.agents).some(agent => agent.name === name), c.importRenamedName);
+      c.importAfter = await c.page.evaluate(({ id, name }) => {
+        const source = next.agents[id];
+        const imported = Object.values(next.agents).find(agent => agent.name === name);
+        return {
+          sourceName: source?.name ?? "", sourceBox: source?.boxId ?? "",
+          importedName: imported?.name ?? "", importedBox: imported?.boxId ?? "",
+        };
+      }, { id: c.importSource.id, name: c.importRenamedName });
+      await c.page.locator(".agent .title").getByText(c.importSource.name, { exact: true }).click();
+      await until(c.page, async () => {
+        const loaded = await c.page.evaluate(id => chat.agentId === id && chat.loadedFor === id && chat.loading !== id, c.importSource.id);
+        const bubbles = (await c.seen()).bubbles.map(bubble => bubble.text);
+        return loaded && c.said.every(words => bubbles.some(text => text === words.replace(/\s+/g, " ").trim()));
+      }, 15000, 100);
+    },
+    expect: async c => {
+      const first = c.importConflictBody ?? {}, retried = c.importRetryBody ?? {}, state = c.importAfter ?? {};
+      return [
+        ...want(c.importSource?.name !== "" && c.importSource?.boxId !== "", "the source agent and its sandbox were not found"),
+        ...want(inc(c.importNameLabel, c.t("ui.page.name")) && c.importInitialName === c.importSource.name, "the editable name was not shown with the source name"),
+        ...want(c.importConflictStatus === 409 && c.importConflictError.includes("already exists here"), `the original name did not conflict: ${c.importConflictStatus} ${c.importConflictError}`),
+        ...want(c.importNameAfterConflict === c.importSource.name && inc(c.importConflictToast, "Nothing was changed") && inc(c.importConflictToast, "under a different name") && inc(c.importConflictToast, "create a copy") && inc(c.importConflictToast, "will not update the original agent"), "the conflict did not preserve the name and explain the copy retry"),
+        ...want(first.name === c.importSource.name && first.boxId === c.importSource.boxId, "the first attempt did not target the source agent's sandbox"),
+        ...want(c.importRetryStatus === 200 && retried.name === c.importRenamedName, `the renamed retry did not create the second agent: ${c.importRetryStatus}`),
+        ...want(c.importPreviewDocument === c.importSourceTemplate && first.template === c.importSourceTemplate && retried.template === c.importSourceTemplate, "the reviewed file changed before import"),
+        ...want(state.sourceName === c.importSource.name && state.sourceBox === c.importSource.boxId, "the original agent was not preserved"),
+        ...want(state.importedName === c.importRenamedName && state.importedBox === c.importSource.boxId, "the second agent was not created in the source sandbox"),
+      ];
+    },
+    needs: 0,
+  },
+  {
     name: "conversation workspace paths load the current Box in Files",
     act: async c => {
       await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
@@ -702,15 +817,30 @@ export const STEPS = [
       const parent = `${root}/examples/demo`;
       const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
       c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
-      await c.page.evaluate(path => {
+      c.missingPath = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/")) + "/SKILL.md";
+      c.deletedFolderPath = `${root}/examples/deleted-folder-778d/file.md`;
+      c.workBrowsingPath = `${root}/examples/legacy-47/notes.md`;
+      c.traversePath = `${root}/traverse-only-47/readable.txt`;
+      c.traversePdfPath = `${root}/traverse-only-47/readable-47.pdf`;
+      c.deniedPdfPath = `${root}/traverse-only-47/denied-47.pdf`;
+      c.largeFilePath = `${root}/examples/demo/large-47.md`;
+      c.workspaceAgent = await c.page.evaluate(() => chat.agentId);
+      const externalReference = "https://example.test/reference";
+      await c.page.evaluate(({ path, missingPath, deletedFolderPath, externalReference }) => {
         const tick = String.fromCharCode(96);
-        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: `Report: ${path} and ${tick}${path}${tick}。` }]);
+        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nDeleted folder: [Deleted-folder artifact](" + deletedFolderPath + ")\nExternal: [Public reference](" + externalReference + ")";
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: message }]);
         render();
-      }, c.workspacePath);
-      const link = c.page.locator(".workspace-file-path").last();
-      await link.waitFor({ state: "visible", timeout: 5000 });
+      }, { path: c.workspacePath, missingPath: c.missingPath, deletedFolderPath: c.deletedFolderPath, externalReference });
+      const artifactLink = c.page.locator("a.workspace-file-path").filter({ hasText: "Generated brief" });
+      await artifactLink.waitFor({ state: "visible", timeout: 5000 });
+      c.artifactHref = await artifactLink.getAttribute("href");
+      c.artifactPath = await artifactLink.getAttribute("aria-label");
+      const externalLink = c.page.locator('a[href="https://example.test/reference"]');
+      c.externalHref = await externalLink.getAttribute("href");
+      c.externalClass = await externalLink.getAttribute("class");
       c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
-      await link.click();
+      await artifactLink.press("Space");
       await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
         screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path: c.workspacePath }), 15000, 100);
       c.openedWorkspacePath = await c.page.evaluate(() => screen2.preview);
@@ -720,6 +850,10 @@ export const STEPS = [
       await c.page.locator("#screen-body .files .acts button.act").click();
       c.rawPreview = await c.page.locator("#screen-body .files pre.raw").textContent();
       await c.page.locator("#screen-body .files .acts button.act").click();
+      c.downloadedFile = await c.page.evaluate(async href => {
+        const response = await fetch(href);
+        return { ok: response.ok, text: await response.text() };
+      }, c.fileActions[1]);
       const tick = String.fromCharCode(96);
       const commaMessage = [
         tick + c.commaSpacedPaths[0] + ", " + c.commaSpacedPaths[1] + tick + "。",
@@ -743,16 +877,248 @@ export const STEPS = [
         c.commaOpenedPaths.push(await c.page.evaluate(() => screen2.preview));
       }
 
-      c.missingPath = `${parent}/SKILL.md`;
-      await c.page.evaluate(path => window.openSandboxFile(path), c.missingPath);
-      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("file not found")), 15000, 100);
+      await c.page.locator("#screen-close").click();
+      const missingResponse = c.page.waitForResponse(response => {
+        const request = new URL(response.url());
+        return request.pathname === "/api/file" && request.searchParams.get("path") === c.missingPath;
+      });
+      await c.page.locator("a.workspace-file-path").filter({ hasText: "Missing artifact" }).click();
+      const missingResult = await missingResponse;
+      c.missingHttpStatus = missingResult.status();
+      c.missingHttpBody = await missingResult.text();
+      try { c.missingHttpCode = JSON.parse(c.missingHttpBody).code; } catch {}
+      await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.previewFailure === "file-not-found",
+      { boxId, path: c.missingPath }), 15000, 100);
       c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      c.missingFailure = await c.page.evaluate(() => screen2.previewFailure);
+      c.missingActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+      c.missingErrorWhiteSpace = await c.page.locator("#screen-body .files .why").last().evaluate(node => getComputedStyle(node).whiteSpace);
+      c.missingBack = await c.page.locator("#screen-body .files button.file").textContent();
+      await c.page.locator("#screen-body .files button.file").click();
+      await until(c.page, async () => c.page.evaluate(() => screen2.preview === ""), 5000, 100);
+      await c.page.locator("#screen-close").click();
+      c.chatContextAfterMissing = await c.page.evaluate(() => ({
+        agentId: chat.agentId,
+        hasGeneratedMessage: chat.entries.some(entry => entry.role === "assistant" && entry.text.includes("Generated brief")),
+        filesClosed: !screen2.open,
+      }));
 
-      await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
-      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("permission denied")), 15000, 100);
-      c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
+      const deletedParent = c.deletedFolderPath.slice(0, c.deletedFolderPath.lastIndexOf("/"));
+      const rejectDeletedArtifact = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === deletedParent) {
+          c.deletedFolderListingIntercepted = true;
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "file-not-found", error: "file not found", root }) });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deletedFolderPath) {
+          c.deletedFolderFileIntercepted = true;
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "file-not-found", error: "file not found" }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectDeletedArtifact);
+      try {
+        await c.page.locator("a.workspace-file-path").filter({ hasText: "Deleted-folder artifact" }).click();
+        await until(c.page, async () => c.page.evaluate(({ path, root }) => screen2.preview === path && screen2.dir === root && !screen2.loading, { path: c.deletedFolderPath, root }), 15000, 100);
+        c.deletedFolderPreviewErrorVisible = await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-not-found"), 15000, 100);
+        c.deletedFolderState = await c.page.evaluate(() => ({
+          root: screen2.root,
+          dir: screen2.dir,
+          listingError: screen2.error,
+          previewError: screen2.previewError,
+          previewFailure: screen2.previewFailure,
+          backCount: document.querySelectorAll("#screen-body .files button.file").length,
+          actionCount: document.querySelectorAll("#screen-body .files .acts a, #screen-body .files .acts button").length,
+        }));
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(root => screen2.preview === "" && screen2.dir === root && !screen2.loading && !screen2.error, root), 5000, 100);
+        c.deletedFolderReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && screen2.preview === "" && !screen2.error, root);
+      } finally {
+        await c.page.unroute("**/api/**", rejectDeletedArtifact);
+      }
 
-      const slowPath = `${root}/annual.txt`;
+      c.unreadableFolderPath = `${root}/examples`;
+      c.unreadableFolderListingIntercepted = false;
+      const rejectUnreadableFolder = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === c.unreadableFolderPath) {
+          c.unreadableFolderListingIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied", root }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectUnreadableFolder);
+      try {
+        const unreadableListing = c.page.waitForResponse(response => {
+          const request = new URL(response.url());
+          return request.pathname === "/api/files" && request.searchParams.get("dir") === c.unreadableFolderPath;
+        });
+        await c.page.locator("#screen-body .files button.file").filter({ hasText: "examples/" }).click();
+        await unreadableListing;
+        await until(c.page, async () => c.page.evaluate(() => !screen2.loading), 10000, 100);
+        c.unreadableFolderState = await c.page.evaluate(() => ({
+          root: screen2.root,
+          dir: screen2.dir,
+          error: screen2.error,
+          errorCode: screen2.errorCode,
+          errorText: Array.from(document.querySelectorAll("#screen-body .files .why"), node => node.textContent).join(" "),
+          upCount: document.querySelectorAll("#screen-body .files button.file").length,
+        }));
+        if (c.unreadableFolderState.dir === c.unreadableFolderPath && c.unreadableFolderState.error) {
+          await c.page.locator("#screen-body .files button.file").first().click();
+          await until(c.page, async () => c.page.evaluate(root => screen2.dir === root && !screen2.loading && !screen2.error, root), 5000, 100);
+          c.unreadableFolderReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && !screen2.error, root);
+        } else c.unreadableFolderReturnedToRoot = false;
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnreadableFolder);
+      }
+      await c.page.locator("#screen-close").click();
+
+      const rejectUnreadableFile = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.accessDeniedPath) {
+          c.unreadableFileIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+        } else await route.continue();
+      };
+      c.unreadableFileIntercepted = false;
+      await c.page.route("**/api/**", rejectUnreadableFile);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied"), 15000, 100);
+        c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.accessDeniedFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.accessDeniedActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnreadableFile);
+      }
+
+      c.workBrowsingListingIntercepted = false;
+      const rejectLegacyBrowse = async route => {
+        const request = new URL(route.request().url());
+        const parent = c.workBrowsingPath.slice(0, c.workBrowsingPath.lastIndexOf("/"));
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === parent) {
+          c.workBrowsingListingIntercepted = true;
+          const error = c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder.";
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "work-browsing-needs-update", error, root }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectLegacyBrowse);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.workBrowsingPath);
+        await until(c.page, async () => c.page.evaluate(() => !screen2.loading && screen2.errorCode === "work-browsing-needs-update"), 15000, 100);
+        c.workBrowsingCode = await c.page.evaluate(() => screen2.errorCode);
+        c.workBrowsingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      } finally {
+        await c.page.unroute("**/api/**", rejectLegacyBrowse);
+      }
+
+      c.traverseListingIntercepted = false;
+      c.traverseFileIntercepted = false;
+      c.traversePdfReadCount = 0;
+      c.deniedPdfReadCount = 0;
+      const allowTraverseOnlyRead = async route => {
+        const request = new URL(route.request().url());
+        const parent = c.traversePath.slice(0, c.traversePath.lastIndexOf("/"));
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === parent) {
+          c.traverseListingIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied", root }) });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePath) {
+          c.traverseFileIntercepted = true;
+          await route.fulfill({ status: 200, contentType: "text/plain", body: "Readable through execute-only parent" });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePdfPath) {
+          c.traversePdfReadCount += 1;
+          await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\\nreadable test artifact" });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deniedPdfPath) {
+          c.deniedPdfReadCount += 1;
+          if (c.deniedPdfReadCount === 1) await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+          else await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\\nrestored test artifact" });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", allowTraverseOnlyRead);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.traversePath);
+        await until(c.page, async () => c.page.evaluate(({ path }) => screen2.preview === path && screen2.text === "Readable through execute-only parent" && !screen2.loading, { path: c.traversePath }), 15000, 100);
+        c.traversePreviewText = await c.page.evaluate(() => screen2.text);
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+        c.traverseBackErrorCode = await c.page.evaluate(() => screen2.errorCode);
+        c.traverseUpCount = await c.page.locator("#screen-body .files button.file").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(root => screen2.dir === root && !screen2.error && !screen2.loading, root), 10000, 100);
+        c.traverseReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && !screen2.error, root);
+
+        await c.page.evaluate(path => window.openSandboxFile(path), c.traversePdfPath);
+        await until(c.page, async () => c.page.evaluate(path => screen2.preview === path && screen2.previewReady && !screen2.previewLoading, c.traversePdfPath), 15000, 100);
+        c.traversePdfActions = await c.page.locator("#screen-body .files .acts a").count();
+        c.traversePdfOpenHref = await c.page.locator("#screen-body .files .acts a").nth(0).getAttribute("href");
+        c.traversePdfDownloadHref = await c.page.locator("#screen-body .files .acts a").nth(1).getAttribute("href");
+        c.traversePdfDownloadName = await c.page.locator("#screen-body .files .acts a").nth(1).getAttribute("download");
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+
+        await c.page.evaluate(path => window.openSandboxFile(path), c.deniedPdfPath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied" && !screen2.previewLoading), 15000, 100);
+        c.deniedPdfFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.deniedPdfError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.deniedPdfActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        c.deniedPdfRetry = await c.page.locator("#screen-body .files button.act").count();
+        await c.page.locator("#screen-body .files button.act").click();
+        await until(c.page, async () => c.page.evaluate(path => screen2.preview === path && screen2.previewReady && !screen2.previewLoading, c.deniedPdfPath), 15000, 100);
+        c.deniedPdfRecoveryActions = await c.page.locator("#screen-body .files .acts a").count();
+        c.deniedPdfRecoveryHref = await c.page.locator("#screen-body .files .acts a").nth(0).getAttribute("href");
+        c.deniedPdfRecoveryName = await c.page.locator("#screen-body .files .acts a").nth(1).getAttribute("download");
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+        c.deniedPdfBackErrorCode = await c.page.evaluate(() => screen2.errorCode);
+        c.deniedPdfUpCount = await c.page.locator("#screen-body .files button.file").count();
+      } finally {
+        await c.page.unroute("**/api/**", allowTraverseOnlyRead);
+      }
+
+      c.largeFileIntercepted = false;
+      const refuseLargeFile = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.largeFilePath) {
+          c.largeFileIntercepted = true;
+          await route.fulfill({ status: 413, contentType: "application/json", body: JSON.stringify({ code: "file-too-large", error: "Archive or split this file before previewing it." }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", refuseLargeFile);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.largeFilePath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-too-large"), 15000, 100);
+        c.largeFileFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.largeFileError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.largeFileActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        c.largeFileBackCount = await c.page.locator("#screen-body .files button.file").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && !screen2.loading), 5000, 100);
+        c.largeFileReturned = await c.page.evaluate(() => screen2.preview === "");
+      } finally {
+        await c.page.unroute("**/api/**", refuseLargeFile);
+      }
+
+      let unavailableAttempts = 0;
+      const rejectUnavailablePreview = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.workspacePath) {
+          unavailableAttempts += 1;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "file-unavailable", error: "box unavailable" }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectUnavailablePreview);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.workspacePath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-unavailable"), 15000, 100);
+        c.offlinePreviewError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.offlinePreviewActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        await c.page.locator("#screen-body .files button.act").click();
+        await until(c.page, async () => (await c.page.evaluate(() => screen2.previewFailure === "file-unavailable")) && unavailableAttempts >= 2, 15000, 100);
+        c.offlinePreviewAttempts = unavailableAttempts;
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnavailablePreview);
+      }
+
+      const slowPath = `${root}/annual.pdf`;
       let beginSlow, releaseSlow;
       const slowStarted = new Promise(resolve => { beginSlow = resolve; });
       const slowPending = new Promise(resolve => { releaseSlow = resolve; });
@@ -783,7 +1149,7 @@ export const STEPS = [
         releaseSlow();
         await slowResponse;
         await c.page.waitForTimeout(100);
-        c.staleBoxState = await c.page.evaluate(() => ({ box: screen2.box, preview: screen2.preview, text: screen2.text, error: screen2.error }));
+        c.staleBoxState = await c.page.evaluate(() => ({ box: screen2.box, preview: screen2.preview, text: screen2.text, error: screen2.error, previewObjectUrl: screen2.previewObjectUrl, previewReady: screen2.previewReady }));
       } finally {
         clearTimeout(slowStartTimeout);
         releaseSlow();
@@ -793,12 +1159,24 @@ export const STEPS = [
     expect: async c => [
       ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
       ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
+      ...want(c.artifactHref === "#" && c.artifactPath === c.workspacePath, "the generated Markdown href was not intercepted for its exact Box path"),
+      ...want(c.externalHref === "https://example.test/reference" && !String(c.externalClass ?? "").includes("workspace-file-path"), "an external Markdown link was changed into a sandbox-file link"),
       ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt") && c.commaFileNames.every(name => c.seededNames.includes(name)), "synthetic Files were not present in the current Box"),
       ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
       ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
-      ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
-      ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
-      ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
+      ...want(c.downloadedFile?.ok && c.downloadedFile.text === c.rawPreview, "the generated artifact download differs from the preview content"),
+      ...want(c.missingHttpStatus === 404 && c.missingHttpCode === "file-not-found" && c.missingFailure === "file-not-found" && c.missingActions === 0 && c.missingErrorWhiteSpace === "normal" && !String(c.missingError).includes("/fs/download") && !String(c.missingError).includes("effect is unknown"), `a nonexistent file did not show a complete scoped error without invalid actions: ${JSON.stringify({ status: c.missingHttpStatus, code: c.missingHttpCode, failure: c.missingFailure, error: c.missingError, actions: c.missingActions, whiteSpace: c.missingErrorWhiteSpace })}`),
+      ...want(inc(c.missingBack, "SKILL.md") && c.chatContextAfterMissing?.agentId === c.workspaceAgent && c.chatContextAfterMissing.hasGeneratedMessage && c.chatContextAfterMissing.filesClosed, "the missing-file preview had no usable return to the same conversation"),
+      ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && c.deletedFolderState?.previewFailure === "file-not-found" && c.deletedFolderState?.backCount > 0 && c.deletedFolderState?.actionCount === 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
+      ...want(c.unreadableFolderListingIntercepted && c.unreadableFolderState?.dir === c.unreadableFolderPath && c.unreadableFolderState?.errorCode === "file-access-denied" && c.unreadableFolderState?.upCount > 0 && c.unreadableFolderReturnedToRoot, `an unreadable folder was redirected or had no usable error/recovery: ${JSON.stringify(c.unreadableFolderState)}; returned=${c.unreadableFolderReturnedToRoot}`),
+      ...want(c.unreadableFileIntercepted && c.accessDeniedFailure === "file-access-denied" && c.accessDeniedActions === 0 && !String(c.accessDeniedError).includes("/fs/download"), "an unreadable file did not show a safe permission error without preview actions"),
+      ...want(c.workBrowsingListingIntercepted && c.workBrowsingCode === "work-browsing-needs-update" && c.workBrowsingError === (c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder."), `a running old Box's version requirement was not preserved: ${JSON.stringify({ code: c.workBrowsingCode, error: c.workBrowsingError })}`),
+      ...want(c.traverseListingIntercepted && c.traverseFileIntercepted && c.traversePreviewText === "Readable through execute-only parent" && c.traverseBackErrorCode === "file-access-denied" && c.traverseUpCount > 0 && c.traverseReturnedToRoot, `a readable artifact behind a traverse-only parent was blocked or lost its listing recovery: ${JSON.stringify({ listing: c.traverseListingIntercepted, read: c.traverseFileIntercepted, text: c.traversePreviewText, error: c.traverseBackErrorCode, up: c.traverseUpCount, returned: c.traverseReturnedToRoot })}`),
+      ...want(c.traversePdfReadCount === 1 && c.traversePdfActions === 2 && String(c.traversePdfOpenHref).startsWith("blob:") && c.traversePdfDownloadHref === c.traversePdfOpenHref && c.traversePdfDownloadName === "readable-47.pdf", `a readable PDF did not reuse one read for its named actions: ${JSON.stringify({ reads: c.traversePdfReadCount, actions: c.traversePdfActions, open: c.traversePdfOpenHref, download: c.traversePdfDownloadHref, filename: c.traversePdfDownloadName })}`),
+      ...want(c.deniedPdfReadCount === 2 && c.deniedPdfFailure === "file-access-denied" && c.deniedPdfError === c.t("ui.next.screen.fileAccessDenied") && c.deniedPdfActions === 0 && c.deniedPdfRetry === 1 && c.deniedPdfRecoveryActions === 2 && String(c.deniedPdfRecoveryHref).startsWith("blob:") && c.deniedPdfRecoveryName === "denied-47.pdf" && c.deniedPdfBackErrorCode === "file-access-denied" && c.deniedPdfUpCount > 0, `an unreadable PDF exposed actions or failed to recover after permissions changed: ${JSON.stringify({ reads: c.deniedPdfReadCount, failure: c.deniedPdfFailure, error: c.deniedPdfError, actions: c.deniedPdfActions, retry: c.deniedPdfRetry, recoveryActions: c.deniedPdfRecoveryActions, recoveryHref: c.deniedPdfRecoveryHref, recoveryName: c.deniedPdfRecoveryName, backError: c.deniedPdfBackErrorCode, up: c.deniedPdfUpCount })}`),
+      ...want(c.largeFileIntercepted && c.largeFileFailure === "file-too-large" && c.largeFileError === c.t("ui.next.screen.fileTooLarge") && c.largeFileActions === 0 && c.largeFileBackCount > 0 && c.largeFileReturned, `an oversized artifact lost its actionable limit guidance or Back recovery: ${JSON.stringify({ intercepted: c.largeFileIntercepted, failure: c.largeFileFailure, error: c.largeFileError, actions: c.largeFileActions, back: c.largeFileBackCount, returned: c.largeFileReturned })}`),
+      ...want(c.offlinePreviewAttempts >= 2 && c.offlinePreviewActions === 0 && !String(c.offlinePreviewError).includes("effect is unknown"), "an unavailable preview lacked a retry or still exposed invalid actions"),
+      ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "" && c.staleBoxState.previewObjectUrl === "" && c.staleBoxState.previewReady === false, "a stale file response changed the current Box panel"),
       ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
       ...want(JSON.stringify(c.commaOpenedPaths) === JSON.stringify(c.commaExpectedPaths), "the comma paths did not open separately in Files: " + JSON.stringify(c.commaOpenedPaths)),
       ...want(c.pathLinkTexts.length === 2 && c.pathLinkTexts.every(path => path === c.workspacePath), `the conversation did not link both prose and inline-code paths: ${JSON.stringify(c.pathLinkTexts)}`),

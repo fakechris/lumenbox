@@ -625,7 +625,7 @@ export interface TurnDeps {
   /** Acts on the effects a tool result asks for (INV-861). Absent means results are text only. */
   effects?: Effects;
   /** Runs fan-out plans (INV-862). */
-  orchestrations?: Orchestrations; /** For CreateAgent. */ createBeside?: ToolContext["createBeside"];
+  orchestrations?: Orchestrations; /** For CreateAgent. */ createBesideBatch?: ToolContext["createBesideBatch"];
   /** The MCP face (docs/33), for Delegate. */
   mcpFace?: McpFace;
   modelRelay?: ModelRelay;
@@ -3420,7 +3420,7 @@ ${outcome.text}`;
             skillProvenance: deps.skillProvenance, jobWatch: deps.jobWatch, verifications: deps.verifications,
             workId,
             pendingWork: deps.pendingWork,
-            orchestrations: deps.orchestrations, createBeside: deps.createBeside,
+            orchestrations: deps.orchestrations, createBesideBatch: deps.createBesideBatch,
             mcpFace: deps.mcpFace,
             ...(deps.modelRelay !== undefined ? { modelRelay: deps.modelRelay } : {}),
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),

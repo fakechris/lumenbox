@@ -48,6 +48,7 @@ export interface SideEffect {
 
 const DECLARED: Record<string, SideEffect> = {
   // Looks.
+  FindMcpTool: { tier: "observe" },
   read_file: { tier: "observe" },
   list_dir: { tier: "observe" },
   Teammates: { tier: "observe" },

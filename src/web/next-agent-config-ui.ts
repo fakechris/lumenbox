@@ -13,6 +13,10 @@ function agentConfigFor(id) {
   agentConfig.forId = id; agentConfig.template = null; agentConfig.files = null; agentConfig.versions = null; agentConfig.current = null; agentConfig.file = STANDING_NAMES[0];
 }
 
+function invalidateAgentTemplate(agentId) {
+  if (agentConfig.forId === agentId) agentConfig.template = null;
+}
+
 /** A fold whose body is drawn, and its data asked for, the first time it is opened. */
 function lazyFold(title, key, draw) {
   var fold = el("details", "fold"), body = el("div", "fold-body");

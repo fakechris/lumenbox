@@ -89,6 +89,7 @@ test("a deferred built-in called through UseMcpTool is gated and dispatched as i
   assert.deepEqual(checked, ["PackTemplate"], "the target is gated exactly once");
   const found = await dispatchTool("FindMcpTool", { tool: "PackTemplate" }, context);
   assert.match(found.text, /^PackTemplate\n/, "found without any external service connected");
+  assert.deepEqual(checked, ["PackTemplate", "FindMcpTool"], "discovery checks its own observe tier, not the target action");
   const missing = await dispatchTool("UseMcpTool", { tool: "bash" }, context);
   assert.equal(missing.isError, true, "a resident tool is not reachable through the pair; it is in the list");
 });

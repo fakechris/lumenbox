@@ -140,7 +140,7 @@ test("the sales brief, installed from the team template and turned on, fires at 
   try {
     assert.equal((await f.orchestrator.connectBox()).connected, true);
     const { template } = salesBrief();
-    const imported = f.orchestrator.importTemplate(template, { connected: ["browser", "mcp:crm"], log: () => {} });
+    const imported = await f.orchestrator.importTemplate(template, { connected: ["browser", "mcp:crm"], log: () => {} });
     assert.equal(imported.agent.profile.name, "Shang");
     assert.deepEqual(imported.pending.connectors, [], "the CRM is connected here, so nothing waits");
     assert.deepEqual(imported.pending.fillIns.map(fillIn => fillIn.id).sort(), ["chat", "timezone"]);
@@ -198,7 +198,7 @@ test("with the CRM connector not connected, the import says the brief waits for 
     assert.match(shipped, /No sales brief today: the CRM is not connected \(connector mcp:crm\)\. Connect it in Settings -> Connectors; the brief starts the morning after it is connected\./);
     assert.match(shipped, /never|do not write a brief/i);
 
-    const imported = f.orchestrator.importTemplate(template, { connected: ["browser"], log: () => {} });
+    const imported = await f.orchestrator.importTemplate(template, { connected: ["browser"], log: () => {} });
     assert.deepEqual(imported.pending.connectors, ["mcp:crm"], "the import's pending list names the connector");
     assert.deepEqual(routinesWaiting(template, imported.pending.connectors), [{ routine: "Morning sales brief", connectors: ["mcp:crm"] }]);
     await imported.settled;
