@@ -71,6 +71,7 @@ test("the old one-item body still saves, for commands on this computer when that
     w.pending.set("GITHUB_TOKEN", { ...w.pending.get("GITHUB_TOKEN")!, group: undefined });
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "GITHUB_TOKEN", value: "" })).status, 400);
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "NOT_ASKED", value: FAKE })).status, 404);
+    assert.deepEqual(w.acts, [], "a missing request is refused before an administration act");
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "GITHUB_TOKEN", value: FAKE })).status, 200);
     assert.deepEqual(w.vault.list()[0]!.grants, [{ holder: "principal:chris" }, { holder: "agent:ada" }]);
     assert.match(w.told.at(-1)!, /GITHUB_TOKEN: saved for commands on this computer — name it in `secrets` of RunOnHost or local_run/);
