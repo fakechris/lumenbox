@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: testing-and-release
-     updated: 2026-12-01
+     updated: 2026-12-02
 -->
 # Testing and release stability: ours, against OpenClaw and Hermes
 
@@ -211,14 +211,19 @@ installers with three packages in node_modules and every new user's first launch
    electron-builder then packs as `dist/third-party-licenses.txt` (publish it beside the
    installers too), and stamp the short commit into the packaged `package.json` (`buildCommit`),
    which is the version line's only source on a machine with no `.git` (INV-876).
-   **Notarized, with `APPLE_KEYCHAIN_PROFILE=lumenbox` set** (INV-1450): electron-builder
-   notarizes and staples each `.app`, and `scripts/dist.mjs` submits each signed dmg to the
-   notary service and staples it. Without credentials the build still succeeds and prints
-   `NOT NOTARIZED` before and after — every release through 0.3.8 went out that way, and a
-   browser download was blocked on first open. Then run `release:check` again: it refuses an
-   app or dmg that `stapler validate` and `spctl --assess` do not pass
-   (`RELEASE_CHECK_SKIP_NOTARIZE=1` for a build that will not be published). Make
-   `SHA256SUMS` only after this; stapling changes the dmg.
+   **Public macOS releases are ad-hoc signed and are not Apple-notarized.** The public workflow
+   must bind no Developer ID or notarization credentials and sets `LUMENBOX_MAC_SIGNING=adhoc`
+   for both `dist:mac` and `release-check`. `scripts/dist.mjs` uses an empty temporary keychain,
+   disables identity auto-discovery, and passes electron-builder the ad-hoc identity (`-`). The
+   release check still verifies every app and the app inside each dmg; do not add quarantine-removal
+   commands or relax the signature check. Gatekeeper may block the first open; the supported
+   macOS-version-specific UI steps are in the durable `docs/37-onboarding.md`. Make `SHA256SUMS`
+   only after validation.
+   **Internal Developer ID builds only:** with `APPLE_KEYCHAIN_PROFILE=lumenbox`, electron-builder
+   notarizes and staples each `.app`, and `scripts/dist.mjs` submits each signed dmg to the notary
+   service and staples it. `release:check` requires `stapler validate` and `spctl --assess` unless
+   `RELEASE_CHECK_SKIP_NOTARIZE=1` is set for a build that will not be published. Make
+   `SHA256SUMS` after stapling.
    **The signing identity is checked always, and cannot be skipped** (INV-2309). After a `--mac`
    build, `scripts/dist.mjs` reads every built app and the app inside every dmg with
    `codesign --verify --deep --strict` and `codesign -dv --verbose=2`, and fails unless each
@@ -228,10 +233,11 @@ installers with three packages in node_modules and every new user's first launch
    set, the local default still expects the internal team `A69VRB2X6U` and must not be published.
    Only that default permits `DIST_SKIP_SIGNING_CHECK=1`, for a local build that will never
    be published. `release:check` reads the same and has no switch to skip signing:
-   `RELEASE_CHECK_SKIP_NOTARIZE=1` skips `spctl` and the stapler only. A refusal names what was
-   found (ad-hoc, another team, not signed, a bundle that does not verify) and the likely cause —
-   usually the shell that ran electron-builder could not reach the Developer ID certificate in the
-   keychain, which electron-builder answers with ad-hoc signing and one warning line. To confirm by
+   `RELEASE_CHECK_SKIP_NOTARIZE=1` skips `spctl` and the stapler only, never the signature gate.
+   A refusal names what was found (ad-hoc, another team, not signed, a bundle that does not
+   verify). In Developer ID mode, one possible cause is that electron-builder could not reach
+   the configured certificate; public ad-hoc builds must be fixed and rebuilt if their signature
+   does not verify, never switched to a Developer ID identity. To confirm by
    hand before uploading, for each app and each dmg's app (`hdiutil attach -nobrowse -readonly`):
    `codesign -dv --verbose=2 <app>` must match the chosen signing mode;
    `codesign --verify --deep --strict <app>` must print nothing and exit 0; and once notarized,
