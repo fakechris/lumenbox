@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
-import { AgentRegistry } from "../agents/registry.ts";
+import { AgentRegistry, AGENT_NAME_MAX_LENGTH, clampLine } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { Orchestrator, TemplateVersionConflict } from "./orchestrator.ts";
 import { readLearnings } from "./learnings.ts";
@@ -238,6 +238,32 @@ test("a setup turn that installs only part of the recipe is reported as such, an
     const renamed = orchestrator.importTemplate(TEMPLATE, { name: "下载专家 2", log: () => undefined });
     assert.equal(renamed.agent.profile.name, "下载专家 2");
     await renamed.settled;
+  } finally {
+    cleanup();
+  }
+});
+
+test("an import name is checked after the registry's shared 72-character normalization", async () => {
+  const { registry, provenance, cleanup } = fixture();
+  try {
+    const orchestrator = new Orchestrator({ registry, useBox: false, inbox: null, turns: null, skillProvenance: provenance, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
+    const existingName = "A".repeat(AGENT_NAME_MAX_LENGTH);
+    const existing = registry.create({ name: existingName });
+    const requestedName = `${existingName} copy`;
+    assert.equal(clampLine(requestedName, AGENT_NAME_MAX_LENGTH), existingName);
+    assert.throws(
+      () => orchestrator.importTemplate(TEMPLATE, { name: requestedName, log: () => undefined }),
+      /already exists here; pass another name/
+    );
+    assert.equal(registry.list().length, 1);
+    assert.equal(registry.get(existing.id).profile.name, existingName);
+
+    const withinLimit = `${"B".repeat(AGENT_NAME_MAX_LENGTH - " copy".length)} copy`;
+    assert.equal(withinLimit.length, AGENT_NAME_MAX_LENGTH);
+    const accepted = orchestrator.importTemplate(TEMPLATE, { name: withinLimit, log: () => undefined });
+    assert.equal(accepted.agent.profile.name, withinLimit);
+    await accepted.settled;
+    assert.equal(registry.list().length, 2);
   } finally {
     cleanup();
   }
