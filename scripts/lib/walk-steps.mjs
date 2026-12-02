@@ -478,14 +478,15 @@ export const STEPS = [
     reload: "after the file",
   },
   {
-    // INV-2496: the agent asked for one value at a time, and the key it was given never reached its sandbox.
-    name: "one card asks for an address and a key: both filled, its sandbox command uses the key, and the key is nowhere on the page",
+    // INV-2496, INV-2591: the agent asks for the same setting name again in a new generation.
+    name: "one card asks for an address and a key: a same-name re-ask is a fresh editable generation, and the key is nowhere on the page",
     when: c => c.meta.ask,
     act: async c => {
       await c.send(c.w.setup); await c.idle();
       await c.openNeed();
       const card = c.page.locator("#need-focus .card-ask");
       await card.waitFor({ timeout: 10000 });
+      c.askGeneration = await card.getAttribute("data-held");
       c.askCard = await card.innerText();
       c.scope = await card.locator("select").inputValue();
       const fields = card.locator(".ask-items input");
@@ -495,8 +496,9 @@ export const STEPS = [
       await c.page.waitForTimeout(600); await c.idle();
       await c.send(c.w.setupAgain); await c.idle(); await c.openNeed();
       const nextCard = c.page.locator("#need-focus .card-ask"); await nextCard.waitFor({ timeout: 10000 });
+      c.reaskGeneration = await nextCard.getAttribute("data-held");
       c.reasked = await nextCard.innerText();
-      const nextAddress = nextCard.locator('.ask-item[data-ask="AIMDR_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled();
+      const nextAddress = nextCard.locator('.ask-item[data-ask="AIMDR_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled(); c.reaskBlank = (await nextAddress.inputValue()) === "";
       await nextAddress.fill(SETUP.url);
       await nextCard.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
       await until(c.page, async () => (await c.page.locator("#need-focus .card-ask").count()) === 0, 10000);
@@ -508,7 +510,7 @@ export const STEPS = [
       ...want(inc(c.askCard, "AIMDR_BASE_URL") && inc(c.askCard, "AIMDR_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
       ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
       ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
-      ...want(inc(c.reasked, "AIMDR_BASE_URL") && c.reaskEditable, "a new request was not editable"),
+      ...want(inc(c.reasked, "AIMDR_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
       ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
       ...want(!c.html.includes(SETUP.key), "the key is somewhere in the page"),
       ...want((c.vault.secrets ?? []).some(one => one.id === "AIMDR_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),

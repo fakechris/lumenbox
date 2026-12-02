@@ -20,6 +20,7 @@ export const UI_NEXT_ASK: Record<string, readonly [string, string]> = {
   "ui.next.ask.save": ["保存", "Save"],
   "ui.next.ask.saving": ["正在保存…", "Saving…"],
   "ui.next.ask.answerFailed": ["没有发送成功。已恢复输入，可以重试。", "Could not send your response. Your entries were restored; you can try again."],
+  "ui.next.ask.requestChanged": ["请求已更新；请检查最新请求。", "This request changed; check the latest request."],
   "ui.next.ask.refreshTitle": ["请求暂时无法刷新", "Requests could not be refreshed"],
   "ui.next.ask.refreshFailed": ["无法刷新请求；保留了上次的列表。", "Could not refresh requests; keeping the last list."],
   "ui.next.ask.retry": ["重试", "Try again"],

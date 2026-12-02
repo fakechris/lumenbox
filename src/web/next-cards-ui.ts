@@ -43,8 +43,10 @@ function loadCards(invalidate) {
     // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
     var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
     cards.approvals = now; cards.handovers = got[2].pending || [];
-    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) secretListError = true;
-    else {
+    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) {
+      secretListError = true;
+      if (typeof secretAskDiscardPreserved === "function") secretAskDiscardPreserved();
+    } else {
       cards.secrets = got[1].value.requests.filter(function (row) { return typeof secretAskWasCompleted !== "function" || !secretAskWasCompleted(row); });
       secretListError = false;
       if (typeof secretAskForgetGone === "function") secretAskForgetGone(previousSecrets, cards.secrets);
@@ -139,7 +141,12 @@ function handoverCard(handover, agent) {
   box.appendChild(kept(el("div", "", handover.instruction)));
   var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack")), more = cardMore(box);
   open.href = handover.desktopPath || agent.desktopUrl || "#"; open.target = "_blank"; open.rel = "noopener";
-  back.addEventListener("click", function () { postJson("/api/handover/back", { agent: agent.id }).then(function () { loadCards(true); refreshSoon(); }, failed); });
+  back.addEventListener("click", function () {
+    postJson("/api/handover/back", { agent: agent.id, id: handover.id }).then(function () { loadCards(true); refreshSoon(); }, function (error) {
+      if (error && error.status === 409) { toast(t("ui.next.ask.requestChanged")); loadCards(true); }
+      else failed(error);
+    });
+  });
   acts.appendChild(open); acts.appendChild(back);
   box.appendChild(acts);
   more.appendChild(el("div", "why", t("ui.next.card.handoverNote")));

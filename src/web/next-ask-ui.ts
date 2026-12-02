@@ -40,7 +40,7 @@ export const NEXT_ASK_CSS = `
 `;
 
 export const NEXT_ASK_JS = `
-var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {} };
+var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {}, preserved: [] };
 
 /** One card per AskSecret call (its group), in the order they came; an item from before cards had groups is its own card. */
 function secretAskCards(agent) {
@@ -169,6 +169,20 @@ function secretAskForgetGone(previous, current) {
     if (current.some(function (pending) { return secretAskKey(pending) === secretAskKey(row); })) return;
     secretAskClearRows([row]); secretAskCleanupCard(secretAskCardKey(row));
   });
+  secretAsks.preserved.forEach(function (batch) {
+    batch.values.forEach(function (item) {
+      var pending = current.find(function (row) { return secretAskKey(row) === secretAskKey(item.row); });
+      if (pending) secretAskInput(pending).value = item.value;
+      else secretAskClearRows([item.row]);
+    });
+    delete secretAsks.saving[batch.key];
+  });
+  secretAsks.preserved = [];
+}
+
+function secretAskDiscardPreserved() {
+  secretAsks.preserved.forEach(function (batch) { delete secretAsks.saving[batch.key]; });
+  secretAsks.preserved = [];
 }
 
 function secretAskSend(key, rows, body, values, saved) {
@@ -179,9 +193,17 @@ function secretAskSend(key, rows, body, values, saved) {
   secretAskUpdateStatus(key);
   postJson("/api/secrets/requests/answer", body).then(function () {
     secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards(true);
-  }, function () {
+  }, function (error) {
+    if (error && error.status === 409) {
+      toast(t("ui.next.ask.requestChanged"));
+      if (!secretAsks.saving[key]) return;
+      secretAsks.preserved.push({ key: key, values: values.filter(function (item) { return item.value !== ""; }) });
+      loadCards(true);
+      return;
+    }
     if (!secretAsks.saving[key]) return;
-    delete secretAsks.saving[key]; secretAsks.errors[key] = true;
+    delete secretAsks.saving[key];
+    secretAsks.errors[key] = true;
     values.forEach(function (item) {
       if (cards.secrets.some(function (row) { return secretAskKey(row) === secretAskKey(item.row); })) secretAskInput(item.row).value = item.value;
     });
@@ -209,10 +231,10 @@ function secretAskCard(key, rows, agent) {
     if (secretAsks.saving[key]) return;
     var answers = [], skip = [], missing = null;
     rows.forEach(function (row) {
-      if (secretAsks.skip[secretAskKey(row)]) { skip.push(row.id); return; }
+      if (secretAsks.skip[secretAskKey(row)]) { skip.push({ id: row.id, group: row.group }); return; }
       var input = secretAskInput(row);
       if (!input.value) { missing = missing || input; return; }
-      var answer = { id: row.id, value: input.value };
+      var answer = { id: row.id, value: input.value, group: row.group };
       if (row.kind !== "value") answer.scope = secretAskScope(row);
       answers.push(answer);
     });
@@ -223,7 +245,7 @@ function secretAskCard(key, rows, agent) {
   later.addEventListener("click", function () {
     if (secretAsks.saving[key]) return;
     var values = rows.map(function (row) { return { row: row, value: secretAskInput(row).value }; });
-    secretAskSend(key, rows, { answers: [], skip: ids }, values, false);
+    secretAskSend(key, rows, { answers: [], skip: rows.map(function (row) { return { id: row.id, group: row.group }; }) }, values, false);
   });
   acts.appendChild(save); acts.appendChild(later); box.appendChild(acts);
   redraw();

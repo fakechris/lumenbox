@@ -31,13 +31,13 @@ const all = (node: Node): Node[] => [node, ...node.kids.flatMap(all), ...(node.m
 const words = (node: Node): string => all(node).map(kid => kid.textContent).filter(Boolean).join(" | ");
 const find = (node: Node, test: (kid: Node) => boolean): Node => { const found = all(node).find(test); assert.ok(found, "drawn"); return found; };
 
-function page(lang: Locale, rows: Record<string, unknown>[]) {
+function page(lang: Locale, rows: Record<string, unknown>[], submit: (path: string, body: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({})) {
   const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
   const globals: Record<string, unknown> = {
     cards: { secrets: rows }, el, t: (key: string, vars?: Record<string, string>) => tr(key, lang, vars ?? {}),
     cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
     cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
-    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return submit(path, body); },
     toast: (text: string) => { toasts.push(text); }, loadCards: () => {}, failed: () => {}, URL, next: { view: "chat" }, render: () => {}, secretListError: false,
   };
   vm.createContext(globals);
@@ -89,10 +89,132 @@ for (const lang of ["en", "zh"] as const) {
     assert.ok(key!.disabled, "a put-off item's field is set aside");
     assert.equal(notNow[1]!.textContent, tr("ui.next.ask.give", lang), "and the same button takes it back");
     save.on.click!();
-    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api" }], skip: ["AIMDR_COPILOT_API_KEY"] } }]);
+    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api", group: "ask-1" }], skip: [{ id: "AIMDR_COPILOT_API_KEY", group: "ask-1" }] } }]);
     assert.ok(all(card).filter(node => node.tag === "input").every(node => node.value === ""), "no value is left on the page once sent");
   });
 }
+
+test("INV-2590: the rebuilt Hand back submission carries its handover generation", async () => {
+  const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
+  let loads = 0;
+  const globals: Record<string, unknown> = {
+    el, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
+    cardBox: (_tone: string, head: string) => { const box = el("div", "card-need", head); return box; },
+    cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body }); return Promise.reject(Object.assign(new Error("handover changed"), { status: 409 })); },
+    loadCards: () => { loads++; }, refreshSoon: () => {}, failed: () => {}, toast: (message: string) => { toasts.push(message); },
+  };
+  const context = vm.createContext(globals);
+  vm.runInContext(NEXT_CARDS_JS, context);
+  globals.loadCards = () => { loads++; };
+  const handoverCard = globals.handoverCard as (handover: Record<string, unknown>, agent: { id: string; name: string }) => Node;
+  const card = handoverCard({ id: "handover-new", agentId: "ada", reason: "synthetic review", instruction: "Check the sample desktop" }, { id: "ada", name: "Ada" });
+  find(card, node => node.textContent === "Hand back").on.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ path: "/api/handover/back", body: { agent: "ada", id: "handover-new" } }]);
+  assert.equal(toasts[0], tr("ui.next.ask.requestChanged", "en"));
+  assert.equal(loads, 1, "a stale response refreshes the current card");
+});
+
+test("INV-2591: a late 409 reports after re-ask and restores only exact pending answers", async () => {
+  type AskRow = { agentId: string; agentName: string; id: string; kind: string; description: string; group: string; use?: string; usable?: { host: boolean; sandbox: boolean }; steps?: string[]; link?: string };
+  const oldSetting = { ...ROWS[0]!, group: "ask-old" } as AskRow;
+  const unchanged = { ...ROWS[1]!, group: "ask-old" } as AskRow;
+  const resolved = { agentId: "ada", agentName: "Security operations", id: "RESOLVED_SETTING", kind: "value", description: "resolved", group: "ask-old" };
+  const replacement = { ...oldSetting, group: "ask-new" };
+  const lateOld = { ...oldSetting, group: "ask-late-old" }, lateNew = { ...oldSetting, group: "ask-late-new" };
+  const oldRows: AskRow[] = [oldSetting, unchanged, resolved];
+  let resolveLate!: (value: { requests: AskRow[] }) => void, resolveFresh!: (value: { requests: AskRow[] }) => void;
+  const lateList = new Promise<{ requests: AskRow[] }>(resolve => { resolveLate = resolve; });
+  const freshList = new Promise<{ requests: AskRow[] }>(resolve => { resolveFresh = resolve; });
+  let listReads = 0, rejectFirst!: (error: Error & { status?: number }) => void, rejectSecond!: (error: Error & { status?: number }) => void, rejectLate!: (error: Error & { status?: number }) => void;
+  const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
+  const globals: Record<string, unknown> = {
+    el, URL, Promise, JSON, chat: { agentId: "ada" }, next: { view: "chat" }, render: () => {}, loadThread: () => {}, localAvailable: () => false, loadThisComputer: () => {},
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
+    cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
+    cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
+    getJson: (path: string) => {
+      if (path === "/api/policy") return Promise.resolve({ pending: [] });
+      if (path === "/api/handover") return Promise.resolve({ pending: [] });
+      listReads++;
+      if (listReads === 1) return lateList;
+      if (listReads === 2) return freshList;
+      if (listReads === 4) return Promise.resolve({ requests: [lateNew] });
+      return Promise.reject(new Error("synthetic refresh failure"));
+    },
+    postJson: (path: string, body: Record<string, unknown>) => {
+      posts.push({ path, body: JSON.parse(JSON.stringify(body)) });
+      return new Promise((_resolve, reject) => { if (posts.length === 1) rejectFirst = reject; else if (posts.length === 2) rejectSecond = reject; else rejectLate = reject; });
+    },
+    toast: (text: string) => { toasts.push(text); }, failed: () => {},
+  };
+  const context = vm.createContext(globals);
+  vm.runInContext(`${NEXT_CARDS_JS}\n${NEXT_ASK_JS}`, context);
+  const cards = globals.cards as { secrets: AskRow[] };
+  cards.secrets = oldRows;
+  const loadCards = globals.loadCards as (invalidate?: boolean) => void, draw = globals.secretAskCards as (agent: unknown) => Node[];
+  const inputFor = (card: Node, id: string) => all(find(card, node => node.dataset.ask === id)).find(node => node.tag === "input")!;
+  loadCards();
+  const oldCard = draw({ id: "ada", name: "Security operations" })[0]!;
+  inputFor(oldCard, "AIMDR_BASE_URL").value = "https://old.example.test/api";
+  inputFor(oldCard, "AIMDR_COPILOT_API_KEY").value = FAKE;
+  inputFor(oldCard, "RESOLVED_SETTING").value = "FAKE-RESOLVED-0123456789abcdef";
+  find(oldCard, node => node.textContent === "Save").on.click!();
+  assert.deepEqual(posts[0]!.body, { answers: [
+    { id: "AIMDR_BASE_URL", value: "https://old.example.test/api", group: "ask-old" },
+    { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-old" },
+    { id: "RESOLVED_SETTING", value: "FAKE-RESOLVED-0123456789abcdef", group: "ask-old" },
+  ], skip: [] });
+
+  rejectFirst(Object.assign(new Error("request changed"), { status: 409 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(toasts.at(-1), tr("ui.next.ask.requestChanged", "en"));
+  assert.equal(listReads, 1, "the authoritative read waits for the older in-flight list");
+  resolveLate({ requests: oldRows });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(listReads, 2, "the stale list is discarded and the refresh is queued");
+  resolveFresh({ requests: [replacement, unchanged] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cards.secrets.map(row => [row.id, row.group]), [["AIMDR_BASE_URL", "ask-new"], ["AIMDR_COPILOT_API_KEY", "ask-old"]]);
+  assert.equal(cards.secrets.some(row => row.id === "RESOLVED_SETTING"), false, "resolved entries are not retained");
+  const refreshed = draw({ id: "ada", name: "Security operations" });
+  const newCard = refreshed.find(card => card.dataset.held === "ask-ask-new")!, unchangedCard = refreshed.find(card => card.dataset.held === "ask-ask-old")!;
+  assert.equal(inputFor(newCard, "AIMDR_BASE_URL").value, "", "the replaced generation starts blank");
+  assert.equal(inputFor(unchangedCard, "AIMDR_COPILOT_API_KEY").value, FAKE, "the exact still-pending item keeps its answer");
+
+  const unchangedInput = inputFor(unchangedCard, "AIMDR_COPILOT_API_KEY"), unchangedSave = find(unchangedCard, node => node.textContent === "Save");
+  unchangedSave.on.click!();
+  rejectSecond(Object.assign(new Error("request changed"), { status: 409 }));
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(unchangedInput.value, "", "a failed authoritative refresh does not restore unverified values");
+  assert.equal(unchangedSave.disabled, false, "the unchanged card can be edited again after refresh failure");
+  assert.equal(find(unchangedCard, node => node.cls.includes("ask-status")).textContent, tr("ui.next.ask.refreshFailed", "en"));
+  assert.equal((globals.secretListError as boolean), true);
+
+  cards.secrets = [lateOld];
+  const lateCard = draw({ id: "ada", name: "Security operations" })[0]!, lateInput = inputFor(lateCard, "AIMDR_BASE_URL");
+  lateInput.value = "https://old.example.test/api";
+  find(lateCard, node => node.textContent === "Save").on.click!();
+  loadCards(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cards.secrets.map(row => [row.id, row.group]), [["AIMDR_BASE_URL", "ask-late-new"]], "the other client re-asks the same key before the old POST completes");
+  const reaskedCard = draw({ id: "ada", name: "Security operations" })[0]!, newInput = inputFor(reaskedCard, "AIMDR_BASE_URL"), newSave = find(reaskedCard, node => node.textContent === "Save");
+  assert.equal(lateInput.value, "", "the replaced card's value is cleared");
+  assert.equal(newInput.value, "", "the replacement starts blank");
+  assert.equal(newInput.disabled, false, "the replacement is editable while the old POST is pending");
+  const toastCount = toasts.length;
+  rejectLate(Object.assign(new Error("request changed"), { status: 409 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(toasts.length, toastCount + 1, "the old completion still reports the changed request");
+  assert.equal(toasts.at(-1), tr("ui.next.ask.requestChanged", "en"));
+  assert.equal(cards.secrets[0]!.group, "ask-late-new", "the old completion leaves the new request pending");
+  assert.equal(newInput.value, "", "the old value is never copied into the replacement");
+  assert.equal(newInput.disabled, false, "the old completion does not disable the replacement");
+  assert.equal(newSave.disabled, false, "the replacement remains submittable");
+  assert.equal(listReads, 4, "an already reconciled replacement is not refreshed by the old completion");
+});
 
 test("a failed save can be retried; a late list cannot restore it over a new request, and GET failure keeps that request editable", async () => {
   const oldRequest = { agentId: "ada", agentName: "Security operations", id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "copilot API key", group: "ask-old" };
@@ -184,12 +306,12 @@ test("a secret saved for its sandbox carries the choice; the whole card put off;
   view.set([ROWS[1]!]);
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Save").on.click!();
-  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }], skip: [] });
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, group: "ask-1", scope: "sandbox" }], skip: [] });
   await new Promise(resolve => setImmediate(resolve));
   view.set(ROWS.slice(0, 2).map(row => ({ ...row, group: "ask-reopened" })));
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Not now").on.click!();
-  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: ["AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY"] });
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: [{ id: "AIMDR_BASE_URL", group: "ask-reopened" }, { id: "AIMDR_COPILOT_API_KEY", group: "ask-reopened" }] });
 });
 
 test("Settings → Team → Secrets says who may use a secret where, and when it was last used, and changes where in place (INV-2496)", async () => {
