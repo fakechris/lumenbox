@@ -1845,6 +1845,23 @@ test("sandbox file links open in the current conversation's Files pane with rend
   const oldBoxError = oldBox.ui.filesBlock() as FakeNode;
   assert.equal(find(oldBoxError, item => item.tag === "p" && item.text !== "ui.next.screen.filesNote")?.text, "err.work-browsing-needs-update");
   assert.equal(find(oldBoxError, item => item.text === "ui.next.screen.fileUnavailable"), undefined, "an explicit version requirement is not an offline Box");
+  const traverseOnly = makeHarness();
+  traverseOnly.ui.openSandboxFile("/work/private-47/report-47.txt");
+  traverseOnly.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  traverseOnly.ui.filesBlock();
+  assert.equal(traverseOnly.contents.length, 1, "a denied parent listing does not prevent reading a reachable artifact");
+  assert.equal(traverseOnly.contents[0]!.url, "/api/file?boxId=box-a&path=%2Fwork%2Fprivate-47%2Freport-47.txt");
+  traverseOnly.contents[0]!.resolve({ ok: true, text: async () => "Readable through execute-only parent" });
+  await settle();
+  let traverseView = traverseOnly.ui.filesBlock() as FakeNode;
+  assert.equal(find(traverseView, item => item.tag === "pre")?.textContent, "Readable through execute-only parent");
+  find(traverseView, item => item.tag === "button" && item.text.includes("report-47.txt"))!.events.click!();
+  traverseView = traverseOnly.ui.filesBlock() as FakeNode;
+  assert.equal(find(traverseView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back retains the listing error");
+  assert.ok(find(traverseView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back exposes Up to a readable parent");
   page.ui.selectScreenFile("/work/reports/photo-47.png");
   shown = page.ui.previewBlock() as FakeNode;
   assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");

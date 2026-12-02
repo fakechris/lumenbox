@@ -33,6 +33,7 @@ function loadFiles(dir, recoverPreviewParent) {
     renderScreen();
   }, function (error) {
     if (request !== screen2.filesRequest || screen2.box !== box || screenBox() !== box) return;
+    if (error && error.data && typeof error.data.root === "string") screen2.root = error.data.root;
     if (recoverPreviewParent && error && error.status === 404 && dir && dir !== screen2.root) {
       loadFiles(screen2.root || "");
       return;
@@ -214,6 +215,7 @@ function filesBlock() {
   box.appendChild(el("p", "why", t("ui.next.screen.filesNote")));
   if (screen2.error) {
     if (screen2.preview) {
+      if (screen2.errorCode === "file-access-denied" && screen2.root) return previewBlock();
       var back = el("button", "file", "‹ " + screen2.preview.split("/").pop());
       back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
       box.appendChild(back);
