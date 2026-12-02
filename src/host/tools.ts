@@ -496,6 +496,17 @@ export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./f
 
 const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
 
+export function collectForkConfigurationNotices(agentId: string, forkId: string): () => string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices: string[] = [];
+  FORK_CONFIGURATION_NOTICES.set(key, notices);
+  return () => {
+    if (FORK_CONFIGURATION_NOTICES.get(key) !== notices) return [];
+    FORK_CONFIGURATION_NOTICES.delete(key);
+    return notices.splice(0);
+  };
+}
+
 export function takeForkConfigurationNotices(agentId: string, forkId: string): string[] {
   const key = `${agentId}\0${forkId}`;
   const notices = FORK_CONFIGURATION_NOTICES.get(key) ?? [];
@@ -517,7 +528,7 @@ function notifyParentOfSandboxConfiguration(context: ToolContext, configuration:
     "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
     "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.";
   const key = `${context.agent.id}\0${fork.id}`;
-  FORK_CONFIGURATION_NOTICES.set(key, [...(FORK_CONFIGURATION_NOTICES.get(key) ?? []), notice]);
+  FORK_CONFIGURATION_NOTICES.get(key)?.push(notice);
   context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
   return true;
 }

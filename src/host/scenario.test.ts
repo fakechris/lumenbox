@@ -6911,6 +6911,7 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
   const { Vault } = await import("./vault.ts");
   const { ForkEvents } = await import("./fork-events.ts");
   const { PendingWork } = await import("./pending-work.ts");
+  const { takeForkConfigurationNotices } = await import("./tools.ts");
   const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-missing-config-"));
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
@@ -6931,14 +6932,20 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
   let workerRound = 0;
+  let resumedForkId: string | undefined;
+  let resumeRequested = false;
   const script: Script = ({ system, messages }) => {
     const serialized = JSON.stringify(messages);
     const results = serialized.split('"tool_result"').length - 1;
     const worker = /You are a fork/.test(system);
     modelRequests.push({ worker, prompt: `${system}\n${serialized}` });
     if (worker) {
-      if (workerRound++ === 0) return { call: "bash", input: { command: "setup-service --credential", secrets: ["MISSING_CONFIG", "HOST_ONLY_CONFIG"] } };
+      if (workerRound++ % 2 === 0) return { call: "bash", input: { command: "setup-service --credential", secrets: ["MISSING_CONFIG", "HOST_ONLY_CONFIG"] } };
       return { say: 'Cannot continue without sandbox configuration.\nHANDOFF: {"status":"blocked","reason":"missing sandbox configuration"}' };
+    }
+    if (!resumeRequested && resumedForkId !== undefined && serialized.includes("Please resume the worker now.")) {
+      resumeRequested = true;
+      return { call: "Fork", input: { action: "resume", fork_id: resumedForkId, message: "Retry setup with the current sandbox configuration." } };
     }
     if (serialized.includes("Asked the person on one card")) return { say: "I requested the missing configuration from you." };
     if (/Please ask me to request MISSING_CONFIG/.test(serialized)) {
@@ -6971,6 +6978,7 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
       assert.equal(chatCards.length, 0, "no card was sent without a live person turn");
       const child = pendingWork.forks!.children(frontId)[0];
       assert.ok(child, "the worker fork was recorded");
+      resumedForkId = child.id;
       assert.equal(child.parent, "main");
       assert.equal(child.status, "stuck", "the worker stayed blocked");
       bus.sendFromUser(frontId, "Please ask me to request MISSING_CONFIG now.");
@@ -6980,6 +6988,11 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
       assert.equal(asks[0]?.agentId, frontId, "the parent agent owns the request");
       assert.equal(asks[0]?.conversation, "main", "the request was made in the parent conversation");
       assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+      bus.sendFromUser(frontId, "Please resume the worker now.");
+      await bus.wake(frontId);
+      await bus.idle();
+      assert.equal(asks.length, 1, "the resumed worker still cannot create a person request");
+      assert.deepEqual(takeForkConfigurationNotices(frontId, resumedForkId!), [], "resumed configuration notices are delivered directly, not retained");
     },
   });
   try {
