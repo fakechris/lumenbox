@@ -40,10 +40,10 @@ test("an inbox answer is bound to one pending question and the recipient", async
 test("question-answer checks honor principal aliases and reject expired or cross-person items", () => {
   const question = {
     id: "q1", agentId: "ada", agentName: "Ada", conversation: "main", question: "Which region?",
-    asker: "web:chris", askedAt: 1, expiresAt: 10_000,
+    asker: "feishu:ou_chris", askedAt: 1, expiresAt: 10_000,
   };
-  const people = [{ id: "chris", identities: ["web:chris"] }, { id: "other", identities: ["web:other"] }];
-  assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "chris" }, 5), undefined);
-  assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "other" }, 5), "question-not-for-you");
-  assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "chris" }, 10_000), "question-not-waiting");
+  const people = [{ id: "chris", identities: ["web:chris", "feishu:ou_chris"] }, { id: "other", identities: ["web:other"] }];
+  assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "web:chris" }, 5), undefined);
+  assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "web:other" }, 5), "question-not-for-you");
+  assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "web:chris" }, 10_000), "question-not-waiting");
 });

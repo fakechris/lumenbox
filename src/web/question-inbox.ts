@@ -3,6 +3,12 @@ import { questionOf } from "./transcript.ts";
 
 export type QuestionAnswerRefusal = "question-not-waiting" | "question-not-for-you";
 
+type QuestionPerson = { id: string; identities: readonly string[] };
+
+function principalIdFor(identity: string, people: readonly QuestionPerson[]): string {
+  return people.find(person => person.id === identity || person.identities.includes(identity))?.id ?? identity;
+}
+
 /** Map a pending watch to the call that opened it; old watches fall back to its text and creation time. */
 export function questionCallIds(entries: readonly unknown[], questions: readonly WatchedQuestion[]): Map<string, string> {
   const calls: { key: string; question: string; at?: number }[] = [];
@@ -41,7 +47,7 @@ export function questionCallIds(entries: readonly unknown[], questions: readonly
 /** Reject a stale or misaddressed answer before it becomes a person-message turn. */
 export function questionAnswerOf(
   questions: readonly WatchedQuestion[],
-  people: readonly { id: string; identities: readonly string[] }[],
+  people: readonly QuestionPerson[],
   input: { agentId: string; conversation: string; questionId: string; userId?: string; operatorId?: string },
   now = Date.now()
 ): QuestionAnswerRefusal | undefined {
@@ -49,7 +55,7 @@ export function questionAnswerOf(
   if (!question || question.expiresAt <= now) return "question-not-waiting";
   const recipient = question.asker ?? question.forPerson;
   if (recipient === undefined) return undefined;
-  const owner = people.find(person => person.id === recipient || person.identities.includes(recipient))?.id ?? recipient;
+  const owner = principalIdFor(recipient, people);
   const caller = input.userId ?? input.operatorId;
-  return caller === owner || caller === recipient ? undefined : "question-not-for-you";
+  return caller !== undefined && principalIdFor(caller, people) === owner ? undefined : "question-not-for-you";
 }
