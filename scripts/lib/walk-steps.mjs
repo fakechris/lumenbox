@@ -531,6 +531,86 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a same-name template import can be renamed without changing the file or source agent",
+    when: c => c.meta.lab,
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      c.importSource = await c.page.evaluate(() => {
+        const agent = next.agents[chat.agentId];
+        return { id: chat.agentId, name: agent?.name ?? "", boxId: agent?.boxId ?? "" };
+      });
+      c.importSourceTemplate = JSON.stringify({
+        format: "lumenbox-template/1",
+        profile: { name: c.importSource.name, title: "walk copy", description: "A synthetic template for the import walk.", tools: "desk" },
+        memory: [], skills: [], routines: [], connectors: [], meta: { createdBy: "walk" },
+      });
+      await c.page.click("#agent-new");
+      await c.page.locator('[data-way="import"]').click();
+      const target = c.page.locator(".member-target select");
+      if (await target.count()) await target.selectOption(c.importSource.boxId);
+      const previewResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/preview") && response.request().method() === "POST");
+      await c.page.locator("#template-file").setInputFiles({
+        name: "same-name.lumenbox-template.json", mimeType: "application/json", buffer: Buffer.from(c.importSourceTemplate),
+      });
+      c.importPreviewDocument = (await (await previewResponse).json()).document;
+      await c.page.locator("#template-import-name").waitFor({ state: "visible" });
+      c.importNameLabel = await c.page.locator("#template-import-name").evaluate(input => input.parentElement?.innerText ?? "");
+      c.importInitialName = await c.page.locator("#template-import-name").inputValue();
+
+      const conflictResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/import"));
+      const conflictRequest = c.page.waitForRequest(request => request.url().endsWith("/api/templates/import"));
+      await c.page.locator('button[data-creates="1"]').click();
+      const [conflict, attempted] = await Promise.all([conflictResponse, conflictRequest]);
+      c.importConflictStatus = conflict.status();
+      c.importConflictError = String((await conflict.json()).error ?? "");
+      c.importConflictBody = attempted.postDataJSON();
+      await c.page.locator("#toast").waitFor({ state: "visible" });
+      c.importConflictToast = await c.page.locator("#toast").innerText();
+      await until(c.page, async () => c.page.locator('button[data-creates="1"]').isEnabled(), 5000, 50);
+      c.importNameAfterConflict = await c.page.locator("#template-import-name").inputValue();
+
+      c.importRenamedName = `${c.importSource.name} copy`;
+      await c.page.locator("#template-import-name").fill(c.importRenamedName);
+      const retryResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/import"));
+      const retryRequest = c.page.waitForRequest(request => request.url().endsWith("/api/templates/import"));
+      await c.page.locator('button[data-creates="1"]').click();
+      const [retry, retried] = await Promise.all([retryResponse, retryRequest]);
+      c.importRetryStatus = retry.status();
+      c.importRetryBody = retried.postDataJSON();
+      await c.page.waitForFunction(name => Object.values(next.agents).some(agent => agent.name === name), c.importRenamedName);
+      c.importAfter = await c.page.evaluate(({ id, name }) => {
+        const source = next.agents[id];
+        const imported = Object.values(next.agents).find(agent => agent.name === name);
+        return {
+          sourceName: source?.name ?? "", sourceBox: source?.boxId ?? "",
+          importedName: imported?.name ?? "", importedBox: imported?.boxId ?? "",
+        };
+      }, { id: c.importSource.id, name: c.importRenamedName });
+      await c.page.locator(".agent .title").getByText(c.importSource.name, { exact: true }).click();
+      await until(c.page, async () => {
+        const loaded = await c.page.evaluate(id => chat.agentId === id && chat.loadedFor === id && chat.loading !== id, c.importSource.id);
+        const bubbles = (await c.seen()).bubbles.map(bubble => bubble.text);
+        return loaded && c.said.every(words => bubbles.some(text => text === words.replace(/\s+/g, " ").trim()));
+      }, 15000, 100);
+    },
+    expect: async c => {
+      const first = c.importConflictBody ?? {}, retried = c.importRetryBody ?? {}, state = c.importAfter ?? {};
+      return [
+        ...want(c.importSource?.name !== "" && c.importSource?.boxId !== "", "the source agent and its sandbox were not found"),
+        ...want(inc(c.importNameLabel, c.t("ui.page.name")) && c.importInitialName === c.importSource.name, "the editable name was not shown with the source name"),
+        ...want(c.importConflictStatus === 409 && c.importConflictError.includes("already exists here"), `the original name did not conflict: ${c.importConflictStatus} ${c.importConflictError}`),
+        ...want(c.importNameAfterConflict === c.importSource.name && inc(c.importConflictToast, "pass another name"), "the conflict left no actionable name to change"),
+        ...want(first.name === c.importSource.name && first.boxId === c.importSource.boxId, "the first attempt did not target the source agent's sandbox"),
+        ...want(c.importRetryStatus === 200 && retried.name === c.importRenamedName, `the renamed retry did not create the second agent: ${c.importRetryStatus}`),
+        ...want(c.importPreviewDocument === c.importSourceTemplate && first.template === c.importSourceTemplate && retried.template === c.importSourceTemplate, "the reviewed file changed before import"),
+        ...want(state.sourceName === c.importSource.name && state.sourceBox === c.importSource.boxId, "the original agent was not preserved"),
+        ...want(state.importedName === c.importRenamedName && state.importedBox === c.importSource.boxId, "the second agent was not created in the source sandbox"),
+      ];
+    },
+    needs: 0,
+  },
+  {
     name: "conversation workspace paths load the current Box in Files",
     act: async c => {
       await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);

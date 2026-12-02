@@ -12,7 +12,7 @@
  * missing, which routines do not run until it is connected, and the way to where it is connected.
  */
 export const NEXT_SHELF_JS = `
-var shelf = { data: null, error: "", find: "", domain: "", shared: null, incoming: null, importError: "", reading: false, made: null };
+var shelf = { data: null, error: "", find: "", domain: "", shared: null, incoming: null, importName: null, importError: "", reading: false, made: null };
 
 /**
  * Every template on offer as one list of rows: what it is called, one line about it, what it holds, and what a
@@ -117,6 +117,7 @@ function landSharedTemplate() {
   history.replaceState(null, "", location.pathname);
   getJson("/api/templates/preview?shareId=" + encodeURIComponent(shareId)).then(function (got) {
     shelf.shared = { shareId: shareId, name: got.name || "", document: got.document || "", by: got.ownerName || "", about: got.description || "" };
+    shelf.importName = null;
     openMember("");
   }, failed);
 }
@@ -204,7 +205,7 @@ function templateFileBody(name, size, text, base64) {
 
 /** Reads what was chosen or pasted and shows what it holds; nothing is made until Import is pressed. */
 function readIncoming(body) {
-  shelf.reading = true; shelf.importError = ""; renderMember();
+  shelf.reading = true; shelf.importName = null; shelf.importError = ""; renderMember();
   postJson("/api/templates/preview", body).then(function (got) { shelf.incoming = got; }, function (error) { shelf.incoming = null; shelf.importError = error.message; })
     .then(function () { shelf.reading = false; if (member.creating && member.way === "import") renderMember(); });
 }
@@ -216,6 +217,11 @@ function importBlock() {
     var card = el("div", "needbox"), go = el("button", "act-primary", t("ui.next.new.importGo")), no = el("button", "act", t("ui.next.auto.cancel")), acts = el("div", "acts");
     var name = shared ? shared.name : got.name, about = shared ? shared.about : got.description;
     card.appendChild(el("div", "card-head", shared ? t("ui.next.shelf.shared", { name: name, by: shared.by || t("ui.next.shelf.someone") }) : name));
+    if (shelf.importName === null) shelf.importName = name || "";
+    var nameField = el("label", "", t("ui.page.name")), nameInput = el("input");
+    nameInput.id = "template-import-name"; nameInput.required = true; nameInput.value = shelf.importName;
+    nameInput.addEventListener("input", function () { shelf.importName = nameInput.value; });
+    nameField.appendChild(nameInput); card.appendChild(nameField);
     if (about) card.appendChild(el("div", "", clip(about, 240)));
     if (got) {
       var holds = templateHolds({ holds: { skills: (got.skills || []).length, routines: (got.routines || []).length, needs: got.connectors || [] } });
@@ -223,11 +229,19 @@ function importBlock() {
     }
     go.dataset.creates = "1"; go.disabled = !memberTargetReady();
     go.addEventListener("click", function () {
+      var importName = nameInput.value.trim();
+      if (importName === "") {
+        shelf.importName = ""; nameInput.value = ""; nameInput.reportValidity(); return;
+      }
+      shelf.importName = importName; nameInput.value = importName;
       go.disabled = true;
-      var body = Object.assign({ template: shared ? shared.document : got.document, boxId: member.boxId }, shared ? { shareId: shared.shareId } : {}, shared && shared.name ? { name: shared.name } : {});
-      postJson("/api/templates/import", body).then(function (made) { shelf.shared = null; shelf.incoming = null; shelfMade([{ id: made.id, name: made.name }], made.waiting); }, function (error) { go.disabled = false; failed(error); });
+      var body = Object.assign({ template: shared ? shared.document : got.document, boxId: member.boxId, name: importName }, shared ? { shareId: shared.shareId } : {});
+      postJson("/api/templates/import", body).then(function (made) {
+        shelf.shared = null; shelf.incoming = null; shelf.importName = null;
+        shelfMade([{ id: made.id, name: made.name }], made.waiting);
+      }, function (error) { go.disabled = false; failed(error); });
     });
-    no.addEventListener("click", function () { shelf.shared = null; shelf.incoming = null; renderMember(); });
+    no.addEventListener("click", function () { shelf.shared = null; shelf.incoming = null; shelf.importName = null; renderMember(); });
     acts.appendChild(go); acts.appendChild(no); card.appendChild(acts); box.appendChild(card);
     return box;
   }
