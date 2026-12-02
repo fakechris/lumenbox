@@ -39,7 +39,7 @@ const toolUse = (id: string, name: string, input: Record<string, unknown>): Anth
 const text = (content: string): Anthropic.ContentBlock => ({ type: "text", text: content, citations: null }) as Anthropic.ContentBlock;
 
 /** A box that is a map of files. Everything else the turn might ask of it answers blandly. */
-function fakeBox(files: Map<string, string>): BoxClient {
+function fakeBox(files: Map<string, string>, writes?: string[]): BoxClient {
   const entriesUnder = (path: string) => {
     const names = new Map<string, string>();
     for (const key of files.keys()) {
@@ -54,6 +54,7 @@ function fakeBox(files: Map<string, string>): BoxClient {
     ensureDisplay: async () => ({ display: 1 }),
     exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
     writeFile: async (path: string, content: string) => {
+      writes?.push(path);
       files.set(path, content);
       return { path, bytes_written: content.length };
     },
@@ -238,6 +239,105 @@ test("a setup turn that installs only part of the recipe is reported as such, an
     const renamed = orchestrator.importTemplate(TEMPLATE, { name: "下载专家 2", log: () => undefined });
     assert.equal(renamed.agent.profile.name, "下载专家 2");
     await renamed.settled;
+  } finally {
+    cleanup();
+  }
+});
+
+test("an import with a colliding recipe path is refused before identity creation or writes", async () => {
+  const { registry, files, provenance, cleanup } = fixture();
+  const writes: string[] = [];
+  try {
+    const orchestrator = new Orchestrator({
+      registry,
+      client: fakeModel(() => message([text("ok")])),
+      useBox: true,
+      boxClient: fakeBox(files, writes),
+      inbox: null,
+      turns: null,
+      skillProvenance: provenance,
+      hooks: null,
+      claims: null,
+      tasks: null,
+      scopes: null,
+      mcp: null,
+    });
+    await orchestrator.connectBox();
+    const sourceTemplate = { ...TEMPLATE, profile: { ...TEMPLATE.profile, name: "Report Helper" } };
+    const source = orchestrator.importTemplate(sourceTemplate, { connected: [], log: () => undefined });
+    await source.settled;
+    const recipePath = [...files.keys()].find(path => path.endsWith("/recipe.json"));
+    assert.ok(recipePath);
+    const sourceBytes = files.get(recipePath)!;
+    assert.equal(JSON.parse(sourceBytes).profile.name, "Report Helper");
+    const beforeFiles = [...files];
+    const beforeWrites = writes.length;
+    const beforeAgents = registry.list().length;
+
+    const collidingTemplate = { ...TEMPLATE, profile: { ...TEMPLATE.profile, name: "Report-Helper" } };
+    assert.throws(
+      () => orchestrator.importTemplate(collidingTemplate, { name: "Report-Helper", connected: [], log: () => undefined }),
+      /recipe path .*conflicts with "Report Helper".*rename one of the agents/
+    );
+    assert.equal(registry.list().length, beforeAgents);
+    assert.equal(registry.get(source.agent.id).profile.name, "Report Helper");
+    assert.equal(writes.length, beforeWrites);
+    assert.deepEqual([...files], beforeFiles);
+    assert.equal(files.get(recipePath), sourceBytes);
+
+    const normalTemplate = { ...TEMPLATE, profile: { ...TEMPLATE.profile, name: "Report Helper 2" } };
+    const normal = orchestrator.importTemplate(normalTemplate, { name: "Report Helper 2", connected: [], log: () => undefined });
+    await normal.settled;
+    assert.notEqual(normal.agent.id, source.agent.id);
+    const normalRecipe = [...files.entries()].find(([path]) => path !== recipePath && path.endsWith("/recipe.json"));
+    assert.ok(normalRecipe);
+    assert.equal(JSON.parse(normalRecipe[1]).profile.name, "Report Helper 2");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a template update with a colliding recipe path is refused before writes", async () => {
+  const { registry, files, provenance, cleanup } = fixture();
+  const writes: string[] = [];
+  try {
+    const orchestrator = new Orchestrator({
+      registry,
+      client: fakeModel(() => message([text("ok")])),
+      useBox: true,
+      boxClient: fakeBox(files, writes),
+      inbox: null,
+      turns: null,
+      skillProvenance: provenance,
+      hooks: null,
+      claims: null,
+      tasks: null,
+      scopes: null,
+      mcp: null,
+    });
+    await orchestrator.connectBox();
+    const v1 = { ...TEMPLATE, profile: { ...TEMPLATE.profile, name: "Report Helper" }, meta: { version: 1 } };
+    const source = orchestrator.importTemplate(v1, { shareId: "recipe-share", connected: [], log: () => undefined });
+    await source.settled;
+    const recipePath = [...files.keys()].find(path => path.endsWith("/recipe.json"));
+    assert.ok(recipePath);
+    const sourceBytes = files.get(recipePath)!;
+    const beforeFiles = [...files];
+    const beforeWrites = writes.length;
+    const other = registry.create({ name: "Report-Helper", boxId: source.agent.profile.boxId });
+    const beforeAgents = registry.list().length;
+    const v2 = { ...v1, meta: { version: 2 } };
+
+    assert.throws(
+      () => orchestrator.importTemplate(v2, { shareId: "recipe-share", connected: [], update: true, log: () => undefined }),
+      /recipe path .*conflicts with "Report-Helper".*rename one of the agents/
+    );
+    assert.equal(registry.list().length, beforeAgents);
+    assert.equal(registry.get(source.agent.id).profile.importedFrom?.version, 1);
+    assert.equal(registry.get(other.id).profile.name, "Report-Helper");
+    assert.equal(writes.length, beforeWrites);
+    assert.deepEqual([...files], beforeFiles);
+    assert.equal(files.get(recipePath), sourceBytes);
   } finally {
     cleanup();
   }
