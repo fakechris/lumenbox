@@ -332,3 +332,191 @@ test("a fork's handoff line is read, not guessed: status reaches the parent, a m
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch, and done_when while preserving string compatibility (INV-2603)", async () => {
+  const { context, seen, cleanup } = harness();
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-contract-"));
+  try {
+    const { PendingWork } = await import("./pending-work.ts");
+    const { ForkEvents } = await import("./fork-events.ts");
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const rich = {
+      ...context,
+      pendingWork: ledger,
+      forwardedRequest: "1) Verify iOS flows; 2) Keep PR #15 untouched.\n\nAttachments:\n- /home/box/work/shot.png",
+    } as typeof context;
+    const result = await dispatchTool(
+      "Fork",
+      {
+        briefs: [
+          {
+            title: "iOS flows",
+            scope: "Audit implemented iOS flows",
+            do_not_touch: ["PR #15", "biometric approval"],
+            done_when: "npm test passes",
+          },
+        ],
+      },
+      rich
+    );
+    assert.ok(!result.isError);
+    assert.equal(seen.length, 1);
+    assert.match(seen[0]!.text, /## Forwarded Request \(from Ada\)/);
+    assert.match(seen[0]!.text, /\/home\/box\/work\/shot\.png/);
+    assert.match(seen[0]!.text, /## Assignment: iOS flows/);
+    assert.match(seen[0]!.text, /## Do Not Touch\n- PR #15\n- biometric approval/);
+    assert.match(seen[0]!.text, /## Done When\nnpm test passes/);
+    const child = ledger.forks.children(context.agent.id)[0]!;
+    assert.equal(child.title, "iOS flows");
+    assert.deepEqual(child.doNotTouch, ["PR #15", "biometric approval"]);
+    assert.equal(child.doneWhen, "npm test passes");
+    assert.match(child.forwardedRequest ?? "", /Keep PR #15 untouched/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    cleanup();
+  }
+});
+
+test("parent can steer a running background fork idempotently and cancel it to aborted (INV-2603)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-control-"));
+  let releaseGate: () => void = () => {};
+  const gate = new Promise<void>(resolve => {
+    releaseGate = resolve;
+  });
+  let startedSlow = false;
+  let abortedSlow = false;
+  const steeredReceived: string[] = [];
+  try {
+    const { PendingWork } = await import("./pending-work.ts");
+    const { ForkEvents } = await import("./fork-events.ts");
+    const registry = new AgentRegistry(root);
+    const agent = registry.create({ name: "Ada" });
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const bus = new AgentBus(registry, async (record, inbound, signal, conversation) => {
+      const text = inbound.map(m => m.text).join(" ");
+      if (text.includes("SLOW_STEER")) {
+        startedSlow = true;
+        await new Promise<void>((resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            abortedSlow = true;
+            reject(new Error("aborted"));
+          });
+          void gate.then(() => {
+            const steered = bus.takeSteering(record.id, conversation);
+            for (const msg of steered) steeredReceived.push(msg.text);
+            resolve();
+          });
+        });
+        registry.appendTranscript(record.id, { role: "assistant", text: 'steered ok\nHANDOFF: {"status":"done"}', at: new Date().toISOString() }, conversation);
+        return;
+      }
+      if (text.includes("SLOW_CANCEL")) {
+        startedSlow = true;
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => {
+            abortedSlow = true;
+            reject(new Error("aborted"));
+          });
+        });
+      }
+    });
+    const context = { agent, registry, bus, box: undefined, pendingWork: ledger } as unknown as Parameters<typeof dispatchTool>[2];
+
+    const spawned = await dispatchTool("Fork", { briefs: [{ title: "Steerable", scope: "SLOW_STEER" }], background: true }, context);
+    const forkId = spawned.text.match(/pw-[a-f0-9-]+/)![0]!;
+    await until(() => startedSlow, "steerable fork to start");
+
+    const firstSteer = await dispatchTool("Fork", { action: "steer", fork_id: forkId, message: "Also check tablet layout" }, context);
+    assert.match(firstSteer.text, /steer delivered/);
+    const dupSteer = await dispatchTool("Fork", { action: "steer", fork_id: forkId, message: "Also check tablet layout" }, context);
+    assert.match(dupSteer.text, /already delivered/);
+    releaseGate();
+    await until(() => ledger.forks!.get(forkId)?.status === "done", "steered fork to finish");
+    assert.deepEqual(steeredReceived, ["Also check tablet layout"]);
+    const afterDone = await dispatchTool("Fork", { action: "steer", fork_id: forkId, message: "too late" }, context);
+    assert.match(afterDone.text, /already finished/);
+
+    startedSlow = false;
+    abortedSlow = false;
+    const spawned2 = await dispatchTool("Fork", { briefs: [{ title: "Cancellable", scope: "SLOW_CANCEL" }], background: true }, context);
+    const cancelId = spawned2.text.match(/pw-[a-f0-9-]+/)![0]!;
+    await until(() => startedSlow, "cancellable fork to start");
+    const cancelled = await dispatchTool("Fork", { action: "cancel", fork_id: cancelId, reason: "no longer needed" }, context);
+    assert.ok(!cancelled.isError);
+    assert.match(cancelled.text, /cancelled and recorded as aborted/);
+    await until(() => abortedSlow, "cancelled fork abort signal");
+    assert.equal(ledger.forks.get(cancelId)?.status, "cancelled");
+    assert.equal(ledger.forks.get(cancelId)?.reason, "no longer needed");
+    assert.equal(ledger.open().some(item => item.id === cancelId), false, "committed aborted in pending-work");
+  } finally {
+    releaseGate();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("fork tool call hitting PolicyGate bubbles approval to parent Needs you, waits, and resumes on grant or reports blocked on deny (INV-2603)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-consent-"));
+  try {
+    const { PolicyGate } = await import("./policy.ts");
+    const { PendingWork } = await import("./pending-work.ts");
+    const { ForkEvents } = await import("./fork-events.ts");
+    const registry = new AgentRegistry(root);
+    const agent = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const forkId = ledger.prepare({ agentId: agent.id, parent: "main", child: "fork/main-c-1", brief: "Run deploy check" });
+    ledger.forks.spawned({ id: forkId, agentId: agent.id, parent: "main", child: "fork/main-c-1", brief: "Run deploy check", title: "Deploy check" });
+
+    const policy = new PolicyGate({
+      path: join(root, "policy.jsonl"),
+      limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["bash"], approvalRequiredCommands: [] },
+    });
+    let ranCommand = "";
+    const fakeBox = {
+      exec: async (command: string) => {
+        ranCommand = command;
+        return { exit_code: 0, stdout: "ok\n", stderr: "", duration_ms: 1 };
+      },
+    };
+    const inFork = {
+      agent,
+      registry,
+      bus,
+      box: fakeBox,
+      policy,
+      pendingWork: ledger,
+      conversation: "fork/main-c-1",
+      work: { id: "w-consent", origin: "user" },
+      forkConsentOptions: { pollMs: 10, waitMs: 5_000 },
+    } as unknown as Parameters<typeof dispatchTool>[2];
+
+    const pendingCall = dispatchTool("bash", { command: "echo hi" }, inFork);
+    await until(() => policy.pending().length === 1, "approval to appear on PolicyGate");
+    const approval = policy.pending()[0]!;
+    assert.equal(approval.returnTo?.conversation, "main", "routed to parent conversation, not fork/*");
+    assert.equal(approval.harnessResumes, true, "marked harnessResumes so staleApprovals keeps it alive");
+    assert.match(approval.why ?? "", /\[子任务: Deploy check\]/);
+    assert.equal(ledger.forks.get(forkId)?.status, "waiting");
+
+    policy.grant(approval.id, "chris");
+    const ok = await pendingCall;
+    assert.ok(!ok.isError, `expected success after grant, got: ${ok.text}`);
+    assert.equal(ranCommand, "echo hi");
+    assert.equal(ledger.forks.get(forkId)?.status, "running");
+
+    // Denial path: returns blocked guidance without leaking a duplicate pending approval.
+    const deniedCall = dispatchTool("bash", { command: "echo denied" }, inFork);
+    await until(() => policy.pending().length === 1, "second approval to appear");
+    const approval2 = policy.pending()[0]!;
+    policy.deny(approval2.id, "chris", "not now");
+    const denied = await deniedCall;
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, /Blocked: approval for bash was denied/);
+    assert.equal(policy.pending().length, 0, "no stale duplicate approval left pending");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

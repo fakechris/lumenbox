@@ -37,7 +37,7 @@ export const RESIDENT_TOOLS: ReadonlySet<string> = new Set([
   "WebFetch",
   "WebSearch",
   "RememberFact",
-  "ReadHistory",
+  "Fork",
   // Faces the person or ends the turn: never worth a lookup round trip.
   "AskUser",
   "NothingToSay",

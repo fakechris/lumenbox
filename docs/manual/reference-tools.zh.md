@@ -45,7 +45,7 @@
 | `edit_file` | Change part of a file by replacing an exact piece of its text. | self | 否 | 需要一台 box | resident | desk, web, code, team | `path`, `old`, `new` |
 | `FeishuWrite` | Put work into Feishu (飞书) through the connected app. | self, or reach by call | 否; 按调用 是: “share a Feishu document with other people” | 需要连接器 feishu | resident | — | `action`, `title`, `markdown`, `document_id`, `folder_token`, `share_with`, `app_token`, `table_id`, `record_id`, `fields`, `contains`, `summary`, `description`, `start`, `end`, `due`, `timezone`, `attendees`, `assignees`, `task_guid` |
 | `Forget` | Forget something the person asked you to forget — everywhere it was kept, not just in memory. | self | 否 | 需要一台 box、视觉、桌面；分支里没有 | deferred | — | `action`, `about`, `plan` |
-| `Fork` | Hand work to copies of yourself, each with its own fresh context, and get back what each one found. | self | 否 | 需要一台 box；分支里没有 | deferred | — | `briefs`, `background` |
+| `Fork` | Hand independent workstreams to clean-context copies of yourself, or guide/stop running ones. | self | 否 | 需要一台 box；分支里没有 | resident | — | `action`, `briefs`, `background`, `fork_id`, `message`, `reason` |
 | `Goal` | The goal the person set for this conversation with /goal (docs/74): an objective you keep working toward until a gate you do not own says it is met. | self | 否 | 总是；分支里没有 | resident | — | `action`, `decisions`, `unchecked`, `evidence`, `items` |
 | `HandBack` | A person's message in your task's thread was handed to you to decide (it says so at the top). | self | 否 | 总是；分支里没有 | deferred | — | `task_id`, `reason` |
 | `HandOverDesktop` | Hand your desktop to the person for something only they can do there — a login, a captcha, a payment — with one instruction they will read on the card. | self | 否 | 需要一台 box；分支里没有 | deferred | desk, web, code, team | `instruction`, `reason` |
@@ -67,7 +67,7 @@
 | `Promote` | Propose that something you already have become part of the organisation's knowledge — what every member's agents (scope 'org') or this box's (scope 'box') may rely on. | self | 否 | 总是；分支里没有 | deferred | — | `memory`, `task_id`, `statement`, `scope`, `evidence` |
 | `read_file` | Read a file from your box. | observe | 否 | 需要一台 box | resident | desk, web, code, team | `path`, `start_line`, `end_line`, `values` |
 | `ReadFeishuDoc` | Read a Feishu/Lark document (feishu.cn/docx/… or /wiki/… link) as text, using the bot's own workspace identity. | observe | 否 | 需要飞书文档阅读器 | deferred | web | `url` |
-| `ReadHistory` | Search or read the recorded history of a conversation — what was actually said, what was called, and what came back. | observe | 否 | 总是 | resident | desk, web, code, team | `conversation`, `search`, `from`, `to`, `epoch`, `around`, `agent` |
+| `ReadHistory` | Search or read the recorded history of a conversation — what was actually said, what was called, and what came back. | observe | 否 | 总是 | deferred | desk, web, code, team | `conversation`, `search`, `from`, `to`, `epoch`, `around`, `agent` |
 | `ReadKept` | Read back the whole of something you already read, when the copy in this conversation was cut. | observe | 否 | 总是 | deferred | — | `call`, `from`, `to` |
 | `Recall` | Search everything you have kept, including what the memory section did not show you. | observe | 否 | 总是 | deferred | desk, web, code, team | `search`, `shared` |
 | `RememberFact` | Keep something across conversations. | self | 否 | 总是；分支里没有 | resident | desk, web, code, team | `fact`, `scope`, `replaces` |

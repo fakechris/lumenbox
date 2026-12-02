@@ -23,10 +23,20 @@ import { dirname, join } from "node:path";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { pendingWorkPath } from "./pending-work.ts";
 
-export type ForkEventKind = "fork.spawned" | "fork.started" | "fork.fenced" | "fork.reported" | "fork.merged" | "fork.dropped";
+export type ForkEventKind =
+  | "fork.spawned"
+  | "fork.started"
+  | "fork.waiting"
+  | "fork.resumed"
+  | "fork.steered"
+  | "fork.cancelled"
+  | "fork.fenced"
+  | "fork.reported"
+  | "fork.merged"
+  | "fork.dropped";
 
-/** How a child stands, for a person: still going, finished, stuck (partial, blocked, unstated, failed), stopped by the fence, or lost to a restart. */
-export type ForkStatus = "running" | "done" | "stuck" | "fenced" | "dropped";
+/** How a child stands, for a person: still going, waiting on approval, finished, stuck, fenced, cancelled, or lost to a restart. */
+export type ForkStatus = "running" | "waiting" | "done" | "stuck" | "fenced" | "cancelled" | "dropped";
 
 export interface ForkEvent {
   event: ForkEventKind;
@@ -38,10 +48,15 @@ export interface ForkEvent {
   parent?: string;
   child?: string;
   brief?: string;
+  title?: string;
+  scope?: string;
+  doNotTouch?: string[];
+  doneWhen?: string;
+  forwardedRequest?: string;
   taskId?: string;
-  /** `fork.reported`: the child's handoff status, or `failed`; `fork.merged`: how it was committed; `fork.dropped`: why. */
+  /** `fork.reported`: the child's handoff status, or `failed`; `fork.merged`: how it was committed; `fork.dropped`: why; `fork.waiting`: approval id. */
   status?: string;
-  /** `fork.reported`: the handoff's reason; `fork.fenced`: the tool the fence refused. */
+  /** `fork.reported`: the handoff's reason; `fork.fenced`: the tool the fence refused; `fork.waiting`/`fork.cancelled`/`fork.steered`: summary. */
   detail?: string;
 }
 
@@ -52,6 +67,13 @@ export interface ForkChild {
   parent: string;
   child: string;
   brief: string;
+  title?: string;
+  scope?: string;
+  doNotTouch?: string[];
+  doneWhen?: string;
+  forwardedRequest?: string;
+  waitingFor?: string;
+  waitingApprovalId?: string;
   taskId?: string;
   status: ForkStatus;
   /** The handoff's status word when it reported anything other than done, or the tool the fence refused. */
@@ -73,13 +95,30 @@ export function forkEventsPath(ledgerPath = pendingWorkPath()): string {
   return join(dirname(ledgerPath), "fork-events.jsonl");
 }
 
-function statusOf(steps: ForkChild["steps"]): { status: ForkStatus; reason?: string } {
+function statusOf(steps: ForkChild["steps"]): { status: ForkStatus; reason?: string; waitingFor?: string; waitingApprovalId?: string } {
+  const cancelled = steps.find(step => step.event === "fork.cancelled");
+  if (cancelled !== undefined) return { status: "cancelled", ...(cancelled.detail !== undefined ? { reason: cancelled.detail } : {}) };
   if (steps.some(step => step.event === "fork.dropped")) return { status: "dropped" };
   const reported = steps.find(step => step.event === "fork.reported");
   const fenced = steps.find(step => step.event === "fork.fenced");
   if (reported?.status === "done") return { status: "done" };
   if (fenced !== undefined) return { status: "fenced", ...(fenced.detail !== undefined ? { reason: fenced.detail } : {}) };
-  if (reported !== undefined) return { status: "stuck", reason: reported.detail !== undefined ? `${reported.status}: ${reported.detail}` : reported.status ?? "unstated" };
+  if (reported !== undefined) {
+    return {
+      status: "stuck",
+      reason: reported.detail !== undefined ? `${reported.status}: ${reported.detail}` : reported.status ?? "unstated",
+    };
+  }
+  const waitIdx = steps.map(step => step.event).lastIndexOf("fork.waiting");
+  const resumeIdx = steps.map(step => step.event).lastIndexOf("fork.resumed");
+  if (waitIdx > resumeIdx) {
+    const waiting = steps[waitIdx]!;
+    return {
+      status: "waiting",
+      ...(waiting.detail !== undefined ? { reason: waiting.detail, waitingFor: waiting.detail } : {}),
+      ...(waiting.status !== undefined ? { waitingApprovalId: waiting.status } : {}),
+    };
+  }
   return { status: "running" };
 }
 
@@ -110,8 +149,37 @@ export class ForkEvents {
     return () => this.listeners.delete(listener);
   }
 
-  spawned(input: { id: string; agentId: string; parent: string; child: string; brief: string; taskId?: string }, now = new Date()): void {
-    this.record({ event: "fork.spawned", ...input, brief: input.brief.replace(/\s+/g, " ").trim().slice(0, 120), at: now.toISOString() });
+  spawned(
+    input: {
+      id: string;
+      agentId: string;
+      parent: string;
+      child: string;
+      brief: string;
+      title?: string;
+      scope?: string;
+      doNotTouch?: string[];
+      doneWhen?: string;
+      forwardedRequest?: string;
+      taskId?: string;
+    },
+    now = new Date()
+  ): void {
+    this.record({
+      event: "fork.spawned",
+      id: input.id,
+      agentId: input.agentId,
+      parent: input.parent,
+      child: input.child,
+      brief: input.brief.replace(/\s+/g, " ").trim().slice(0, 120),
+      ...(input.title !== undefined && input.title !== "" ? { title: input.title.slice(0, 120) } : {}),
+      ...(input.scope !== undefined && input.scope !== "" ? { scope: input.scope.slice(0, 1000) } : {}),
+      ...(input.doNotTouch !== undefined && input.doNotTouch.length > 0 ? { doNotTouch: input.doNotTouch.slice(0, 20) } : {}),
+      ...(input.doneWhen !== undefined && input.doneWhen !== "" ? { doneWhen: input.doneWhen.slice(0, 400) } : {}),
+      ...(input.forwardedRequest !== undefined && input.forwardedRequest !== "" ? { forwardedRequest: input.forwardedRequest.slice(0, 4000) } : {}),
+      ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+      at: now.toISOString(),
+    });
   }
 
   /** A turn began in a fork conversation; only its first counts. */
@@ -119,6 +187,63 @@ export class ForkEvents {
     const fork = this.childOf(agentId, child);
     if (fork === undefined || fork.steps.some(step => step.event === "fork.started")) return;
     this.record({ event: "fork.started", id: fork.id, at: now.toISOString() });
+  }
+
+  /** The child is paused waiting for a person's approval on the parent's surface. */
+  waiting(agentId: string, child: string, detail: string, approvalId?: string, now = new Date()): void {
+    const fork = this.childOf(agentId, child);
+    if (fork === undefined) return;
+    this.record({
+      event: "fork.waiting",
+      id: fork.id,
+      detail: detail.slice(0, 240),
+      ...(approvalId !== undefined ? { status: approvalId } : {}),
+      at: now.toISOString(),
+    });
+  }
+
+  /** The child resumed after an approval decision or wait ended. */
+  resumed(agentId: string, child: string, detail?: string, now = new Date()): void {
+    const fork = this.childOf(agentId, child);
+    if (fork === undefined) return;
+    this.record({
+      event: "fork.resumed",
+      id: fork.id,
+      ...(detail !== undefined ? { detail: detail.slice(0, 240) } : {}),
+      at: now.toISOString(),
+    });
+  }
+
+  /** The parent steered a running child conversation. */
+  steered(id: string, detail?: string, now = new Date()): void {
+    if (!this.forks.has(id)) return;
+    this.record({
+      event: "fork.steered",
+      id,
+      ...(detail !== undefined ? { detail: detail.slice(0, 240) } : {}),
+      at: now.toISOString(),
+    });
+  }
+
+  /** The parent or person cancelled this child conversation. */
+  cancelled(id: string, reason?: string, now = new Date()): void {
+    if (!this.forks.has(id)) return;
+    this.record({
+      event: "fork.cancelled",
+      id,
+      ...(reason !== undefined && reason !== "" ? { detail: reason.slice(0, 240) } : {}),
+      at: now.toISOString(),
+    });
+  }
+
+  /** Lookup one child by its ledger id (pw-…). */
+  get(id: string): ForkChild | undefined {
+    return this.forks.get(id);
+  }
+
+  /** Lookup one child by agent id and child conversation name (`fork/...`). */
+  byChildConversation(agentId: string, child: string): ForkChild | undefined {
+    return this.childOf(agentId, child);
   }
 
   /** The fence refused `tool` in a fork conversation. */
@@ -151,7 +276,7 @@ export class ForkEvents {
     const forks = this.ofTask(taskId);
     if (forks.length === 0) return undefined;
     const done = forks.filter(fork => fork.status === "done").length;
-    const running = forks.filter(fork => fork.status === "running").length;
+    const running = forks.filter(fork => fork.status === "running" || fork.status === "waiting").length;
     return `分了 ${forks.length} 个子任务，${done} 个完成${running > 0 ? `，${running} 个仍在进行` : ""}。`;
   }
 
@@ -166,8 +291,20 @@ export class ForkEvents {
     if (event.event === "fork.spawned") {
       if (fork !== undefined || event.agentId === undefined || event.child === undefined) return undefined;
       fork = {
-        id: event.id, agentId: event.agentId, parent: event.parent ?? "main", child: event.child, brief: event.brief ?? "",
-        ...(event.taskId !== undefined ? { taskId: event.taskId } : {}), status: "running", lastAt: event.at, steps: [],
+        id: event.id,
+        agentId: event.agentId,
+        parent: event.parent ?? "main",
+        child: event.child,
+        brief: event.brief ?? "",
+        ...(event.title !== undefined ? { title: event.title } : {}),
+        ...(event.scope !== undefined ? { scope: event.scope } : {}),
+        ...(event.doNotTouch !== undefined ? { doNotTouch: event.doNotTouch } : {}),
+        ...(event.doneWhen !== undefined ? { doneWhen: event.doneWhen } : {}),
+        ...(event.forwardedRequest !== undefined ? { forwardedRequest: event.forwardedRequest } : {}),
+        ...(event.taskId !== undefined ? { taskId: event.taskId } : {}),
+        status: "running",
+        lastAt: event.at,
+        steps: [],
       };
       this.forks.set(event.id, fork);
       this.byChild.set(`${fork.agentId}\u0000${fork.child}`, fork.id);
@@ -175,9 +312,11 @@ export class ForkEvents {
     if (fork === undefined) return undefined;
     fork.steps.push({ event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}), ...(event.detail !== undefined ? { detail: event.detail } : {}) });
     fork.lastAt = event.at;
-    const { status, reason } = statusOf(fork.steps);
+    const { status, reason, waitingFor, waitingApprovalId } = statusOf(fork.steps);
     fork.status = status;
     if (reason !== undefined) fork.reason = reason; else delete fork.reason;
+    if (waitingFor !== undefined) fork.waitingFor = waitingFor; else delete fork.waitingFor;
+    if (waitingApprovalId !== undefined) fork.waitingApprovalId = waitingApprovalId; else delete fork.waitingApprovalId;
     return fork;
   }
 
@@ -207,7 +346,20 @@ export class ForkEvents {
     }
     const lines = kept.flatMap(fork => fork.steps.map(step => JSON.stringify({
       event: step.event, id: fork.id, at: step.at,
-      ...(step.event === "fork.spawned" ? { agentId: fork.agentId, parent: fork.parent, child: fork.child, brief: fork.brief, ...(fork.taskId !== undefined ? { taskId: fork.taskId } : {}) } : {}),
+      ...(step.event === "fork.spawned"
+        ? {
+            agentId: fork.agentId,
+            parent: fork.parent,
+            child: fork.child,
+            brief: fork.brief,
+            ...(fork.title !== undefined ? { title: fork.title } : {}),
+            ...(fork.scope !== undefined ? { scope: fork.scope } : {}),
+            ...(fork.doNotTouch !== undefined ? { doNotTouch: fork.doNotTouch } : {}),
+            ...(fork.doneWhen !== undefined ? { doneWhen: fork.doneWhen } : {}),
+            ...(fork.forwardedRequest !== undefined ? { forwardedRequest: fork.forwardedRequest } : {}),
+            ...(fork.taskId !== undefined ? { taskId: fork.taskId } : {}),
+          }
+        : {}),
       ...(step.status !== undefined ? { status: step.status } : {}),
       ...(step.detail !== undefined ? { detail: step.detail } : {}),
     })));
