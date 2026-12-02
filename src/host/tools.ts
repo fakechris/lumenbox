@@ -494,6 +494,15 @@ import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } 
 import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
 
+const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
+
+export function takeForkConfigurationNotices(agentId: string, forkId: string): string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices = FORK_CONFIGURATION_NOTICES.get(key) ?? [];
+  FORK_CONFIGURATION_NOTICES.delete(key);
+  return notices;
+}
+
 function notifyParentOfSandboxConfiguration(context: ToolContext, configuration: SandboxConfigurationNeed): boolean {
   if (!isForkConversation(context.conversation)) return false;
   const fork = context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation!);
@@ -503,14 +512,13 @@ function notifyParentOfSandboxConfiguration(context: ToolContext, configuration:
     ...(configuration.hostOnly.length > 0 ? [`host-only: ${configuration.hostOnly.join(", ")}`] : []),
   ].join("; ");
   if (detail === "") return false;
-  context.bus.deliverSystem(
-    context.agent.id,
+  const notice =
     `A worker configuration request is blocked in fork ${fork.id}. Unavailable sandbox entries: ${detail}. ` +
-      "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
-      "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.",
-    fork.parent,
-    context.work,
-  );
+    "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
+    "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.";
+  const key = `${context.agent.id}\0${fork.id}`;
+  FORK_CONFIGURATION_NOTICES.set(key, [...(FORK_CONFIGURATION_NOTICES.get(key) ?? []), notice]);
+  context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
   return true;
 }
 

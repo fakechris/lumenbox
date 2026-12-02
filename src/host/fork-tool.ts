@@ -8,7 +8,7 @@ import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { formatForkPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
-import { FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
+import { FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, takeForkConfigurationNotices, type ToolContext } from "./tools.ts";
 import {
   type ForkIsolation,
   type ForkMode,
@@ -477,6 +477,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     for (const [index, run] of runs.entries()) {
       void run.then(text => {
         const forkId = ids[index];
+        if (forkId !== undefined) takeForkConfigurationNotices(context.agent.id, forkId);
         if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
         const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
         const seq = context.bus.deliverSystem(
@@ -522,6 +523,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     indices.filter(index => ids[index] !== undefined && !CANCELLED_FORKS.has(ids[index]!)).map(index => ({ id: ids[index]!, how: hows[index]! }));
 
   if (outcome === "done") {
+    const configurationNotices = ids.flatMap(id => id === undefined ? [] : takeForkConfigurationNotices(context.agent.id, id));
     const outcomes = specs.map((_, index) => (hows[index] === "failed" ? "failed" : handoffs[index] ?? "unstated"));
     const tally = (["done", "partial", "blocked", "unstated", "failed"] as const)
       .map(status => [status, outcomes.filter(h => h === status).length] as const)
@@ -543,16 +545,22 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     return {
       text:
         `${specs.length} fork${specs.length === 1 ? "" : "s"} finished (${tally}).${retry}${verdict} Their findings ` +
-        `are below; combining them is yours to do.\n\n${landed.join("\n\n")}`,
+        `are below; combining them is yours to do.\n\n${landed.join("\n\n")}` +
+        (configurationNotices.length > 0 ? `\n\n${configurationNotices.join("\n\n")}` : ""),
       commit: commitFor(specs.map((_, index) => index)),
     };
   }
 
   const finished = specs.map((_, index) => index).filter(index => landed[index] !== undefined);
   const stillRunning = specs.map((_, index) => index).filter(index => landed[index] === undefined);
+  const finishedResults = finished.map(index => {
+    const notices = ids[index] === undefined ? [] : takeForkConfigurationNotices(context.agent.id, ids[index]!);
+    return notices.length > 0 ? `${landed[index]}\n\n${notices.join("\n\n")}` : landed[index]!;
+  });
   for (const index of stillRunning) {
     void runs[index]?.then(text => {
       const forkId = ids[index];
+      if (forkId !== undefined) takeForkConfigurationNotices(context.agent.id, forkId);
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
       const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
       const seq = context.bus.deliverSystem(
@@ -574,7 +582,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       `${stillRunning.map(index => index + 1).join(", ")} ${stillRunning.length === 1 ? "is" : "are"} ` +
       "still running — each will arrive here as a message when it lands. The instruction " +
       "is in your next round; read it before deciding what to do with these." +
-      (finished.length > 0 ? `\n\n${finished.map(index => landed[index]!).join("\n\n")}` : ""),
+      (finishedResults.length > 0 ? `\n\n${finishedResults.join("\n\n")}` : ""),
     commit: commitFor(finished),
   };
 }

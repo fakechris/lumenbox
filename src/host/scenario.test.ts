@@ -7005,3 +7005,84 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a foreground fork returns the host configuration notice during its live parent turn", async () => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { Vault } = await import("./vault.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-foreground-missing-config-"));
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
+  const modelRequests: { worker: boolean; prompt: string }[] = [];
+  const secretAsking = secretAsker({
+    pending,
+    broadcast: event => events.push(event),
+    toChat: card => { chatCards.push(card); return "feishu:ou_1"; },
+    publicUrl: () => undefined,
+    log: line => logs.push(line),
+  });
+  const askSecret = (input: import("./ask-secret-tool.ts").AskSecretCall) => {
+    asks.push(input);
+    return secretAsking(input);
+  };
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  let workerRound = 0;
+  const script: Script = ({ system, messages }) => {
+    const serialized = JSON.stringify(messages);
+    const results = serialized.split('"tool_result"').length - 1;
+    const worker = /You are a fork/.test(system);
+    modelRequests.push({ worker, prompt: `${system}\n${serialized}` });
+    if (worker) {
+      if (workerRound++ === 0) return { call: "bash", input: { command: "setup-service --credential", secrets: ["MISSING_CONFIG"] } };
+      return { say: 'Cannot continue without sandbox configuration.\nHANDOFF: {"status":"blocked","reason":"missing sandbox configuration"}' };
+    }
+    if (serialized.includes("Asked the person on one card")) return { say: "I requested the missing configuration from you." };
+    if (serialized.includes("A worker configuration request is blocked in fork") && !serialized.includes("AskSecret is unavailable without a live person on this turn")) {
+      return { call: "AskSecret", input: { items: [{ id: "MISSING_CONFIG", description: "Service credential", use: "sandbox" }] } };
+    }
+    if (serialized.includes("AskSecret is unavailable without a live person on this turn")) return { say: "I will wait for a person-driven turn." };
+    if (results === 0) {
+      return { call: "Fork", input: { background: false, briefs: [{ title: "Set up the service", scope: "Run setup with the required sandbox configuration", done_when: "The service is configured" }] } };
+    }
+    return { say: "The worker is blocked; I will report back later." };
+  };
+  const shellCalls: string[] = [];
+  const shell = (async (command: string) => {
+    shellCalls.push(command);
+    return { stdout: "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+  }) as never;
+  let observed: { frontId: string; agentId: string; child?: string; parent?: string; status?: string } | undefined;
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], script, vault, askSecret, pendingWork, shell,
+    drive: async ({ bus, frontId, registry }) => {
+      const agentId = registry.resolve("Ada").id;
+      bus.sendFromUser(frontId, "Please configure the service from its setup instructions.");
+      await bus.wake(frontId);
+      await bus.idle();
+      const child = pendingWork.forks!.children(frontId)[0];
+      observed = { frontId, agentId, child: child?.child, parent: child?.parent, status: child?.status };
+    },
+  });
+  try {
+    assert.ok(observed?.child, "the foreground worker fork was recorded");
+    assert.equal(observed.parent, "main");
+    assert.equal(observed.status, "stuck", "the worker stayed blocked");
+    assert.ok(modelRequests.some(request => !request.worker && request.prompt.includes("A worker configuration request is blocked in fork") && request.prompt.includes("not granted: MISSING_CONFIG")), "the host configuration notice reached the parent model");
+    assert.equal(asks.length, 1, "the parent created the request during the live person turn");
+    assert.equal(asks[0]?.agentId, observed.frontId);
+    assert.equal(asks[0]?.conversation, "main");
+    assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+    assert.equal(chatCards.length, 1);
+    assert.equal(shellCalls.length, 0, "the worker command never reached the box");
+    const childText = episode.registry.readTranscript(observed.agentId, observed.child)
+      .filter((entry): entry is { role: string; text: string; kind?: string } => (entry as { role?: string }).role === "assistant" && (entry as { kind?: string }).kind === undefined && typeof (entry as { text?: string }).text === "string")
+      .map(entry => entry.text).join("\n");
+    assert.doesNotMatch(childText, /MISSING_CONFIG/, "the worker handoff did not provide the missing name");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
