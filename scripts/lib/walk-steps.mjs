@@ -42,6 +42,41 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "send with navigator.onLine=false, keep a draft after failure, then retry",
+    act: async c => {
+      const pattern = "**/api/prompt", fail = route => route.abort("failed");
+      await c.page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
+      try {
+        await c.send(c.w.offlineHintFalse);
+        c.offlineSendAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.offlineHintFalse), 10000, 50);
+        await c.idle();
+        await c.page.route(pattern, fail);
+        await c.page.fill("#composer-text", c.w.failedRequestDraft);
+        await c.page.keyboard.press("Enter");
+        c.failureDraftRetained = await until(c.page, async () => {
+          const draft = await c.page.locator("#composer-text").inputValue(), status = await c.page.locator("#composer-send-status").innerText();
+          if (draft !== c.w.failedRequestDraft || !status || await c.page.locator("#composer-send").isDisabled()) return false;
+          c.failureNotice = status;
+          return true;
+        }, 10000, 50);
+        await c.page.unroute(pattern, fail);
+        await c.send(c.w.failedRequestDraft);
+        c.retryAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.failedRequestDraft), 10000, 50);
+        c.retryClearedDraft = await c.page.locator("#composer-text").inputValue() === "";
+        await c.idle();
+      } finally {
+        await c.page.unroute(pattern, fail);
+        await c.page.evaluate(() => { delete navigator.onLine; });
+      }
+    },
+    expect: async c => [
+      ...want(c.offlineSendAccepted, "navigator.onLine=false prevented the reachable backend from accepting a message"),
+      ...want(c.failureDraftRetained && !!c.failureNotice, "the failed request did not leave a recoverable draft and notice"),
+      ...want(c.retryAccepted && c.retryClearedDraft, "retry did not send the retained draft and clear it after acceptance"),
+    ],
+    needs: 0,
+  },
+  {
     name: "quoting a message shows its author and excerpt, can be replaced or canceled without losing the draft, and is sent",
     act: async c => {
       const assistant = c.page.locator(".thread .msg").filter({ hasText: c.s.reportDone }).first();
