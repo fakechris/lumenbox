@@ -184,6 +184,19 @@ test("an empty JobWatch after restart is not proof of exit; durable worktree is 
     assert.match(ledger.forks.get("pw-cancel-restart")?.reason ?? "", /stop unconfirmed/);
     assert.equal(existsSync(file), true);
     assert.equal(readFileSync(file, "utf8"), "preserve after restart\n");
+    const retry = await handleForkCancelRoute({ agent: agent.id, forkId: "pw-cancel-restart" }, {
+      registry,
+      bus,
+      pendingWork: ledger,
+      boxForAgent: () => box as never,
+      jobWatch,
+      mayControl: () => true,
+    });
+    assert.equal(retry.status, 409);
+    assert.match(JSON.stringify(retry.body), /no active turn or durable child-job record/);
+    assert.doesNotMatch(JSON.stringify(retry.body), /previous stop is unconfirmed/);
+    assert.equal(boxCalls, 0, "a retry remains fail-closed without performing Box or worktree operations");
+    assert.equal(readFileSync(file, "utf8"), "preserve after restart\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

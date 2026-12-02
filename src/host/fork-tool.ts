@@ -182,9 +182,6 @@ export async function cancelForkById(
   if (target.status !== undefined && target.status !== "running" && target.status !== "waiting" && target.status !== "stuck") {
     return { ok: false, error: `${target.id} is already ${target.status}.` };
   }
-  if (target.reason?.includes("stop unconfirmed")) {
-    return { ok: false, error: `${target.id}: a previous stop is unconfirmed; retry cancellation, not steering.` };
-  }
   rememberCancelled(target.id);
   SEEN_STEERS.delete(target.id);
   const cancelledReason = reason.trim() || "cancelled by parent";
