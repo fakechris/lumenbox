@@ -18,7 +18,7 @@ import { boxLearningsDir } from "./site-learnings.ts";
 import { parseSkillFile } from "./skills.ts";
 import { SkillProvenance } from "./skill-provenance.ts";
 import { fakeModel } from "./testing/fake-model.ts";
-import { type BotTemplate, TEMPLATE_CUE, TEMPLATE_FORMAT, generaliseRoutine } from "./template.ts";
+import { type BotTemplate, TEMPLATE_CUE, TEMPLATE_FORMAT, generaliseRoutine, recipeDirFor } from "./template.ts";
 import { reviewInputFor } from "./turn.ts";
 
 function message(content: Anthropic.ContentBlock[], stopReason: Anthropic.Message["stop_reason"] = "end_turn"): Anthropic.Message {
@@ -39,7 +39,7 @@ const toolUse = (id: string, name: string, input: Record<string, unknown>): Anth
 const text = (content: string): Anthropic.ContentBlock => ({ type: "text", text: content, citations: null }) as Anthropic.ContentBlock;
 
 /** A box that is a map of files. Everything else the turn might ask of it answers blandly. */
-function fakeBox(files: Map<string, string>): BoxClient {
+function fakeBox(files: Map<string, string>, writes?: string[]): BoxClient {
   const entriesUnder = (path: string) => {
     const names = new Map<string, string>();
     for (const key of files.keys()) {
@@ -54,6 +54,7 @@ function fakeBox(files: Map<string, string>): BoxClient {
     ensureDisplay: async () => ({ display: 1 }),
     exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
     writeFile: async (path: string, content: string) => {
+      writes?.push(path);
       files.set(path, content);
       return { path, bytes_written: content.length };
     },
@@ -68,6 +69,7 @@ function fakeBox(files: Map<string, string>): BoxClient {
       return { path, entries: [...names].map(([name, type]) => ({ name, type, size: 0 })) };
     },
     uploadFile: async (path: string, base64: string) => {
+      writes?.push(path);
       files.set(path, Buffer.from(base64, "base64").toString("utf8"));
       return { path };
     },
@@ -244,11 +246,17 @@ test("a setup turn that installs only part of the recipe is reported as such, an
 });
 
 test("an import name is checked after the registry's shared 72-character normalization", async () => {
-  const { registry, provenance, cleanup } = fixture();
+  const { registry, files, provenance, cleanup } = fixture();
   try {
-    const orchestrator = new Orchestrator({ registry, useBox: false, inbox: null, turns: null, skillProvenance: provenance, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
     const existingName = "A".repeat(AGENT_NAME_MAX_LENGTH);
     const existing = registry.create({ name: existingName });
+    const writes: string[] = [];
+    const orchestrator = new Orchestrator({ registry, useBox: true, boxClient: fakeBox(files, writes), inbox: null, turns: null, skillProvenance: provenance, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
+    const sourceRecipeDir = recipeDirFor(existingName, orchestrator.boxEntryOf(existing.id));
+    files.set(`${sourceRecipeDir}/recipe.md`, "source recipe bytes");
+    files.set(`${sourceRecipeDir}/recipe.json`, "source template bytes");
+    const sourceFiles = new Map(files);
+    assert.equal((await orchestrator.connectBox()).connected, true);
     const requestedName = `${existingName} copy`;
     assert.equal(clampLine(requestedName, AGENT_NAME_MAX_LENGTH), existingName);
     assert.throws(
@@ -257,10 +265,13 @@ test("an import name is checked after the registry's shared 72-character normali
     );
     assert.equal(registry.list().length, 1);
     assert.equal(registry.get(existing.id).profile.name, existingName);
+    assert.deepEqual(writes, []);
+    assert.deepEqual([...files], [...sourceFiles]);
 
     const withinLimit = `${"B".repeat(AGENT_NAME_MAX_LENGTH - " copy".length)} copy`;
     assert.equal(withinLimit.length, AGENT_NAME_MAX_LENGTH);
-    const accepted = orchestrator.importTemplate(TEMPLATE, { name: withinLimit, log: () => undefined });
+    const noBoxOrchestrator = new Orchestrator({ registry, useBox: false, inbox: null, turns: null, skillProvenance: provenance, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
+    const accepted = noBoxOrchestrator.importTemplate(TEMPLATE, { name: withinLimit, log: () => undefined });
     assert.equal(accepted.agent.profile.name, withinLimit);
     await accepted.settled;
     assert.equal(registry.list().length, 2);
