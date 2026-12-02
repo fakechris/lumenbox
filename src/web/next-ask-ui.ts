@@ -40,7 +40,7 @@ export const NEXT_ASK_CSS = `
 `;
 
 export const NEXT_ASK_JS = `
-var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {} };
+var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {}, preserved: [] };
 
 /** One card per AskSecret call (its group), in the order they came; an item from before cards had groups is its own card. */
 function secretAskCards(agent) {
@@ -169,6 +169,20 @@ function secretAskForgetGone(previous, current) {
     if (current.some(function (pending) { return secretAskKey(pending) === secretAskKey(row); })) return;
     secretAskClearRows([row]); secretAskCleanupCard(secretAskCardKey(row));
   });
+  secretAsks.preserved.forEach(function (batch) {
+    batch.values.forEach(function (item) {
+      var pending = current.find(function (row) { return secretAskKey(row) === secretAskKey(item.row); });
+      if (pending) secretAskInput(pending).value = item.value;
+      else secretAskClearRows([item.row]);
+    });
+    delete secretAsks.saving[batch.key];
+  });
+  secretAsks.preserved = [];
+}
+
+function secretAskDiscardPreserved() {
+  secretAsks.preserved.forEach(function (batch) { delete secretAsks.saving[batch.key]; });
+  secretAsks.preserved = [];
 }
 
 function secretAskSend(key, rows, body, values, saved) {
@@ -181,11 +195,12 @@ function secretAskSend(key, rows, body, values, saved) {
     secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards(true);
   }, function (error) {
     if (!secretAsks.saving[key]) return;
-    delete secretAsks.saving[key];
     if (error && error.status === 409) {
-      secretAskForget(key, rows); toast(t("ui.next.ask.requestChanged")); loadCards(true);
+      secretAsks.preserved.push({ key: key, values: values.filter(function (item) { return item.value !== ""; }) });
+      toast(t("ui.next.ask.requestChanged")); loadCards(true);
       return;
     }
+    delete secretAsks.saving[key];
     secretAsks.errors[key] = true;
     values.forEach(function (item) {
       if (cards.secrets.some(function (row) { return secretAskKey(row) === secretAskKey(item.row); })) secretAskInput(item.row).value = item.value;

@@ -43,8 +43,10 @@ function loadCards(invalidate) {
     // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
     var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
     cards.approvals = now; cards.handovers = got[2].pending || [];
-    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) secretListError = true;
-    else {
+    if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) {
+      secretListError = true;
+      if (typeof secretAskDiscardPreserved === "function") secretAskDiscardPreserved();
+    } else {
       cards.secrets = got[1].value.requests.filter(function (row) { return typeof secretAskWasCompleted !== "function" || !secretAskWasCompleted(row); });
       secretListError = false;
       if (typeof secretAskForgetGone === "function") secretAskForgetGone(previousSecrets, cards.secrets);
