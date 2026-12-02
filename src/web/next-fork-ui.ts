@@ -62,7 +62,7 @@ export const NEXT_FORK_CSS = `
 `;
 
 export const NEXT_FORK_JS = `
-var forkUi = { selectedId: "", entries: [], loading: false, request: 0, stopping: {}, liveDoing: {} };
+var forkUi = { selectedId: "", entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {} };
 
 function forkDoingText(value) {
   if (!value) return "";
@@ -72,6 +72,16 @@ function forkDoingText(value) {
 
 function forkActive(fork) {
   return !!fork && (fork.status === "running" || fork.status === "waiting");
+}
+
+function forkCanGuide(fork) {
+  return !!fork && fork.status !== "done" && fork.status !== "cancelled" && fork.status !== "dropped";
+}
+
+function forkVisibleText(value) {
+  var text = typeof value === "string" ? value.trim() : "";
+  var marker = text.lastIndexOf("HANDOFF:");
+  return marker < 0 ? text : text.slice(0, marker).trimEnd();
 }
 
 function forkStatusLabel(status) {
@@ -145,15 +155,47 @@ function renderForkChip(fork) {
   return btn;
 }
 
+function forkSpawnReply(thread, fork) {
+  var entries = Array.isArray(chat.entries) ? chat.entries : [];
+  var spawned = -1;
+  for (var i = 0; i < entries.length; i += 1) {
+    var entry = entries[i];
+    if (entry.kind !== "tools" || !Array.isArray(entry.tools)) continue;
+    if (entry.tools.some(function (tool) {
+      return tool && tool.name === "Fork" && typeof tool.result === "string" && tool.result.indexOf(fork.id) >= 0;
+    })) { spawned = i; break; }
+  }
+  if (spawned < 0) return null;
+  var children = Array.prototype.slice.call(thread.childNodes || []);
+  for (var j = spawned + 1; j < entries.length; j += 1) {
+    if (entries[j].kind !== "text" || entries[j].role !== "assistant") continue;
+    var reply = children.find(function (node) { return node.dataset && node.dataset.entry === String(j); });
+    if (reply) return reply;
+  }
+  return null;
+}
+
 /** Renders inline parallel worker chips for forks belonging to the current conversation. */
 function renderConversationForkStrip(thread) {
   var forks = chat.forks || [];
   if (forks.length === 0) return;
-  var strip = el("div", "fork-strip");
-  strip.setAttribute("role", "list");
-  strip.dataset.forkStrip = "1";
-  forks.forEach(function (fork) { strip.appendChild(renderForkChip(fork)); });
-  thread.appendChild(strip);
+  var groups = new Map();
+  forks.forEach(function (fork) {
+    var reply = forkSpawnReply(thread, fork);
+    var group = groups.get(reply) || [];
+    group.push(fork);
+    groups.set(reply, group);
+  });
+  groups.forEach(function (group, reply) {
+    var strip = el("div", "fork-strip");
+    strip.setAttribute("role", "list");
+    strip.dataset.forkStrip = "1";
+    group.forEach(function (fork) { strip.appendChild(renderForkChip(fork)); });
+    if (!reply) { thread.appendChild(strip); return; }
+    var children = Array.prototype.slice.call(thread.childNodes || []);
+    var index = children.indexOf(reply);
+    thread.insertBefore(strip, index >= 0 ? children[index + 1] || null : null);
+  });
 }
 
 /** Quiet, non-blocking background activity bar above the composer when active forks exist. */
@@ -161,7 +203,7 @@ function renderBackgroundForkBar() {
   var bar = $("bg-work-bar");
   if (!bar) return;
   var active = (chat.forks || []).filter(forkActive);
-  if (next.view !== "chat" || !chat.agentId || active.length === 0) {
+  if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {
     bar.hidden = true;
     bar.replaceChildren();
     return;
@@ -175,7 +217,7 @@ function renderBackgroundForkBar() {
   bar.appendChild(el("span", "bg-work-text", tCount("ui.next.fork.bgSummary", active.length, { titles: titles })));
   var waiting = active.filter(function (f) { return f.status === "waiting"; });
   if (waiting.length > 0) bar.appendChild(el("span", "bg-work-wait", t("ui.next.fork.bgWaiting", { n: waiting.length })));
-  if (!chat.live) bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
+  bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
   bar.onclick = function () { openForkInspector((waiting[0] || active[0]).id); };
 }
 
@@ -183,14 +225,16 @@ function loadForkStream(fork) {
   if (!fork || !chat.agentId) return;
   var reqId = ++forkUi.request;
   forkUi.loading = true;
-  getJson("/api/transcript?agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (entries) {
+  getJson("/api/transcript?sync=1&agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (snapshot) {
     if (reqId !== forkUi.request || forkUi.selectedId !== fork.id) return;
     forkUi.loading = false;
-    forkUi.entries = Array.isArray(entries) ? entries : (entries && entries.entries) || [];
+    forkUi.entries = Array.isArray(snapshot) ? snapshot : (snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : []);
+    forkUi.live = Array.isArray(snapshot) ? null : snapshot && snapshot.live || null;
     renderScreen();
   }, function () {
     if (reqId !== forkUi.request) return;
     forkUi.loading = false;
+    forkUi.live = null;
     renderScreen();
   });
 }
@@ -199,6 +243,7 @@ function openForkInspector(forkId) {
   var fork = (chat.forks || []).find(function (item) { return item.id === forkId || item.child === forkId; }) || (chat.forks || [])[0];
   forkUi.selectedId = fork ? fork.id : "";
   forkUi.entries = [];
+  forkUi.live = null;
   screen2.open = true;
   screen2.tab = "worker";
   if (fork) loadForkStream(fork);
@@ -213,6 +258,7 @@ function stopForkFromInspector(fork) {
     delete forkUi.stopping[fork.id];
     fork.status = "cancelled";
     fork.doing = "";
+    forkUi.live = null;
     toast(t("ui.next.fork.stopped", { title: fork.title || fork.brief }));
     render();
     renderBackgroundForkBar();
@@ -226,7 +272,7 @@ function stopForkFromInspector(fork) {
 
 function guideForkViaParent(fork, agent) {
   var input = $("composer-text");
-  if (!input || watchOnly()) return;
+  if (!input || watchOnly() || !forkCanGuide(fork)) return;
   var prefix = t("ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
   if (input.value.indexOf(prefix) !== 0) {
     setChatDraft(chatTarget(), prefix + input.value);
@@ -273,7 +319,7 @@ function forkInspectorBlock(agent) {
     stopBtn.addEventListener("click", function () { stopForkFromInspector(fork); });
     acts.appendChild(stopBtn);
   }
-  if (!watchOnly()) {
+  if (!watchOnly() && forkCanGuide(fork)) {
     var guideBtn = el("button", "act-primary", t("ui.next.fork.guide", { name: agentName }));
     guideBtn.type = "button";
     guideBtn.dataset.forkGuide = fork.id;
@@ -285,8 +331,9 @@ function forkInspectorBlock(agent) {
 
   // Pinned collapsible Handoff Contract header
   var contract = el("details", "fork-contract");
-  contract.open = true;
+  contract.open = forkUi.contractOpen[fork.id] !== false;
   contract.dataset.forkContract = fork.id;
+  contract.addEventListener("toggle", function () { forkUi.contractOpen[fork.id] = contract.open; });
   contract.appendChild(el("summary", "", t("ui.next.fork.contract")));
   var cBody = el("div", "fork-contract-body");
   if (fork.forwardedRequest) {
@@ -324,20 +371,28 @@ function forkInspectorBlock(agent) {
   if (forkUi.loading && forkUi.entries.length === 0) {
     stream.appendChild(el("p", "why", t("ui.next.auto.reading")));
   } else {
-    var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tool" || entry.kind === "steps"; });
+    var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tools" || entry.kind === "tool" || entry.kind === "steps"; });
     shown.forEach(function (entry) {
-      if (entry.kind === "steps" && Array.isArray(entry.steps)) {
+      if (entry.kind === "tools" && Array.isArray(entry.tools)) {
+        entry.tools.forEach(function (tool) {
+          var label = forkDoingText(tool.phrase) || tool.name || t("ui.next.fork.toolFallback");
+          stream.appendChild(el("div", "fork-stream-tool", label + (tool.detail ? " · " + clip(tool.detail, 120) : "")));
+        });
+      } else if (entry.kind === "steps" && Array.isArray(entry.steps)) {
         entry.steps.forEach(function (step) {
           stream.appendChild(el("div", "fork-stream-tool", (step.tool || step.name || t("ui.next.fork.stepFallback")) + (step.summary ? " · " + clip(step.summary, 120) : "")));
         });
       } else if (entry.kind === "tool") {
         stream.appendChild(el("div", "fork-stream-tool", (entry.tool || t("ui.next.fork.toolFallback")) + (entry.summary ? " · " + clip(entry.summary, 120) : "")));
-      } else if (typeof entry.text === "string" && entry.text.trim()) {
-        stream.appendChild(el("div", "fork-stream-item", entry.text.trim()));
+      } else if (typeof entry.text === "string" && forkVisibleText(entry.text)) {
+        stream.appendChild(el("div", "fork-stream-item", forkVisibleText(entry.text)));
       }
     });
-    if (forkActive(fork) && forkDoingText(fork.doing)) {
-      stream.appendChild(el("div", "fork-stream-tool", "••• " + forkDoingText(fork.doing)));
+    var liveText = forkVisibleText(forkUi.live && forkUi.live.text);
+    if (liveText) stream.appendChild(el("div", "fork-stream-item", liveText));
+    var doing = forkDoingText(forkUi.live && forkUi.live.doing) || forkDoingText(fork.doing);
+    if (forkActive(fork) && doing) {
+      stream.appendChild(el("div", "fork-stream-tool", "••• " + doing));
     }
   }
   pane.appendChild(stream);

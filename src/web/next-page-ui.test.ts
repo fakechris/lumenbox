@@ -2940,6 +2940,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     value: string; type?: string; onclick?: (() => void) | null;
     listeners: Record<string, (() => void)[]>;
     appendChild(c: Fake): Fake;
+    insertBefore(c: Fake, before: Fake | null): Fake;
     replaceChildren(...c: Fake[]): void;
     setAttribute(k: string, v: string): void;
     addEventListener(ev: string, fn: () => void): void;
@@ -2950,6 +2951,11 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
       tag, cls, text, kids: [], attrs: {}, dataset: {}, hidden: false, value: "", listeners: {},
       get childNodes() { return node.kids; },
       appendChild(c) { node.kids.push(c); return c; },
+      insertBefore(c, before) {
+        const index = before ? node.kids.indexOf(before) : -1;
+        if (index < 0) node.kids.push(c); else node.kids.splice(index, 0, c);
+        return c;
+      },
       replaceChildren(...c) { node.kids.length = 0; node.kids.push(...c); },
       setAttribute(k, v) { node.attrs[k] = v; },
       addEventListener(ev, fn) {
@@ -2964,9 +2970,15 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const bgBar = makeEl("div", "bg-work-bar");
   const composerInput = makeEl("textarea");
   const posted: { url: string; body: unknown }[] = [];
+  const transcriptUrls: string[] = [];
   const screen2 = { open: false, tab: "desktop" };
   const chat = {
     agentId: "ada", conversation: "main", live: null as null | { text: string },
+    entries: [
+      { kind: "tools", tools: [{ name: "Fork", result: "Fork IDs: pw-1, pw-2" }] },
+      { kind: "text", role: "assistant", text: "I started both workers." },
+      { kind: "text", role: "assistant", text: "Correction received." },
+    ],
     forks: [
       {
         id: "pw-1", child: "fork/main-1", parent: "main", brief: "Fix iOS flows", title: "iOS flows",
@@ -2990,7 +3002,16 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
     chatTarget: () => '["ada","main"]',
     setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
-    getJson: () => Promise.resolve([{ role: "assistant", text: "Checked 4 screens cleanly." }]),
+    getJson: (url: string) => {
+      transcriptUrls.push(url);
+      return Promise.resolve({
+        entries: [
+          { kind: "tools", tools: [{ name: "read_file", detail: "/home/box/work/maple.txt", result: "three labels" }] },
+          { kind: "text", role: "assistant", text: 'Checked 4 screens cleanly.\nHANDOFF: {"status":"done","reason":"Index completed"}' },
+        ],
+        live: { text: "Maple scan in progress", doing: "Reading /home/box/work/maple.txt" },
+      });
+    },
     postJson: (url: string, body: unknown) => { posted.push({ url, body }); return Promise.resolve({ ok: true }); },
   };
   const { runInNewContext } = await import("node:vm");
@@ -2998,14 +3019,23 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
 
   // 1. Inline parallel worker strip renders both chips with status and live activity phrase.
   const thread = makeEl("div", "thread");
+  const spawnReply = makeEl("div", "msg"); spawnReply.dataset.entry = "1";
+  const correctionReply = makeEl("div", "msg"); correctionReply.dataset.entry = "2";
+  thread.appendChild(spawnReply);
+  thread.appendChild(correctionReply);
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(thread);
-  const strip = thread.kids[0]!;
+  const strip = thread.kids[1]!;
   assert.equal(strip.dataset.forkStrip, "1");
   assert.equal(strip.kids.length, 2);
   assert.equal(strip.kids[0]!.dataset.status, "running");
   assert.equal(strip.kids[1]!.dataset.status, "waiting");
+  assert.equal(thread.kids[2], correctionReply, "the strip stays below the fork-spawning reply, not the newest reply");
 
   // 2. Idle-turn background summary bar shows active runs + waiting pill + ready hint without blocking composer.
+  chat.live = { text: "Parent turn still running" };
+  (sandbox.renderBackgroundForkBar as () => void)();
+  assert.equal(bgBar.hidden, true, "the summary bar waits until the parent turn is idle");
+  chat.live = null;
   (sandbox.renderBackgroundForkBar as () => void)();
   assert.equal(bgBar.hidden, false);
   assert.ok(bgBar.kids.some(k => k.cls === "bg-work-text" && k.text.includes("iOS flows")));
@@ -3023,6 +3053,11 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.ok(JSON.stringify(contract).includes("Check iOS parity and keep PR #15 untouched."));
   assert.ok(JSON.stringify(contract).includes("PR #15"));
   assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
+  assert.ok(JSON.stringify(pane).includes("read_file · /home/box/work/maple.txt"));
+  assert.ok(JSON.stringify(pane).includes("Maple scan in progress"));
+  assert.ok(JSON.stringify(pane).includes("Reading /home/box/work/maple.txt"));
+  assert.doesNotMatch(JSON.stringify(pane), /HANDOFF/);
+  assert.ok(transcriptUrls[0]?.includes("sync=1"), "the inspector requests the live transcript snapshot");
 
   // Guide action prefills main composer without adding a chat input inside the child pane.
   const guideBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkGuide === "pw-1")!;
@@ -3031,11 +3066,24 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
 
   // Stop action calls POST /api/forks/cancel and transitions status to cancelled.
   const stopBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkStop === "pw-1")!;
+  contract.open = false;
+  contract.listeners.toggle![0]!();
   stopBtn.listeners.click![0]!();
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.url, "/api/forks/cancel");
   assert.equal(chat.forks[0]!.status, "cancelled");
+  const stoppedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  assert.equal(stoppedPane.kids.find(k => k.cls === "fork-contract")!.open, false, "status rerenders preserve the collapsed contract");
+  const stoppedActs = stoppedPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
+  assert.ok(!stoppedActs?.kids.some(k => k.dataset.forkGuide === "pw-1"), "a stopped fork has no actionable Guide control");
+
+  chat.forks[1]!.status = "done";
+  (sandbox.openForkInspector as (id: string) => void)("pw-2");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const donePane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  const doneActs = donePane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
+  assert.ok(!doneActs?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done fork has no actionable Guide control");
 
   // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
   (sandbox.handleForkEvent as (ev: unknown) => boolean)({
