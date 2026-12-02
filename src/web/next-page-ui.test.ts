@@ -1635,6 +1635,73 @@ test("a template file is refused by kind and by size before it is sent; a zip go
   assert.deepEqual(plain(templateFileBody("big.zip", 700 * 1024 + 1, "", "")), { problem: "ui.next.new.tooBig" });
 });
 
+test("a duplicate template name can be changed on the preview without changing its document", async () => {
+  type NameInput = Fake & { id?: string; required?: boolean; disabled?: boolean; reportValidity?: () => boolean };
+  const document = "{\n  \"format\": \"lumenbox-template/1\",\n  \"profile\": {\"name\": \"Ada\"}\n}";
+  let validations = 0;
+  const el = (tag: string, cls = "", text = "") => {
+    const node = fakeEl(tag, cls, text) as NameInput;
+    node.reportValidity = () => { validations += 1; return false; };
+    return node;
+  };
+  const all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
+  const inputOf = (root: Fake) => all(root).find(node => (node as NameInput).id === "template-import-name") as NameInput;
+  const buttonOf = (root: Fake) => all(root).find(node => node.cls === "act-primary") as NameInput;
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const errors: string[] = [], created: string[] = [];
+  const member = { boxId: "sandbox" };
+  const makeBlock = (
+    shelf: { shared: unknown; incoming: unknown; importName: string | null },
+    respond: (count: number) => Promise<unknown>
+  ) => pageFunction("importBlock", {
+    el, shelf, member, t: (key: string) => key, clip: (text: string) => text,
+    templateHolds: () => "", memberTargetReady: () => true,
+    postJson: (path: string, body: unknown) => {
+      posts.push({ path, body: JSON.parse(JSON.stringify(body)) as Record<string, unknown> });
+      return respond(posts.length);
+    },
+    shelfMade: (rows: { name: string }[]) => { created.push(rows[0]!.name); },
+    failed: (error: Error) => { errors.push(error.message); },
+  }) as () => Fake;
+  const incoming = (name: string, document: string) => ({ name, document, description: "", skills: [], routines: [], connectors: [] });
+  const state = { shared: null, incoming: incoming("Ada", document), importName: null as string | null };
+  const block = makeBlock(state, count => count === 1
+    ? Promise.reject(new Error("Ada already exists here; pass another name"))
+    : Promise.resolve({ id: "copy", name: "Ada copy", waiting: [] }));
+  let panel = block(), name = inputOf(panel), go = buttonOf(panel);
+  assert.equal(name.value, "Ada");
+  assert.equal(name.required, true);
+  name.value = "   "; name.press!(); go.press!();
+  assert.equal(posts.length, 0, "whitespace is not sent as an import name");
+  assert.equal(name.value, "");
+  assert.equal(validations, 1);
+  go.press!();
+  assert.equal(posts.length, 0, "an empty name is not sent");
+  assert.equal(validations, 2);
+  name.value = "Ada"; name.press!(); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[0], { path: "/api/templates/import", body: { template: document, boxId: "sandbox", name: "Ada" } });
+  assert.deepEqual(errors, ["Ada already exists here; pass another name"]);
+  assert.equal(go.disabled, false, "the failed import can be retried");
+
+  panel = block(); name = inputOf(panel); go = buttonOf(panel);
+  assert.equal(name.value, "Ada", "the editable name survives a redraw after the conflict");
+  name.value = "Ada copy"; name.press!(); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[1], { path: "/api/templates/import", body: { template: document, boxId: "sandbox", name: "Ada copy" } });
+  assert.deepEqual(created, ["Ada copy"]);
+  assert.equal(state.incoming, null);
+  assert.equal(state.importName, null);
+
+  const otherDocument = "{\"template\":\"unchanged\"}";
+  const otherState = { shared: null, incoming: incoming("Vera", otherDocument), importName: null as string | null };
+  const otherPostsStart = posts.length;
+  const otherBlock = makeBlock(otherState, () => Promise.resolve({ id: "vera", name: "Vera", waiting: [] }));
+  panel = otherBlock(); name = inputOf(panel); go = buttonOf(panel);
+  go.press!(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[otherPostsStart], { path: "/api/templates/import", body: { template: otherDocument, boxId: "sandbox", name: "Vera" } }, "a non-conflicting import still uses the previewed name and document");
+});
+
 test("the plus opens on the three ways to make an agent; each way is its own page, and a shared link arrives at Import", () => {
   const made: string[] = [], inner = fakeEl("div"), title = fakeEl("h2");
   const member = { id: "", creating: true, way: "", boxId: "box", paused: {}, allTools: [], open: "" };
