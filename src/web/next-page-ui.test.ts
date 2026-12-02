@@ -1836,6 +1836,15 @@ test("sandbox file links open in the current conversation's Files pane with rend
   assert.equal(offlinePreview.page.screen2.previewFailure, "file-unavailable");
   assert.equal(find(offlinePreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileUnavailable");
   assert.ok(find(offlinePreview.shown, item => item.text === "ui.next.screen.retryFile"), "an unavailable Box can be retried");
+  const oldBox = makeHarness();
+  oldBox.ui.openSandboxFile("/work/reports/notes-47.md");
+  oldBox.listings[0]!.reject(Object.assign(new Error("Update the sandbox to browse subfolders in its work folder."), {
+    status: 503, data: { code: "work-browsing-needs-update", root: "/work" },
+  }));
+  await settle();
+  const oldBoxError = oldBox.ui.filesBlock() as FakeNode;
+  assert.equal(find(oldBoxError, item => item.tag === "p" && item.text !== "ui.next.screen.filesNote")?.text, "err.work-browsing-needs-update");
+  assert.equal(find(oldBoxError, item => item.text === "ui.next.screen.fileUnavailable"), undefined, "an explicit version requirement is not an offline Box");
   page.ui.selectScreenFile("/work/reports/photo-47.png");
   shown = page.ui.previewBlock() as FakeNode;
   assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
