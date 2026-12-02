@@ -340,6 +340,60 @@ test("a later team conflict and an internal path collision reject the whole batc
   } finally { cleanup(); }
 });
 
+test("a template batch with revoked Box access creates no identities, learnings, or files", async () => {
+  const { root, registry, files, provenance, cleanup } = fixture();
+  const writes: string[] = [];
+  try {
+    const orchestrator = new Orchestrator({
+      registry,
+      client: fakeModel(() => message([text("ok")])),
+      useBox: true,
+      boxClient: fakeBox(files, writes),
+      inbox: null,
+      turns: null,
+      skillProvenance: provenance,
+      hooks: null,
+      claims: null,
+      tasks: null,
+      scopes: null,
+      mcp: null,
+    });
+    await orchestrator.connectBox();
+    const beforeAgents = registry.list().map(agent => [agent.id, agent.profile.name]);
+    const beforeFiles = [...files];
+    const learningsDir = join(root, "learnings");
+    const boxId = registry.defaultBox().id;
+    let authorizationChecks = 0;
+    const batch = ["Fresh Member One", "Fresh Member Two"].map((name, index) => ({
+      template: { ...TEMPLATE, profile: { ...TEMPLATE.profile, name } },
+      options: {
+        shareId: `revoked:${index}`,
+        boxId,
+        learningsDir,
+        authorizeCommit: (checkedBoxId: string) => {
+          authorizationChecks += 1;
+          assert.equal(checkedBoxId, boxId);
+          return false;
+        },
+        connected: [],
+        log: () => undefined,
+      },
+    }));
+
+    await assert.rejects(orchestrator.importTemplateBatch(batch), error => {
+      assert.equal((error as { status?: number }).status, 403);
+      assert.match((error as Error).message, /Box access was revoked/);
+      return true;
+    });
+    assert.ok(authorizationChecks > 0);
+    assert.deepEqual(registry.list().map(agent => [agent.id, agent.profile.name]), beforeAgents);
+    assert.deepEqual([...files], beforeFiles);
+    assert.deepEqual(writes, []);
+    assert.equal(existsSync(learningsDir), false);
+    assert.equal(existsSync(join(root, "template-recipe-paths.json")), false);
+  } finally { cleanup(); }
+});
+
 test("an imported recipe path remains owned after Settings rename and orchestrator restart", async () => {
   const { registry, files, provenance, cleanup } = fixture();
   const writes: string[] = [];

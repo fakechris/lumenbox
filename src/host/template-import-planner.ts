@@ -19,6 +19,7 @@ export interface TemplateImportPlanningOptions {
 
 export interface TemplateImportOptions extends TemplateImportPlanningOptions {
   caller?: { userId?: string };
+  authorizeCommit?: (boxId: string) => boolean;
   connected?: readonly string[];
   bundleResolutions?: readonly BundleResolution[];
   learningsDir?: string;
@@ -55,6 +56,10 @@ export interface TemplateImportPlan<T extends TemplateImportPlanningOptions = Te
 
 export class TemplateImportConflict extends Error {
   readonly status = 409;
+}
+
+export class TemplateImportAccessDenied extends Error {
+  readonly status = 403;
 }
 
 export class TemplateImportBoxUnavailable extends Error {

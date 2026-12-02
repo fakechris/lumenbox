@@ -61,7 +61,7 @@ import {
   openTurnFor,
 } from "./resume.ts"; import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
-import { TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
+import { TemplateImportAccessDenied, TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
 import { TemplateRecipePathStore } from "./template-recipe-paths.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
@@ -1675,6 +1675,9 @@ export class Orchestrator {
 
   async importTemplateBatch(requests: readonly TemplateImportRequest<TemplateImportOptions>[]): Promise<TemplateImportResult[]> {
     const plans = await this.templateImportPlanner.plan(requests);
+    if (plans.some(plan => plan.options.authorizeCommit !== undefined && !plan.options.authorizeCommit(plan.targetBoxId))) {
+      throw new TemplateImportAccessDenied("Box access was revoked before the template import could be committed; nothing was changed.");
+    }
     const conflict = plans.find(plan => plan.versionConflict !== undefined)?.versionConflict;
     if (conflict !== undefined) throw new TemplateVersionConflict(conflict);
     const reservation = this.templateImportPlanner.reserve(plans);

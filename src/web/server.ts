@@ -5045,7 +5045,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
           try {
             imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
-              caller, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
+              caller, authorizeCommit: mayReadBox, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
             } })));
           } catch (error) {
             send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
@@ -5101,6 +5101,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               connected: connectedHere(parsed.template.connectors),
               shareId: `shelf:${entry.slug}`,
               boxId,
+              authorizeCommit: mayReadBox,
               name: name ?? entry.name,
               freeName: true,
               log,
@@ -5117,7 +5118,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             }
             let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
             try { imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
-              caller, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
+              caller, authorizeCommit: mayReadBox, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
               ...(name !== undefined && rows.length === 1 ? { name } : {}), log,
             } }))); }
             catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
@@ -5130,7 +5131,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, apiError("stamp-needs-source"));
             return;
           }
-          if (!mayReadBox(registry.boxOf(sourceAgent.id).id)) {
+          const sourceBoxId = registry.boxOf(sourceAgent.id).id;
+          if (!mayReadBox(sourceBoxId)) {
             send(res, 403, apiError("template-not-yours")); return;
           }
           const versions = orchestrator.stagedTemplates(sourceAgent.id);
@@ -5147,6 +5149,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
           try { imported = await orchestrator.importTemplate(parsed.template, {
             caller,
+            authorizeCommit: targetBoxId => mayReadBox(targetBoxId) && mayReadBox(sourceBoxId),
             connected: connectedHere(parsed.template.connectors),
             boxId,
             ...(name !== undefined ? { name } : {}),
@@ -6226,6 +6229,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               bundleResolutions,
               ...(body.update === true ? { update: true } : {}),
               caller,
+              authorizeCommit: mayReadBox,
               ...(typeof body.name === "string" && body.name.trim() !== "" ? { name: body.name.trim() } : {}),
               ...(shareId !== undefined ? { shareId } : {}),
               boxId,
