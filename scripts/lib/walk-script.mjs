@@ -129,7 +129,7 @@ export function reply(lang, said, turn) {
   if (has(w.crossPerson)) return [text(s.crossPersonDone)];
   if (has(w.askTopicAnswer)) return [text(s.topicRegionDone)];
   if (has(w.askAnswer)) return [text(s.regionDone)];
-  if (has(w.askTopic)) return plan([["ask-topic", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);
+  if (has(w.askTopic)) return plan([["ask-topic", () => call("AskUser", { question: s.region }, "ask-topic")]], s.askWait);
   if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);
   // The host telling the agent what the person said on a card: the agent carries on from it and moves the work on, as it should.
   const notice = /answered on (t\d+)/.exec(said)?.[1];
