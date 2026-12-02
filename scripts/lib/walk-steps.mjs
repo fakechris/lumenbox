@@ -702,6 +702,7 @@ export const STEPS = [
       }, { forkId: c.workerId, started: c.s.workerStarted, followup: c.w.workerFollowup });
 
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
+      if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
       const viewport = c.page.viewportSize();
       await c.page.setViewportSize({ width: 640, height: viewport.height });
       await c.page.locator("#view").evaluate(node => node.scrollTo({ top: 0 }));
