@@ -30,6 +30,12 @@ export function withinWork(path: string, work: string): boolean {
   return normalized === work || normalized.startsWith(`${work}/`);
 }
 
+function inlineFileMediaType(mediaType: string): string {
+  return /^text\//i.test(mediaType) && !/;\s*charset=/i.test(mediaType)
+    ? `${mediaType}; charset=utf-8`
+    : mediaType;
+}
+
 export async function workFileRoute(route: string, url: URL, res: ServerResponse, deps: {
   box: (id: string | null) => { work: string; client?: Pick<BoxClient, "listDir" | "downloadFile"> } | undefined;
   send: (res: ServerResponse, status: number, body: unknown) => void;
@@ -73,7 +79,7 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       const encoded = encodeURIComponent(filename).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16));
       const asked = url.searchParams.get("download"), attachment = asked === "1" || (boxId !== null && asked !== "0"); // download=0: opened in a tab
       res.writeHead(200, {
-        "content-type": file.media_type,
+        "content-type": attachment ? file.media_type : inlineFileMediaType(file.media_type),
         "content-length": bytes.length,
         "content-disposition": `${attachment ? "attachment" : "inline"}; filename="${fallback}"; filename*=UTF-8''${encoded}`,
         "cache-control": "no-store",
