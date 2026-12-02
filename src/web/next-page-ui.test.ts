@@ -2992,7 +2992,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     return box;
   };
   const screen2 = { open: false, tab: "desktop" };
-  type ChatEntry = { kind: string; role?: string; text?: string; turnId?: string; tools?: { name: string; detail?: string; result?: string }[] };
+  type ChatEntry = { kind: string; role?: string; text?: string; turnId?: string; tools?: { name: string; detail?: string; result?: string; turnId?: string; toolUseId?: string }[] };
   type ChatFork = { id: string; child: string; parent: string; brief: string; title: string; status: string; [key: string]: unknown };
   const chat: { agentId: string; conversation: string; live: null | { text: string }; entries: ChatEntry[]; forks: ChatFork[] } = {
     agentId: "ada", conversation: "main", live: null as null | { text: string },
@@ -3081,7 +3081,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(laterThread);
   assert.equal(laterThread.kids[0]!.dataset.forkStrip, "1", "the fallback stays before the transcript instead of jumping after a new reply");
   chat.entries = [
-    { kind: "tools", turnId: "spawn-turn", tools: [{ name: "Fork", result: "Started 1 fork in the background. Fork IDs (for steer/cancel): pw-unanchored (Unknown spawn). Each reports here as a message when it lands." }] },
+    { kind: "tools", turnId: "later-turn", tools: [{ name: "Fork", turnId: "spawn-turn", result: "Started 1 fork in the background. Fork IDs (for steer/cancel): pw-unanchored (Unknown spawn). Each reports here as a message when it lands." }] },
     { kind: "text", role: "user", turnId: "later-turn", text: "A later request." },
     { kind: "text", role: "assistant", turnId: "later-turn", text: "An unrelated response." },
   ];

@@ -173,16 +173,16 @@ function forkSpawnResultContains(result, forkId) {
 
 function forkSpawnReply(thread, fork) {
   var entries = Array.isArray(chat.entries) ? chat.entries : [];
-  var spawned = -1;
+  var spawned = -1, spawnTurn;
   for (var i = 0; i < entries.length; i += 1) {
     var entry = entries[i];
     if (entry.kind !== "tools" || !Array.isArray(entry.tools)) continue;
-    if (entry.tools.some(function (tool) {
+    var spawnTool = entry.tools.find(function (tool) {
       return tool && tool.name === "Fork" && forkSpawnResultContains(tool.result, fork.id);
-    })) { spawned = i; break; }
+    });
+    if (spawnTool) { spawned = i; spawnTurn = spawnTool.turnId; break; }
   }
   if (spawned < 0) return null;
-  var spawnTurn = entries[spawned].turnId;
   var crossedUser = false;
   var children = Array.prototype.slice.call(thread.childNodes || []);
   for (var j = spawned + 1; j < entries.length; j += 1) {
