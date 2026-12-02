@@ -11,7 +11,7 @@ export const WORDS = {
   zh: {
     report: "生成季度报告", essay: "写一段很长的总结",
     quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
-    ask: "问我一个问题", askAnswer: "欧洲",
+    ask: "问我一个问题", askAnswer: "欧洲", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
     park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
@@ -26,7 +26,7 @@ export const WORDS = {
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
     quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
-    ask: "Ask me something", askAnswer: "Europe",
+    ask: "Ask me something", askAnswer: "Europe", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
     park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
@@ -43,7 +43,7 @@ export const WORDS = {
 /** What the agent says, by language: the replies whose words the walk looks for in the thread. */
 export const SAYS = {
   zh: {
-    reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。",
+    reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。", topicRegionDone: "话题里的答案收到了。", crossPersonDone: "我会等 Chris 回答这个问题。",
     parkNote: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。", parkWait: "发票要你来下。",
     aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
@@ -57,7 +57,7 @@ export const SAYS = {
     urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
   },
   en: {
-    reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.",
+    reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.", topicRegionDone: "I got the answer in the topic.", crossPersonDone: "I will wait for Chris to answer this question.",
     parkNote: "Please do: Sign in to the vendor portal and download the October invoice\nWhy you: The code goes to your phone.",
     parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
     tellNote: "Please tell me: what to call the new agent, and where the template is\nWhat happened: There is no template in the workspace.\nWhy you: The name and the template are yours.",
@@ -126,8 +126,11 @@ export function reply(lang, said, turn) {
   if (has(w.streamed)) return rounds < 2 ? [text(rounds < 1 ? s.streamA : s.streamB), call("bash", { command: `grep -c denied auth-${rounds + 1}.log` }, "grep", { wait: 4000 })] : [text(s.ok)];
   if (has(w.report)) return rounds < 3 ? [call("bash", { command: `python report.py --step ${rounds + 1}` })] : [text(s.reportDone)];
   if (has(w.essay)) return [text(s.essay, { wait: 60000 })];
+  if (has(w.crossPerson)) return [text(s.crossPersonDone)];
+  if (has(w.askTopicAnswer)) return [text(s.topicRegionDone)];
+  if (has(w.askAnswer)) return [text(s.regionDone)];
+  if (has(w.askTopic)) return plan([["ask-topic", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);
   if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);
-  if (has(w.askAnswer) && said.length < 40) return [text(s.regionDone)];
   // The host telling the agent what the person said on a card: the agent carries on from it and moves the work on, as it should.
   const notice = /answered on (t\d+)/.exec(said)?.[1];
   // `wait`: the agent takes a moment before moving it on, so the line the answer left can be read before it becomes "ended".

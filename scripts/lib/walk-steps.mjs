@@ -145,17 +145,111 @@ export const STEPS = [
   },
   {
     name: "the agent asks with AskUser: the question is in the thread and Needs you says 1",
-    act: async c => { await c.send(c.w.ask); await until(c.page, async () => (await c.seen()).asks.length > 0, 15000); await c.idle(); },
-    expect: async (c, seen) => want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+    act: async c => {
+      await c.send(c.w.ask); await until(c.page, async () => (await c.seen()).asks.length > 0, 15000); await c.idle();
+      const needs = c.page.locator("#needs"); await needs.waitFor({ state: "visible", timeout: 15000 }); await needs.click();
+      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      c.questionId = await row.getAttribute("data-question-id");
+      if (!c.questionId) throw new Error("Inbox question did not expose its stable questionId");
+      await row.locator(".open").click();
+      const card = c.page.locator(`.ask[data-question-id="${c.questionId}"]`);
+      await card.waitFor({ state: "visible", timeout: 10000 });
+    },
+    expect: async (c, seen) => [...want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+      ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id")],
+    needs: 1,
+  },
+  {
+    name: "another person's later message leaves the intended person's question visible",
+    act: async c => {
+      await c.addOtherPerson();
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: "main", text: c.w.crossPerson }, { "x-agentbox-user": "web:other" });
+      c.said.push(c.w.crossPerson);
+      await c.idle();
+      await c.restorePersonalRoster();
+    },
+    expect: async (c, seen) => [...want(Boolean(c.questionId), "the question id was lost before another person spoke"),
+      ...want(await c.page.locator(`.ask[data-question-id="${c.questionId}"]`).count() === 1, "the original question card disappeared after another person spoke"),
+      ...want(has(seen.asks, c.s.region), "the pending question is no longer in the thread")],
     needs: 1,
   },
   {
     name: "answered by typing: the question leaves Needs you within a second",
-    act: async c => { const at = Date.now(); await c.send(c.w.askAnswer); c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at; await c.idle(); },
+    act: async c => {
+      const at = Date.now(); const needs = c.page.locator("#needs"); await needs.waitFor({ state: "visible", timeout: 10000 }); await needs.click();
+      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      await row.locator(".question-answer textarea").fill(c.w.askAnswer);
+      await row.locator(".question-answer button").click();
+      c.said.push(c.w.askAnswer);
+      c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at;
+      await c.page.locator("#agents .agent", { hasText: "Ada" }).first().click(); await c.idle();
+    },
     expect: async (c, seen) => [...want(c.cleared && c.clearedIn <= 1500, `Needs you ${c.cleared ? `cleared after ${c.clearedIn} ms` : "was still shown after 5 s"}`),
       ...want(inc(seen.visible, c.s.regionDone), `no "${c.s.regionDone}" after the answer`)],
     needs: 0,
     note: c => `cleared ${c.clearedIn} ms after sending`,
+  },
+  {
+    name: "an Inbox answer refreshes its already-open non-main topic and it stays collapsed",
+    act: async c => {
+      c.questionTopic = "inbox-isolation-topic";
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.ask }); c.said.push(c.w.ask);
+      await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
+      await until(c.page, async () => await c.page.locator(`[data-topic="${c.questionTopic}"]`).count() > 0, 15000, 50);
+      const topic = c.page.locator(`[data-topic="${c.questionTopic}"]`);
+      await topic.locator(".topic-foot button").click();
+      const card = topic.locator(".ask[data-question-id]"); await card.waitFor({ state: "visible", timeout: 15000 });
+      c.topicQuestionId = await card.getAttribute("data-question-id");
+      await c.page.locator("#needs").click();
+      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      c.inboxQuestionId = await row.getAttribute("data-question-id");
+      if (c.topicQuestionId !== c.inboxQuestionId) throw new Error("the inline and Inbox rows do not target the same question");
+      await row.locator(".question-answer textarea").fill(c.w.askAnswer);
+      await row.locator(".question-answer button").click();
+      c.topicQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
+      await c.page.locator("#agents .agent", { hasText: "Ada" }).first().click(); await c.idle();
+      await until(c.page, async () => {
+        const body = topic.locator(".topic-body");
+        if (!(await body.count())) return false;
+        const text = await body.innerText(); return inc(text, c.w.askAnswer) && inc(text, c.s.regionDone);
+      }, 15000, 50);
+      c.topicAnswerText = await topic.locator(".topic-body").innerText();
+      await topic.locator(".topic-foot button").click(); await c.page.waitForTimeout(500);
+      c.topicCollapsed = (await topic.locator(".topic-body").count()) === 0;
+    },
+    expect: async c => [
+      ...want(Boolean(c.topicQuestionId) && c.topicQuestionId === c.inboxQuestionId, "the Inbox answer did not target the question shown in the open topic"),
+      ...want(c.topicQuestionCleared, "Needs you still includes the answered non-main question"),
+      ...want(inc(c.topicAnswerText, c.w.askAnswer) && inc(c.topicAnswerText, c.s.regionDone), `the refreshed topic omits the answer or Ada reply: ${JSON.stringify(c.topicAnswerText)}`),
+      ...want(c.topicCollapsed, "the answered topic reopened immediately after being collapsed"),
+    ],
+    needs: 0,
+  },
+  {
+    name: "an inline non-main AskUser answer uses the rendered conversation",
+    act: async c => {
+      c.inlineQuestionTopic = "inbox-inline-topic";
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.inlineQuestionTopic, text: c.w.askTopic }); c.said.push(c.w.askTopic);
+      await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
+      await until(c.page, async () => await c.page.locator(`[data-topic="${c.inlineQuestionTopic}"]`).count() > 0, 15000, 50);
+      const topic = c.page.locator(`[data-topic="${c.inlineQuestionTopic}"]`);
+      if (!(await topic.locator(".topic-body").count())) await topic.locator(".topic-foot button").click();
+      const card = topic.locator(".ask[data-question-id]").last(); await card.waitFor({ state: "visible", timeout: 15000 });
+      c.inlineTopicQuestionId = await card.getAttribute("data-question-id");
+      await card.locator(".question-answer textarea").fill(c.w.askTopicAnswer);
+      await card.locator(".question-answer button").click(); c.said.push(c.w.askTopicAnswer);
+      c.inlineQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
+      await until(c.page, async () => {
+        const text = await topic.locator(".topic-body").innerText(); return inc(text, c.w.askTopicAnswer) && inc(text, c.s.topicRegionDone);
+      }, 15000, 50);
+      c.inlineTopicAnswerText = await topic.locator(".topic-body").innerText();
+    },
+    expect: async c => [
+      ...want(Boolean(c.inlineTopicQuestionId), "the inline topic did not expose its stable question id"),
+      ...want(c.inlineQuestionCleared, "the inline non-main answer was not accepted for its own question"),
+      ...want(inc(c.inlineTopicAnswerText, c.w.askTopicAnswer) && inc(c.inlineTopicAnswerText, c.s.topicRegionDone), `the inline topic omits its answer or Ada reply: ${JSON.stringify(c.inlineTopicAnswerText)}`),
+    ],
+    needs: 0,
   },
   {
     name: "a \"Please do\" request: top floating pill opens the focused card",

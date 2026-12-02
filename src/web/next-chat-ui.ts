@@ -12,7 +12,7 @@ ${CHAT_SYNC_JS}
 var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
-  unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
+  unread: [], expandedMsgs: {}, questionFocusId: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
@@ -313,23 +313,36 @@ function fold(summary, lines) {
   return box;
 }
 /** A question the agent put to the person, answerable where it was asked. */
-function askCard(tool, agent) {
-  var card = el("div", "ask"), acts = el("div", "acts");
+function askCard(tool, agent, agentId, conversation) {
+  var card = el("div", "ask"), acts = el("div", "acts"), choices = [];
+  if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
   card.appendChild(el("div", "why", t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
   card.appendChild(el("div", "", tool.question.question));
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);
-    pick.addEventListener("click", function () { $("composer-text").value = option; sendMessage(); });
+    pick.addEventListener("click", function () {
+      var item = { with: agent ? agent.name : "", answer: { agentId: agentId, conversation: conversation, questionId: tool.question.questionId } };
+      sendQuestionAnswer(item, option, choices, function () { settle(card, t("ui.next.done.sent", { name: item.with })); });
+    });
+    choices.push(pick);
     acts.appendChild(pick);
   });
   if (acts.childNodes.length) card.appendChild(acts);
+  if (!(tool.question.options || []).length && tool.question.questionId) {
+    var item = { with: agent ? agent.name : "", answer: { agentId: agentId, conversation: conversation, questionId: tool.question.questionId } };
+    card.appendChild(questionAnswerForm(item, function () { settle(card, t("ui.next.done.sent", { name: item.with })); }));
+  }
   if (tool.question.fallback) card.appendChild(el("div", "why", t("ui.next.chat.fallback", { text: tool.question.fallback })));
   return card;
 }
 
 /** Whether this agent's question in this conversation still waits on the person: the inbox lists it until it is answered or lapses. */
-function questionWaits() {
-  return next.mine.some(function (item) { return item.kind === "question" && item.agentId === chat.agentId && ((item.answer || {}).conversation || "main") === chat.conversation; });
+function questionWaits(questionId, agentId, conversation) {
+  return next.mine.some(function (item) {
+    return item.kind === "question" && item.answer && item.answer.agentId === (agentId || chat.agentId)
+      && (item.answer.conversation || "main") === (conversation || chat.conversation)
+      && (!questionId || item.answer.questionId === questionId);
+  });
 }
 
 /** The agent's own plan for what it is doing here, when it keeps one. */
@@ -383,7 +396,13 @@ function drawEntries(target, entries, between, conversation) {
     if (entry.kind === "tools") {
       // A question it put to the person (AskUser, INV-2382). The record holds its delivery as the call's result, so "no result yet" never
       // held after the turn, and the card never showed: whether it still waits is the inbox's to say (renderThread).
-      (entry.tools || []).forEach(function (tool) { if (tool.question && !tool.isError) lastAsk = tool; });
+      (entry.tools || []).forEach(function (tool) {
+        if (!tool.question || tool.isError) return;
+        lastAsk = tool;
+        if (tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, conversation || chat.conversation)) {
+          flush(); target.appendChild(askCard(tool, next.agents[chat.agentId], chat.agentId, conversation || chat.conversation));
+        }
+      });
       // A colleague asked for a result is a line of its own, not a folded step: whom it waits on, and whether they answered.
       (entry.tools || []).forEach(function (tool) {
         if (!tool.delegate || tool.isError) return;
@@ -463,7 +482,7 @@ function renderThread(view) {
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
   if (lastAsk && chat.expired[lastAsk.question.question]) {
     thread.appendChild(typeof expiredAskCard === "function" ? expiredAskCard(lastAsk, agent) : el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
-  } else if (lastAsk && !chat.live && questionWaits()) thread.appendChild(askCard(lastAsk, agent));
+  }
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
@@ -483,11 +502,22 @@ function renderThread(view) {
   }
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
-  if (focusTopic(view)) return;
+  if (focusTopic(view)) { focusQuestion(view); return; }
+  if (focusQuestion(view)) return;
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
   if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
   chat.jump = false;
   if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
+}
+
+function focusQuestion(view) {
+  if (!chat.questionFocusId) return false;
+  if (!questionWaits(chat.questionFocusId, chat.agentId, chat.focus || chat.conversation)) { chat.questionFocusId = ""; refreshSoon(); return false; }
+  var target = Array.prototype.filter.call(view.querySelectorAll("[data-question-id]"), function (node) { return node.dataset.questionId === chat.questionFocusId; })[0];
+  if (!target) return false;
+  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
+  chat.questionFocusId = "";
+  return true;
 }
 
 function renderChat(view) {
@@ -583,7 +613,8 @@ function loadThread() {
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
   chat.loading = id;
-  getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
+  var question = chat.questionFocusId && !chat.focus ? "&questionId=" + encodeURIComponent(chat.questionFocusId) : "";
+  getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
     chatReadFinish(read, snapshot, function (entries) {
     if (chat.loadedFor !== id) { chat.jump = true; chat.live = next.agents[id] && next.agents[id].running ? { text: "", doing: doingNow(next.agents[id]) } : null; }
@@ -702,9 +733,10 @@ async function sendMessage(now) {
 
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
-  if (!event || event.agentId !== chat.agentId || next.view !== "chat") return;
-  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
+  if (!event || event.agentId !== chat.agentId) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
+  if (next.view !== "chat") return;
+  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
     var pending = chat.pendingSendNow.get(chatTarget());

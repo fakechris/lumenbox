@@ -41,7 +41,7 @@ export interface DisplayTool {
   result?: string;
   isError?: boolean;
   /** For AskUser: the question and its answers, so the page can draw the card again on reload. */
-  question?: { question: string; options?: string[]; fallback?: string };
+  question?: { question: string; options?: string[]; fallback?: string; questionId?: string };
   /** For ShowUI: the card as A2UI messages, so the page can draw it again on reload (docs/79). */
   surface?: SurfaceDraw;
   /** For edit_file: what changed, as `-`/`+` lines, so the row reads as a diff rather than two paragraphs (INV-112). */
@@ -95,8 +95,6 @@ export function questionOf(input: unknown): { question: string; options?: string
   };
 }
 
-
-/** The entry's own time, when the transcript kept one. */
 /** When a teammate's messages reached the agent, so the work they started is timed from then (INV-1924). */
 function heardAt(raw: unknown): { at?: string } {
   const at = stamp(raw).at;
@@ -241,7 +239,8 @@ export function toDisplayEntries(
   /** What the host knew about a message when the agent started on it (heard-record.ts): where it has a row, it decides. */
   heardOf: (messageId: string) => HeardRow | undefined = () => undefined,
   /** What the host recorded the agent saying in a turn (heard-record.ts): where it has rows, they decide what is a bubble. */
-  saidOf: (turnId: string) => readonly SaidRow[] = () => []
+  saidOf: (turnId: string) => readonly SaidRow[] = () => [],
+  questionIdOf: (turnId: string, toolUseId: string) => string | undefined = () => undefined
 ): DisplayEntry[] {
   const saidHere = (turnId: unknown, kind: SaidRow["kind"], text: string): boolean | undefined => {
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
@@ -297,20 +296,24 @@ export function toDisplayEntries(
         push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
       }
 
-      const tools: DisplayTool[] = calls.map(block => ({
-        ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
-        name: String(block.name ?? "tool"), phrase: activityPhrases(String(block.name ?? "tool"), block.input),
-        detail: toolDetail(String(block.name ?? ""), block.input, roster),
-        ...delegateOf(String(block.name ?? ""), block.input, roster),
-        ...(block.name === "AskUser" && questionOf(block.input) !== undefined
-          ? { question: questionOf(block.input)! }
-          : {}),
-        ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
-          ? { surface: surfaceDrawOf(block.input)! }
-          : {}),
-        ...(editDiffOf(String(block.name ?? ""), block.input) !== undefined ? { diff: editDiffOf(String(block.name ?? ""), block.input)! } : {}),
-        ...(verdictOf(String(block.id ?? "")) !== undefined ? { gate: verdictOf(String(block.id ?? ""))! } : {}),
-      }));
+      const tools: DisplayTool[] = calls.map(block => {
+        const question = block.name === "AskUser" ? questionOf(block.input) : undefined;
+        const questionId = typeof entry.turnId === "string" && typeof block.id === "string" ? questionIdOf(entry.turnId, block.id) : undefined;
+        return {
+          ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
+          name: String(block.name ?? "tool"), phrase: activityPhrases(String(block.name ?? "tool"), block.input),
+          detail: toolDetail(String(block.name ?? ""), block.input, roster),
+          ...delegateOf(String(block.name ?? ""), block.input, roster),
+          ...(question !== undefined
+            ? { question: { ...question, ...(questionId !== undefined ? { questionId } : {}) } }
+            : {}),
+          ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
+            ? { surface: surfaceDrawOf(block.input)! }
+            : {}),
+          ...(editDiffOf(String(block.name ?? ""), block.input) !== undefined ? { diff: editDiffOf(String(block.name ?? ""), block.input)! } : {}),
+          ...(verdictOf(String(block.id ?? "")) !== undefined ? { gate: verdictOf(String(block.id ?? ""))! } : {}),
+        };
+      });
       if (tools.length > 0) {
         const entryWithTools = { kind: "tools" as const, tools, ...heardAt(raw) };
         push(entryWithTools);

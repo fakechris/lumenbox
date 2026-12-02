@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
 import { toDisplayEntries } from "./transcript.ts";
+import { questionCallIds } from "./question-inbox.ts";
 import { buildAuditPrompt } from "../host/audit.ts";
 import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
 import type { Task } from "../host/tasks.ts";
@@ -21,6 +22,17 @@ const inbound = (from: string, text: string, priority = false) => ({
   text,
   priority,
   receivedAt: "2026-08-18T00:00:00.000Z",
+});
+
+test("a pending AskUser projects its stable id onto the exact transcript call, including older watches", () => {
+  const at = "2026-12-01T00:00:00.000Z";
+  const entries = [{ kind: "blocks", turnId: "turn-1", at, blocks: [{ type: "tool_use", id: "call-1", name: "AskUser", input: { question: "Which region?" } }] }];
+  const watch = { id: "question-1", agentId: "ada", agentName: "Ada", conversation: "main", question: "Which region?", askedAt: Date.parse(at), expiresAt: Date.parse(at) + 60_000 };
+  const ids = questionCallIds(entries, [watch]);
+  assert.equal(ids.get("turn-1\u0000call-1"), "question-1");
+  const shown = toDisplayEntries(entries, [], undefined, false, undefined, undefined, (turn, call) => ids.get(`${turn}\u0000${call}`));
+  assert.equal(shown.find(entry => entry.kind === "tools")?.tools[0]?.question?.questionId, "question-1");
+  assert.equal(questionCallIds(entries, [{ ...watch, turnId: "turn-1", toolUseId: "call-1" }]).get("turn-1\u0000call-1"), "question-1");
 });
 
 test("a wake prompt round-trips back to the message that caused it", () => {
