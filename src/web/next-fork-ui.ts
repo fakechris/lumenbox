@@ -1,0 +1,347 @@
+/**
+ * Dual-layer progressive disclosure for implicit background runs (`fork/*`, INV-2604, docs/116).
+ *
+ * 1. Inline parallel worker pills in the parent conversation stream (showing title, status badge,
+ *    and live semantic activity verb).
+ * 2. A quiet, non-blocking active background summary bar above the composer whenever the parent
+ *    conversation has running/waiting child runs (keeping the composer ready for immediate replies).
+ * 3. A read-only right split-pane inspector (`screen2.tab === "worker"`) with a collapsible
+ *    Handoff Contract header (Forwarded Request, Scope, Do not touch, Done when), live execution
+ *    stream, and custody-preserving controls (`Stop run` and `Guide via <agent>`).
+ */
+export const NEXT_FORK_CSS = `
+.fork-strip { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.fork-chip { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 11px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; transition: border-color .15s, background .15s; }
+.fork-chip:hover { border-color: var(--accent); background: var(--bg); }
+.fork-chip[data-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fork-chip[data-status="waiting"] { border-color: var(--warn); background: var(--warn-soft); }
+.fork-chip-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.fork-chip[data-status="running"] .fork-chip-dot { background: var(--blue); animation: fork-pulse 1.5s infinite; }
+.fork-chip[data-status="waiting"] .fork-chip-dot { background: var(--warn); }
+.fork-chip[data-status="done"] .fork-chip-dot { background: var(--ok); }
+.fork-chip[data-status="stuck"] .fork-chip-dot, .fork-chip[data-status="fenced"] .fork-chip-dot { background: var(--bad); }
+.fork-chip-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fork-chip-title { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fork-chip-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fork-chip-badge { flex: none; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--rail); color: var(--soft); }
+.fork-chip[data-status="running"] .fork-chip-badge { background: var(--blue-soft); color: var(--blue); }
+.fork-chip[data-status="waiting"] .fork-chip-badge { background: var(--warn-soft); color: var(--warn); }
+.fork-chip[data-status="done"] .fork-chip-badge { background: var(--ok-soft); color: var(--ok); }
+.fork-chip[data-status="stuck"] .fork-chip-badge, .fork-chip[data-status="fenced"] .fork-chip-badge { background: var(--bad-soft); color: var(--bad); }
+.bg-work-bar { flex: none; border-top: 1px solid var(--border); background: var(--surface); padding: 7px 24px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--soft); cursor: pointer; }
+.bg-work-bar:hover { background: var(--bg); }
+.bg-work-dots { display: inline-flex; gap: 3px; flex: none; }
+.bg-work-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); animation: fork-pulse 1.4s infinite; }
+.bg-work-dots span:nth-child(2) { animation-delay: .2s; }
+.bg-work-dots span:nth-child(3) { animation-delay: .4s; }
+.bg-work-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-work-wait { flex: none; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+.bg-work-hint { flex: none; font-size: 11.5px; color: var(--muted); }
+.fork-pane { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; height: 100%; }
+.fork-pane-head { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.fork-pane-top { display: flex; align-items: center; gap: 8px; }
+.fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fork-pane-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.fork-meta-tag { padding: 1px 7px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; }
+.fork-pane-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.fork-contract { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 8px 10px; }
+.fork-contract summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--soft); }
+.fork-contract-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; font-size: 12.5px; }
+.fork-contract-sec { display: flex; flex-direction: column; gap: 3px; }
+.fork-contract-label { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.fork-contract-quote { margin: 0; padding: 6px 8px; border-left: 2px solid var(--border-strong); background: var(--surface); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
+.fork-boundary-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.fork-boundary-tag { font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); border: 1px solid var(--border); }
+.fork-stream { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.fork-stream-head { font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.fork-stream-item { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fork-stream-tool { font-size: 12px; color: var(--muted); font-family: "IBM Plex Mono", ui-monospace, monospace; padding: 4px 8px; border-radius: 6px; background: var(--bg); }
+.fork-readonly { font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 8px; }
+@keyframes fork-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+`;
+
+export const NEXT_FORK_JS = `
+var forkUi = { selectedId: "", entries: [], loading: false, request: 0, stopping: {}, liveDoing: {} };
+
+function forkDoingText(value) {
+  if (!value) return "";
+  if (typeof value === "object") return value["{{@locale}}"] || value.en || "";
+  return String(value);
+}
+
+function forkActive(fork) {
+  return !!fork && (fork.status === "running" || fork.status === "waiting");
+}
+
+function forkStatusLabel(status) {
+  var key = "ui.next.fork." + (status || "running");
+  return t(key);
+}
+
+function upsertChatFork(fork) {
+  if (!fork || !fork.id) return;
+  if (!Array.isArray(chat.forks)) chat.forks = [];
+  var idx = chat.forks.findIndex(function (item) { return item.id === fork.id; });
+  if (idx >= 0) {
+    var prev = chat.forks[idx];
+    chat.forks[idx] = Object.assign({}, prev, fork, fork.doing ? {} : { doing: forkActive(fork) ? prev.doing : "" });
+  } else {
+    chat.forks = chat.forks.concat([fork]);
+  }
+}
+
+function handleForkEvent(event) {
+  if (!event || event.agentId !== chat.agentId) return false;
+  if (event.type === "fork_update" && event.fork) {
+    if ((event.conversation || "main") !== chat.conversation) return false;
+    upsertChatFork(event.fork);
+    if (next.view === "chat") { render(); renderBackgroundForkBar(); }
+    if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === event.fork.id) {
+      loadForkStream(event.fork);
+      renderScreen();
+    }
+    return true;
+  }
+  var conv = event.conversation || "";
+  if (conv.indexOf("fork/") !== 0) return false;
+  var target = (chat.forks || []).find(function (item) { return item.child === conv; });
+  if (!target) return false;
+  if (event.type === "tool_start") {
+    target.doing = forkDoingText(event.phrase) || event.tool || "";
+    if (next.view === "chat") { render(); renderBackgroundForkBar(); }
+  } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
+    target.doing = "";
+    if (next.view === "chat") renderBackgroundForkBar();
+  }
+  if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === target.id) {
+    if (event.type === "tool_start" || event.type === "tool_end" || event.type === "turn_finished" || event.type === "text") {
+      loadForkStream(target);
+    }
+    renderScreen();
+  }
+  return true;
+}
+
+function renderForkChip(fork) {
+  var btn = el("button", "fork-chip");
+  btn.type = "button";
+  btn.dataset.forkId = fork.id;
+  btn.dataset.forkChild = fork.child;
+  btn.dataset.status = fork.status || "running";
+  if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === fork.id) btn.dataset.selected = "true";
+  btn.appendChild(el("span", "fork-chip-dot"));
+  var main = el("span", "fork-chip-main");
+  main.appendChild(el("span", "fork-chip-title", fork.title || fork.brief || fork.id));
+  var sub = fork.status === "waiting" && fork.waitingFor
+    ? fork.waitingFor
+    : forkActive(fork) && forkDoingText(fork.doing)
+      ? forkDoingText(fork.doing)
+      : fork.reason || (fork.scope && fork.scope !== fork.title ? fork.scope : "");
+  if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
+  btn.appendChild(main);
+  btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(fork.status)));
+  btn.addEventListener("click", function () { openForkInspector(fork.id); });
+  return btn;
+}
+
+/** Renders inline parallel worker chips for forks belonging to the current conversation. */
+function renderConversationForkStrip(thread) {
+  var forks = chat.forks || [];
+  if (forks.length === 0) return;
+  var strip = el("div", "fork-strip");
+  strip.setAttribute("role", "list");
+  strip.dataset.forkStrip = "1";
+  forks.forEach(function (fork) { strip.appendChild(renderForkChip(fork)); });
+  thread.appendChild(strip);
+}
+
+/** Quiet, non-blocking background activity bar above the composer when active forks exist. */
+function renderBackgroundForkBar() {
+  var bar = $("bg-work-bar");
+  if (!bar) return;
+  var active = (chat.forks || []).filter(forkActive);
+  if (next.view !== "chat" || !chat.agentId || active.length === 0) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  bar.hidden = false;
+  bar.replaceChildren();
+  var dots = el("span", "bg-work-dots");
+  dots.appendChild(el("span")); dots.appendChild(el("span")); dots.appendChild(el("span"));
+  bar.appendChild(dots);
+  var titles = active.slice(0, 3).map(function (f) { return f.title || f.brief; }).join("、");
+  bar.appendChild(el("span", "bg-work-text", tCount("ui.next.fork.bgSummary", active.length, { titles: titles })));
+  var waiting = active.filter(function (f) { return f.status === "waiting"; });
+  if (waiting.length > 0) bar.appendChild(el("span", "bg-work-wait", t("ui.next.fork.bgWaiting", { n: waiting.length })));
+  if (!chat.live) bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
+  bar.onclick = function () { openForkInspector((waiting[0] || active[0]).id); };
+}
+
+function loadForkStream(fork) {
+  if (!fork || !chat.agentId) return;
+  var reqId = ++forkUi.request;
+  forkUi.loading = true;
+  getJson("/api/transcript?agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (entries) {
+    if (reqId !== forkUi.request || forkUi.selectedId !== fork.id) return;
+    forkUi.loading = false;
+    forkUi.entries = Array.isArray(entries) ? entries : (entries && entries.entries) || [];
+    renderScreen();
+  }, function () {
+    if (reqId !== forkUi.request) return;
+    forkUi.loading = false;
+    renderScreen();
+  });
+}
+
+function openForkInspector(forkId) {
+  var fork = (chat.forks || []).find(function (item) { return item.id === forkId || item.child === forkId; }) || (chat.forks || [])[0];
+  forkUi.selectedId = fork ? fork.id : "";
+  forkUi.entries = [];
+  screen2.open = true;
+  screen2.tab = "worker";
+  if (fork) loadForkStream(fork);
+  renderScreen();
+}
+
+function stopForkFromInspector(fork) {
+  if (!fork || !chat.agentId || watchOnly() || forkUi.stopping[fork.id]) return;
+  forkUi.stopping[fork.id] = true;
+  renderScreen();
+  postJson("/api/forks/cancel", { agent: chat.agentId, forkId: fork.id }).then(function () {
+    delete forkUi.stopping[fork.id];
+    fork.status = "cancelled";
+    fork.doing = "";
+    toast(t("ui.next.fork.stopped", { title: fork.title || fork.brief }));
+    render();
+    renderBackgroundForkBar();
+    renderScreen();
+  }, function (error) {
+    delete forkUi.stopping[fork.id];
+    failed(error);
+    renderScreen();
+  });
+}
+
+function guideForkViaParent(fork, agent) {
+  var input = $("composer-text");
+  if (!input || watchOnly()) return;
+  var prefix = t("ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
+  if (input.value.indexOf(prefix) !== 0) {
+    setChatDraft(chatTarget(), prefix + input.value);
+  }
+  input.focus();
+  if (typeof input.setSelectionRange === "function") input.setSelectionRange(input.value.length, input.value.length);
+}
+
+/** Right split-pane read-only Worker Session Inspector with collapsible Handoff Contract header. */
+function forkInspectorBlock(agent) {
+  var pane = el("div", "fork-pane");
+  var forks = chat.forks || [];
+  var fork = forks.find(function (item) { return item.id === forkUi.selectedId; }) || forks[forks.length - 1];
+  if (!fork) {
+    pane.appendChild(el("p", "empty", t("ui.next.fork.empty")));
+    return pane;
+  }
+  if (forkUi.selectedId !== fork.id) { forkUi.selectedId = fork.id; loadForkStream(fork); }
+  var agentName = (agent && agent.name) || "";
+  var head = el("div", "fork-pane-head");
+  var top = el("div", "fork-pane-top");
+  top.appendChild(el("h3", "", fork.title || fork.brief));
+  var badge = el("span", "fork-chip-badge", forkStatusLabel(fork.status));
+  top.appendChild(badge);
+  head.appendChild(top);
+  var metaRow = el("div", "fork-pane-meta");
+  if (fork.mode) {
+    metaRow.appendChild(el("span", "fork-meta-tag", t(fork.mode === "explore" ? "ui.next.fork.modeExplore" : "ui.next.fork.modeExecute")));
+  }
+  if (fork.model) metaRow.appendChild(el("span", "fork-meta-tag", fork.model));
+  if (typeof fork.tokens === "number" && fork.tokens > 0) {
+    metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.tokens", { n: fork.tokens })));
+  }
+  if (fork.worktreeBranch) {
+    metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.branch", { branch: fork.worktreeBranch })));
+  }
+  if (metaRow.childNodes.length) head.appendChild(metaRow);
+  var acts = el("div", "fork-pane-acts");
+  if (forkActive(fork) && !watchOnly()) {
+    var stopBtn = el("button", "act", t("ui.next.fork.stop"));
+    stopBtn.type = "button";
+    stopBtn.dataset.forkStop = fork.id;
+    stopBtn.disabled = !!forkUi.stopping[fork.id];
+    stopBtn.addEventListener("click", function () { stopForkFromInspector(fork); });
+    acts.appendChild(stopBtn);
+  }
+  if (!watchOnly()) {
+    var guideBtn = el("button", "act-primary", t("ui.next.fork.guide", { name: agentName }));
+    guideBtn.type = "button";
+    guideBtn.dataset.forkGuide = fork.id;
+    guideBtn.addEventListener("click", function () { guideForkViaParent(fork, agent); });
+    acts.appendChild(guideBtn);
+  }
+  if (acts.childNodes.length) head.appendChild(acts);
+  pane.appendChild(head);
+
+  // Pinned collapsible Handoff Contract header
+  var contract = el("details", "fork-contract");
+  contract.open = true;
+  contract.dataset.forkContract = fork.id;
+  contract.appendChild(el("summary", "", t("ui.next.fork.contract")));
+  var cBody = el("div", "fork-contract-body");
+  if (fork.forwardedRequest) {
+    var fSec = el("div", "fork-contract-sec");
+    fSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.forwarded", { name: agentName })));
+    fSec.appendChild(el("blockquote", "fork-contract-quote", fork.forwardedRequest));
+    cBody.appendChild(fSec);
+  }
+  if (fork.scope || fork.brief) {
+    var sSec = el("div", "fork-contract-sec");
+    sSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.scope")));
+    sSec.appendChild(el("div", "", fork.scope || fork.brief));
+    cBody.appendChild(sSec);
+  }
+  if (Array.isArray(fork.doNotTouch) && fork.doNotTouch.length > 0) {
+    var dSec = el("div", "fork-contract-sec");
+    dSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.doNotTouch")));
+    var list = el("div", "fork-boundary-list");
+    fork.doNotTouch.forEach(function (item) { list.appendChild(el("span", "fork-boundary-tag", item)); });
+    dSec.appendChild(list);
+    cBody.appendChild(dSec);
+  }
+  if (fork.doneWhen) {
+    var wSec = el("div", "fork-contract-sec");
+    wSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.doneWhen")));
+    wSec.appendChild(el("div", "", fork.doneWhen));
+    cBody.appendChild(wSec);
+  }
+  contract.appendChild(cBody);
+  pane.appendChild(contract);
+
+  // Live execution stream (read-only)
+  var stream = el("div", "fork-stream");
+  stream.appendChild(el("div", "fork-stream-head", t("ui.next.fork.steps")));
+  if (forkUi.loading && forkUi.entries.length === 0) {
+    stream.appendChild(el("p", "why", t("ui.next.auto.reading")));
+  } else {
+    var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tool" || entry.kind === "steps"; });
+    shown.forEach(function (entry) {
+      if (entry.kind === "steps" && Array.isArray(entry.steps)) {
+        entry.steps.forEach(function (step) {
+          stream.appendChild(el("div", "fork-stream-tool", (step.tool || step.name || t("ui.next.fork.stepFallback")) + (step.summary ? " · " + clip(step.summary, 120) : "")));
+        });
+      } else if (entry.kind === "tool") {
+        stream.appendChild(el("div", "fork-stream-tool", (entry.tool || t("ui.next.fork.toolFallback")) + (entry.summary ? " · " + clip(entry.summary, 120) : "")));
+      } else if (typeof entry.text === "string" && entry.text.trim()) {
+        stream.appendChild(el("div", "fork-stream-item", entry.text.trim()));
+      }
+    });
+    if (forkActive(fork) && forkDoingText(fork.doing)) {
+      stream.appendChild(el("div", "fork-stream-tool", "••• " + forkDoingText(fork.doing)));
+    }
+  }
+  pane.appendChild(stream);
+  pane.appendChild(el("div", "fork-readonly", t("ui.next.fork.readOnly", { name: agentName })));
+  return pane;
+}
+`;

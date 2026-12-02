@@ -55,6 +55,31 @@ test("forks are folded under the thread that started them, ride on their task, a
     const refused = await fetch(`${BASE}/api/prompt`, { method: "POST", headers, body: JSON.stringify({ agent: ada, conversation: "fork/main-k-1", text: "hi" }) });
     assert.equal(refused.status, 409);
     assert.equal(((await refused.json()) as { code: string }).code, "fork-read-only");
+
+    // Sync snapshot carries rich fork contract summaries for next-ui (INV-2604).
+    const snapshot = (await get(`/api/transcript?sync=1&agent=${ada}&conversation=main`)) as {
+      entries: unknown[];
+      cursor: string;
+      forks: { id: string; child: string; title: string; status: string }[];
+    };
+    assert.equal(snapshot.forks.length, 2);
+    assert.deepEqual(snapshot.forks.map(f => [f.id, f.child, f.status]), [
+      ["pw-1", "fork/main-k-1", "done"],
+      ["pw-2", "fork/main-k-2", "fenced"],
+    ]);
+
+    // Cancelling a running fork via POST /api/forks/cancel marks it cancelled cleanly.
+    const cancelRes = await fetch(`${BASE}/api/forks/cancel`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ agent: ada, forkId: "pw-3", reason: "no longer needed" }),
+    });
+    assert.equal(cancelRes.status, 200);
+    const feishuSnap = (await get(`/api/transcript?sync=1&agent=${ada}&conversation=feishu-oc_1`)) as {
+      forks: { id: string; status: string; reason?: string }[];
+    };
+    assert.equal(feishuSnap.forks[0]?.status, "cancelled");
+    assert.equal(feishuSnap.forks[0]?.reason, "no longer needed");
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;

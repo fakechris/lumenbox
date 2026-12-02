@@ -85,6 +85,12 @@ export function withHandedFiles<T extends { text: string }>(said: T): T & { hand
 }
 
 /** Captured synchronously with the transcript and the SSE publication boundary. */
-export function threadSnapshot(params: URLSearchParams, entries: unknown, cursor: string, live: import("./conversation-live.ts").ConversationLiveState | null) {
-  return params.get("sync") === "1" ? { entries, cursor, live } : entries;
+export function threadSnapshot(
+  params: URLSearchParams,
+  entries: unknown,
+  cursor: string,
+  live: import("./conversation-live.ts").ConversationLiveState | null,
+  forks?: readonly import("./fork-routes.ts").ForkSummaryView[]
+) {
+  return params.get("sync") === "1" ? { entries, cursor, live, ...(forks !== undefined ? { forks } : {}) } : entries;
 }

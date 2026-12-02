@@ -61,6 +61,7 @@ import { NEXT_NEED_JS } from "./next-need-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_FOCUS_CSS, NEXT_FOCUS_JS } from "./next-focus-ui.ts";
 import { NEXT_REVIEW_CSS, NEXT_REVIEW_JS } from "./next-review-ui.ts";
+import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
@@ -461,7 +462,7 @@ export const NEXT_HTML = `<!doctype html>
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
-${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
+${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
 </head>
 <body>
 <script>
@@ -524,6 +525,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
   <section class="view" id="view"></section>
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
+  <div class="bg-work-bar" id="bg-work-bar" role="status" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
@@ -546,6 +548,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
       <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
       <button class="seg" data-screen="review" aria-pressed="false">{{ui.next.screen.review}}</button>
+      <button class="seg" data-screen="worker" aria-pressed="false" hidden>{{ui.next.screen.worker}}</button>
     </span>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
@@ -668,6 +671,7 @@ ${NEXT_NEED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_FOCUS_JS}
 ${NEXT_REVIEW_JS}
+${NEXT_FORK_JS}
 ${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}

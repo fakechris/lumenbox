@@ -205,6 +205,7 @@ import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
 import { threadAnswer, threadSnapshot, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
+import { bindForkBroadcast, type ForkUpdateEvent, forksForConversation, handleForkCancelRoute } from "./fork-routes.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
@@ -437,6 +438,7 @@ type OutboundEvent =
   /** An agent drew or updated a card (docs/79); `messages` are the A2UI messages the page's processor takes. */
   | { type: "surface"; agentId: string; agentName: string; surfaceId: string; title?: string; messages: A2uiMessage[]; conversation?: string }
   | { type: "task_execution"; taskId: string; revision: string }
+  | ForkUpdateEvent
   | { type: "task_changed"; taskId: string; revision: string }
   | { type: "task_aging"; taskId: string; title: string; kind: "nudge" | "archived" | "closed"; text: string }
   /** A reaction set or cleared on one message of one thread (INV-111), so every open page shows it. */
@@ -3079,6 +3081,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const taskExecutions = new TaskExecutions({ namespace: registry.box.id, turns: orchestrator.turns ?? { executionRecords: () => ({ records: [], partial: true }) }, registry });
   const taskExports = new TaskExports({ home: agentboxHome(), executions: taskExecutions, task: id => orchestrator.tasks?.get(id) });
   const changeFeed = new ChangeFeed({ stageOf: task => taskStage(task, sideDoorStage(task)) }); orchestrator.tasks?.onChange(task => { changeFeed.record(task); broadcast({ type: "task_changed", taskId: task.id, revision: task.updatedAt }); }); feedForks(changeFeed, orchestrator.pendingWork?.forks, id => orchestrator.tasks?.get(id)); // watch (INV-1508), with the forks of a task's turns (INV-1667)
+  const forkUsageRecords = () => orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER);
+  bindForkBroadcast(orchestrator.pendingWork, conversationLive, orchestrator.bus, broadcast, forkUsageRecords);
   orchestrator.tasks?.onWorkChange(task=>broadcast({type:"task_changed",taskId:task.id,revision:task.updatedAt}));
   const stopExecutionFeed = orchestrator.turns?.onExecution((record, revision) => { const id = record.taskBinding?.taskId; const task = id ? orchestrator.tasks?.get(id) : undefined; if (task) { changeFeed.recordExecution(task, revision); broadcast({ type: "task_execution", taskId: task.id, revision }); } });
   const sideDoorTools = () => mcpServerTools({
@@ -5831,6 +5835,12 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
+        if (route === "POST /api/forks/cancel") {
+          if (refused()) return;
+          const out = await handleForkCancelRoute(await readJson(req), { registry, bus: orchestrator.bus, pendingWork: orchestrator.pendingWork, mayControl: id => !refused(id) });
+          if (!res.writableEnded) send(res, out.status, out.body);
+          return;
+        }
         if (route === "GET /api/transcript") {
           const id = url.searchParams.get("agent") ?? "";
           if (!registry.has(id)) {
@@ -5840,8 +5850,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
           const shown = displayOf(id, conversation), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
+          const forks = url.searchParams.get("sync") === "1"
+            ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
+            : undefined;
           send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)),
-            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.isActive(id, conversation))));
+            () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.isActive(id, conversation)), forks));
           return;
         }
 
@@ -5908,7 +5921,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             // can read. Head-of-file only, so a page stays cheap.
             const firstLine = conversation.id === MAIN_CONVERSATION ? undefined : registry.conversationFirstLine(id, conversation.id);
             const reply = only || url.searchParams.get("replies") === "1" ? lastReply(registry.transcriptPathFor(id, conversation.id)) : undefined; // asked for: a tail read per row
-            const children = forks.filter(fork => fork.parent === conversation.id).map(fork => ({ id: fork.child, brief: fork.brief, status: fork.status, ...(fork.reason !== undefined ? { reason: fork.reason } : {}), lastAt: fork.lastAt })); const chatKey = conversations.chatKeyFor(conversation.id); return { ...conversation, ...(firstLine !== undefined ? { firstLine } : {}),
+            const children = forks.filter(fork => fork.parent === conversation.id).map(fork => ({
+              id: fork.child, forkId: fork.id, title: fork.title ?? fork.brief, brief: fork.brief, status: fork.status,
+              ...(fork.reason !== undefined ? { reason: fork.reason } : {}),
+              ...(fork.waitingFor !== undefined ? { waitingFor: fork.waitingFor } : {}), lastAt: fork.lastAt,
+            }));
+            const chatKey = conversations.chatKeyFor(conversation.id);
+            return { ...conversation, ...(firstLine !== undefined ? { firstLine } : {}),
               ...(reply !== undefined ? { lastReply: reply } : {}),
               ...(chatKey !== undefined ? { chat: chatKey.split(":").slice(0, 2).join(":"), topic: chatKey.split(":").length > 2 } : {}), ...(children.length > 0 ? { forks: children } : {}) };
           });
