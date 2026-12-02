@@ -128,6 +128,7 @@ export class JobWatch {
   private readonly open = new Map<string, WatchedJob>();
   private readonly recorded = new Map<string, RecordedEnd[]>();
   private readonly unconfirmedStops = new Map<string, string[]>();
+  private readonly suppressedWakeConversations = new Set<string>();
   private readonly held = new Map<string, { notes: string[]; jobs: WatchedJob[]; timer: ReturnType<typeof setTimeout> }>();
 
   constructor(private readonly deps: JobWatchDeps) {}
@@ -151,6 +152,9 @@ export class JobWatch {
   /** The jobs still running that this agent let go of in this conversation. */
   openJobs(agentId: string, conversation: string): WatchedJob[] {
     return [...this.open.values()].filter(job => job.agentId === agentId && job.conversation === conversation);
+  }
+  suppressConversationWakes(agentId: string, conversation: string): void {
+    this.suppressedWakeConversations.add(`${agentId}\u0000${conversation}`);
   }
   noteUnconfirmedStop(agentId: string, conversation: string, detail: string): void {
     const key = `${agentId}\u0000${conversation}`;
@@ -201,7 +205,7 @@ export class JobWatch {
     const end: JobEnd = { exit_code: ended.exit_code, interrupted: ended.interrupted, killed, tail: ended.tail };
     const how = killed ? "killed at the cap" : ended.interrupted === true ? "interrupted" : `exit ${ended.exit_code}`;
     try { this.deps.ended?.(job, end); } catch (error) { this.deps.log(`job watch ${job.jobId}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
-    if (!wakesFor(policy, job.wakeWhen, end)) {
+    if (!wakesFor(policy, job.wakeWhen, end) || this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
       const key = `${job.agentId}/${job.conversation}`;
       const list = this.recorded.get(key) ?? [];
       list.push({ ...(job.work ? {workId: job.work.id} : {}), jobId: job.jobId, command: job.command, exit_code: ended.exit_code, interrupted: ended.interrupted, killed, log_path: ended.log_path, at: (this.deps.now ?? Date.now)() });
@@ -225,9 +229,11 @@ export class JobWatch {
         this.held.delete(key);
         if (batch === undefined) { resolve(); return; }
         for (const done of batch.jobs) this.deps.released?.(done);
-        void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(batch.notes), job.work)
-          .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error instanceof Error ? error.message : String(error)}`))
-          .finally(resolve);
+        if (!this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
+          void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(batch.notes), job.work)
+            .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(resolve);
+        } else resolve();
       }, window);
       timer.unref?.();
       this.held.set(key, { notes: [note], jobs: [job], timer });

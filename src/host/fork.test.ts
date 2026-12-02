@@ -446,25 +446,39 @@ test("parent can steer a running background fork idempotently and cancel it to a
     const cancelId = spawned2.text.match(/pw-[a-f0-9-]+/)![0]!;
     await until(() => startedSlow, "cancellable fork to start");
     const stopped = new Set<string>();
-    const waiters = new Map<string, ((status: { running: boolean; log_path: string; tail: string; reason: string }) => void)[]>();
+    const stopOrder: string[] = [];
+    const waiters = new Map<string, ((status: { running: boolean; exit_code?: number; log_path: string; tail: string; reason: string }) => void)[]>();
+    const woken: string[] = [];
     const box = {
       killJob: async (jobId: string) => {
         stopped.add(jobId);
-        for (const resolve of waiters.get(jobId) ?? []) resolve({ running: false, log_path: "", tail: "", reason: "exited" });
+        if (jobId === "job-target") stopOrder.push("target-stop");
+        for (const resolve of waiters.get(jobId) ?? []) resolve({ running: false, exit_code: 137, log_path: "", tail: "", reason: "exited" });
       },
       waitForJob: async ({ job_id }: { job_id: string }) => {
-        if (stopped.has(job_id)) return { running: false, log_path: "", tail: "", reason: "exited" };
-        return new Promise<{ running: boolean; log_path: string; tail: string; reason: string }>(resolve => {
+        if (stopped.has(job_id)) return { running: false, exit_code: 137, log_path: "", tail: "", reason: "exited" };
+        return new Promise<{ running: boolean; exit_code?: number; log_path: string; tail: string; reason: string }>(resolve => {
           waiters.set(job_id, [...(waiters.get(job_id) ?? []), resolve]);
         });
       },
     };
-    const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+    const jobWatch = new JobWatch({ box: () => box, wake: async (_id, conversation) => { woken.push(conversation); }, log: () => {}, mergeMs: 5 });
     context.box = box as never;
     context.jobWatch = jobWatch;
     const targetChild = ledger.forks!.get(cancelId)!.child;
+    let cancellingTarget = false;
+    const isActive = bus.isActive.bind(bus);
+    bus.isActive = ((id: string, conversation?: string) => {
+      if (cancellingTarget && id === agent.id && conversation === targetChild) stopOrder.push("idle-check");
+      return isActive(id, conversation);
+    }) as typeof bus.isActive;
+    const cancelConversation = bus.cancelConversation.bind(bus);
+    bus.cancelConversation = ((id: string, conversation: string) => {
+      if (id === agent.id && conversation === targetChild) cancellingTarget = true;
+      return cancelConversation(id, conversation);
+    }) as typeof bus.cancelConversation;
     jobWatch.watch({ agentId: agent.id, conversation: targetChild, jobId: "job-target", command: "sleep 60" });
-    jobWatch.watch({ agentId: agent.id, conversation: "fork/sibling", jobId: "job-sibling", command: "sleep 60" });
+    jobWatch.watch({ agentId: agent.id, conversation: "fork/sibling", jobId: "job-sibling", command: "sleep 60", onEnd: "record" });
     try {
       const cancelled = await dispatchTool("Fork", { action: "cancel", fork_id: cancelId, reason: "no longer needed" }, context);
       assert.ok(!cancelled.isError);
@@ -475,6 +489,9 @@ test("parent can steer a running background fork idempotently and cancel it to a
       assert.equal(ledger.open().some(item => item.id === cancelId), false, "committed aborted in pending-work");
       assert.deepEqual([...stopped], ["job-target"], "cancellation stops only the target fork's watched job");
       assert.equal(jobWatch.openJobs(agent.id, "fork/sibling").length, 1, "sibling job remains watched");
+      assert.ok(stopOrder.indexOf("target-stop") < stopOrder.indexOf("idle-check"), "stop the watched job before waiting for the child turn to idle");
+      await new Promise(resolve => setTimeout(resolve, 15));
+      assert.deepEqual(woken, [], "a stop-triggered job failure must not wake a cancelled fork");
     } finally {
       await box.killJob("job-sibling");
     }

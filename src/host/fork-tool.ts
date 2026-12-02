@@ -186,6 +186,7 @@ export async function cancelForkById(
   SEEN_STEERS.delete(target.id);
   const cancelledReason = reason.trim() || "cancelled by parent";
   const wasActive = deps.bus.isActive(deps.agent.id, target.child);
+  deps.jobWatch?.suppressConversationWakes(deps.agent.id, target.child);
   deps.bus.cancelConversation?.(deps.agent.id, target.child);
   const failUnconfirmed = (detail: string) => {
     const worktreeStatus = "not cleaned: target process termination is unconfirmed; worktree retained";
@@ -195,22 +196,41 @@ export async function cancelForkById(
   if (deps.box === undefined || deps.jobWatch === undefined) {
     return failUnconfirmed(deps.box === undefined ? "the agent's Box is unavailable" : "job ownership is unavailable");
   }
+  const jobWatch = deps.jobWatch;
+  const stopErrors = jobWatch.takeUnconfirmedStops(deps.agent.id, target.child);
+  const confirmedJobs = new Set<string>();
+  const jobFailures = new Map<string, string>();
+  let foundTargetJob = false;
+  const stopOpenJobs = async () => {
+    for (const job of jobWatch.openJobs(deps.agent.id, target.child)) {
+      foundTargetJob = true;
+      if (confirmedJobs.has(job.jobId)) continue;
+      const stopped = await stopAndConfirmJob(deps.box!, job.jobId);
+      if (stopped.confirmed) {
+        confirmedJobs.add(job.jobId);
+        jobFailures.delete(job.jobId);
+      } else {
+        jobFailures.set(job.jobId, `${job.jobId}: ${stopped.reason ?? "process exit is unconfirmed"}`);
+      }
+    }
+  };
+  await stopOpenJobs();
+  if (stopErrors.length > 0 || jobFailures.size > 0) {
+    return failUnconfirmed([...stopErrors, ...jobFailures.values()].join("; "));
+  }
   const idleDeadline = Date.now() + 30_000;
   while (deps.bus.isActive(deps.agent.id, target.child) && Date.now() < idleDeadline) {
     await new Promise(resolve => setTimeout(resolve, 20));
   }
   if (deps.bus.isActive(deps.agent.id, target.child)) return failUnconfirmed("the child turn did not become idle after cancellation");
-  const jobWatch = deps.jobWatch;
-  const targetJobs = jobWatch.openJobs(deps.agent.id, target.child);
+  await stopOpenJobs();
+  stopErrors.push(...jobWatch.takeUnconfirmedStops(deps.agent.id, target.child));
+  if (stopErrors.length > 0 || jobFailures.size > 0) {
+    return failUnconfirmed([...stopErrors, ...jobFailures.values()].join("; "));
+  }
   const childFork = deps.pendingWork?.forks?.get(target.id);
   const hasEarlierTurn = childFork?.steps.some(step => step.event === "fork.waiting" || step.event === "fork.resumed" || (step.event === "fork.reported" && step.status !== "done")) === true;
-  const stopErrors = jobWatch.takeUnconfirmedStops(deps.agent.id, target.child);
-  for (const job of targetJobs) {
-    const stopped = await stopAndConfirmJob(deps.box, job.jobId);
-    if (!stopped.confirmed) stopErrors.push(`${job.jobId}: ${stopped.reason ?? "process exit is unconfirmed"}`);
-  }
-  if (stopErrors.length > 0) return failUnconfirmed(stopErrors.join("; "));
-  if (!wasActive && targetJobs.length === 0) return failUnconfirmed("there is no active turn or durable child-job record to verify after restart");
+  if (!wasActive && !foundTargetJob) return failUnconfirmed("there is no active turn or durable child-job record to verify after restart");
   if (hasEarlierTurn) return failUnconfirmed("this fork has prior turns but no durable child-job ownership record");
   const wt = managedWorktreeForFork(deps, target.id);
   const savedPath = deps.pendingWork?.forks?.get(target.id)?.worktreePath;
