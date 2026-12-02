@@ -490,9 +490,39 @@ export function isForkConversation(conversation: string | undefined): boolean {
   return (conversation ?? "").startsWith(FORK_PREFIX);
 }
 
-import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
+import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
 import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
+
+function notifyParentOfSandboxConfiguration(context: ToolContext, configuration: SandboxConfigurationNeed): boolean {
+  if (!isForkConversation(context.conversation)) return false;
+  const fork = context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation!);
+  if (fork === undefined || fork.status !== "running") return false;
+  const detail = [
+    ...(configuration.notGranted.length > 0 ? [`not granted: ${configuration.notGranted.join(", ")}`] : []),
+    ...(configuration.hostOnly.length > 0 ? [`host-only: ${configuration.hostOnly.join(", ")}`] : []),
+  ].join("; ");
+  if (detail === "") return false;
+  context.bus.deliverSystem(
+    context.agent.id,
+    `A worker configuration request is blocked in fork ${fork.id}. Unavailable sandbox entries: ${detail}. ` +
+      "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
+      "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.",
+    fork.parent,
+    context.work,
+  );
+  return true;
+}
+
+function forkSandboxConfigurationRefusal(context: ToolContext, configuration: SandboxConfigurationNeed): string {
+  const detail = [
+    ...configuration.notGranted.map(name => `${name} is not granted to this worker`),
+    ...configuration.hostOnly.map(name => `${name} is not granted to this worker's sandbox`),
+  ].join("; ");
+  const notified = notifyParentOfSandboxConfiguration(context, configuration);
+  return `Not run. ${detail}. ${notified ? "The host notified your parent with names only." : "Report the missing configuration to your parent."} ` +
+    "Do not ask the person directly or include credential values.";
+}
 
 /**
  * How many forks one call may open.
@@ -2707,7 +2737,12 @@ export async function dispatchTool(
       const box = requireBox(context);
       // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
       const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
-      if (held !== undefined && "refused" in held) return { text: held.refused, isError: true };
+      if (held !== undefined && "refused" in held) {
+        if (held.configuration !== undefined && isForkConversation(context.conversation)) {
+          return { text: forkSandboxConfigurationRefusal(context, held.configuration), isError: true };
+        }
+        return { text: held.refused, isError: true };
+      }
       const secrets = held?.ok, stdinName = secrets?.stdin;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {

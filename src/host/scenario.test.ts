@@ -6905,3 +6905,103 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a blocked worker routes missing sandbox configuration to its parent, which can ask only on a live person turn", async () => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { Vault } = await import("./vault.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-missing-config-"));
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
+  const modelRequests: { worker: boolean; prompt: string }[] = [];
+  const FAKE_HOST_ONLY = "SYNTHETIC-HOST-ONLY-VALUE-0123456789";
+  const secretAsking = secretAsker({
+    pending,
+    broadcast: event => events.push(event),
+    toChat: card => { chatCards.push(card); return "feishu:ou_1"; },
+    publicUrl: () => undefined,
+    log: line => logs.push(line),
+  });
+  const askSecret = (input: import("./ask-secret-tool.ts").AskSecretCall) => {
+    asks.push(input);
+    return secretAsking(input);
+  };
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  let workerRound = 0;
+  const script: Script = ({ system, messages }) => {
+    const serialized = JSON.stringify(messages);
+    const results = serialized.split('"tool_result"').length - 1;
+    const worker = /You are a fork/.test(system);
+    modelRequests.push({ worker, prompt: `${system}\n${serialized}` });
+    if (worker) {
+      if (workerRound++ === 0) return { call: "bash", input: { command: "setup-service --credential", secrets: ["MISSING_CONFIG", "HOST_ONLY_CONFIG"] } };
+      return { say: 'Cannot continue without sandbox configuration.\nHANDOFF: {"status":"blocked","reason":"missing sandbox configuration"}' };
+    }
+    if (serialized.includes("Asked the person on one card")) return { say: "I requested the missing configuration from you." };
+    if (/Please ask me to request MISSING_CONFIG/.test(serialized)) {
+      return { call: "AskSecret", input: { items: [{ id: "MISSING_CONFIG", description: "Service credential", use: "sandbox" }] } };
+    }
+    if (serialized.includes("A worker configuration request is blocked in fork") && !serialized.includes("AskSecret is unavailable without a live person on this turn")) {
+      return { call: "AskSecret", input: { items: [{ id: "MISSING_CONFIG", description: "Service credential", use: "sandbox" }] } };
+    }
+    if (serialized.includes("AskSecret is unavailable without a live person on this turn")) return { say: "I will wait for a person-driven turn." };
+    if (serialized.includes("A fork you started has finished")) return { say: "The worker remains blocked until the configuration is available." };
+    if (results === 0) {
+      return { call: "Fork", input: { background: true, briefs: [{ title: "Set up the service", scope: "Run setup with the required sandbox configuration", done_when: "The service is configured" }] } };
+    }
+    return { say: "I have started the service setup." };
+  };
+  const shellCalls: string[] = [];
+  const shell = (async (command: string) => {
+    shellCalls.push(command);
+    return { stdout: "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+  }) as never;
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], script, vault, askSecret, pendingWork, shell,
+    drive: async ({ bus, frontId, registry }) => {
+      const agentId = registry.resolve("Ada").id;
+      vault.setSecret({ id: "HOST_ONLY_CONFIG", value: FAKE_HOST_ONLY, grants: [{ holder: `agent:${agentId}` }] });
+      bus.sendFromUser(frontId, "Please set up the service using MISSING_CONFIG.");
+      await bus.wake(frontId);
+      await bus.idle();
+      assert.equal(asks.length, 0, "background notification did not create a person request");
+      assert.equal(chatCards.length, 0, "no card was sent without a live person turn");
+      const child = pendingWork.forks!.children(frontId)[0];
+      assert.ok(child, "the worker fork was recorded");
+      assert.equal(child.parent, "main");
+      assert.equal(child.status, "stuck", "the worker stayed blocked");
+      bus.sendFromUser(frontId, "Please ask me to request MISSING_CONFIG now.");
+      await bus.wake(frontId);
+      await bus.idle();
+      assert.equal(asks.length, 1);
+      assert.equal(asks[0]?.agentId, frontId, "the parent agent owns the request");
+      assert.equal(asks[0]?.conversation, "main", "the request was made in the parent conversation");
+      assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+    },
+  });
+  try {
+    const parentNotice = modelRequests.find(request => !request.worker && request.prompt.includes("A worker configuration request is blocked in fork"));
+    assert.ok(parentNotice, "the host delivered a configuration notice to the parent");
+    assert.match(parentNotice.prompt, /not granted: MISSING_CONFIG/);
+    assert.match(parentNotice.prompt, /host-only: HOST_ONLY_CONFIG/);
+    assert.doesNotMatch(parentNotice.prompt, /setup-service --credential/, "the notification excludes the command");
+    assert.equal(shellCalls.length, 0, "a command missing configuration never reached the box");
+    const agentId = episode.registry.resolve("Ada").id;
+    const children = pendingWork.forks!.children(agentId);
+    assert.equal(children.length, 1);
+    const transcript = [
+      episode.registry.readTranscript(agentId, "main"),
+      ...children.map(child => episode.registry.readTranscript(agentId, child.child)),
+    ];
+    const audit = readFileSync(join(dir, "vault-audit.jsonl"), "utf8");
+    for (const [name, artefact] of Object.entries({ modelRequests, transcript, logs, events, chatCards, asks, audit, observations: episode.observations })) {
+      assert.ok(!JSON.stringify(artefact).includes(FAKE_HOST_ONLY), `${name} contains no credential value`);
+    }
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
