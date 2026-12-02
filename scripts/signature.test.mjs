@@ -53,6 +53,11 @@ test("ad-hoc mode requires a verifying signature with no certificate authority",
   assert.match(signatureVerdict(verified, developerId, policy).problems[0], /expected an ad-hoc signature.*Developer ID Application/);
   assert.equal(signatureVerdict(verified, { code: 0, output: sealedAdhoc.output + developerId.output }, policy).ok, false);
   assert.equal(signatureVerdict(verified, { code: 0, output: "" }, policy).ok, false);
+  const unsigned = { code: 1, output: "/x/LumenBox.app: code object is not signed at all\n" };
+  const unsignedAdhoc = signatureVerdict(unsigned, unsigned, policy);
+  assert.equal(unsignedAdhoc.ok, false);
+  assert.match(unsignedAdhoc.problems[0], /^not signed/);
+  assert.deepEqual(unsignedAdhoc.causes, ["adhoc"]);
 });
 
 test("ad-hoc, missing resources and the wrong team are each refused, saying what was found and why", () => {
@@ -127,6 +132,22 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
   // The script itself, with a codesign on PATH that answers as 0.4.12's app did: the skip that every
   // release on the publishing machine sets must not reach this gate.
   const root = fileURLToPath(new URL("..", import.meta.url));
+  const workflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+  const step = name => {
+    const marker = `      - name: ${name}`;
+    const start = workflow.indexOf(marker);
+    assert.notEqual(start, -1, `missing release workflow step: ${name}`);
+    const end = workflow.indexOf("\n      - ", start + marker.length);
+    return workflow.slice(start, end === -1 ? undefined : end);
+  };
+  const buildStep = step("Build and sign both macOS installers");
+  const checkStep = step("Check the packaged apps");
+  assert.match(buildStep, /LUMENBOX_MAC_SIGNING: adhoc/);
+  assert.doesNotMatch(buildStep, /^\s+CSC_(?:LINK|KEY_PASSWORD|NAME):/m);
+  assert.match(checkStep, /LUMENBOX_MAC_SIGNING: adhoc/);
+  assert.match(checkStep, /node scripts\/release-check\.mjs/);
+  assert.doesNotMatch(checkStep, /RELEASE_CHECK_SKIP_NOTARIZE/);
+  assert.doesNotMatch(workflow, /secrets\.(?:MACOS_CERTIFICATE_P12_BASE64|MACOS_CERTIFICATE_PASSWORD|APPLE_API_KEY_P8|APPLE_API_KEY_ID|APPLE_API_ISSUER)/);
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const dist = mkdtempSync(join(tmpdir(), "release-check-signing-"));
   const resources = join(dist, "mac-arm64", "LumenBox.app", "Contents", "Resources", "app");
