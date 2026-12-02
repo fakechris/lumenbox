@@ -9,6 +9,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
+import { settleChildWorktree } from "./fork-tool.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import type { ProviderProfile } from "./provider.ts";
@@ -147,6 +148,337 @@ test("provisionForkWorktree isolates 2 concurrent execute forks, reports in-flig
   }
 });
 
+test("worktree removal failures are reported without dropping the disposable worktree", async () => {
+  const root = mkdtempSync(join(tmpdir(), "inv2612-cleanup-refusal-"));
+  try {
+    const repo = await initTempRepo(root);
+    const adapter = localBoxAdapter(root);
+    const provisioned = await provisionForkWorktree(adapter, {
+      cwd: repo,
+      forkId: "pw-cleanup-refusal",
+      boxWorkDir: root,
+      mode: "execute",
+    });
+    assert.ok(provisioned.worktree);
+    const commands: string[] = [];
+    const refusingBox = {
+      async exec(command: string) {
+        commands.push(command);
+        if (command.includes(" worktree remove ")) {
+          return { exit_code: 1, stdout: "", stderr: "worktree removal refused", timed_out: false };
+        }
+        return adapter.exec(command);
+      },
+    } as Pick<BoxClient, "exec">;
+
+    const landing = await settleForkWorktree(refusingBox, provisioned.worktree);
+    assert.equal(landing.cleaned, false);
+    assert.match(landing.keptReason ?? "", /worktree removal refused/);
+    assert.ok(existsSync(provisioned.worktree.path));
+    assert.ok(commands.some(command => command.includes(" worktree remove ")));
+    assert.equal(commands.some(command => command.includes(" branch -d ")), false, "a failed removal does not delete its branch");
+
+    const branchWorktree = await provisionForkWorktree(adapter, {
+      cwd: repo,
+      forkId: "pw-branch-cleanup-refusal",
+      boxWorkDir: root,
+      mode: "execute",
+    });
+    assert.ok(branchWorktree.worktree);
+    const branchRefusingBox = {
+      async exec(command: string) {
+        if (command.includes(" branch -d ")) {
+          return { exit_code: 1, stdout: "", stderr: "branch cleanup refused", timed_out: false };
+        }
+        return adapter.exec(command);
+      },
+    } as Pick<BoxClient, "exec">;
+    const branchLanding = await settleForkWorktree(branchRefusingBox, branchWorktree.worktree);
+    assert.equal(branchLanding.cleaned, true, "the worktree removal succeeded");
+    assert.match(branchLanding.cleanupWarning ?? "", /was not removed: branch cleanup refused/);
+    assert.equal(existsSync(branchWorktree.worktree.path), false);
+    const branchCheck = await adapter.exec(`git -C "${repo}" branch --list "${branchWorktree.worktree.branch}"`);
+    assert.match(branchCheck.stdout, new RegExp(branchWorktree.worktree.branch));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a reloaded paused fork restores worktree metadata and applies the same preservation rules", async () => {
+  const root = mkdtempSync(join(tmpdir(), "inv2612-reloaded-fork-"));
+  try {
+    const repo = await initTempRepo(root);
+    const adapter = localBoxAdapter(root);
+    const dirty = await provisionForkWorktree(adapter, {
+      cwd: repo,
+      forkId: "pw-reloaded-dirty",
+      boxWorkDir: root,
+      mode: "execute",
+    });
+    const clean = await provisionForkWorktree(adapter, {
+      cwd: repo,
+      forkId: "pw-reloaded-clean",
+      boxWorkDir: root,
+      mode: "execute",
+    });
+    assert.ok(dirty.worktree);
+    assert.ok(clean.worktree);
+    const committed = await adapter.exec(`cd "${dirty.worktree.path}" && printf "saved\n" >> app.txt && git add app.txt && git commit -q -m "saved worker change"`);
+    assert.equal(committed.exit_code, 0);
+
+    const eventsPath = join(root, "fork-events.jsonl");
+    const persisted = new ForkEvents(eventsPath);
+    for (const [id, worktree] of [["pw-reloaded-dirty", dirty.worktree], ["pw-reloaded-clean", clean.worktree]] as const) {
+      const child = `fork/main-${id}`;
+      persisted.spawned({
+        id,
+        agentId: "agent-1",
+        parent: "main",
+        child,
+        brief: "resume validation",
+        mode: "execute",
+        cwd: repo,
+        worktreePath: worktree.path,
+        worktreeBranch: worktree.branch,
+        worktreeRepoRoot: worktree.repoRoot,
+        worktreeBaseRef: worktree.baseRef,
+      });
+      persisted.reported(id, "partial", "paused before completion");
+      persisted.resumed("agent-1", child, "parent resumed the same fork");
+    }
+
+    const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+    const reloadedForks = new ForkEvents(eventsPath);
+    pendingWork.forks = reloadedForks;
+    const restored = reloadedForks.get("pw-reloaded-dirty")!;
+    assert.equal(restored.worktreeRepoRoot, dirty.worktree.repoRoot);
+    assert.equal(restored.worktreeBaseRef, dirty.worktree.baseRef);
+
+    const dirtyResult = await settleChildWorktree({ box: adapter as unknown as BoxClient, pendingWork }, "pw-reloaded-dirty", "done");
+    const cleanResult = await settleChildWorktree({ box: adapter as unknown as BoxClient, pendingWork }, "pw-reloaded-clean", "done");
+    reloadedForks.reported("pw-reloaded-dirty", "done", undefined, new Date(), dirtyResult);
+    reloadedForks.reported("pw-reloaded-clean", "done", undefined, new Date(), cleanResult);
+    assert.equal(reloadedForks.get("pw-reloaded-dirty")?.status, "done");
+    assert.equal(reloadedForks.get("pw-reloaded-dirty")?.worktreeStatus, dirtyResult);
+    assert.equal(reloadedForks.get("pw-reloaded-clean")?.worktreeStatus, cleanResult);
+    assert.match(dirtyResult ?? "", /not cleaned: 1 unmerged commit/);
+    assert.ok(existsSync(dirty.worktree.path), "unmerged work remains after reloading fork state");
+    assert.match(readFileSync(join(dirty.worktree.path, "app.txt"), "utf8"), /saved/);
+    assert.match(cleanResult ?? "", /cleaned/);
+    assert.equal(existsSync(clean.worktree.path), false, "a clean worktree is reclaimed after reloading fork state");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("blocked and partial forks resume across processes in the same cwd and preserve unmerged work", async () => {
+  for (const pausedStatus of ["blocked", "partial"] as const) {
+    const root = mkdtempSync(join(tmpdir(), `inv2612-restart-${pausedStatus}-`));
+    try {
+      const repo = await initTempRepo(root);
+      const registry = new AgentRegistry(join(root, "agents"));
+      const agent = registry.create({ name: "Ada", title: "Product Engineer" });
+      const eventsPath = join(root, "fork-events.jsonl");
+      const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+      pendingWork.forks = new ForkEvents(eventsPath);
+      const usage = new UsageLog(join(root, "usage.jsonl"));
+      const box = localBoxAdapter(root) as unknown as BoxClient;
+      const provider: ProviderProfile = {
+        label: "Anthropic",
+        model: "claude-sonnet-4-6",
+        keyEnv: "ANTHROPIC_API_KEY",
+        auth: "x-api-key",
+        contextWindow: 200_000,
+        maxTokens: 16_000,
+        vision: true,
+        promptCaching: false,
+        effort: false,
+        adaptiveThinking: false,
+      };
+      const historyMarker = `INV2612_FIRST_TURN_${pausedStatus.toUpperCase()}`;
+      const cwdMarker = `INV2612_RESUME_CWD_${pausedStatus.toUpperCase()}`;
+      const parentWakes: string[] = [];
+      const pauseClient = streamClient(async req => ({
+        id: "msg_pause",
+        type: "message",
+        role: "assistant",
+        model: req.model,
+        stop_reason: "end_turn",
+        content: [{
+          type: "text",
+          text: `Persist this turn: ${historyMarker}\nHANDOFF: {"status":"${pausedStatus}","reason":"waiting for parent steer"}`,
+        }],
+        usage: { input_tokens: 120, output_tokens: 30 },
+      }));
+      const bus = new AgentBus(registry, async (id, inbound, signal, conversation) => {
+        if (conversation === "main") {
+          parentWakes.push(inbound.map(message => message.text).join("\n"));
+          return;
+        }
+        await runTurn(id, inbound, signal, {
+          client: pauseClient,
+          provider,
+          registry,
+          bus,
+          box,
+          boxWorkDir: root,
+          pendingWork,
+          usage,
+          resolution: undefined,
+          conversation,
+        });
+      });
+      const parentCtx: ToolContext = {
+        agent,
+        registry,
+        bus,
+        box,
+        boxWorkDir: root,
+        pendingWork,
+        conversation: "main",
+      };
+      const spawned = await dispatchTool("Fork", {
+        background: true,
+        briefs: [{ title: `Resume ${pausedStatus}`, scope: "Read the resume marker", mode: "execute", cwd: repo }],
+      }, parentCtx);
+      assert.equal(spawned.isError, undefined);
+
+      const pauseDeadline = Date.now() + 5_000;
+      while (parentWakes.length === 0 && Date.now() < pauseDeadline) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(parentWakes.length, 1, `${pausedStatus} fork reported its pause`);
+      assert.match(parentWakes[0]!, new RegExp(`This fork paused \\(${pausedStatus}\\)`));
+
+      const fork = pendingWork.forks!.children(agent.id)[0]!;
+      assert.ok(fork.child.startsWith("fork/"));
+      assert.ok(fork.worktreePath && existsSync(fork.worktreePath), "paused worktree remains on disk");
+      assert.ok(JSON.stringify(registry.readTranscript(agent.id, fork.child)).includes(historyMarker));
+      const markerPath = join(fork.worktreePath!, "resume-marker.txt");
+      writeFileSync(markerPath, `${cwdMarker}\n`, "utf8");
+      const committed = await box.exec(`git -C "${fork.worktreePath}" add resume-marker.txt && git -C "${fork.worktreePath}" commit -q -m "preserve resumed marker"`);
+      assert.equal(committed.exit_code, 0);
+
+      const childScript = [
+        'import { readFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'import { execFile } from "node:child_process";',
+        'import { promisify } from "node:util";',
+        'import { AgentBus } from "./src/agents/bus.ts";',
+        'import { AgentRegistry } from "./src/agents/registry.ts";',
+        'import { ForkEvents } from "./src/host/fork-events.ts";',
+        'import { PendingWork } from "./src/host/pending-work.ts";',
+        'import { dispatchTool } from "./src/host/tools.ts";',
+        'import { runTurn } from "./src/host/turn.ts";',
+        'import { UsageLog } from "./src/host/usage.ts";',
+        'const root = process.env.INV_ROOT;',
+        'const agentId = process.env.INV_AGENT_ID;',
+        'const forkId = process.env.INV_FORK_ID;',
+        'const expectedChild = process.env.INV_CHILD;',
+        'const eventsPath = process.env.INV_EVENTS_PATH;',
+        'const marker = process.env.INV_CWD_MARKER;',
+        'const historyMarker = process.env.INV_HISTORY_MARKER;',
+        'const expectedWorktree = process.env.INV_WORKTREE;',
+        'const execFileAsync = promisify(execFile);',
+        'const registry = new AgentRegistry(join(root, "agents"));',
+        'const agent = registry.tryGet(agentId);',
+        'if (!agent) throw new Error("persisted parent agent was not restored");',
+        'const forks = new ForkEvents(eventsPath);',
+        'const persisted = forks.get(forkId);',
+        'if (!persisted || persisted.child !== expectedChild) throw new Error("fork conversation did not reload");',
+        'if (!persisted.worktreePath || persisted.worktreePath !== expectedWorktree) throw new Error("worktree cwd did not reload");',
+        'if (!JSON.stringify(registry.readTranscript(agentId, expectedChild)).includes(historyMarker)) throw new Error("original child transcript did not reload");',
+        'const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));',
+        'pendingWork.forks = forks;',
+        'const usage = new UsageLog(join(root, "usage.jsonl"));',
+        'let readPath = "";',
+        'let turnConversation = "";',
+        'let sawHistory = false;',
+        'let sawMarker = false;',
+        'let calls = 0;',
+        'const box = {',
+        '  async exec(command) {',
+        '    try { const { stdout, stderr } = await execFileAsync("/bin/sh", ["-lc", command], { cwd: root }); return { exit_code: 0, stdout, stderr, timed_out: false };',
+        '    } catch (error) { const err = error; return { exit_code: typeof err.code === "number" ? err.code : 1, stdout: err.stdout ?? "", stderr: err.stderr ?? String(error), timed_out: false }; }',
+        '  },',
+        '  async readFile(path) { readPath = path; const content = readFileSync(path, "utf8"); return { path, content, size: Buffer.byteLength(content), total_lines: content.split("\\n").length, truncated: false }; },',
+        '};',
+        'const provider = {',
+        '  label: "Anthropic", model: "claude-sonnet-4-6", keyEnv: "ANTHROPIC_API_KEY", auth: "x-api-key",',
+        '  contextWindow: 200000, maxTokens: 16000, vision: true, promptCaching: false, effort: false, adaptiveThinking: false,',
+        '};',
+        'const client = { messages: { stream(req) {',
+        '  calls += 1;',
+        '  const serialized = JSON.stringify(req.messages);',
+        '  if (!serialized.includes(historyMarker)) throw new Error("resumed request lost first-turn history");',
+        '  sawHistory = true;',
+        '  const hasMarker = serialized.includes(marker);',
+        '  if (!hasMarker && calls > 1) throw new Error("relative marker was not read from the restored default cwd");',
+        '  const handoffText = "Marker verified." + "\\nHANDOFF: " + JSON.stringify({ status: "done" });',
+        '  const response = hasMarker',
+        '    ? { id: "msg_done", type: "message", role: "assistant", model: req.model, stop_reason: "end_turn", content: [{ type: "text", text: handoffText }], usage: { input_tokens: 130, output_tokens: 35 } }',
+        '    : {',
+        '      id: "msg_read", type: "message", role: "assistant", model: req.model, stop_reason: "tool_use",',
+        '      content: [{ type: "tool_use", id: "toolu_marker", name: "read_file", input: { path: "resume-marker.txt" } }],',
+        '      usage: { input_tokens: 130, output_tokens: 35 },',
+        '    };',
+        '  if (hasMarker) sawMarker = true;',
+        '  return { async *[Symbol.asyncIterator]() {}, finalMessage: async () => response, on() { return this; } };',
+        '} } };',
+        'const bus = new AgentBus(registry, async (id, inbound, signal, conversation) => {',
+        '  if (conversation === "main") return;',
+        '  turnConversation = conversation;',
+        '  await runTurn(id, inbound, signal, { client, provider, registry, bus, box, boxWorkDir: root, pendingWork, usage, resolution: undefined, conversation });',
+        '});',
+        'const result = await dispatchTool("Fork", { action: "steer", fork_id: forkId, message: "Continue with the saved marker in the same worktree." }, { agent, registry, bus, box, boxWorkDir: root, pendingWork, conversation: "main" });',
+        'if (result.isError) throw new Error(result.text);',
+        'const deadline = Date.now() + 12000;',
+        'while (forks.get(forkId)?.status !== "done" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));',
+        'const completed = forks.get(forkId);',
+        'if (completed?.status !== "done") throw new Error("resumed fork did not complete: " + JSON.stringify(completed));',
+        'if (turnConversation !== expectedChild || !sawHistory || !sawMarker) throw new Error("resume did not use the same child conversation and its history");',
+        'if (readPath !== join(expectedWorktree, "resume-marker.txt")) throw new Error("default cwd was not restored: " + readPath);',
+        'if (!JSON.stringify(registry.readTranscript(agentId, expectedChild)).includes(marker)) throw new Error("resume result was not appended to the original transcript");',
+        'console.log(JSON.stringify({ status: completed.status, child: completed.child, worktreePath: completed.worktreePath, worktreeStatus: completed.worktreeStatus, readPath, sawHistory, sawMarker }));',
+      ].join("\n");
+      let childOutput: { stdout: string; stderr: string };
+      try {
+        childOutput = await execFileAsync(process.execPath, ["--experimental-transform-types", "--input-type=module", "-e", childScript], {
+          cwd: process.cwd(),
+          env: {
+            PATH: process.env.PATH ?? "/usr/bin:/bin",
+            HOME: root,
+            AGENTBOX_HOME: join(root, ".agentbox"),
+            TMPDIR: tmpdir(),
+            INV_ROOT: root,
+            INV_AGENT_ID: agent.id,
+            INV_FORK_ID: fork.id,
+            INV_CHILD: fork.child,
+            INV_EVENTS_PATH: eventsPath,
+            INV_CWD_MARKER: cwdMarker,
+            INV_HISTORY_MARKER: historyMarker,
+            INV_WORKTREE: fork.worktreePath!,
+          },
+          timeout: 30_000,
+          maxBuffer: 2 * 1024 * 1024,
+        });
+      } catch (error) {
+        const childError = error as { stdout?: string; stderr?: string; message?: string };
+        throw new Error(`restarted fork process failed: ${childError.stderr ?? ""}\n${childError.stdout ?? ""}\n${childError.message ?? String(error)}`);
+      }
+      const result = JSON.parse(childOutput.stdout.trim()) as { child: string; worktreePath: string; worktreeStatus: string; readPath: string; sawHistory: boolean; sawMarker: boolean };
+      assert.equal(result.child, fork.child, "resume stayed in the original child conversation");
+      assert.equal(result.worktreePath, fork.worktreePath);
+      assert.equal(result.readPath, markerPath, "relative read_file used the restored default cwd");
+      assert.equal(result.sawHistory, true, "the restarted turn loaded the original transcript");
+      assert.equal(result.sawMarker, true, "the restarted turn read the worktree marker");
+      assert.match(result.worktreeStatus, /not cleaned: 1 unmerged commit/);
+      assert.equal(existsSync(fork.worktreePath!), true, "unmerged worktree remains after cross-process completion");
+      assert.equal(readFileSync(markerPath, "utf8"), `${cwdMarker}\n`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("explore mode strips mutating tools, routes to lightweight model with clean fallback, and attributes usage per fork (INV-2605)", () => {
   const exploreTools = buildTools(true, true, undefined, false, false, false, false, true, ["github"], "explore");
   const exploreNames = new Set(exploreTools.map(t => t.name));
@@ -156,8 +488,9 @@ test("explore mode strips mutating tools, routes to lightweight model with clean
   assert.equal(exploreNames.has("DingTalkWrite"), false);
   assert.equal(exploreNames.has("read_file"), true);
   assert.equal(exploreNames.has("list_dir"), true);
-  assert.equal(exploreNames.has("bash"), true);
+  assert.equal(exploreNames.has("bash"), false);
 
+  assert.ok(isExploreMutatingCall("bash", {}));
   assert.ok(isExploreMutatingCall("write_file", { path: "a.txt", content: "x" }));
   assert.ok(isExploreMutatingCall("connector_request", { method: "POST", url: "https://api.example.com" }));
   assert.equal(isExploreMutatingCall("connector_request", { method: "GET", url: "https://api.example.com" }), undefined);
@@ -375,7 +708,7 @@ test("blocked fork wakes parent with self-decision guidance and resumes the same
   }
 });
 
-test("explore fork routes to lightweight model, fences mutating tool calls, and logs explore usage (INV-2605)", async () => {
+test("explore fork withholds bash and refuses its use without shell side effects (INV-2612)", async () => {
   const root = mkdtempSync(join(tmpdir(), "inv2605-explore-"));
   try {
     const repo = await initTempRepo(root);
@@ -384,7 +717,15 @@ test("explore fork routes to lightweight model, fences mutating tool calls, and 
     const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
     pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
     const usage = new UsageLog(join(root, "usage.jsonl"));
-    const box = localBoxAdapter(root) as unknown as BoxClient;
+    const adapter = localBoxAdapter(root);
+    let emptyShellCalls = 0;
+    const box = {
+      ...adapter,
+      async exec(command: string) {
+        if (command === "") emptyShellCalls += 1;
+        return adapter.exec(command);
+      },
+    } as unknown as BoxClient;
     const provider: ProviderProfile = {
       label: "Anthropic",
       model: "claude-sonnet-4-6",
@@ -405,6 +746,7 @@ test("explore fork routes to lightweight model, fences mutating tool calls, and 
       round += 1;
       if (round === 1) {
         const names = new Set((req.tools ?? []).map(t => t.name));
+        assert.equal(names.has("bash"), false, "bash is withheld in explore mode");
         assert.equal(names.has("write_file"), false, "write_file is withheld in explore mode");
         assert.equal(names.has("edit_file"), false, "edit_file is withheld in explore mode");
         return {
@@ -415,9 +757,9 @@ test("explore fork routes to lightweight model, fences mutating tool calls, and 
           stop_reason: "tool_use",
           content: [{
             type: "tool_use",
-            id: "call_w1",
-            name: "write_file",
-            input: { path: "app.txt", content: "illegal" },
+            id: "call_bash",
+            name: "bash",
+            input: {},
           }],
           usage: { input_tokens: 90, output_tokens: 20 },
         };
@@ -466,13 +808,14 @@ test("explore fork routes to lightweight model, fences mutating tool calls, and 
     }, parentCtx);
     assert.equal(out.isError, undefined);
     assert.equal(readFileSync(join(repo, "app.txt"), "utf8"), "base\n", "repo file untouched by explore fork");
+    assert.equal(emptyShellCalls, 0, "a refused shell capability never reaches the box");
     assert.deepEqual(seenModels, ["claude-haiku-4-5", "claude-haiku-4-5"]);
 
     const fork = pendingWork.forks!.children(agent.id)[0]!;
     assert.equal(fork.mode, "explore");
     assert.equal(fork.model, "claude-haiku-4-5");
     assert.equal(fork.worktreePath, undefined, "explore fork does not allocate a git worktree");
-    assert.ok(fork.steps.some(s => s.event === "fork.fenced" && s.detail === "write_file"));
+    assert.ok(fork.steps.some(s => s.event === "fork.fenced" && s.detail === "bash"));
 
     const rows = usage.since(0, 100);
     assert.equal(rows.length, 2);

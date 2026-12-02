@@ -5829,7 +5829,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         if (route === "POST /api/forks/cancel") {
           if (refused()) return;
-          const out = await handleForkCancelRoute(await readJson(req), { registry, bus: orchestrator.bus, pendingWork: orchestrator.pendingWork, mayControl: id => !refused(id) });
+          const out = await handleForkCancelRoute(await readJson(req), { registry, bus: orchestrator.bus, pendingWork: orchestrator.pendingWork, orchestrator, mayControl: id => !refused(id) });
           if (!res.writableEnded) send(res, out.status, out.body);
           return;
         }

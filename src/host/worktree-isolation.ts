@@ -46,11 +46,13 @@ export interface WorktreeLanding {
   summary: string;
   cleaned: boolean;
   keptReason?: string;
+  cleanupWarning?: string;
   uniqueCommits?: number;
 }
 
-/** Mutating tools stripped from `mode: "explore"` read-only forks (both offer and dispatch fence). */
+/** Capabilities unavailable to `mode: "explore"` read-only forks (both offer and dispatch fence). */
 export const EXPLORE_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
+  "bash",
   "write_file",
   "edit_file",
   "FeishuWrite",
@@ -363,24 +365,54 @@ export async function settleForkWorktree(
     }
   }
 
-  const removeFlags = force ? "--force" : "";
   const branchFlag = force ? "-D" : "-d";
-  const cleanCmd =
-    `git -C ${quoteForShell(worktree.repoRoot)} worktree remove ${removeFlags} ${quoteForShell(worktree.path)} && ` +
-    `git -C ${quoteForShell(worktree.repoRoot)} branch ${branchFlag} ${quoteForShell(worktree.branch)} 2>/dev/null || true`;
+  const removeCmd =
+    `git -C ${quoteForShell(worktree.repoRoot)} worktree remove ${force ? "--force " : ""}` +
+    quoteForShell(worktree.path);
+  let removed: Awaited<ReturnType<BoxClient["exec"]>>;
   try {
-    const res = await box.exec(cleanCmd, { timeoutMs });
-    if (!res.timed_out && res.exit_code === 0) {
-      return { state, summary, cleaned: true, ...(uniqueCommits !== undefined ? { uniqueCommits } : {}) };
-    }
-    const reason = res.timed_out ? "cleanup timed out" : (res.stderr || res.stdout || "cleanup failed").trim().slice(0, 160);
-    return { state, summary, cleaned: false, keptReason: reason, ...(uniqueCommits !== undefined ? { uniqueCommits } : {}) };
+    removed = await box.exec(removeCmd, { timeoutMs });
   } catch (error) {
     return {
       state,
       summary,
       cleaned: false,
       keptReason: error instanceof Error ? error.message : String(error),
+      ...(uniqueCommits !== undefined ? { uniqueCommits } : {}),
+    };
+  }
+  if (removed.timed_out || removed.exit_code !== 0) {
+    const reason = removed.timed_out
+      ? "worktree removal timed out; state could not be confirmed"
+      : (removed.stderr || removed.stdout || "worktree removal failed").trim().slice(0, 160);
+    return { state, summary, cleaned: false, keptReason: reason, ...(uniqueCommits !== undefined ? { uniqueCommits } : {}) };
+  }
+
+  const branchCmd = `git -C ${quoteForShell(worktree.repoRoot)} branch ${branchFlag} ${quoteForShell(worktree.branch)}`;
+  try {
+    const branchRemoval = await box.exec(branchCmd, { timeoutMs });
+    if (branchRemoval.timed_out || branchRemoval.exit_code !== 0) {
+      const detail = branchRemoval.timed_out
+        ? "branch cleanup timed out"
+        : (branchRemoval.stderr || branchRemoval.stdout || "branch cleanup failed").trim().slice(0, 160);
+      const branchState = branchRemoval.timed_out
+        ? `${worktree.branch} state is unknown`
+        : `${worktree.branch} was not removed`;
+      return {
+        state,
+        summary,
+        cleaned: true,
+        cleanupWarning: `worktree removed; ${branchState}: ${detail}`,
+        ...(uniqueCommits !== undefined ? { uniqueCommits } : {}),
+      };
+    }
+    return { state, summary, cleaned: true, ...(uniqueCommits !== undefined ? { uniqueCommits } : {}) };
+  } catch (error) {
+    return {
+      state,
+      summary,
+      cleaned: true,
+      cleanupWarning: `worktree removed; ${worktree.branch} state is unknown after branch cleanup error: ${error instanceof Error ? error.message : String(error)}`,
       ...(uniqueCommits !== undefined ? { uniqueCommits } : {}),
     };
   }
