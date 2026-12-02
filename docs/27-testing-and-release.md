@@ -88,10 +88,9 @@ verify the version tag. **The Docker Hub tags are pushed even for a GitHub draft
 not a dry run.
 A macOS runner builds and ad-hoc signs the Apple Silicon and Intel installers by default,
 without an Apple account or any Mac secrets. `release-check` verifies every app, including
-the app in each DMG, and skips only the notarization check. With a Developer ID from your
-own Apple account, the workflow can sign with that identity and optionally notarize and
-staple the installers. **Never use the company Developer ID (team `A69VRB2X6U`) for public
-releases, on GitHub or on a local Mac.**
+the app in each DMG, and skips only the notarization check. The public workflow always uses
+ad-hoc signing and has no Developer ID or notarization option. **Never use the company
+Developer ID (team `A69VRB2X6U`) for public releases, on GitHub or on a local Mac.**
 
 An ad-hoc build is not signed by an Apple-identified developer, so Gatekeeper blocks its first
 open. After copying LumenBox to Applications:
@@ -113,18 +112,10 @@ New repository secret**:
 | --- | --- |
 | `DOCKERHUB_USERNAME` | Docker Hub account that can push to `fakechris/lumenbox`. |
 | `DOCKERHUB_TOKEN` | Docker Hub → Account settings → Personal access tokens: create a token with Read & Write access. Use the token, not the account password. |
-| `MACOS_CERTIFICATE_P12_BASE64` (optional) | **Developer ID Application** certificate and private key from your own Apple Developer team, exported as a password-protected `.p12`. Paste the output of `base64 -i cert.p12`. |
-| `MACOS_CERTIFICATE_PASSWORD` (required with the `.p12`) | The password chosen for that `.p12` export. |
-| `APPLE_API_KEY_P8` (optional with the `.p12`) | In App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys, generate a **Developer** role key for your own team. Paste the entire downloaded `AuthKey_<ID>.p8` file, including its BEGIN/END lines. |
-| `APPLE_API_KEY_ID` (required with the `.p8`) | Key ID shown next to that App Store Connect team key. |
-| `APPLE_API_ISSUER` (required with the `.p8`) | Issuer ID shown on the App Store Connect Team Keys page (not the Apple Developer Team ID). |
 
-If you switch to your own Developer ID, select that certificate and its private key under
-**Keychain Access → My Certificates → File → Export Items** and choose **Personal Information
-Exchange (.p12)**. Set an export password and use the file and password for the two
-`MACOS_CERTIFICATE_*` secrets. Also set the Actions repository variable `MAC_SIGNING_TEAM_ID`
-to the 10-character Team ID from your own Apple Developer account. Leave all these settings and
-the Apple notarization secrets unset for ad-hoc builds.
+The public workflow has no macOS signing or notarization credential inputs. Internal/local
+Developer ID build guidance is documented separately under step 3 below; it is not an option
+for public GitHub releases.
 
 In the same Actions settings, use **Variables → New repository variable** for the exact npm
 versions going into the release image: `OPENCODE_VERSION` (`opencode-ai`),
@@ -219,11 +210,11 @@ installers with three packages in node_modules and every new user's first launch
    commands or relax the signature check. Gatekeeper may block the first open; the supported
    macOS-version-specific UI steps are in the durable `docs/37-onboarding.md`. Make `SHA256SUMS`
    only after validation.
-   **Internal Developer ID builds only:** with `APPLE_KEYCHAIN_PROFILE=lumenbox`, electron-builder
-   notarizes and staples each `.app`, and `scripts/dist.mjs` submits each signed dmg to the notary
-   service and staples it. `release:check` requires `stapler validate` and `spctl --assess` unless
-   `RELEASE_CHECK_SKIP_NOTARIZE=1` is set for a build that will not be published. Make
-   `SHA256SUMS` after stapling.
+   **Internal Developer ID builds only (local; not through the public GitHub workflow):** with
+   `APPLE_KEYCHAIN_PROFILE=lumenbox`, electron-builder notarizes and staples each `.app`, and
+   `scripts/dist.mjs` submits each signed dmg to the notary service and staples it. `release:check`
+   requires `stapler validate` and `spctl --assess` unless `RELEASE_CHECK_SKIP_NOTARIZE=1` is set
+   for a build that will not be published. Make `SHA256SUMS` after stapling.
    **The signing identity is checked always, and cannot be skipped** (INV-2309). After a `--mac`
    build, `scripts/dist.mjs` reads every built app and the app inside every dmg with
    `codesign --verify --deep --strict` and `codesign -dv --verbose=2`, and fails unless each
