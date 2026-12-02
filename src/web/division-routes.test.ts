@@ -15,6 +15,7 @@ import { AgentBus } from "../agents/bus.ts";
 import { ForkEvents, forkEventsPath } from "../host/fork-events.ts";
 import { PendingWork } from "../host/pending-work.ts";
 import { JobWatch } from "../host/job-watch.ts";
+import { cancelForkById } from "../host/fork-tool.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { startWebServer } from "./server.ts";
 import { handleForkCancelRoute } from "./fork-routes.ts";
@@ -246,6 +247,58 @@ test("a lost attached-Box job watch cannot authorize fork worktree cleanup", asy
     assert.equal(ledger.forks.get("pw-lost-watch")?.status, "stuck");
     assert.equal(readFileSync(file, "utf8"), "keep while process ownership is unknown\n");
     assert.equal(boxCalls, 1, "only the failed watcher poll ran; cancellation did not kill or clean without an ID");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an unconfirmed initial job does not skip the post-idle late-adoption sweep", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-late-adoption-"));
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const agent = registry.create({ name: "Ada" });
+    const child = "fork/main-late-adoption";
+    const worktreePath = join(root, "worktree");
+    mkdirSync(worktreePath);
+    const file = join(worktreePath, "untracked.txt");
+    writeFileSync(file, "retain while the first stop is unconfirmed\n");
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    ledger.forks.spawned({ id: "pw-late-adoption", agentId: agent.id, parent: "main", child, brief: "stop late adoption", worktreePath });
+    let initialStopAttempted!: () => void;
+    const initialStop = new Promise<void>(resolve => { initialStopAttempted = resolve; });
+    let childActive = true;
+    const bus = { isActive: () => childActive, cancelConversation: () => {} };
+    const stopped = new Set<string>();
+    const box = {
+      async killJob(jobId: string) {
+        if (jobId === "job-initial") {
+          initialStopAttempted();
+          throw new Error("initial stop could not be confirmed");
+        }
+        stopped.add(jobId);
+      },
+      async waitForJob({ job_id, timeout_ms }: { job_id: string; timeout_ms?: number }) {
+        if (job_id === "job-initial" && (timeout_ms ?? 0) <= 250) throw new Error("No job job-initial");
+        if (stopped.has(job_id)) return { running: false, exit_code: 137, log_path: "", tail: "", reason: "exited" };
+        return { running: true, log_path: "", tail: "", reason: "timeout" };
+      },
+    };
+    const watchedJobs = [{ agentId: agent.id, conversation: child, jobId: "job-initial", command: "sleep 60" }];
+    const jobWatch = {
+      openJobs: (agentId: string, conversation: string) => watchedJobs.filter(job => job.agentId === agentId && job.conversation === conversation),
+      takeUnconfirmedStops: () => [],
+      suppressConversationWakes: () => {},
+    };
+    const result = cancelForkById({ agent, bus: bus as never, pendingWork: ledger, box: box as never, jobWatch: jobWatch as never }, "pw-late-adoption");
+    await initialStop;
+    watchedJobs.push({ agentId: agent.id, conversation: child, jobId: "job-late", command: "sleep 60" });
+    childActive = false;
+    const cancelled = await result;
+    assert.equal(cancelled.ok, false);
+    assert.ok(stopped.has("job-late"), "the post-idle sweep stops a job adopted after the initial stop failed");
+    assert.equal(ledger.forks.get("pw-late-adoption")?.status, "stuck");
+    assert.equal(readFileSync(file, "utf8"), "retain while the first stop is unconfirmed\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

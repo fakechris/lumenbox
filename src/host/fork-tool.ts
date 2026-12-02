@@ -215,18 +215,19 @@ export async function cancelForkById(
     }
   };
   await stopOpenJobs();
-  if (stopErrors.length > 0 || jobFailures.size > 0) {
-    return failUnconfirmed([...stopErrors, ...jobFailures.values()].join("; "));
-  }
   const idleDeadline = Date.now() + 30_000;
   while (deps.bus.isActive(deps.agent.id, target.child) && Date.now() < idleDeadline) {
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  if (deps.bus.isActive(deps.agent.id, target.child)) return failUnconfirmed("the child turn did not become idle after cancellation");
+  const childStillActive = deps.bus.isActive(deps.agent.id, target.child);
   await stopOpenJobs();
   stopErrors.push(...jobWatch.takeUnconfirmedStops(deps.agent.id, target.child));
-  if (stopErrors.length > 0 || jobFailures.size > 0) {
-    return failUnconfirmed([...stopErrors, ...jobFailures.values()].join("; "));
+  if (childStillActive || stopErrors.length > 0 || jobFailures.size > 0) {
+    return failUnconfirmed([
+      ...(childStillActive ? ["the child turn did not become idle after cancellation"] : []),
+      ...stopErrors,
+      ...jobFailures.values(),
+    ].join("; "));
   }
   const childFork = deps.pendingWork?.forks?.get(target.id);
   const hasEarlierTurn = childFork?.steps.some(step => step.event === "fork.waiting" || step.event === "fork.resumed" || (step.event === "fork.reported" && step.status !== "done")) === true;
