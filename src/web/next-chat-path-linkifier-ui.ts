@@ -4,36 +4,175 @@ var workspacePathRootRequests = new Map();
 
 function linkifyWorkspacePaths(target, boxId) {
   if (!target || !boxId || typeof openSandboxFile !== "function") return;
+  var agentId = chat.agentId, agent = next.agents[agentId];
+  if (!agent || agent.boxId !== boxId) return;
   var textNodes = workspacePathTextNodes(target);
-  if (textNodes.length === 0 || !textNodes.some(function (textNode) {
+  var hasPathText = textNodes.some(function (textNode) {
     return workspacePathCandidate(textNode.nodeValue || "", workspacePathInInlineCode(textNode));
-  })) return;
+  });
+  var anchors = workspacePathAnchorNodes(target).filter(workspacePathAnchorCandidate);
+  if (!hasPathText && anchors.length === 0) return;
+  var anchorStates = anchors.map(function (anchor) { return workspacePathAnchorPrepare(anchor, target, agentId, boxId); });
   workspacePathRoot(boxId).then(function (root) {
-    if (!root || target.isConnected === false) return;
-    var agent = next.agents[chat.agentId];
-    if (!agent || agent.boxId !== boxId) return;
+    if (!workspacePathTargetCurrent(target, agentId, boxId)) {
+      anchorStates.forEach(workspacePathAnchorInvalidate);
+      return;
+    }
     textNodes.forEach(function (textNode) {
       if (!textNode.parentNode || !workspacePathContains(target, textNode)) return;
-      workspacePathReplaceText(textNode, root, boxId);
+      workspacePathReplaceText(textNode, root, boxId, agentId, target);
     });
-  }, function () {});
+    anchorStates.forEach(function (state) { workspacePathAnchorResolved(state, root); });
+  }, function (error) { anchorStates.forEach(function (state) { workspacePathAnchorRejected(state, error); }); });
 }
 
 function workspacePathRoot(boxId) {
   if (workspacePathRoots.has(boxId)) return Promise.resolve(workspacePathRoots.get(boxId));
   if (workspacePathRootRequests.has(boxId)) return workspacePathRootRequests.get(boxId);
   var request = getJson("/api/files?boxId=" + encodeURIComponent(boxId)).then(function (listing) {
-    var root = listing && typeof listing.root === "string" ? listing.root.replace(/\\/+$/, "") : "";
-    if (root.length > 1 && root.charAt(0) === "/") workspacePathRoots.set(boxId, root);
+    var root = workspacePathRootValue(listing);
+    if (!root) throw workspacePathFailure();
+    workspacePathRoots.set(boxId, root);
     workspacePathRootRequests.delete(boxId);
-    return root.length > 1 && root.charAt(0) === "/" ? root : "";
-  }, function () {
+    return root;
+  }).catch(function (error) {
+    var root = workspacePathRootValue(error && error.data);
+    if (root) {
+      workspacePathRoots.set(boxId, root);
+      workspacePathRootRequests.delete(boxId);
+      return root;
+    }
     workspacePathRootRequests.delete(boxId);
-    return "";
+    throw error;
   });
   workspacePathRootRequests.set(boxId, request);
   return request;
 }
+
+function workspacePathRootValue(value) {
+  var root = value && typeof value.root === "string" ? value.root.replace(/\\/+$/, "") : "";
+  return root.length > 1 && root.charAt(0) === "/" ? root : "";
+}
+
+function workspacePathAnchorNodes(target) {
+  var nodes = [];
+  function visit(node) {
+    if (node !== target && String(node.tagName || "").toLowerCase() === "a") { nodes.push(node); return; }
+    var children = node.childNodes || [];
+    for (var index = 0; index < children.length; index++) visit(children[index]);
+  }
+  visit(target);
+  return nodes;
+}
+
+function workspacePathAnchorCandidate(anchor) {
+  var href = anchor.getAttribute("href") || "";
+  return href.charAt(0) === "/" && href.charAt(1) !== "/";
+}
+
+function workspacePathTargetCurrent(target, agentId, boxId) {
+  var agent = next.agents[agentId];
+  return target.isConnected !== false && chat.agentId === agentId && !!agent && agent.boxId === boxId;
+}
+
+function workspacePathAnchorPrepare(anchor, target, agentId, boxId) {
+  var state = { anchor: anchor, target: target, agentId: agentId, boxId: boxId, href: anchor.getAttribute("href") || "", phase: "pending", clicked: false, path: "", error: null };
+  anchor.setAttribute("href", "#");
+  anchor.setAttribute("aria-busy", "true");
+  anchor.addEventListener("click", function (event) {
+    if (state.phase === "passthrough") return;
+    event.preventDefault();
+    if (!workspacePathAnchorCurrent(state)) { workspacePathAnchorInvalidate(state); return; }
+    if (state.phase === "ready") { workspacePathAnchorOpen(state); return; }
+    if (state.phase === "blocked") { if (state.error) workspacePathAnchorReportError(state.error); return; }
+    state.clicked = true;
+    if (state.phase === "retry") workspacePathAnchorRetry(state);
+  });
+  return state;
+}
+
+function workspacePathAnchorCurrent(state) {
+  return workspacePathTargetCurrent(state.target, state.agentId, state.boxId) && workspacePathContains(state.target, state.anchor);
+}
+
+function workspacePathAnchorResolved(state, root) {
+  if (!workspacePathAnchorCurrent(state)) { workspacePathAnchorInvalidate(state); return; }
+  var result = workspacePathAnchorPath(state.href, root);
+  if (result.invalid) {
+    state.phase = "blocked"; state.error = workspacePathFailure();
+    state.anchor.setAttribute("aria-disabled", "true");
+    workspacePathAnchorClearBusy(state.anchor);
+    workspacePathAnchorSetTitle(state, state.error);
+    if (state.clicked) { state.clicked = false; workspacePathAnchorReportError(state.error); }
+    return;
+  }
+  if (!result.path) {
+    state.phase = "passthrough";
+    state.anchor.setAttribute("href", state.href);
+    workspacePathAnchorClearBusy(state.anchor);
+    if (state.clicked) {
+      state.clicked = false;
+      if (typeof window !== "undefined" && window.location && typeof window.location.assign === "function") window.location.assign(state.href);
+    }
+    return;
+  }
+  state.phase = "ready"; state.path = result.path;
+  state.anchor.className = "workspace-file-path";
+  state.anchor.setAttribute("role", "button"); state.anchor.setAttribute("aria-label", result.path);
+  state.anchor.removeAttribute("aria-disabled"); state.anchor.removeAttribute("title");
+  workspacePathAnchorClearBusy(state.anchor);
+  if (state.clicked) { state.clicked = false; workspacePathAnchorOpen(state); }
+}
+
+function workspacePathAnchorPath(href, root) {
+  var end = href.length, query = href.indexOf("?"), hash = href.indexOf("#");
+  if (query >= 0 && query < end) end = query;
+  if (hash >= 0 && hash < end) end = hash;
+  var path;
+  try { path = decodeURIComponent(href.slice(0, end)); } catch (error) { return href.slice(0, end).indexOf(root + "/") === 0 ? { invalid: true } : {}; }
+  var prefix = root + "/";
+  if (path.indexOf(prefix) !== 0) return {};
+  if (path.indexOf(String.fromCharCode(0)) >= 0 || !workspacePathValid(path, prefix)) return { invalid: true };
+  return { path: path };
+}
+
+function workspacePathAnchorRejected(state, error) {
+  if (!workspacePathAnchorCurrent(state)) { workspacePathAnchorInvalidate(state); return; }
+  state.phase = "retry"; state.error = error;
+  workspacePathAnchorClearBusy(state.anchor);
+  workspacePathAnchorSetTitle(state, error);
+  if (state.clicked) { state.clicked = false; workspacePathAnchorReportError(error); }
+}
+
+function workspacePathAnchorRetry(state) {
+  state.phase = "pending"; state.error = null;
+  state.anchor.removeAttribute("title"); state.anchor.setAttribute("aria-busy", "true");
+  workspacePathRoot(state.boxId).then(function (root) { workspacePathAnchorResolved(state, root); }, function (error) { workspacePathAnchorRejected(state, error); });
+}
+
+function workspacePathAnchorInvalidate(state) {
+  state.phase = "blocked";
+  state.anchor.setAttribute("aria-disabled", "true");
+  workspacePathAnchorClearBusy(state.anchor);
+}
+
+function workspacePathAnchorOpen(state) {
+  if (!workspacePathAnchorCurrent(state)) { workspacePathAnchorInvalidate(state); return; }
+  if (!openSandboxFile(state.path)) workspacePathAnchorReportError(workspacePathFailure());
+}
+
+function workspacePathFailure() {
+  return new Error(typeof t === "function" ? t("ui.next.screen.previewFailed") : "");
+}
+
+function workspacePathAnchorSetTitle(state, error) {
+  var message = error && error.message ? error.message : String(error);
+  state.anchor.setAttribute("title", typeof t === "function" ? t("ui.next.failed", { error: message }) : message);
+}
+
+function workspacePathAnchorClearBusy(anchor) { anchor.removeAttribute("aria-busy"); }
+
+function workspacePathAnchorReportError(error) { if (typeof failed === "function") failed(error); }
 
 function workspacePathTextNodes(target) {
   var nodes = [];
@@ -174,7 +313,7 @@ function workspacePathInInlineCode(node) {
   return false;
 }
 
-function workspacePathReplaceText(textNode, root, boxId) {
+function workspacePathReplaceText(textNode, root, boxId, agentId, target) {
   var text = textNode.nodeValue, matches = workspacePathMatches(text, root, workspacePathInInlineCode(textNode));
   if (matches.length === 0) return;
   var fragment = document.createDocumentFragment(), cursor = 0;
@@ -185,8 +324,7 @@ function workspacePathReplaceText(textNode, root, boxId) {
     link.textContent = match.path;
     link.addEventListener("click", function (event) {
       event.preventDefault();
-      var agent = next.agents[chat.agentId];
-      if (agent && agent.boxId === boxId && typeof openSandboxFile === "function") openSandboxFile(match.path);
+      if (workspacePathTargetCurrent(target, agentId, boxId) && typeof openSandboxFile === "function") openSandboxFile(match.path);
     });
     fragment.appendChild(link);
     cursor = match.end;

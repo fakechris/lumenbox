@@ -553,15 +553,24 @@ export const STEPS = [
       const parent = `${root}/examples/demo`;
       const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
       c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
-      await c.page.evaluate(path => {
+      c.missingPath = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/")) + "/SKILL.md";
+      c.workspaceAgent = await c.page.evaluate(() => chat.agentId);
+      const externalReference = "https://example.test/reference";
+      await c.page.evaluate(({ path, missingPath, externalReference }) => {
         const tick = String.fromCharCode(96);
-        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: `Report: ${path} and ${tick}${path}${tick}。` }]);
+        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nExternal: [Public reference](" + externalReference + ")";
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: message }]);
         render();
-      }, c.workspacePath);
-      const link = c.page.locator(".workspace-file-path").last();
-      await link.waitFor({ state: "visible", timeout: 5000 });
+      }, { path: c.workspacePath, missingPath: c.missingPath, externalReference });
+      const artifactLink = c.page.locator("a.workspace-file-path").filter({ hasText: "Generated brief" });
+      await artifactLink.waitFor({ state: "visible", timeout: 5000 });
+      c.artifactHref = await artifactLink.getAttribute("href");
+      c.artifactPath = await artifactLink.getAttribute("aria-label");
+      const externalLink = c.page.locator('a[href="https://example.test/reference"]');
+      c.externalHref = await externalLink.getAttribute("href");
+      c.externalClass = await externalLink.getAttribute("class");
       c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
-      await link.click();
+      await artifactLink.click();
       await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
         screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path: c.workspacePath }), 15000, 100);
       c.openedWorkspacePath = await c.page.evaluate(() => screen2.preview);
@@ -571,6 +580,10 @@ export const STEPS = [
       await c.page.locator("#screen-body .files .acts button.act").click();
       c.rawPreview = await c.page.locator("#screen-body .files pre.raw").textContent();
       await c.page.locator("#screen-body .files .acts button.act").click();
+      c.downloadedFile = await c.page.evaluate(async href => {
+        const response = await fetch(href);
+        return { ok: response.ok, text: await response.text() };
+      }, c.fileActions[1]);
       const tick = String.fromCharCode(96);
       const commaMessage = [
         tick + c.commaSpacedPaths[0] + ", " + c.commaSpacedPaths[1] + tick + "。",
@@ -594,10 +607,21 @@ export const STEPS = [
         c.commaOpenedPaths.push(await c.page.evaluate(() => screen2.preview));
       }
 
-      c.missingPath = `${parent}/SKILL.md`;
-      await c.page.evaluate(path => window.openSandboxFile(path), c.missingPath);
-      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("file not found")), 15000, 100);
+      await c.page.locator("#screen-close").click();
+      await c.page.locator("a.workspace-file-path").filter({ hasText: "Missing artifact" }).click();
+      await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.previewError.includes("file not found"),
+      { boxId, path: c.missingPath }), 15000, 100);
       c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      c.missingBack = await c.page.locator("#screen-body .files button.file").textContent();
+      await c.page.locator("#screen-body .files button.file").click();
+      await until(c.page, async () => c.page.evaluate(() => screen2.preview === ""), 5000, 100);
+      await c.page.locator("#screen-close").click();
+      c.chatContextAfterMissing = await c.page.evaluate(() => ({
+        agentId: chat.agentId,
+        hasGeneratedMessage: chat.entries.some(entry => entry.role === "assistant" && entry.text.includes("Generated brief")),
+        filesClosed: !screen2.open,
+      }));
 
       await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
       await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("permission denied")), 15000, 100);
@@ -644,10 +668,14 @@ export const STEPS = [
     expect: async c => [
       ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
       ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
+      ...want(c.artifactHref === "#" && c.artifactPath === c.workspacePath, "the generated Markdown href was not intercepted for its exact Box path"),
+      ...want(c.externalHref === "https://example.test/reference" && !String(c.externalClass ?? "").includes("workspace-file-path"), "an external Markdown link was changed into a sandbox-file link"),
       ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt") && c.commaFileNames.every(name => c.seededNames.includes(name)), "synthetic Files were not present in the current Box"),
       ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
       ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
+      ...want(c.downloadedFile?.ok && c.downloadedFile.text === c.rawPreview, "the generated artifact download differs from the preview content"),
       ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
+      ...want(inc(c.missingBack, "SKILL.md") && c.chatContextAfterMissing?.agentId === c.workspaceAgent && c.chatContextAfterMissing.hasGeneratedMessage && c.chatContextAfterMissing.filesClosed, "the missing-file preview had no usable return to the same conversation"),
       ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
       ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
       ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
