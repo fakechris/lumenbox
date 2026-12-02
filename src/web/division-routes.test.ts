@@ -126,8 +126,7 @@ test("fork cancel route waits for its child turn to stop before recording cancel
       registry,
       bus,
       pendingWork: ledger,
-      boxForAgent: () => box as never,
-      jobWatch,
+      orchestrator: { boxClient: () => box as never, jobWatch },
       mayControl: () => true,
     });
     await turn;
@@ -174,8 +173,7 @@ test("an empty JobWatch after restart is not proof of exit; durable worktree is 
       registry,
       bus,
       pendingWork: ledger,
-      boxForAgent: () => box as never,
-      jobWatch,
+      orchestrator: { boxClient: () => box as never, jobWatch },
       mayControl: () => true,
     });
     assert.equal(result.status, 409);
@@ -188,8 +186,7 @@ test("an empty JobWatch after restart is not proof of exit; durable worktree is 
       registry,
       bus,
       pendingWork: ledger,
-      boxForAgent: () => box as never,
-      jobWatch,
+      orchestrator: { boxClient: () => box as never, jobWatch },
       mayControl: () => true,
     });
     assert.equal(retry.status, 409);
