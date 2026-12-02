@@ -348,7 +348,7 @@ export class Orchestrator {
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); bumped on every (re)connect
   readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.isActive(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
-  readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = new JobWatch({ observed: (job,end) => { if (end.exit_code !== undefined || end.interrupted) this.pendingWork?.commit((this.pendingWork?.open() ?? []).filter(row => row.kind === "command" && row.child === job.jobId && row.workId === job.work?.id).map(row => ({id:row.id,how:"unknown" as const,why:"Process exit observed; business result not verified"}))); }, isCancelled: id => !!this.bus.workAttention?.cancelled(id), started: job => { if (job.work) this.bus.workAttention?.hold(job.work, job.jobId); }, released: job => { if (job.work) this.bus.workAttention?.release(job.work, job.jobId); }, box: () => this.boxClient(), log: line => console.error(`[jobs] ${line}`), ended: (job, end) => noteJobEnd(this.exceptions, job, end), wake: (agentId, conversation, text, work) => this.prompt(agentId, text, undefined, { conversation, work, steerable: false, lane: "background", synthetic: true, origin: "host:jobs" }).then(() => undefined), generation: agentId => this.generations.current(this.registry.boxOf(agentId).id) });
+  readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = new JobWatch({ observed: (job,end) => { if (end.exit_code !== undefined || end.interrupted) this.pendingWork?.commit((this.pendingWork?.open() ?? []).filter(row => row.kind === "command" && row.child === job.jobId && row.workId === job.work?.id).map(row => ({id:row.id,how:"unknown" as const,why:"Process exit observed; business result not verified"}))); }, isCancelled: id => !!this.bus.workAttention?.cancelled(id), started: job => { if (job.work) this.bus.workAttention?.hold(job.work, job.jobId); }, released: job => { if (job.work) this.bus.workAttention?.release(job.work, job.jobId); }, box: this.boxClient.bind(this), log: line => console.error(`[jobs] ${line}`), ended: (job, end) => noteJobEnd(this.exceptions, job, end), wake: (agentId, conversation, text, work) => this.prompt(agentId, text, undefined, { conversation, work, steerable: false, lane: "background", synthetic: true, origin: "host:jobs" }).then(() => undefined), generation: agentId => this.generations.current(this.registry.boxOf(agentId).id) });
   /**
    * Agents whose current turn is installing a template, by the template's id (docs/29 §5.3).
    * Set around the setup prompt and cleared after it, never by the agent.
@@ -2134,6 +2134,7 @@ export class Orchestrator {
         synthetic: true, // model-text: resume
         ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
         resumeOf: { ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}), id: turn.id, attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
+          ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
           ...(turn.workId !== undefined ? { workId: turn.workId } : {}) },
         // The turn resumes in the conversation it was interrupted in: an answer to a
         // group chat's question must not surface in the team room.
@@ -2180,6 +2181,7 @@ export class Orchestrator {
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
       steerable: false,
       resumeOf: { ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}), id: turn.id, attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
+        ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
         ...(turn.workId !== undefined ? { workId: turn.workId } : {}),
         continues: true, ...(approval !== undefined ? { approval } : {}) },
     });

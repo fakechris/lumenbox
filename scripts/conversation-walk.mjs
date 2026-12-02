@@ -80,6 +80,17 @@ async function walk(lang, browser, words) {
       if (!response.ok) throw new Error(`${path}: ${response.status} ${(await response.text()).slice(0, 200)}`);
       return response.json().catch(() => ({}));
     },
+    addOtherPerson: async () => {
+      const added = await fetch(`${fixture.meta.model}/walk/add-other`, { method: "POST" });
+      if (!added.ok) throw new Error(`/walk/add-other: ${added.status} ${(await added.text()).slice(0, 200)}`);
+      const roster = await added.json();
+      await c.api("/api/principals", roster);
+    },
+    restorePersonalRoster: async () => {
+      const restored = await fetch(`${fixture.meta.model}/walk/restore-personal`, { method: "POST" });
+      if (!restored.ok) throw new Error(`/walk/restore-personal: ${restored.status} ${(await restored.text()).slice(0, 200)}`);
+      await c.api("/api/principals", await restored.json());
+    },
     turns: () => c.lastTurns,
     fetchTurns: async () => (await fetch(fixture.meta.model + "/walk/turns")).json(),
     open: async () => {

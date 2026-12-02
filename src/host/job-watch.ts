@@ -51,12 +51,32 @@ export interface JobWatchBox {
   killJob(jobId: string): Promise<unknown>;
 }
 
+export async function stopAndConfirmJob(box: JobWatchBox, jobId: string, timeoutMs = 5_000): Promise<{ confirmed: boolean; reason?: string }> {
+  let killError: string | undefined;
+  try { await box.killJob(jobId); }
+  catch (error) { killError = error instanceof Error ? error.message : String(error); }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const status = await box.waitForJob({ job_id: jobId, timeout_ms: Math.min(250, Math.max(1, deadline - Date.now())) });
+      if (!status.running) {
+        if (status.reason === "exited" && status.interrupted !== true) return { confirmed: true };
+        return { confirmed: false, reason: status.interrupted === true ? "box daemon restart left the job exit unknown" : "job exit was not confirmed" };
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return { confirmed: false, reason: `could not verify job exit: ${detail}${killError ? `; stop request failed: ${killError}` : ""}` };
+    }
+  }
+  return { confirmed: false, reason: `job remained running after stop request${killError ? `: ${killError}` : ""}` };
+}
+
 export interface JobWatchDeps {
   observed?: (job:WatchedJob,end:JobEnd) => void;
   isCancelled?: (workId: string) => boolean;
   started?: (job: WatchedJob) => void; released?: (job: WatchedJob) => void;
   /** The box the job runs on; undefined when none is connected, which ends the watch. */
-  box: () => JobWatchBox | undefined;
+  box: (agentId?: string) => JobWatchBox | undefined;
   /** Tells the agent, in its conversation, as a host message. */
   wake: (agentId: string, conversation: string, text: string, work?: WorkStamp) => Promise<void>;
   /** The current generation of the agent's box (INV-1476); absent means generations are not tracked. */
@@ -110,6 +130,8 @@ export function mergedEndsNote(notes: readonly string[]): string {
 export class JobWatch {
   private readonly open = new Map<string, WatchedJob>();
   private readonly recorded = new Map<string, RecordedEnd[]>();
+  private readonly unconfirmedStops = new Map<string, string[]>();
+  private readonly suppressedWakeConversations = new Set<string>();
   private readonly held = new Map<string, { notes: string[]; jobs: WatchedJob[]; timer: ReturnType<typeof setTimeout> }>();
 
   constructor(private readonly deps: JobWatchDeps) {}
@@ -120,7 +142,11 @@ export class JobWatch {
     const watched: WatchedJob = { ...job, startedAt: (this.deps.now ?? Date.now)(), ...(this.deps.generation !== undefined ? { generation: this.deps.generation(job.agentId) } : {}) };
     this.open.set(job.jobId, watched);
     if (watched.work && watched.onEnd === "wake") this.deps.started?.(watched);
-    void this.follow(watched).catch(error => this.deps.log(`job watch ${job.jobId}: ${error instanceof Error ? error.message : String(error)}`)).finally(() => { this.open.delete(job.jobId); this.deps.released?.(watched); });
+    void this.follow(watched).catch(error => {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
+      this.deps.log(`job watch ${job.jobId}: ${detail}`);
+    }).finally(() => { this.open.delete(job.jobId); this.deps.released?.(watched); });
   }
 
   /** How many of this agent's jobs are being watched, across its conversations (INV-1559 diagnostics). */
@@ -134,13 +160,28 @@ export class JobWatch {
   openJobs(agentId: string, conversation: string): WatchedJob[] {
     return [...this.open.values()].filter(job => job.agentId === agentId && job.conversation === conversation);
   }
+  suppressConversationWakes(agentId: string, conversation: string): void {
+    this.suppressedWakeConversations.add(`${agentId}\u0000${conversation}`);
+  }
+  noteUnconfirmedStop(agentId: string, conversation: string, detail: string): void {
+    const key = `${agentId}\u0000${conversation}`;
+    const details = this.unconfirmedStops.get(key) ?? [];
+    details.push(detail);
+    this.unconfirmedStops.set(key, details);
+  }
+  takeUnconfirmedStops(agentId: string, conversation: string): string[] {
+    const key = `${agentId}\u0000${conversation}`;
+    const details = this.unconfirmedStops.get(key) ?? [];
+    this.unconfirmedStops.delete(key);
+    return details;
+  }
   /** Ends a job nobody waits on: a command a person stopped before it became one (INV-2421). On the box itself, as the cap's kill is: its work is already settled. */
-  async kill(jobId: string): Promise<void> { await this.deps.box()?.killJob(jobId); }
+  async kill(jobId: string, agentId?: string): Promise<void> { await this.deps.box(agentId ?? this.open.get(jobId)?.agentId)?.killJob(jobId); }
   workJobs(workId: string): WatchedJob[] { return [...this.open.values()].filter(job => job.work?.id === workId); }
   async stopWorkJob(jobId: string, workId: string): Promise<StopResource> {
     const job = this.open.get(jobId), resource: StopResource = {kind:"job",id:jobId,state:"unconfirmed"};
     if (!job || job.work?.id !== workId) return {...resource, detail:"Job is no longer watched; its external state needs verification"};
-    const box = this.deps.box(); if (!box) return {...resource, detail:"Computer unavailable"};
+    const box = this.deps.box(job.agentId); if (!box) return {...resource, detail:"Computer unavailable"};
     await box.killJob(jobId);
     const status = await box.waitForJob({job_id:jobId,timeout_ms:100});
     return {...resource,agentId:job.agentId,state:status.running ? "requested" : "confirmed", detail:status.running ? "Stop requested; process exit has not been observed" : "Process exit observed"};
@@ -171,7 +212,7 @@ export class JobWatch {
     const end: JobEnd = { exit_code: ended.exit_code, interrupted: ended.interrupted, killed, tail: ended.tail };
     const how = killed ? "killed at the cap" : ended.interrupted === true ? "interrupted" : `exit ${ended.exit_code}`;
     try { this.deps.ended?.(job, end); } catch (error) { this.deps.log(`job watch ${job.jobId}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
-    if (!wakesFor(policy, job.wakeWhen, end)) {
+    if (!wakesFor(policy, job.wakeWhen, end) || this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
       const key = `${job.agentId}/${job.conversation}`;
       const list = this.recorded.get(key) ?? [];
       list.push({ ...(job.work ? {workId: job.work.id} : {}), jobId: job.jobId, command: job.command, exit_code: ended.exit_code, interrupted: ended.interrupted, killed, log_path: ended.log_path, at: (this.deps.now ?? Date.now)() });
@@ -195,9 +236,11 @@ export class JobWatch {
         this.held.delete(key);
         if (batch === undefined) { resolve(); return; }
         for (const done of batch.jobs) this.deps.released?.(done);
-        void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(batch.notes), job.work)
-          .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error instanceof Error ? error.message : String(error)}`))
-          .finally(resolve);
+        if (!this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
+          void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(batch.notes), job.work)
+            .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(resolve);
+        } else resolve();
       }, window);
       timer.unref?.();
       this.held.set(key, { notes: [note], jobs: [job], timer });
@@ -209,19 +252,29 @@ export class JobWatch {
     const now = this.deps.now ?? Date.now;
     for (;;) {
       if (job.work && this.deps.isCancelled?.(job.work.id)) { await this.stopWorkJob(job.jobId, job.work.id); return; }
-      const box = this.deps.box();
-      if (box === undefined) { this.deps.log(`job watch ${job.jobId}: no box; the agent can ask Jobs about it`); return; }
+      const box = this.deps.box(job.agentId);
+      if (box === undefined) {
+        this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} Box unavailable; exit unconfirmed`);
+        this.deps.log(`job watch ${job.jobId}: no box; the agent can ask Jobs about it`);
+        return;
+      }
       const elapsed = now() - job.startedAt;
       if (job.capped !== false && elapsed >= cap) {
         await box.killJob(job.jobId).catch(() => undefined);
         const ended = await box.waitForJob({ job_id: job.jobId, timeout_ms: 3_000 }).catch(() => undefined);
         this.deps.log(`job watch ${job.jobId}: killed at the ${Math.round(cap / 60_000)}-minute cap`);
         if (this.staleNow(job)) return;
+        if (ended === undefined || ended.interrupted === true || ended.reason !== "exited") {
+          this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} stop at cap had no recorded exit`);
+        }
         await this.settle(job, ended ?? { log_path: "(unknown)", tail: "" }, true);
         return;
       }
       const waited = await box.waitForJob({ job_id: job.jobId, timeout_ms: job.capped === false ? (this.deps.pollMs ?? POLL_MS) : Math.min(this.deps.pollMs ?? POLL_MS, cap - elapsed) });
       if (waited.running) continue;
+      if (waited.interrupted === true || waited.reason !== "exited") {
+        this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} ended without a recorded exit`);
+      }
       if (this.staleNow(job)) return;
       await this.settle(job, waited, false);
       return;

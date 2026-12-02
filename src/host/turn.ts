@@ -139,6 +139,7 @@ import {
   isForkConversation,
   PARALLEL_SAFE_TOOLS,
   PERSON_FACING_TOOLS,
+  PERSON_RESPONSE_TOOLS,
   SILENCE_TOOL,
   PARALLEL_TOOL_LIMIT,
   buildTools, toolsInBox, HOST_EXECUTION_UNAVAILABLE,
@@ -1937,12 +1938,13 @@ ${outcome.text}`;
   // A person, as opposed to the harness wearing the person's shape: a timer, a webhook, a resume and a first run all arrive as `fromId: "user"`, which is only what opens a turn.
   let personOpened = inbound.some(message => message.fromId === "user" && message.synthetic !== true);
   const cued = inbound.some(message => inboundChannel(message) === "cue"); // the host's text, set off by a person who is waiting on what it starts (INV-829)
+  let personCanAnswer = personOpened || cued || inbound.some(message => message.goal !== undefined || message.resumeOf?.personCanAnswer === true);
   /**
    * Whether the person is a party to this conversation at all: they opened this turn, or they
    * have spoken here before. False for a worker that only ever hears from teammates.
    */
   const personIsHere =
-    personOpened || cued || personHasSpoken(registry.readTranscript(agent.id, conversation) as TranscriptEntry[]);
+    personCanAnswer || personHasSpoken(registry.readTranscript(agent.id, conversation) as TranscriptEntry[]);
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
@@ -2078,6 +2080,10 @@ ${outcome.text}`;
     // be able to ask.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
     .filter(tool => !(!personIsHere && PERSON_FACING_TOOLS.has(tool.name)))
+    // Historical presence keeps the front agent's ordinary chat tools, but cannot grant a new
+    // person-response surface to a timer, webhook, listener, or resume. Use current human ingress,
+    // not silenceOffered: an unaddressed room message is still a live human turn.
+    .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
@@ -2206,6 +2212,7 @@ ${outcome.text}`;
     agentId: agent.id,
     causedBy: inbound.map(message => message.id),
     ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
+    ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
     workId, ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
@@ -2406,6 +2413,7 @@ ${outcome.text}`;
       // the turn as theirs.
       if (steered.some(message => message.fromId === "user" && message.synthetic !== true)) {
         personOpened = true;
+        personCanAnswer = true;
         silenceOffered = false;
       }
       const steerText = buildTurnPrompt(steered);
@@ -3401,11 +3409,12 @@ ${outcome.text}`;
             ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined
               ? { defaultCwd: activeFork!.worktreePath ?? activeFork!.cwd }
               : {}),
-            askUser: deps.askUser,
+            askUser: personCanAnswer ? deps.askUser : undefined,
+            personCanAnswer,
             chainHops,
-            showUI: deps.showUI, tell: deps.tell, personWaiting: personOpened && !silenceOffered,
+            showUI: deps.showUI, tell: deps.tell, personWaiting: personCanAnswer && !silenceOffered,
             askSecret: deps.askSecret,
-            handOver: deps.handOver,
+            handOver: personCanAnswer ? deps.handOver : undefined,
             docReader: deps.docReader,
             ...(deps.webFetch !== undefined ? { webFetch: deps.webFetch } : {}), ...(deps.poppyManager !== undefined ? { poppyManager: deps.poppyManager } : {}),
             skillProvenance: deps.skillProvenance, jobWatch: deps.jobWatch, verifications: deps.verifications,

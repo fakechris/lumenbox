@@ -463,6 +463,8 @@ export class AgentBus {
       synthetic?: boolean; origin?: string; // the host part that wrote it (INV-1571); implies synthetic
       /** False when the message named nobody in a room; see `InboundMessage.addressed`. */
       addressed?: boolean;
+      /** Bound for a host-generated envelope around already-limited input. */
+      maxTextLength?: number;
       /**
        * The id the message already has, when it came through a door: minted where the
        * channel message was admitted and written to `messages.jsonl` there, so the same
@@ -493,7 +495,7 @@ export class AgentBus {
       fromName: "user",
       ...(options.synthetic === true || options.origin !== undefined ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
       ...(options.addressed === false ? { addressed: false as const } : {}),
-      text: clampMessage(text, AGENT_MESSAGE_MAX_LENGTH),
+      text: clampMessage(text, options.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),

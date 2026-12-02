@@ -38,6 +38,7 @@ test("two questions in a row is the budget; the third is refused", async () => {
     const asked: string[] = [];
     const context = {
       agent: ada, registry, bus: {} as never, box: undefined,
+      personCanAnswer: true,
       askUser: async (input: { question: string }) => { asked.push(input.question); return "in the app"; },
     } as unknown as Parameters<typeof dispatchTool>[2];
     const questionTurn = (q: string) => {

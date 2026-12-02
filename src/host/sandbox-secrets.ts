@@ -30,8 +30,15 @@ export interface SandboxSecrets {
   scrub<T extends { stdout: string; stderr: string }>(result: T): T;
 }
 
+export interface SandboxConfigurationNeed {
+  /** Names the person has not granted to this agent. */
+  notGranted: string[];
+  /** Names granted on this computer only, not to the agent's sandbox. */
+  hostOnly: string[];
+}
+
 /** What the agent is told when a named secret may not be used here, or undefined when every one may. */
-export type SandboxSecretsOutcome = { ok: SandboxSecrets } | { refused: string };
+export type SandboxSecretsOutcome = { ok: SandboxSecrets } | { refused: string; configuration?: SandboxConfigurationNeed };
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
@@ -53,7 +60,12 @@ export function sandboxSecretsFor(
     return { refused: "Not run: `secret_stdin` needs a command you wait for; start it without `background`, or name the secret in `secrets` only." };
   }
   const vault = context.vault;
-  if (vault === undefined) return { refused: "Not run: there is no vault on this installation, so no secret can be given to a command." };
+  if (vault === undefined) {
+    return {
+      refused: "Not run: there is no vault on this installation, so no secret can be given to a command.",
+      configuration: { notGranted: names, hostOnly: [] },
+    };
+  }
   const caller = {
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
@@ -79,6 +91,7 @@ export function sandboxSecretsFor(
           : "",
         missing.length > 0 ? `${missing.join(", ")}: not granted to you. Ask for it with AskSecret.` : "",
       ].filter(part => part !== "").join(" "),
+      configuration: { notGranted: missing, hostOnly },
     };
   }
   // A turn that held a credential is tainted, as RunOnHost's is (INV-1309).

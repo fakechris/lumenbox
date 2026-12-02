@@ -33,7 +33,9 @@ export interface SendMessageDeps {
   /** Teammates this turn woke finish before the page looks idle. */
   settle(): Promise<void>;
   /** Told once the message is in the agent's queue: the page's `prompt` event. */
-  admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string }): void;
+  admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string; questionId?: string }): void;
+  /** An inbox answer names the pending question so stale or another person's item cannot be answered. */
+  questionAnswer?(input: { agentId: string; conversation: string; questionId: string; userId?: string }): "question-not-waiting" | "question-not-for-you" | undefined;
   failed(agentId: string, message: string): void;
   log(line: string): void;
 }
@@ -49,6 +51,7 @@ export interface SendMessage {
   surfaceAction?: unknown;
   workRelation?: unknown;
   sendNow?: boolean;
+  questionId?: string;
 }
 
 export type SendResult =
@@ -65,6 +68,10 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
   if (text === "") return { refused: "text-required", status: 400 };
   const conversation = input.conversation !== undefined && input.conversation !== "" ? input.conversation : MAIN_CONVERSATION;
   if (isForkChild(conversation)) return { refused: "fork-read-only", status: 409 }; // INV-1667
+  if (input.questionId !== undefined) {
+    const refusal = deps.questionAnswer ? deps.questionAnswer({ agentId, conversation, questionId: input.questionId, ...(input.userId !== undefined ? { userId: input.userId } : {}) }) : "question-not-waiting";
+    if (refusal) return { refused: refusal, status: refusal === "question-not-for-you" ? 403 : 409 };
+  }
   if (!(await deps.modelReady(agentId))) return { refused: "model-not-configured", status: 409 };
   const surfaceWork = input.surfaceAction ? deps.surfaceWork({ action: input.surfaceAction, text, agentId, conversation }) : undefined;
   if (surfaceWork !== undefined && "error" in surfaceWork) return { refused: "surface-work-unavailable", status: 409, vars: { reason: surfaceWork.error } };
@@ -81,7 +88,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
     let admitted = false;
     const onAdmitted = () => {
       admitted = true;
-      deps.admitted({ agentId, messageId: input.messageId, text, conversation, ...(input.userId !== undefined ? { userId: input.userId } : {}) });
+      deps.admitted({ agentId, messageId: input.messageId, text, conversation, ...(input.userId !== undefined ? { userId: input.userId } : {}), ...(input.questionId !== undefined ? { questionId: input.questionId } : {}) });
       resolve({ admitted: true, messageId: input.messageId, conversation });
     };
     void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work, onAdmitted, sendNow: input.sendNow === true })

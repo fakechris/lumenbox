@@ -205,6 +205,7 @@ test("interrupted() carries every field a resumption has to pass on", () => {
       agentId: "ada",
       about: "in a side thread",
       workId: "w9",
+      personCanAnswer: true,
       goal: { taskId: "t-goal", workId: "w9", seq: 3, personSeq: 1 },
       conversation: "feishu:oc_1",
     });
@@ -214,6 +215,7 @@ test("interrupted() carries every field a resumption has to pass on", () => {
     // and never reaches the code that resumes. A workId that did the same would make the whole
     // field a no-op that still typechecks.
     assert.equal(turn?.workId, "w9");
+    assert.equal(turn?.personCanAnswer, true, "the explicit capability survives the recovery record");
     assert.deepEqual(turn?.goal, { taskId: "t-goal", workId: "w9", seq: 3, personSeq: 1 });
     assert.equal(turn?.conversation, "feishu:oc_1");
     assert.equal(turn?.agentId, "ada");

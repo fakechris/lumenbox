@@ -118,9 +118,9 @@ export function formatForkPrompt(
     extras !== undefined &&
     (extras.worktreePath !== undefined || extras.occupancyNotice !== undefined || extras.mode === "explore");
   if (!spec.structured && !hasExtras) return spec.brief;
-  const forwarded = forwardedRequest?.trim();
+  const forwarded = forwardedRequest;
   const sections: string[] = [];
-  if (spec.structured && forwarded !== undefined && forwarded !== "") {
+  if (spec.structured && forwarded !== undefined && forwarded.trim() !== "") {
     const by = parentName !== undefined && parentName !== "" ? ` (from ${parentName})` : "";
     sections.push(`## Forwarded Request${by}\n${forwarded}`);
   }
@@ -181,14 +181,13 @@ export function extractForwardedRequest(
   );
   if (direct.length > 0) {
     return direct
-      .map(msg => `${msg.text!.trim()}${formatAttachments(msg.attachments)}`)
-      .join("\n\n")
-      .slice(0, 4000);
+      .map(msg => `${msg.text!}${formatAttachments(msg.attachments)}`)
+      .join("\n\n");
   }
   for (let i = history.length - 1; i >= 0; i--) {
     const entry = history[i];
     if (entry?.role === "user" && entry.kind === undefined && typeof entry.text === "string" && entry.text.trim() !== "") {
-      return entry.text.trim().slice(0, 4000);
+      return `${entry.text}${formatAttachments(entry.attachments)}`;
     }
   }
   return undefined;

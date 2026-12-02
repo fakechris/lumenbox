@@ -71,6 +71,8 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
   try {
     const path = join(dir, "fork-events.jsonl");
     const forks = new ForkEvents(path);
+    const forwardedRequest = `${"Preserve every user constraint from the original request. ".repeat(100)}\nFINAL CONSTRAINT: Keep PR #15 untouched.\n\nAttachments:\n- /home/box/work/shot.png`;
+    assert.ok(forwardedRequest.length > 4000, "the replay fixture crosses the former persistence cap");
     forks.spawned(
       {
         id: "pw-a",
@@ -78,11 +80,17 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
         parent: "main",
         child: "fork/main-a-1",
         brief: "Fix iOS parity",
+        mode: "execute",
+        cwd: "/work/repo",
+        worktreePath: "/work/.worktrees/pw-a",
+        worktreeBranch: "worker/pw-a",
+        worktreeRepoRoot: "/work/repo",
+        worktreeBaseRef: "main",
         title: "iOS parity check",
         scope: "Verify implemented iOS flows against Android",
         doNotTouch: ["PR #15", "src/biometric/"],
         doneWhen: "All flow tests pass",
-        forwardedRequest: "Check iOS parity and keep PR #15 untouched.",
+        forwardedRequest,
         taskId: "t10",
       },
       at(0)
@@ -101,15 +109,55 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
     const reloaded = new ForkEvents(path);
     const a = reloaded.get("pw-a")!;
     assert.equal(a.title, "iOS parity check");
+    assert.equal(a.worktreePath, "/work/.worktrees/pw-a");
+    assert.equal(a.worktreeBranch, "worker/pw-a");
+    assert.equal(a.worktreeRepoRoot, "/work/repo");
+    assert.equal(a.worktreeBaseRef, "main");
     assert.equal(a.scope, "Verify implemented iOS flows against Android");
     assert.deepEqual(a.doNotTouch, ["PR #15", "src/biometric/"]);
     assert.equal(a.doneWhen, "All flow tests pass");
-    assert.equal(a.forwardedRequest, "Check iOS parity and keep PR #15 untouched.");
+    assert.equal(a.forwardedRequest, forwardedRequest, "replay retains the full request and attachment path");
     assert.equal(a.status, "running");
     assert.ok(a.steps.some(s => s.event === "fork.steered" && s.detail === "Also check tablet layout"));
     const b = reloaded.get("pw-b")!;
     assert.equal(b.status, "cancelled");
     assert.equal(b.reason, "user changed scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("managed worktree recovery metadata survives fork-event compaction", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-events-worktree-"));
+  try {
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    for (let index = 0; index < 4000; index += 1) {
+      forks.spawned({
+        id: `pw-fill-${index}`,
+        agentId: "a1",
+        parent: "main",
+        child: `fork/main-fill-${index}`,
+        brief: "fill retained history",
+      });
+    }
+    forks.spawned({
+      id: "pw-recover",
+      agentId: "a1",
+      parent: "main",
+      child: "fork/main-recover",
+      brief: "retain recovery metadata",
+      worktreePath: "/work/.worktrees/pw-recover",
+      worktreeBranch: "worker/pw-recover",
+      worktreeRepoRoot: "/work/repo",
+      worktreeBaseRef: "main",
+    });
+
+    const recovered = new ForkEvents(path).get("pw-recover");
+    assert.deepEqual(
+      [recovered?.worktreePath, recovered?.worktreeBranch, recovered?.worktreeRepoRoot, recovered?.worktreeBaseRef],
+      ["/work/.worktrees/pw-recover", "worker/pw-recover", "/work/repo", "main"]
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
