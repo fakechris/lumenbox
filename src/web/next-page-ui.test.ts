@@ -2930,3 +2930,117 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   const cliHint = folderCard.kids.find(kid => kid.cls === "local-cli-hint");
   assert.ok(cliHint && cliHint.text === "ui.local.cliFallback", "remote folder ask card shows CLI fallback hint");
 });
+
+test("inline parallel worker pills, idle background summary bar, and right-pane Handoff Contract inspector (INV-2604)", async () => {
+  const { NEXT_FORK_JS } = await import("./next-fork-ui.ts");
+  type Fake = {
+    tag: string; cls: string; text: string; kids: Fake[]; attrs: Record<string, string>;
+    readonly childNodes: Fake[];
+    dataset: Record<string, string>; hidden: boolean; open?: boolean; disabled?: boolean;
+    value: string; type?: string; onclick?: (() => void) | null;
+    listeners: Record<string, (() => void)[]>;
+    appendChild(c: Fake): Fake;
+    replaceChildren(...c: Fake[]): void;
+    setAttribute(k: string, v: string): void;
+    addEventListener(ev: string, fn: () => void): void;
+    focus(): void;
+  };
+  const makeEl = (tag: string, cls = "", text = ""): Fake => {
+    const node: Fake = {
+      tag, cls, text, kids: [], attrs: {}, dataset: {}, hidden: false, value: "", listeners: {},
+      get childNodes() { return node.kids; },
+      appendChild(c) { node.kids.push(c); return c; },
+      replaceChildren(...c) { node.kids.length = 0; node.kids.push(...c); },
+      setAttribute(k, v) { node.attrs[k] = v; },
+      addEventListener(ev, fn) {
+        const list = node.listeners[ev] ?? [];
+        list.push(fn);
+        node.listeners[ev] = list;
+      },
+      focus() {},
+    };
+    return node;
+  };
+  const bgBar = makeEl("div", "bg-work-bar");
+  const composerInput = makeEl("textarea");
+  const posted: { url: string; body: unknown }[] = [];
+  const screen2 = { open: false, tab: "desktop" };
+  const chat = {
+    agentId: "ada", conversation: "main", live: null as null | { text: string },
+    forks: [
+      {
+        id: "pw-1", child: "fork/main-1", parent: "main", brief: "Fix iOS flows", title: "iOS flows",
+        status: "running", scope: "Verify implemented iOS flows", doNotTouch: ["PR #15"], doneWhen: "Tests pass",
+        forwardedRequest: "Check iOS parity and keep PR #15 untouched.", doing: "Running simulator",
+      },
+      {
+        id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS",
+        status: "waiting", waitingFor: "Approve simulator run", scope: "Implement missing flows",
+      },
+    ],
+  };
+  const sandbox: Record<string, unknown> = {
+    el: makeEl,
+    $: (id: string) => (id === "bg-work-bar" ? bgBar : id === "composer-text" ? composerInput : null),
+    t: (k: string, vars?: Record<string, unknown>) => (vars ? `${k}(${Object.values(vars).join(",")})` : k),
+    tCount: (k: string, n: number, vars?: Record<string, unknown>) => `${k}:${n}:${vars?.titles ?? ""}`,
+    clip: (s: string, n: number) => s.slice(0, n),
+    chat, next: { view: "chat" }, screen2,
+    watchOnly: () => false,
+    render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
+    chatTarget: () => '["ada","main"]',
+    setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
+    getJson: () => Promise.resolve([{ role: "assistant", text: "Checked 4 screens cleanly." }]),
+    postJson: (url: string, body: unknown) => { posted.push({ url, body }); return Promise.resolve({ ok: true }); },
+  };
+  const { runInNewContext } = await import("node:vm");
+  runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
+
+  // 1. Inline parallel worker strip renders both chips with status and live activity phrase.
+  const thread = makeEl("div", "thread");
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(thread);
+  const strip = thread.kids[0]!;
+  assert.equal(strip.dataset.forkStrip, "1");
+  assert.equal(strip.kids.length, 2);
+  assert.equal(strip.kids[0]!.dataset.status, "running");
+  assert.equal(strip.kids[1]!.dataset.status, "waiting");
+
+  // 2. Idle-turn background summary bar shows active runs + waiting pill + ready hint without blocking composer.
+  (sandbox.renderBackgroundForkBar as () => void)();
+  assert.equal(bgBar.hidden, false);
+  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-text" && k.text.includes("iOS flows")));
+  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-wait" && k.text.includes("1")));
+  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-hint"));
+
+  // 3. Clicking a chip opens the right-pane inspector with collapsible Handoff Contract + Stop & Guide controls.
+  strip.kids[0]!.listeners.click![0]!();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(screen2.open, true);
+  assert.equal(screen2.tab, "worker");
+  const pane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  const contract = pane.kids.find(k => k.cls === "fork-contract")!;
+  assert.equal(contract.open, true);
+  assert.ok(JSON.stringify(contract).includes("Check iOS parity and keep PR #15 untouched."));
+  assert.ok(JSON.stringify(contract).includes("PR #15"));
+  assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
+
+  // Guide action prefills main composer without adding a chat input inside the child pane.
+  const guideBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkGuide === "pw-1")!;
+  guideBtn.listeners.click![0]!();
+  assert.match(composerInput.value, /iOS flows/);
+
+  // Stop action calls POST /api/forks/cancel and transitions status to cancelled.
+  const stopBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkStop === "pw-1")!;
+  stopBtn.listeners.click![0]!();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.url, "/api/forks/cancel");
+  assert.equal(chat.forks[0]!.status, "cancelled");
+
+  // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
+  (sandbox.handleForkEvent as (ev: unknown) => boolean)({
+    type: "fork_update", agentId: "ada", conversation: "main",
+    fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done" },
+  });
+  assert.equal(bgBar.hidden, true);
+});
