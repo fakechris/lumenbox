@@ -71,6 +71,8 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
   try {
     const path = join(dir, "fork-events.jsonl");
     const forks = new ForkEvents(path);
+    const forwardedRequest = `${"Preserve every user constraint from the original request. ".repeat(100)}\nFINAL CONSTRAINT: Keep PR #15 untouched.\n\nAttachments:\n- /home/box/work/shot.png`;
+    assert.ok(forwardedRequest.length > 4000, "the replay fixture crosses the former persistence cap");
     forks.spawned(
       {
         id: "pw-a",
@@ -82,7 +84,7 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
         scope: "Verify implemented iOS flows against Android",
         doNotTouch: ["PR #15", "src/biometric/"],
         doneWhen: "All flow tests pass",
-        forwardedRequest: "Check iOS parity and keep PR #15 untouched.",
+        forwardedRequest,
         taskId: "t10",
       },
       at(0)
@@ -104,7 +106,7 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
     assert.equal(a.scope, "Verify implemented iOS flows against Android");
     assert.deepEqual(a.doNotTouch, ["PR #15", "src/biometric/"]);
     assert.equal(a.doneWhen, "All flow tests pass");
-    assert.equal(a.forwardedRequest, "Check iOS parity and keep PR #15 untouched.");
+    assert.equal(a.forwardedRequest, forwardedRequest, "replay retains the full request and attachment path");
     assert.equal(a.status, "running");
     assert.ok(a.steps.some(s => s.event === "fork.steered" && s.detail === "Also check tablet layout"));
     const b = reloaded.get("pw-b")!;

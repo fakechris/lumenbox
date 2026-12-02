@@ -199,7 +199,7 @@ export class ForkEvents {
       ...(input.scope !== undefined && input.scope !== "" ? { scope: input.scope.slice(0, 1000) } : {}),
       ...(input.doNotTouch !== undefined && input.doNotTouch.length > 0 ? { doNotTouch: input.doNotTouch.slice(0, 20) } : {}),
       ...(input.doneWhen !== undefined && input.doneWhen !== "" ? { doneWhen: input.doneWhen.slice(0, 400) } : {}),
-      ...(input.forwardedRequest !== undefined && input.forwardedRequest !== "" ? { forwardedRequest: input.forwardedRequest.slice(0, 4000) } : {}),
+      ...(input.forwardedRequest !== undefined && input.forwardedRequest !== "" ? { forwardedRequest: input.forwardedRequest } : {}),
       ...(input.mode !== undefined ? { mode: input.mode } : {}),
       ...(input.cwd !== undefined && input.cwd !== "" ? { cwd: input.cwd.slice(0, 400) } : {}),
       ...(input.worktreePath !== undefined && input.worktreePath !== "" ? { worktreePath: input.worktreePath.slice(0, 400) } : {}),

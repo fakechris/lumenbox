@@ -26,6 +26,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { WorkAttention } from "../agents/work-attention.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
@@ -35,6 +36,8 @@ import { EMPTY_REPLY_NOTE } from "../channels/strings.ts";
 import { AnswerReviewer, guestAnswerReview } from "./answer-review.ts";
 import { choosePinnedEntries, DEFAULT_POLICY, estimateRequestTokens, type HistoryEntry } from "./compaction.ts";
 import { contextTaskBlockers, newContext } from "./context-recovery.ts";
+import { ForkEvents } from "./fork-events.ts";
+import { cancelForkById } from "./fork-tool.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { goalCommand, newPursuit } from "./goal-mode.ts";
@@ -42,6 +45,7 @@ import { MemoryAdmin } from "./memory-admin.ts";
 import { chatFilesRoot, parseWakePrompt } from "./prompt.ts";
 import { replyForMessage, silenceForMessage } from "./reply.ts";
 import { retryLastAnswer } from "./retry-recovery.ts";
+import { PendingWork } from "./pending-work.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 import { ChatRoute } from "./chat-route.ts"; import { PersonReach } from "./reach-person.ts"; import { PushBudget } from "./push-budget.ts"; import { Principals, roleAtLeast } from "./principals.ts"; import { tr } from "../i18n/messages.ts";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -2193,6 +2197,88 @@ test("heavy work goes to a background fork and the front agent answers immediate
     assert.ok(landed !== undefined, `the fork reported back: ${episode.observations.filter(o => o.kind === "message").map(o => o.text?.slice(0, 40)).join(" | ")}`);
   } finally {
     episode.cleanup();
+  }
+});
+
+test("cancelling an approval-waiting fork wakes its parent after the child turn terminates (INV-2616)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-scenario-"));
+  const workAttention = new WorkAttention();
+  const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  const policy = new PolicyGate({
+    path: join(root, "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["read_file"], approvalRequiredCommands: [] },
+  });
+  let frontId = "";
+  let childConversation = "";
+  let childTurnFinished = false;
+  let parentSawCancellation = false;
+  let cancellationArrivedAfterTerminal = false;
+  let forkCalls = 0;
+
+  const episode = await runEpisode({
+    team: [{ name: "Mia" }],
+    says: [],
+    files: { "/home/box/work/status.txt": "ready" },
+    workAttention,
+    pendingWork,
+    policy,
+    onBusEvent: event => {
+      if (event.type === "turn_finished" && event.conversation === childConversation) childTurnFinished = true;
+    },
+    script: ({ system, messages }) => {
+      const serialized = JSON.stringify(messages);
+      if (/You are a fork/.test(system)) return { call: "read_file", input: { path: "/home/box/work/status.txt" } };
+      if (/cancelled and will not continue/.test(serialized)) {
+        parentSawCancellation = true;
+        cancellationArrivedAfterTerminal = childTurnFinished;
+        return { say: "The cancelled worker is terminal; I am no longer waiting for it." };
+      }
+      if (forkCalls++ === 0) {
+        return { call: "Fork", input: { background: true, briefs: [{ title: "Status check", scope: "Read the current status", done_when: "Status checked" }] } };
+      }
+      return { say: "I am waiting for the status check." };
+    },
+    drive: async ({ bus, frontId: id }) => {
+      frontId = id;
+      bus.sendFromUser(id, "Check the status and wait for the result.");
+      await bus.runExclusive(id, { userDriven: true });
+      const child = pendingWork.forks!.children(id)[0]!;
+      childConversation = child.child;
+      assert.equal(workAttention.get(id, "main")?.status, "waiting", "the parent initially waits on the active child");
+
+      const approvalDeadline = Date.now() + 5_000;
+      while (policy.pending().length === 0 && Date.now() < approvalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(policy.pending().length, 1, "the child is waiting on parent approval before cancellation");
+      const stopped = cancelForkById(
+        { agent: { id }, bus, pendingWork } as Parameters<typeof cancelForkById>[0],
+        child.id,
+        "stopped by user",
+        "main"
+      );
+      assert.ok(stopped.ok);
+
+      const terminalDeadline = Date.now() + 5_000;
+      while (!childTurnFinished && Date.now() < terminalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(childTurnFinished, true, "wait for the child's actual terminal turn event");
+      assert.equal(policy.pending().length, 0, "cancellation clears the child's pending approval");
+      assert.equal(pendingWork.forks!.get(child.id)?.status, "cancelled");
+      assert.equal(pendingWork.open().length, 0, "the pending-work record is aborted");
+
+      const wakeDeadline = Date.now() + 5_000;
+      while (!parentSawCancellation && Date.now() < wakeDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(parentSawCancellation, true, "the parent receives a cancellation outcome");
+      await bus.idle();
+    },
+  });
+
+  try {
+    assert.equal(cancellationArrivedAfterTerminal, true, "the cancellation wake follows child termination");
+    assert.equal(workAttention.get(frontId, "main")?.status, "answered", "the parent work settles instead of remaining waiting");
+    assert.match(episode.score.said.map(item => item.text).join("\n"), /cancelled worker is terminal/);
+  } finally {
+    episode.cleanup();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
