@@ -19,10 +19,19 @@ test("activity stays bounded and a live failure remains visible while collapsed 
   const ids = ["feed", "activity-panel", "activity-count", "activity-unread", "activity-retention", "task-return-feedback", "alltasks-feedback"];
   const nodes = Object.fromEntries(ids.map(id => [id, new Element()]));
   const scope = {
-    $: (id: string) => nodes[id]!, document: { createElement: () => new Element() },
+    $: (id: string) => nodes[id]!, document: { createElement: () => new Element() }, esc: (text: string) => text,
     nearBottom: (el: Element) => el.scrollHeight - el.scrollTop <= 100,
   };
-  const feed = runInNewContext(`${ACTIVITY_FEED_JS}; feed`, scope) as (html: string, cls?: string, at?: string) => void;
+  const localizedFeed = ACTIVITY_FEED_JS
+    .replace("{{ui.app.save-securely}}", "Save securely")
+    .replace("{{ui.app.dismiss}}", "Dismiss")
+    .replace("{{ui.app.hand-back-2}}", "Hand back")
+    .replace("{{ui.app.request-changed}}", "This request changed; check the latest card.")
+    .replace("{{ui.app.failed}}", "failed");
+  const { feed, feedActionError } = runInNewContext(`${localizedFeed}; ({ feed, feedActionError })`, scope) as {
+    feed: (html: string, cls?: string, at?: string) => void;
+    feedActionError: (action: string, changed: boolean) => void;
+  };
   for (let n = 0; n < 230; n++) feed("Retained entry", "err", "2026-11-01T00:00:00Z");
   assert.equal(nodes.feed!.children.length, 200);
   assert.equal(nodes["activity-retention"]!.hidden, false);
@@ -42,6 +51,17 @@ test("activity stays bounded and a live failure remains visible while collapsed 
   nodes["activity-panel"]!.visible = false;
   feed("Sending failed in narrow conversation mode", "err");
   assert.match(nodes["task-return-feedback"]!.textContent, /1 .*newErrors/, "the conversation entry must surface errors even if the expanded activity pane is hidden");
+  nodes["activity-panel"]!.visible = true;
+  nodes["activity-panel"]!.open = false;
+  feedActionError("save", true);
+  assert.equal(nodes["activity-unread"]!.textContent, "Save securely: This request changed; check the latest card.", "the collapsed Activity summary shows action-specific changed-request feedback");
+  feedActionError("dismiss", false);
+  assert.equal(nodes["activity-unread"]!.textContent, "Dismiss: failed", "an ordinary failure is shown with the action name");
+  feedActionError("handback", true);
+  assert.equal(nodes["activity-unread"]!.textContent, "Hand back: This request changed; check the latest card.", "a later action replaces the visible summary with its own feedback");
+  nodes["activity-panel"]!.open = true;
+  nodes["activity-panel"]!.handlers.get("toggle")!();
+  assert.equal(nodes["activity-unread"]!.textContent, "", "reading the Activity clears the visible action feedback");
 });
 
 

@@ -339,6 +339,7 @@ import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat, expireApproval } from "./approval-answer.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
+import { handBackPending } from "./handover-requests.ts";
 import { personActions } from "./person-actions.ts";
 import { deviceRoute } from "./device-routes.ts"; // a person's phones (INV-2214)
 import { pairingRelay, phoneRelayFor, phoneRelayRoute } from "./phone-relay.ts";
@@ -447,10 +448,10 @@ type OutboundEvent =
   /** An approval was answered, here or in a chat; the card in the thread settles. */
   | { type: "approval_settled"; id: string; agentId: string; how: "allowed" | "refused"; scope?: string }
   /** An agent asked the person for a secret by name; the page shows a card. */
-  | { type: "secret_requested"; agentId: string; agentName: string; id: string; description: string }
+  | { type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string }
   | CredentialEvent // a start that waits on a credential, and its release (INV-1666)
   /** An agent handed its desktop to the person; the page shows the instruction and a hand-back. */
-  | { type: "handover_pending"; agentId: string; agentName: string; instruction: string; reason: string }
+  | { type: "handover_pending"; id: string; agentId: string; agentName: string; instruction: string; reason: string }
   /** An imported bot's setup turn ended; `summary` says what landed (docs/29 §5.4). */
   | { type: "template_import"; agentId: string; agentName: string; summary: string; complete: boolean } | { type: "activation_progress" } // INV-2220: re-read the boxes' progress
   /** A bot staged a version of its template; the chat shows a card with what it carries. */
@@ -721,7 +722,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   /** Secrets agents asked the person for, by id; names and descriptions only. */
   const pendingSecrets = new Map<string, SecretRequest>();
   /** Desktops handed to the person, by agent. */
-  const pendingHandovers = new Map<string, { agentId: string; agentName: string; instruction: string; reason: string; work?: import("../agents/work-attention.ts").WorkStamp; conversation?: string; at: string; desktopPath?: string }>();
+  const pendingHandovers = new Map<string, { id: string; agentId: string; agentName: string; instruction: string; reason: string; work?: import("../agents/work-attention.ts").WorkStamp; conversation?: string; at: string; desktopPath?: string }>();
 
   let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
   const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
@@ -742,18 +743,20 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     askSecret: secretAsker({ pending: pendingSecrets, broadcast, toChat: input => chats?.showSurface(input), publicUrl: () => configuredPublicUrl(), log }), // one card; the chat is told where (secret-routes.ts)
     handOver: input => {
       const index = registry.tryGet(input.agentId)?.profile.displayIndex;
+      const id = randomUUID();
       // The desktop is on the agent's box, own or attached — the plain /desktop/<index> form
       // named the own box's display of that number, which is somebody else's screen.
       const boxEntry = index === undefined ? undefined : registry.boxOf(input.agentId);
       const prefix = boxEntry === undefined || boxEntry.id === registry.box.id ? `desktop/${index}` : `desktop/b/${boxEntry.id}/${index}`;
       pendingHandovers.set(input.agentId, {
         ...input,
+        id,
         at: new Date().toISOString(),
         ...(index !== undefined
           ? { desktopPath: `/${prefix}/vnc.html?autoconnect=1&resize=scale&path=${prefix}/websockify` }
           : {}),
       });
-      broadcast({ type: "handover_pending", agentId: input.agentId, agentName: input.agentName, instruction: input.instruction, reason: input.reason });
+      broadcast({ type: "handover_pending", id, agentId: input.agentId, agentName: input.agentName, instruction: input.instruction, reason: input.reason });
       return "in the app";
     },
     // Validated cards retain their original work and full redraw messages.
@@ -4203,17 +4206,16 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           if (refused()) return;
           const body = await readJson(req);
           const agentId = String(body.agent ?? "");
-          const handover = pendingHandovers.get(agentId);
-          pendingHandovers.delete(agentId);
-          if (handover === undefined) {
-            send(res, 404, apiError("desktop-not-handed-over"));
-            return;
-          }
-          orchestrator.bus.deliverSystem(
+          const outcome = handBackPending(pendingHandovers, agentId, body.id, handover => orchestrator.bus.deliverSystem(
             agentId,
             `[The person handed the desktop back to you. Continue your task — start by taking a screenshot, because the screen changed while you were not there${typeof body.note === "string" && body.note.trim() !== "" ? `. They said: ${body.note.trim().slice(0, 300)}` : ""}.]`,
             handover.conversation ?? MAIN_CONVERSATION, handover.work
-          );
+          ));
+          if (outcome === "missing") {
+            send(res, 404, apiError("desktop-not-handed-over"));
+            return;
+          }
+          if (outcome === "changed") { send(res, 409, { ...apiError("handover-changed"), agent: agentId }); return; }
           send(res, 200, { returned: true });
           return;
         }
