@@ -557,6 +557,9 @@ export const STEPS = [
       c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
       c.missingPath = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/")) + "/SKILL.md";
       c.deletedFolderPath = `${root}/examples/deleted-folder-778d/file.md`;
+      c.workBrowsingPath = `${root}/examples/legacy-47/notes.md`;
+      c.traversePath = `${root}/traverse-only-47/readable.txt`;
+      c.largeFilePath = `${root}/examples/demo/large-47.md`;
       c.workspaceAgent = await c.page.evaluate(() => chat.agentId);
       const externalReference = "https://example.test/reference";
       await c.page.evaluate(({ path, missingPath, deletedFolderPath, externalReference }) => {
@@ -626,7 +629,7 @@ export const STEPS = [
       c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
       c.missingFailure = await c.page.evaluate(() => screen2.previewFailure);
       c.missingActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
-      c.missingErrorWhiteSpace = await c.page.locator("#screen-body .files .file-error").evaluate(node => getComputedStyle(node).whiteSpace);
+      c.missingErrorWhiteSpace = await c.page.locator("#screen-body .files .why").last().evaluate(node => getComputedStyle(node).whiteSpace);
       c.missingBack = await c.page.locator("#screen-body .files button.file").textContent();
       await c.page.locator("#screen-body .files button.file").click();
       await until(c.page, async () => c.page.evaluate(() => screen2.preview === ""), 5000, 100);
@@ -717,11 +720,83 @@ export const STEPS = [
       try {
         await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
         await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied"), 15000, 100);
-        c.accessDeniedError = await c.page.locator("#screen-body .files .file-error").textContent();
+        c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
         c.accessDeniedFailure = await c.page.evaluate(() => screen2.previewFailure);
         c.accessDeniedActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
       } finally {
         await c.page.unroute("**/api/**", rejectUnreadableFile);
+      }
+
+      c.workBrowsingListingIntercepted = false;
+      const rejectLegacyBrowse = async route => {
+        const request = new URL(route.request().url());
+        const parent = c.workBrowsingPath.slice(0, c.workBrowsingPath.lastIndexOf("/"));
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === parent) {
+          c.workBrowsingListingIntercepted = true;
+          const error = c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder.";
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "work-browsing-needs-update", error, root }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectLegacyBrowse);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.workBrowsingPath);
+        await until(c.page, async () => c.page.evaluate(() => !screen2.loading && screen2.errorCode === "work-browsing-needs-update"), 15000, 100);
+        c.workBrowsingCode = await c.page.evaluate(() => screen2.errorCode);
+        c.workBrowsingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      } finally {
+        await c.page.unroute("**/api/**", rejectLegacyBrowse);
+      }
+
+      c.traverseListingIntercepted = false;
+      c.traverseFileIntercepted = false;
+      const allowTraverseOnlyRead = async route => {
+        const request = new URL(route.request().url());
+        const parent = c.traversePath.slice(0, c.traversePath.lastIndexOf("/"));
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === parent) {
+          c.traverseListingIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied", root }) });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePath) {
+          c.traverseFileIntercepted = true;
+          await route.fulfill({ status: 200, contentType: "text/plain", body: "Readable through execute-only parent" });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", allowTraverseOnlyRead);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.traversePath);
+        await until(c.page, async () => c.page.evaluate(({ path }) => screen2.preview === path && screen2.text === "Readable through execute-only parent" && !screen2.loading, { path: c.traversePath }), 15000, 100);
+        c.traversePreviewText = await c.page.evaluate(() => screen2.text);
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+        c.traverseBackErrorCode = await c.page.evaluate(() => screen2.errorCode);
+        c.traverseUpCount = await c.page.locator("#screen-body .files button.file").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(root => screen2.dir === root && !screen2.error && !screen2.loading, root), 10000, 100);
+        c.traverseReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && !screen2.error, root);
+      } finally {
+        await c.page.unroute("**/api/**", allowTraverseOnlyRead);
+      }
+
+      c.largeFileIntercepted = false;
+      const refuseLargeFile = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.largeFilePath) {
+          c.largeFileIntercepted = true;
+          await route.fulfill({ status: 413, contentType: "application/json", body: JSON.stringify({ code: "file-too-large", error: "Archive or split this file before previewing it." }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", refuseLargeFile);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.largeFilePath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-too-large"), 15000, 100);
+        c.largeFileFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.largeFileError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.largeFileActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        c.largeFileBackCount = await c.page.locator("#screen-body .files button.file").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && !screen2.loading), 5000, 100);
+        c.largeFileReturned = await c.page.evaluate(() => screen2.preview === "");
+      } finally {
+        await c.page.unroute("**/api/**", refuseLargeFile);
       }
 
       let unavailableAttempts = 0;
@@ -736,7 +811,7 @@ export const STEPS = [
       try {
         await c.page.evaluate(path => window.openSandboxFile(path), c.workspacePath);
         await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-unavailable"), 15000, 100);
-        c.offlinePreviewError = await c.page.locator("#screen-body .files .file-error").textContent();
+        c.offlinePreviewError = await c.page.locator("#screen-body .files .why").last().textContent();
         c.offlinePreviewActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
         await c.page.locator("#screen-body .files button.act").click();
         await until(c.page, async () => (await c.page.evaluate(() => screen2.previewFailure === "file-unavailable")) && unavailableAttempts >= 2, 15000, 100);
@@ -797,6 +872,9 @@ export const STEPS = [
       ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && c.deletedFolderState?.previewFailure === "file-not-found" && c.deletedFolderState?.backCount > 0 && c.deletedFolderState?.actionCount === 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
       ...want(c.unreadableFolderListingIntercepted && c.unreadableFolderState?.dir === c.unreadableFolderPath && c.unreadableFolderState?.errorCode === "file-access-denied" && c.unreadableFolderState?.upCount > 0 && c.unreadableFolderReturnedToRoot, `an unreadable folder was redirected or had no usable error/recovery: ${JSON.stringify(c.unreadableFolderState)}; returned=${c.unreadableFolderReturnedToRoot}`),
       ...want(c.unreadableFileIntercepted && c.accessDeniedFailure === "file-access-denied" && c.accessDeniedActions === 0 && !String(c.accessDeniedError).includes("/fs/download"), "an unreadable file did not show a safe permission error without preview actions"),
+      ...want(c.workBrowsingListingIntercepted && c.workBrowsingCode === "work-browsing-needs-update" && c.workBrowsingError === (c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder."), `a running old Box's version requirement was not preserved: ${JSON.stringify({ code: c.workBrowsingCode, error: c.workBrowsingError })}`),
+      ...want(c.traverseListingIntercepted && c.traverseFileIntercepted && c.traversePreviewText === "Readable through execute-only parent" && c.traverseBackErrorCode === "file-access-denied" && c.traverseUpCount > 0 && c.traverseReturnedToRoot, `a readable artifact behind a traverse-only parent was blocked or lost its listing recovery: ${JSON.stringify({ listing: c.traverseListingIntercepted, read: c.traverseFileIntercepted, text: c.traversePreviewText, error: c.traverseBackErrorCode, up: c.traverseUpCount, returned: c.traverseReturnedToRoot })}`),
+      ...want(c.largeFileIntercepted && c.largeFileFailure === "file-too-large" && c.largeFileError === c.t("ui.next.screen.fileTooLarge") && c.largeFileActions === 0 && c.largeFileBackCount > 0 && c.largeFileReturned, `an oversized artifact lost its actionable limit guidance or Back recovery: ${JSON.stringify({ intercepted: c.largeFileIntercepted, failure: c.largeFileFailure, error: c.largeFileError, actions: c.largeFileActions, back: c.largeFileBackCount, returned: c.largeFileReturned })}`),
       ...want(c.offlinePreviewAttempts >= 2 && c.offlinePreviewActions === 0 && !String(c.offlinePreviewError).includes("effect is unknown"), "an unavailable preview lacked a retry or still exposed invalid actions"),
       ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
       ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
