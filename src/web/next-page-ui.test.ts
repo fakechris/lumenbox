@@ -1673,7 +1673,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
