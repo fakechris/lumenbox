@@ -32,6 +32,9 @@ export interface WatchedQuestion {
   agentName: string;
   conversation: string;
   question: string;
+  options?: string[];
+  turnId?: string;
+  toolUseId?: string;
   /** What the agent said it would do without an answer. */
   fallback?: string;
   /** Which answer the agent leans to, in its words (INV-1651). */
@@ -132,7 +135,22 @@ export class QuestionWatch {
    * the ledger, because a question that vanished without a verdict is exactly the hole
    * this file exists to close.
    */
-  ask(input: { work?: import("../agents/work-attention.ts").WorkStamp; agentId: string; agentName: string; conversation: string; question: string; fallback?: string; recommended?: string; asker?: string; forPerson?: string; ttlMs?: number; now?: number }): { question: WatchedQuestion; superseded?: WatchedQuestion } {
+  ask(input: {
+    work?: import("../agents/work-attention.ts").WorkStamp;
+    agentId: string;
+    agentName: string;
+    conversation: string;
+    question: string;
+    options?: string[];
+    turnId?: string;
+    toolUseId?: string;
+    fallback?: string;
+    recommended?: string;
+    asker?: string;
+    forPerson?: string;
+    ttlMs?: number;
+    now?: number;
+  }): { question: WatchedQuestion; superseded?: WatchedQuestion } {
     const now = input.now ?? Date.now();
     const ttl = Math.min(QUESTION_TTL_MAX_MS, Math.max(QUESTION_TTL_MIN_MS, input.ttlMs ?? QUESTION_TTL_MS));
     const key = this.keyOf(input.agentId, input.conversation);
@@ -147,6 +165,9 @@ export class QuestionWatch {
       agentName: input.agentName,
       conversation: input.conversation,
       question: input.question,
+      ...(input.options !== undefined ? { options: [...input.options] } : {}),
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+      ...(input.toolUseId !== undefined ? { toolUseId: input.toolUseId } : {}),
       ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
       ...(input.asker !== undefined ? { asker: input.asker } : {}), ...(input.forPerson !== undefined ? { forPerson: input.forPerson } : {}),
       askedAt: now,
@@ -172,8 +193,8 @@ export class QuestionWatch {
   }
 
   /** The questions still waiting: one its person has answered is not, though the sweep settles it later (INV-2214). */
-  list(): WatchedQuestion[] {
-    return [...this.pending.values()].filter(question => !this.answered.has(question.id)).map(question => ({ ...question }));
+  list(now = Date.now()): WatchedQuestion[] {
+    return [...this.pending.values()].filter(question => question.expiresAt > now && !this.answered.has(question.id)).map(question => ({ ...question }));
   }
   cancelWork(workId: string): void {
     for (const [key, question] of this.pending) if (question.work?.id === workId) {
@@ -187,7 +208,7 @@ export class QuestionWatch {
    * through, with the identity it came from; questions put to somebody else in the same
    * room are untouched.
    */
-  noteReply(agentId: string, identity: string, questionId: string, conversation: string, now = Date.now()): WatchedQuestion[] {
+  noteReply(agentId: string, identity: string | undefined, questionId: string, conversation: string, now = Date.now()): WatchedQuestion[] {
     const hit: WatchedQuestion[] = [];
     for (const question of this.pending.values()) {
       if (question.agentId !== agentId || questionFor(question) !== identity || question.id !== questionId || question.conversation !== conversation || question.expiresAt <= now) continue;

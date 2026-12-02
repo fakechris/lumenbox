@@ -212,6 +212,7 @@ export interface ToolContext extends TellContext {
     agentId: string;
     agentName: string;
     question: string;
+    turnId?: string; toolUseId?: string;
     options?: string[];
     /** What the agent does if the person moves on without answering. */
     fallback?: string; recommended?: string; // which answer it leans to, in its words (INV-1651)
@@ -3488,6 +3489,7 @@ export async function dispatchTool(
         agentId: context.agent.id, work: context.work,
         agentName: context.agent.profile.name,
         question,
+        ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
         ...(options !== undefined && options.length > 0 ? { options } : {}),
         ...(fallback !== undefined ? { fallback } : {}), ...(typeof input.recommended === "string" && input.recommended.trim() !== "" ? { recommended: input.recommended.trim().slice(0, 200) } : {}),
         ...(typeof input.expires_in_minutes === "number" && Number.isFinite(input.expires_in_minutes) ? { expiresInMinutes: input.expires_in_minutes } : {}),

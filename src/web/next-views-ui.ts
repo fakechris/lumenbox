@@ -124,14 +124,17 @@ function settle(node, text) { node.replaceChildren(el("span", "body", text)); no
 
 function inboxRow(item) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
+  if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   body.appendChild(el("div", "title", item.title));
   body.appendChild(el("div", "why", owedText(item)));
   open.appendChild(el("span", "who", initial(item.with || item.title)));
   open.appendChild(body);
   // A row with a place goes there and nowhere else (a routine's slug can look like a work id); else it opens the work
   // when it is about work, or the conversation with the agent that asked.
-  var place = inboxPlace(item);
-  if (place) open.addEventListener("click", place.go);
+  var hasQuestion = item.kind === "question" && item.answer && item.answer.questionId;
+  var place = hasQuestion ? null : inboxPlace(item);
+  if (hasQuestion) open.addEventListener("click", function () { openInboxQuestion(item); });
+  else if (place) open.addEventListener("click", place.go);
   else if (isTask(item.ref)) open.addEventListener("click", function () { openPanel(item.ref); });
   else if (item.answer) open.addEventListener("click", function () { openChat(item.answer.agentId); });
   else if (item.kind === "verification") open.addEventListener("click", function () { window.open("/verification/" + encodeURIComponent(item.ref), "_blank", "noopener"); }); // its report page (INV-1925)
@@ -178,12 +181,19 @@ function inboxRow(item) {
     var pick = el("button", "act", option);
     pick.addEventListener("click", function () {
       acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
-      postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, text: option }).then(function () {
-        settle(node, t("ui.next.done.sent", { name: item.with || "" }));
-      }, function (error) { failed(error); render(); });
+      if (item.answer.questionId) {
+        sendQuestionAnswer(item, option, Array.prototype.slice.call(acts.querySelectorAll("button")), function () { settle(node, t("ui.next.done.sent", { name: item.with || "" })); });
+      } else {
+        postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, text: option }).then(function () {
+          settle(node, t("ui.next.done.sent", { name: item.with || "" }));
+        }, function (error) { failed(error); render(); });
+      }
     });
     acts.appendChild(pick);
   });
+  if (item.kind === "question" && item.answer && item.answer.questionId && !((item.answer.options || []).length)) {
+    under.appendChild(questionAnswerForm(item, function () { settle(node, t("ui.next.done.sent", { name: item.with || "" })); }));
+  }
   if (acts.childNodes.length) node.appendChild(acts);
   if (item.deadline) node.appendChild(el("span", "when", agoText(item.deadline)));
   // Work that waits on the person is answered on its row with the buttons its card has, and the line saying what each
@@ -195,6 +205,53 @@ function inboxRow(item) {
   if (family) under.appendChild(answer);
   node.appendChild(under);
   return node;
+}
+
+function sendQuestionAnswer(item, text, controls, onSent) {
+  var answer = String(text || "").trim();
+  if (!answer || !item.answer || !item.answer.questionId) return;
+  controls.forEach(function (control) { control.disabled = true; });
+  postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, questionId: item.answer.questionId, text: answer }).then(function () {
+    onSent();
+    refreshSoon();
+    var conversation = item.answer.conversation || "main";
+    if (chat.agentId === item.answer.agentId) {
+      if (chat.questionFocusId === item.answer.questionId) chat.questionFocusId = "";
+      if (chat.topics && chat.topics[conversation]) openTopic(conversation, true);
+      if ((chat.focus || chat.conversation || "main") === conversation) {
+        chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
+        if (next.view === "chat") loadThread();
+      }
+    }
+  }, function (error) {
+    controls.forEach(function (control) { control.disabled = false; });
+    failed(error);
+    if (error && (error.status === 403 || error.status === 409)) refreshSoon();
+  });
+}
+
+function questionAnswerForm(item, onSent) {
+  var form = el("div", "question-answer"), input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
+  input.placeholder = t("ui.next.teach.answerPlaceholder"); input.setAttribute("aria-label", input.placeholder);
+  send.type = "button";
+  send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
+  form.appendChild(input); form.appendChild(send);
+  return form;
+}
+
+function openInboxQuestion(item) {
+  var answer = item.answer || {}, conversation = answer.conversation || "main";
+  var pending = next.mine.some(function (candidate) {
+    return candidate.kind === "question" && candidate.answer && candidate.answer.questionId === answer.questionId
+      && candidate.answer.agentId === answer.agentId && (candidate.answer.conversation || "main") === conversation;
+  });
+  chat.questionFocusId = pending ? answer.questionId : "";
+  chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
+  if (conversation === "main") { chat.focus = ""; chat.focusAsked = ""; }
+  openChat(answer.agentId);
+  if (conversation !== "main") showConversation(answer.agentId, conversation);
+  else render();
+  if (!pending) { failed(new Error(t("ui.next.done.gone"))); refreshSoon(); }
 }
 
 function renderInbox(view) {

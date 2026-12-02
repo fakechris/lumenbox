@@ -10,7 +10,7 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,10 +24,11 @@ const root = resolve(process.env.WALK_ROOT ?? join(dirname(fileURLToPath(import.
 const lang = process.env.WALK_LANG === "en" ? "en" : "zh";
 const from = async (path: string) => import(pathToFileURL(join(root, path)).href);
 const { AgentRegistry } = await from("src/agents/registry.ts");
-const { Principals } = await from("src/host/principals.ts");
+const { Principals, principalsPath } = await from("src/host/principals.ts");
 const { startWebServer } = await from("src/web/server.ts");
 const { agentboxHome } = await from("src/config.ts");
 const { resolveProviderPreset } = await from("src/host/provider.ts");
+let personalRosterFile = "";
 
 new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }]);
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
@@ -121,6 +122,25 @@ const model = createServer((req, res) => {
   let raw = ""; req.on("data", c => { raw += c; });
   req.on("end", () => {
     if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
+    if (req.url === "/walk/add-other") {
+      try {
+        const path = principalsPath(), file = JSON.parse(readFileSync(path, "utf8")) as { installation?: Record<string, unknown> };
+        file.installation = { ...(file.installation ?? {}), mode: "organisation" };
+        writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+        const principals = new Principals(path);
+        principals.save([...principals.list(), { id: "other", name: "Other", role: "driver", identities: ["web:other"] }]);
+        res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ principals: principals.list() }));
+      } catch (error) { res.writeHead(500); res.end(String(error)); }
+      return;
+    }
+    if (req.url === "/walk/restore-personal") {
+      try {
+        const path = principalsPath(); writeFileSync(path, personalRosterFile, { mode: 0o600 });
+        const principals = new Principals(path);
+        res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ principals: principals.list() }));
+      } catch (error) { res.writeHead(500); res.end(String(error)); }
+      return;
+    }
     const body = JSON.parse(raw || "{}");
     answer(body).then(blocks => respond(res, body, blocks), error => { res.writeHead(500); res.end(String(error)); });
   });
@@ -184,6 +204,7 @@ const stop = await startWebServer({
   port: 0, host: "127.0.0.1", useBox: true, boxProvisioner, token: "walk", provider, shellToken: "walk-shell", desktop: true,
   onLog: (line: string) => process.stderr.write(line + "\n"), onReady: (url: string) => { base = url; },
 });
+personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask }) + "\n");
