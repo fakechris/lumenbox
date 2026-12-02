@@ -161,6 +161,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // alone; the others in the sandbox still read it in the conversation (INV-2329). Put to
   // nobody in particular, it waits on everyone who reaches its agent (web/decisions.ts).
   for (const question of input.questions) {
+    if (question.expiresAt <= now) continue;
     const putTo = questionFor(question);
     if (putTo !== undefined && !isMe(putTo)) continue;
     mine.push({
@@ -173,7 +174,7 @@ export function attentionFor(input: AttentionInput): Attention {
           : `${question.agentName} is waiting; with no answer it decides and says which way`) + (questionLeanText(question.agentName, question.recommended) !== undefined ? ` · ${questionLeanText(question.agentName, question.recommended)}` : ""), // INV-1651
       deadline: new Date(question.expiresAt).toISOString(),
       with: question.agentName, agentId: question.agentId, ...(putTo !== undefined ? { for: putTo } : {}),
-      answer: { agentId: question.agentId, conversation: question.conversation, questionId: question.id },
+      answer: { agentId: question.agentId, conversation: question.conversation, ...(question.options !== undefined ? { options: question.options } : {}), questionId: question.id },
     });
   }
 

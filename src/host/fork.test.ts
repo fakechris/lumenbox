@@ -16,6 +16,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { dispatchTool, FORK_PREFIX, MAX_FORKS } from "./tools.ts";
 import { JobWatch } from "./job-watch.ts";
 import { SEND_NOW } from "../agents/step-interrupt.ts";
+import { extractForwardedRequest } from "./fork-handoff.ts";
 
 /**
  * A bus whose turns answer with whatever the brief asked for, recording the
@@ -343,10 +344,18 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
     const { ForkEvents } = await import("./fork-events.ts");
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const originalRequest = `  1) Verify iOS flows; ${"Preserve every user constraint and verify it against the real implementation. ".repeat(100)}\nFINAL CONSTRAINT: Keep PR #15 untouched.\n`;
+    const attachments = [{ path: "/home/box/work/shot.png", name: "shot.png" }];
+    const expectedForwarded = `${originalRequest}\n\nAttachments:\n- /home/box/work/shot.png (shot.png)`;
+    const forwardedRequest = extractForwardedRequest([{ fromId: "user", text: originalRequest, attachments }]);
+    const historicalForwarded = extractForwardedRequest([], [{ role: "user", text: originalRequest, attachments }]);
+    assert.ok(originalRequest.length > 4000 && originalRequest.length < 8000, "the regression input crosses the former cap but fits the inbound bus limit");
+    assert.equal(forwardedRequest, expectedForwarded, "current inbound text and attachment path remain complete");
+    assert.equal(historicalForwarded, expectedForwarded, "history fallback retains full text and attachment path");
     const rich = {
       ...context,
       pendingWork: ledger,
-      forwardedRequest: "1) Verify iOS flows; 2) Keep PR #15 untouched.\n\nAttachments:\n- /home/box/work/shot.png",
+      forwardedRequest,
     } as typeof context;
     const result = await dispatchTool(
       "Fork",
@@ -365,6 +374,8 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
     assert.ok(!result.isError);
     assert.equal(seen.length, 1);
     assert.match(seen[0]!.text, /## Forwarded Request \(from Ada\)/);
+    assert.ok(seen[0]!.text.length > 8000, "the structured envelope grows beyond the default message limit");
+    assert.ok(seen[0]!.text.includes(expectedForwarded), "the child prompt preserves the complete source text and attachment path");
     assert.match(seen[0]!.text, /\/home\/box\/work\/shot\.png/);
     assert.match(seen[0]!.text, /## Assignment: iOS flows/);
     assert.match(seen[0]!.text, /## Do Not Touch\n- PR #15\n- biometric approval/);
@@ -373,7 +384,8 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
     assert.equal(child.title, "iOS flows");
     assert.deepEqual(child.doNotTouch, ["PR #15", "biometric approval"]);
     assert.equal(child.doneWhen, "npm test passes");
-    assert.match(child.forwardedRequest ?? "", /Keep PR #15 untouched/);
+    assert.equal(child.forwardedRequest, expectedForwarded);
+    assert.ok((child.forwardedRequest ?? "").length > 4000, "the complete forwarded request reaches the child ledger");
   } finally {
     rmSync(root, { recursive: true, force: true });
     cleanup();
@@ -445,6 +457,12 @@ test("parent can steer a running background fork idempotently and cancel it to a
     const spawned2 = await dispatchTool("Fork", { briefs: [{ title: "Cancellable", scope: "SLOW_CANCEL" }], background: true }, context);
     const cancelId = spawned2.text.match(/pw-[a-f0-9-]+/)![0]!;
     await until(() => startedSlow, "cancellable fork to start");
+    const parentCancellationNotices: string[] = [];
+    const deliverSystem = bus.deliverSystem.bind(bus);
+    bus.deliverSystem = ((...args: Parameters<typeof bus.deliverSystem>) => {
+      if (args[1].includes("cancelled and will not continue")) parentCancellationNotices.push(args[1]);
+      return deliverSystem(...args);
+    }) as typeof bus.deliverSystem;
     const stopped = new Set<string>();
     const stopOrder: string[] = [];
     const waiters = new Map<string, ((status: { running: boolean; exit_code?: number; log_path: string; tail: string; reason: string }) => void)[]>();
@@ -492,6 +510,7 @@ test("parent can steer a running background fork idempotently and cancel it to a
       assert.ok(stopOrder.indexOf("target-stop") < stopOrder.indexOf("idle-check"), "stop the watched job before waiting for the child turn to idle");
       await new Promise(resolve => setTimeout(resolve, 15));
       assert.deepEqual(woken, [], "a stop-triggered job failure must not wake a cancelled fork");
+      assert.deepEqual(parentCancellationNotices, [], "parent-tool cancellation suppresses the cancellation notification");
     } finally {
       await box.killJob("job-sibling");
     }

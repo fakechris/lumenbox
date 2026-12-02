@@ -16,6 +16,7 @@ import {
   parseActionText,
   SHOW_UI_CATALOG_ID,
   SHOW_UI_COMPONENTS,
+  showUIRequiresPerson,
   showUiCatalog,
   SurfaceLedger,
   type SurfaceRecord,
@@ -107,6 +108,7 @@ test("the tool hands the card to the host and reports where it went; a refusal i
     conversation: "main",
     registry: {} as never,
     bus: {} as never,
+    personCanAnswer: true,
     showUI: async (input: { surface: string; close?: boolean }) => {
       shown.push(input);
       return input.surface === "bad" ? { error: 'Component "Image" (root) is not in the catalog.' } : { where: "in the app" };
@@ -126,6 +128,12 @@ test("the tool hands the card to the host and reports where it went; a refusal i
   const nobody = await dispatchTool("ShowUI", { surface: "plan", components: card }, { ...(context as object), showUI: undefined } as never);
   assert.ok(nobody.isError && /nobody to show/.test(nobody.text));
   assert.ok(PERSON_FACING_TOOLS.has("ShowUI") && FORK_WITHHELD_TOOLS.has("ShowUI"));
+  assert.equal(showUIRequiresPerson({ surface: "status", components: [{ id: "root", component: "Text", text: "Working" }] }), false);
+  assert.equal(showUIRequiresPerson({ surface: "status", close: true }), false);
+  assert.equal(showUIRequiresPerson({ surface: "tabs", components: [{ id: "root", component: "Tabs" }] }), false);
+  assert.equal(showUIRequiresPerson({ surface: "form", components: [{ id: "root", component: "TextField", label: "Name" }] }), true);
+  assert.equal(showUIRequiresPerson({ surface: "approval", components: [{ id: "root", component: "Approve" }] }), true);
+  assert.equal(showUIRequiresPerson({ surface: "table", components: [{ id: "root", component: "Table", selectable: true }] }), true);
 });
 
 test("what the first live run sent is read as what it meant: `{item: [...]}` arrays unwrapped, `type` as `component` (2026-10-19)", () => {

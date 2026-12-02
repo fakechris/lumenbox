@@ -10,7 +10,7 @@ import { stopAndConfirmJob } from "./job-watch.ts";
 import { formatForkPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
-import { FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
+import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import {
   type ForkIsolation,
   type ForkMode,
@@ -21,18 +21,33 @@ import {
 } from "./worktree-isolation.ts";
 
 /** Fork ids explicitly cancelled before completion so late callbacks do not overwrite `aborted`. */
-const CANCELLED_FORKS = new Set<string>();
+interface CancelledFork {
+  notifyParent: boolean;
+  settled: Promise<void>;
+  settle: () => void;
+}
+
+const CANCELLED_FORKS = new Map<string, CancelledFork>();
 /** Recent `(forkId, normalized message)` steers for idempotent deduplication (docs/81). */
 const SEEN_STEERS = new Map<string, Set<string>>();
 /** Managed git worktrees provisioned for fork ids, retained until cleaned or discarded. */
 const FORK_WORKTREES = new Map<string, ManagedWorktree>();
 
-function rememberCancelled(id: string): void {
-  CANCELLED_FORKS.add(id);
+function rememberCancelled(id: string, notifyParent: boolean): CancelledFork {
+  let cancellation = CANCELLED_FORKS.get(id);
+  if (cancellation === undefined) {
+    let settle: () => void = () => {};
+    const settled = new Promise<void>(resolve => { settle = () => resolve(); });
+    cancellation = { notifyParent, settled, settle };
+    CANCELLED_FORKS.set(id, cancellation);
+  } else {
+    cancellation.notifyParent = notifyParent;
+  }
   if (CANCELLED_FORKS.size > 1000) {
-    const oldest = CANCELLED_FORKS.values().next().value;
+    const oldest = CANCELLED_FORKS.keys().next().value;
     if (oldest !== undefined) CANCELLED_FORKS.delete(oldest);
   }
+  return cancellation;
 }
 
 function recordSteerSeen(forkId: string, message: string): boolean {
@@ -167,6 +182,11 @@ function parentWakeMessage(
   return `${intro}${pauseHint}\n\n${text}`;
 }
 
+function parentCancelledMessage(forkId: string | undefined): string {
+  const tag = forkId !== undefined ? `${forkTag(forkId)} ` : "";
+  return `${tag}A fork you started was cancelled and will not continue. Do not wait for additional findings or invent a final result. Continue any remaining work and report only what is known.`;
+}
+
 /**
  * Cancels one fork child by its ledger id (`pw-…`) or child conversation (`fork/…`), used both
  * by `Fork({ action: "cancel" })` and by the web UI's Stop button (Stage 2).
@@ -175,14 +195,15 @@ export async function cancelForkById(
   deps: Pick<ToolContext, "agent" | "bus" | "pendingWork" | "work" | "jobWatch"> & { box?: ToolContext["box"] },
   forkRef: string,
   reason = "cancelled by parent",
-  parent?: string
+  parent?: string,
+  notifyParent = true
 ): Promise<{ ok: true; id: string; child: string; worktreeStatus?: string } | { ok: false; error: string }> {
   const target = resolveForkTarget(deps, forkRef, parent);
   if (target === undefined) return { ok: false, error: `No fork matching "${forkRef}" was found.` };
   if (target.status !== undefined && target.status !== "running" && target.status !== "waiting" && target.status !== "stuck") {
     return { ok: false, error: `${target.id} is already ${target.status}.` };
   }
-  rememberCancelled(target.id);
+  const cancellation = rememberCancelled(target.id, notifyParent);
   SEEN_STEERS.delete(target.id);
   const cancelledReason = reason.trim() || "cancelled by parent";
   const wasActive = deps.bus.isActive(deps.agent.id, target.child);
@@ -242,6 +263,7 @@ export async function cancelForkById(
   deps.pendingWork?.forks?.cancelled(target.id, cancelledReason);
   if (worktreeStatus !== undefined) deps.pendingWork?.forks?.reported(target.id, "cancelled", cancelledReason, new Date(), worktreeStatus);
   deps.pendingWork?.commit([{ id: target.id, how: "aborted", why: cancelledReason }]);
+  cancellation.settle();
   return { ok: true, id: target.id, child: target.child, ...(worktreeStatus !== undefined ? { worktreeStatus } : {}) };
 }
 
@@ -338,7 +360,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const forkId = String(input.fork_id ?? input.id ?? "").trim();
     if (forkId === "") return { text: "Fork cancel needs `fork_id`.", isError: true };
     const reason = typeof input.reason === "string" ? input.reason.trim() : "cancelled by parent";
-    const stopped = await cancelForkById(context, forkId, reason || "cancelled by parent", parent);
+    const stopped = await cancelForkById(context, forkId, reason || "cancelled by parent", parent, false);
     if (!stopped.ok) return { text: stopped.error, isError: true };
     const worktree = stopped.worktreeStatus !== undefined ? `\n[worktree ${stopped.worktreeStatus}]` : "";
     return { text: `${stopped.id}: cancelled and recorded as aborted.${worktree}` };
@@ -453,6 +475,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   const landed: (string | undefined)[] = specs.map(() => undefined);
   const hows: CommitHow[] = specs.map(() => "done");
   const handoffs: Handoff["status"][] = specs.map(() => "unstated");
+  const configurationNoticeCollectors = ids.map(id =>
+    id === undefined || input.background === true ? undefined : collectForkConfigurationNotices(context.agent.id, id)
+  );
   const runs = specs.map(async (spec, index) => {
     const conversation = children[index]!;
     const forkId = ids[index];
@@ -466,6 +491,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     try {
       const seq = context.bus.sendFromUser(context.agent.id, promptText, {
         conversation,
+        maxTextLength: promptText.length,
         ...(context.work ? { work: context.work } : {}),
         ...(context.taskBinding && context.turnId && context.workId && forkId
           ? {
@@ -554,9 +580,18 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   if (input.background === true) {
     if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child);
     for (const [index, run] of runs.entries()) {
-      void run.then(text => {
+      void run.then(async text => {
         const forkId = ids[index];
-        if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
+        const cancellation = forkId === undefined ? undefined : CANCELLED_FORKS.get(forkId);
+        if (cancellation !== undefined) {
+          await cancellation.settled;
+          if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
+          if (cancellation.notifyParent) {
+            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work);
+          }
+          return;
+        }
+        if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
         const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
         const seq = context.bus.deliverSystem(
           context.agent.id,
@@ -564,7 +599,6 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           parent,
           context.work
         );
-        if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
         if (forkId !== undefined && (seq !== undefined || context.bus.inboxless)) {
           context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late" }]);
         }
@@ -594,13 +628,22 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         ? context.bus.onSteering(context.agent.id, parent, () => resolve("steered"))
         : () => {};
   });
-  const outcome = await Promise.race([all, woken]);
-  unsubscribe();
+  let outcome: "done" | "steered";
+  try {
+    outcome = await Promise.race([all, woken]);
+  } catch (error) {
+    const notices = configurationNoticeCollectors.flatMap(collect => collect?.() ?? []);
+    for (const notice of notices) context.bus.deliverSystem(context.agent.id, notice, parent, context.work);
+    throw error;
+  } finally {
+    unsubscribe();
+  }
 
   const commitFor = (indices: readonly number[]) =>
     indices.filter(index => ids[index] !== undefined && !CANCELLED_FORKS.has(ids[index]!)).map(index => ({ id: ids[index]!, how: hows[index]! }));
 
   if (outcome === "done") {
+    const configurationNotices = configurationNoticeCollectors.flatMap(collect => collect?.() ?? []);
     const outcomes = specs.map((_, index) => (hows[index] === "failed" ? "failed" : handoffs[index] ?? "unstated"));
     const tally = (["done", "partial", "blocked", "unstated", "failed"] as const)
       .map(status => [status, outcomes.filter(h => h === status).length] as const)
@@ -622,13 +665,19 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     return {
       text:
         `${specs.length} fork${specs.length === 1 ? "" : "s"} finished (${tally}).${retry}${verdict} Their findings ` +
-        `are below; combining them is yours to do.\n\n${landed.join("\n\n")}`,
+        `are below; combining them is yours to do.\n\n${landed.join("\n\n")}` +
+        (configurationNotices.length > 0 ? `\n\n${configurationNotices.join("\n\n")}` : ""),
       commit: commitFor(specs.map((_, index) => index)),
     };
   }
 
   const finished = specs.map((_, index) => index).filter(index => landed[index] !== undefined);
   const stillRunning = specs.map((_, index) => index).filter(index => landed[index] === undefined);
+  const finishedResults = finished.map(index => {
+    const notices = configurationNoticeCollectors[index]?.() ?? [];
+    return notices.length > 0 ? `${landed[index]}\n\n${notices.join("\n\n")}` : landed[index]!;
+  });
+  const stillRunningNotices = stillRunning.flatMap(index => configurationNoticeCollectors[index]?.() ?? []);
   for (const index of stillRunning) {
     void runs[index]?.then(text => {
       const forkId = ids[index];
@@ -653,7 +702,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       `${stillRunning.map(index => index + 1).join(", ")} ${stillRunning.length === 1 ? "is" : "are"} ` +
       "still running — each will arrive here as a message when it lands. The instruction " +
       "is in your next round; read it before deciding what to do with these." +
-      (finished.length > 0 ? `\n\n${finished.map(index => landed[index]!).join("\n\n")}` : ""),
+      (stillRunningNotices.length > 0 ? `\n\n${stillRunningNotices.join("\n\n")}` : "") +
+      (finishedResults.length > 0 ? `\n\n${finishedResults.join("\n\n")}` : ""),
     commit: commitFor(finished),
   };
 }

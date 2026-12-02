@@ -19,6 +19,7 @@ import { isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VER
  * measurably under-triggers.
  */
 
+import { showUIRequiresPerson } from "./show-ui.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -129,6 +130,8 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  /** A live person opened this invocation and can answer a new request. */
+  personCanAnswer?: boolean;
   signal?: AbortSignal;
   audit?: import("./audit-context.ts").AuditContext; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   work?: import("../agents/work-attention.ts").WorkStamp; historyConversation?: string; /** Nobody asked for this turn (turn-standing.ts). */ unrequested?: boolean;
@@ -216,6 +219,7 @@ export interface ToolContext extends TellContext {
     agentId: string;
     agentName: string;
     question: string;
+    turnId?: string; toolUseId?: string;
     options?: string[];
     /** What the agent does if the person moves on without answering. */
     fallback?: string; recommended?: string; // which answer it leans to, in its words (INV-1651)
@@ -475,14 +479,71 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
 export const DESKTOP_TOOLS = new Set(["computer", "browser_open", "browser_snapshot", "browser_read", "browser_act", "browser_scroll", "browser_wait_for", "browser_pages", "browser_upload", "browser_fill_secret", "RunOperation", "HandOverDesktop"]);
 export const HOST_EXECUTION_UNAVAILABLE = "Host execution is not available on this box.";
 export const PERSON_FACING_TOOLS: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "Tell"]);
+export const PERSON_RESPONSE_TOOLS: ReadonlySet<string> = new Set(["AskUser", "HandOverDesktop"]);
+
+function createsPersonResponse(name: string, input: Record<string, unknown>): boolean {
+  return PERSON_RESPONSE_TOOLS.has(name) ||
+    (name === "AskSecret" && input.withdraw !== true) ||
+    (name === "ShowUI" && showUIRequiresPerson(input));
+}
 
 export function isForkConversation(conversation: string | undefined): boolean {
   return (conversation ?? "").startsWith(FORK_PREFIX);
 }
 
-import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
+import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
 import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
+
+const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
+
+export function collectForkConfigurationNotices(agentId: string, forkId: string): () => string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices: string[] = [];
+  FORK_CONFIGURATION_NOTICES.set(key, notices);
+  return () => {
+    if (FORK_CONFIGURATION_NOTICES.get(key) !== notices) return [];
+    FORK_CONFIGURATION_NOTICES.delete(key);
+    return notices.splice(0);
+  };
+}
+
+export function takeForkConfigurationNotices(agentId: string, forkId: string): string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices = FORK_CONFIGURATION_NOTICES.get(key) ?? [];
+  FORK_CONFIGURATION_NOTICES.delete(key);
+  return notices;
+}
+
+function notifyParentOfSandboxConfiguration(context: ToolContext, configuration: SandboxConfigurationNeed): boolean {
+  if (!isForkConversation(context.conversation)) return false;
+  const fork = context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation!);
+  if (fork === undefined || fork.status !== "running") return false;
+  const detail = [
+    ...(configuration.notGranted.length > 0 ? [`not granted: ${configuration.notGranted.join(", ")}`] : []),
+    ...(configuration.hostOnly.length > 0 ? [`host-only: ${configuration.hostOnly.join(", ")}`] : []),
+  ].join("; ");
+  if (detail === "") return false;
+  const notice =
+    `A worker configuration request is blocked in fork ${fork.id}. Unavailable sandbox entries: ${detail}. ` +
+    "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
+    "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.";
+  const key = `${context.agent.id}\0${fork.id}`;
+  const collector = FORK_CONFIGURATION_NOTICES.get(key);
+  if (collector !== undefined) collector.push(notice);
+  else context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
+  return true;
+}
+
+function forkSandboxConfigurationRefusal(context: ToolContext, configuration: SandboxConfigurationNeed): string {
+  const detail = [
+    ...configuration.notGranted.map(name => `${name} is not granted to this worker`),
+    ...configuration.hostOnly.map(name => `${name} is not granted to this worker's sandbox`),
+  ].join("; ");
+  const notified = notifyParentOfSandboxConfiguration(context, configuration);
+  return `Not run. ${detail}. ${notified ? "The host notified your parent with names only." : "Report the missing configuration to your parent."} ` +
+    "Do not ask the person directly or include credential values.";
+}
 
 /**
  * How many forks one call may open.
@@ -2494,6 +2555,10 @@ export async function dispatchTool(
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
+  const forkRefusal = isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork";
+  if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
+    return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
+  }
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
@@ -2693,7 +2758,12 @@ export async function dispatchTool(
       const box = requireBox(context);
       // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
       const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
-      if (held !== undefined && "refused" in held) return { text: held.refused, isError: true };
+      if (held !== undefined && "refused" in held) {
+        if (held.configuration !== undefined && isForkConversation(context.conversation)) {
+          return { text: forkSandboxConfigurationRefusal(context, held.configuration), isError: true };
+        }
+        return { text: held.refused, isError: true };
+      }
       const secrets = held?.ok, stdinName = secrets?.stdin;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
@@ -3313,6 +3383,7 @@ export async function dispatchTool(
         agentId: context.agent.id, work: context.work,
         agentName: context.agent.profile.name,
         question,
+        ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
         ...(options !== undefined && options.length > 0 ? { options } : {}),
         ...(fallback !== undefined ? { fallback } : {}), ...(typeof input.recommended === "string" && input.recommended.trim() !== "" ? { recommended: input.recommended.trim().slice(0, 200) } : {}),
         ...(typeof input.expires_in_minutes === "number" && Number.isFinite(input.expires_in_minutes) ? { expiresInMinutes: input.expires_in_minutes } : {}),
