@@ -1442,10 +1442,10 @@ test("a turn's process is one line saying how long it took, a teammate's message
 test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
   const item = { kind: "question", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" } };
   const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", questionFocusId: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
-  const opened: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
+  const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
   const openInboxQuestion = pageFunction("openInboxQuestion", {
     next, chat,
-    openChat: (agentId: string) => opened.push("agent " + agentId),
+    openChat: (agentId: string) => { opened.push("agent " + agentId); focusAtOpen.push(chat.focus); },
     showConversation: (agentId: string, conversation: string) => opened.push(`conversation ${agentId}/${conversation}`),
     render: () => opened.push("render"),
     failed: (error: unknown) => failed.push(error), refreshSoon: () => opened.push("refresh"),
@@ -1453,6 +1453,7 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   }) as (question: typeof item) => void;
   openInboxQuestion(item);
   assert.deepEqual(opened, ["agent ada", "conversation ada/feishu-oc_7"]);
+  assert.deepEqual(focusAtOpen, ["feishu-oc_7"], "the target conversation is set before openChat renders the pending question");
   assert.equal(chat.questionFocusId, "q-7");
   assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
   chat.loadedFor = "ada"; chat.entries = ["old"];

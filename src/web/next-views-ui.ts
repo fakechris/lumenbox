@@ -248,6 +248,7 @@ function openInboxQuestion(item) {
   chat.questionFocusId = pending ? answer.questionId : "";
   chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
   if (conversation === "main") { chat.focus = ""; chat.focusAsked = ""; }
+  else { chat.focus = conversation; chat.focusAsked = ""; }
   openChat(answer.agentId);
   if (conversation !== "main") showConversation(answer.agentId, conversation);
   else render();

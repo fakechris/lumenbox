@@ -197,7 +197,6 @@ function focusTopic(view) {
     return false;
   }
   if (!chat.topics[id]) openTopic(id, true);
-  else if (chat.topics[id].entries) { chat.focus = ""; chat.focusAsked = ""; }
   node.scrollIntoView({ block: "start" });
   return true;
 }

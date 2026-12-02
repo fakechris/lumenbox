@@ -502,7 +502,11 @@ function renderThread(view) {
   }
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
-  if (focusTopic(view)) { focusQuestion(view); return; }
+  if (focusTopic(view)) {
+    focusQuestion(view);
+    if (!chat.questionFocusId) { chat.focus = ""; chat.focusAsked = ""; }
+    return;
+  }
   if (focusQuestion(view)) return;
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
   if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
@@ -515,7 +519,10 @@ function focusQuestion(view) {
   if (!questionWaits(chat.questionFocusId, chat.agentId, chat.focus || chat.conversation)) { chat.questionFocusId = ""; refreshSoon(); return false; }
   var target = Array.prototype.filter.call(view.querySelectorAll("[data-question-id]"), function (node) { return node.dataset.questionId === chat.questionFocusId; })[0];
   if (!target) return false;
-  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
+  if (typeof target.scrollIntoView === "function") {
+    target.scrollIntoView({ block: "center" });
+    next.scrollTop = view.scrollTop; next.atEnd = false; chat.jump = false;
+  }
   chat.questionFocusId = "";
   return true;
 }

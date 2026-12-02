@@ -146,7 +146,20 @@ export const STEPS = [
   {
     name: "the agent asks with AskUser: the question is in the thread and Needs you says 1",
     act: async c => {
-      await c.send(c.w.ask); await until(c.page, async () => (await c.seen()).asks.length > 0, 15000); await c.idle();
+      c.questionTopic = "inbox-long-topic";
+      c.questionTopicMessages = [];
+      for (let index = 0; index < 12; index++) {
+        const text = c.lang === "zh" ? `之前的对话 ${index + 1}` : `Earlier exchange ${index + 1}`;
+        if (index === 0) c.questionTopicFirstLine = text;
+        await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text }); c.said.push(text); c.questionTopicMessages.push(text); await c.idle();
+      }
+      await c.addOtherPerson();
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.ask }); c.said.push(c.w.ask); c.questionTopicMessages.push(c.w.ask);
+      await until(c.page, async () => (await c.seen()).needsText, 15000, 50); await c.idle();
+      for (let index = 0; index < 10; index++) {
+        const text = c.lang === "zh" ? `其他人后来的消息 ${index + 1}` : `Other's later message ${index + 1}`;
+        await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text }, { "x-agentbox-user": "web:other" }); c.said.push(text); c.questionTopicMessages.push(text); await c.idle();
+      }
       const needs = c.page.locator("#needs"); await needs.waitFor({ state: "visible", timeout: 15000 }); await needs.click();
       const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
       c.questionId = await row.getAttribute("data-question-id");
@@ -154,17 +167,21 @@ export const STEPS = [
       await row.locator(".open").click();
       const card = c.page.locator(`.ask[data-question-id="${c.questionId}"]`);
       await card.waitFor({ state: "visible", timeout: 10000 });
+      await c.page.waitForTimeout(300);
+      const cardBox = await card.boundingBox(), viewBox = await c.page.locator("#view").boundingBox();
+      c.questionCardLandingBox = { card: cardBox, view: viewBox };
+      c.questionCardOnLanding = Boolean(cardBox && viewBox && cardBox.y + cardBox.height > viewBox.y && cardBox.y < viewBox.y + viewBox.height);
     },
     expect: async (c, seen) => [...want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
-      ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id")],
+      ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id"),
+      ...want(c.questionCardOnLanding, `Inbox opened the topic but left its pending question outside the viewport: ${JSON.stringify(c.questionCardLandingBox)}`)],
     needs: 1,
   },
   {
     name: "another person's later message leaves the intended person's question visible",
     act: async c => {
-      await c.addOtherPerson();
-      await c.api("/api/prompt", { agent: c.meta.agent, conversation: "main", text: c.w.crossPerson }, { "x-agentbox-user": "web:other" });
-      c.said.push(c.w.crossPerson);
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.crossPerson }, { "x-agentbox-user": "web:other" });
+      c.said.push(c.w.crossPerson); c.questionTopicMessages.push(c.w.crossPerson);
       await c.idle();
       await c.restorePersonalRoster();
     },
@@ -180,12 +197,22 @@ export const STEPS = [
       const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
       await row.locator(".question-answer textarea").fill(c.w.askAnswer);
       await row.locator(".question-answer button").click();
-      c.said.push(c.w.askAnswer);
+      c.said.push(c.w.askAnswer); c.questionTopicMessages.push(c.w.askAnswer);
       c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at;
       await c.page.locator("#agents .agent", { hasText: "Ada" }).first().click(); await c.idle();
+      const topic = c.page.locator(`[data-topic="${c.questionTopic}"]`);
+      await until(c.page, async () => {
+        const body = topic.locator(".topic-body");
+        if (!(await body.count())) return false;
+        c.questionTopicText = await body.innerText();
+        return inc(c.questionTopicText, c.w.askAnswer) && inc(c.questionTopicText, c.s.regionDone);
+      }, 15000, 50);
+      await topic.locator(".topic-foot button").click();
+      await until(c.page, async () => (await topic.locator(".topic-body").count()) === 0, 5000, 50);
+      c.said = c.said.filter(text => !c.questionTopicMessages.includes(text) || text === c.questionTopicFirstLine);
     },
     expect: async (c, seen) => [...want(c.cleared && c.clearedIn <= 1500, `Needs you ${c.cleared ? `cleared after ${c.clearedIn} ms` : "was still shown after 5 s"}`),
-      ...want(inc(seen.visible, c.s.regionDone), `no "${c.s.regionDone}" after the answer`)],
+      ...want(inc(c.questionTopicText, c.s.regionDone), `the topic omitted the agent's reply after the answer: ${JSON.stringify(c.questionTopicText)}`)],
     needs: 0,
     note: c => `cleared ${c.clearedIn} ms after sending`,
   },
