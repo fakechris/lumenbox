@@ -194,12 +194,14 @@ function secretAskSend(key, rows, body, values, saved) {
   postJson("/api/secrets/requests/answer", body).then(function () {
     secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards(true);
   }, function (error) {
-    if (!secretAsks.saving[key]) return;
     if (error && error.status === 409) {
+      toast(t("ui.next.ask.requestChanged"));
+      if (!secretAsks.saving[key]) return;
       secretAsks.preserved.push({ key: key, values: values.filter(function (item) { return item.value !== ""; }) });
-      toast(t("ui.next.ask.requestChanged")); loadCards(true);
+      loadCards(true);
       return;
     }
+    if (!secretAsks.saving[key]) return;
     delete secretAsks.saving[key];
     secretAsks.errors[key] = true;
     values.forEach(function (item) {
