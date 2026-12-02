@@ -117,6 +117,7 @@ import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
 import { interruptedCommand, interruptedWait, unlessStopped } from "./stop.ts";
+import { stopAndConfirmJob } from "./job-watch.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
 import { fetchXPost, XResolversUnavailable, xStatusRef } from "./x-post.ts";
 
@@ -490,9 +491,59 @@ export function isForkConversation(conversation: string | undefined): boolean {
   return (conversation ?? "").startsWith(FORK_PREFIX);
 }
 
-import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
+import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
 import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
+
+const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
+
+export function collectForkConfigurationNotices(agentId: string, forkId: string): () => string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices: string[] = [];
+  FORK_CONFIGURATION_NOTICES.set(key, notices);
+  return () => {
+    if (FORK_CONFIGURATION_NOTICES.get(key) !== notices) return [];
+    FORK_CONFIGURATION_NOTICES.delete(key);
+    return notices.splice(0);
+  };
+}
+
+export function takeForkConfigurationNotices(agentId: string, forkId: string): string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices = FORK_CONFIGURATION_NOTICES.get(key) ?? [];
+  FORK_CONFIGURATION_NOTICES.delete(key);
+  return notices;
+}
+
+function notifyParentOfSandboxConfiguration(context: ToolContext, configuration: SandboxConfigurationNeed): boolean {
+  if (!isForkConversation(context.conversation)) return false;
+  const fork = context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation!);
+  if (fork === undefined || fork.status !== "running") return false;
+  const detail = [
+    ...(configuration.notGranted.length > 0 ? [`not granted: ${configuration.notGranted.join(", ")}`] : []),
+    ...(configuration.hostOnly.length > 0 ? [`host-only: ${configuration.hostOnly.join(", ")}`] : []),
+  ].join("; ");
+  if (detail === "") return false;
+  const notice =
+    `A worker configuration request is blocked in fork ${fork.id}. Unavailable sandbox entries: ${detail}. ` +
+    "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
+    "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.";
+  const key = `${context.agent.id}\0${fork.id}`;
+  const collector = FORK_CONFIGURATION_NOTICES.get(key);
+  if (collector !== undefined) collector.push(notice);
+  else context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
+  return true;
+}
+
+function forkSandboxConfigurationRefusal(context: ToolContext, configuration: SandboxConfigurationNeed): string {
+  const detail = [
+    ...configuration.notGranted.map(name => `${name} is not granted to this worker`),
+    ...configuration.hostOnly.map(name => `${name} is not granted to this worker's sandbox`),
+  ].join("; ");
+  const notified = notifyParentOfSandboxConfiguration(context, configuration);
+  return `Not run. ${detail}. ${notified ? "The host notified your parent with names only." : "Report the missing configuration to your parent."} ` +
+    "Do not ask the person directly or include credential values.";
+}
 
 /**
  * How many forks one call may open.
@@ -2707,7 +2758,12 @@ export async function dispatchTool(
       const box = requireBox(context);
       // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
       const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
-      if (held !== undefined && "refused" in held) return { text: held.refused, isError: true };
+      if (held !== undefined && "refused" in held) {
+        if (held.configuration !== undefined && isForkConversation(context.conversation)) {
+          return { text: forkSandboxConfigurationRefusal(context, held.configuration), isError: true };
+        }
+        return { text: held.refused, isError: true };
+      }
       const secrets = held?.ok, stdinName = secrets?.stdin;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
@@ -2750,7 +2806,24 @@ export async function dispatchTool(
         .then(done => (done === undefined || secrets === undefined ? done : secrets.scrub(done)));
       // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
       if (result === undefined) {
-        void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
+        if (!context.conversation?.startsWith(FORK_PREFIX)) {
+          void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id, context.agent.id)).catch(() => undefined);
+          return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+        }
+        try {
+          const late = await running;
+          if (late.still_running !== undefined) {
+            const stopped = await stopAndConfirmJob(box, late.still_running.job_id);
+            if (!stopped.confirmed) {
+              context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, stopped.reason ?? "job exit was not confirmed");
+              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "failed" };
+            }
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, `foreground command outcome is unknown: ${detail}`);
+          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "failed" };
+        }
         return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).

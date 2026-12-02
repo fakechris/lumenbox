@@ -14,6 +14,9 @@ import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { dispatchTool, FORK_PREFIX, MAX_FORKS } from "./tools.ts";
+import { JobWatch } from "./job-watch.ts";
+import { SEND_NOW } from "../agents/step-interrupt.ts";
+import { extractForwardedRequest } from "./fork-handoff.ts";
 
 /**
  * A bus whose turns answer with whatever the brief asked for, recording the
@@ -341,10 +344,18 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
     const { ForkEvents } = await import("./fork-events.ts");
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
     ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    const originalRequest = `  1) Verify iOS flows; ${"Preserve every user constraint and verify it against the real implementation. ".repeat(100)}\nFINAL CONSTRAINT: Keep PR #15 untouched.\n`;
+    const attachments = [{ path: "/home/box/work/shot.png", name: "shot.png" }];
+    const expectedForwarded = `${originalRequest}\n\nAttachments:\n- /home/box/work/shot.png (shot.png)`;
+    const forwardedRequest = extractForwardedRequest([{ fromId: "user", text: originalRequest, attachments }]);
+    const historicalForwarded = extractForwardedRequest([], [{ role: "user", text: originalRequest, attachments }]);
+    assert.ok(originalRequest.length > 4000 && originalRequest.length < 8000, "the regression input crosses the former cap but fits the inbound bus limit");
+    assert.equal(forwardedRequest, expectedForwarded, "current inbound text and attachment path remain complete");
+    assert.equal(historicalForwarded, expectedForwarded, "history fallback retains full text and attachment path");
     const rich = {
       ...context,
       pendingWork: ledger,
-      forwardedRequest: "1) Verify iOS flows; 2) Keep PR #15 untouched.\n\nAttachments:\n- /home/box/work/shot.png",
+      forwardedRequest,
     } as typeof context;
     const result = await dispatchTool(
       "Fork",
@@ -363,6 +374,8 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
     assert.ok(!result.isError);
     assert.equal(seen.length, 1);
     assert.match(seen[0]!.text, /## Forwarded Request \(from Ada\)/);
+    assert.ok(seen[0]!.text.length > 8000, "the structured envelope grows beyond the default message limit");
+    assert.ok(seen[0]!.text.includes(expectedForwarded), "the child prompt preserves the complete source text and attachment path");
     assert.match(seen[0]!.text, /\/home\/box\/work\/shot\.png/);
     assert.match(seen[0]!.text, /## Assignment: iOS flows/);
     assert.match(seen[0]!.text, /## Do Not Touch\n- PR #15\n- biometric approval/);
@@ -371,7 +384,8 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
     assert.equal(child.title, "iOS flows");
     assert.deepEqual(child.doNotTouch, ["PR #15", "biometric approval"]);
     assert.equal(child.doneWhen, "npm test passes");
-    assert.match(child.forwardedRequest ?? "", /Keep PR #15 untouched/);
+    assert.equal(child.forwardedRequest, expectedForwarded);
+    assert.ok((child.forwardedRequest ?? "").length > 4000, "the complete forwarded request reaches the child ledger");
   } finally {
     rmSync(root, { recursive: true, force: true });
     cleanup();
@@ -443,15 +457,100 @@ test("parent can steer a running background fork idempotently and cancel it to a
     const spawned2 = await dispatchTool("Fork", { briefs: [{ title: "Cancellable", scope: "SLOW_CANCEL" }], background: true }, context);
     const cancelId = spawned2.text.match(/pw-[a-f0-9-]+/)![0]!;
     await until(() => startedSlow, "cancellable fork to start");
-    const cancelled = await dispatchTool("Fork", { action: "cancel", fork_id: cancelId, reason: "no longer needed" }, context);
-    assert.ok(!cancelled.isError);
-    assert.match(cancelled.text, /cancelled and recorded as aborted/);
-    await until(() => abortedSlow, "cancelled fork abort signal");
-    assert.equal(ledger.forks.get(cancelId)?.status, "cancelled");
-    assert.equal(ledger.forks.get(cancelId)?.reason, "no longer needed");
-    assert.equal(ledger.open().some(item => item.id === cancelId), false, "committed aborted in pending-work");
+    const parentCancellationNotices: string[] = [];
+    const deliverSystem = bus.deliverSystem.bind(bus);
+    bus.deliverSystem = ((...args: Parameters<typeof bus.deliverSystem>) => {
+      if (args[1].includes("cancelled and will not continue")) parentCancellationNotices.push(args[1]);
+      return deliverSystem(...args);
+    }) as typeof bus.deliverSystem;
+    const stopped = new Set<string>();
+    const stopOrder: string[] = [];
+    const waiters = new Map<string, ((status: { running: boolean; exit_code?: number; log_path: string; tail: string; reason: string }) => void)[]>();
+    const woken: string[] = [];
+    const box = {
+      killJob: async (jobId: string) => {
+        stopped.add(jobId);
+        if (jobId === "job-target") stopOrder.push("target-stop");
+        for (const resolve of waiters.get(jobId) ?? []) resolve({ running: false, exit_code: 137, log_path: "", tail: "", reason: "exited" });
+      },
+      waitForJob: async ({ job_id }: { job_id: string }) => {
+        if (stopped.has(job_id)) return { running: false, exit_code: 137, log_path: "", tail: "", reason: "exited" };
+        return new Promise<{ running: boolean; exit_code?: number; log_path: string; tail: string; reason: string }>(resolve => {
+          waiters.set(job_id, [...(waiters.get(job_id) ?? []), resolve]);
+        });
+      },
+    };
+    const jobWatch = new JobWatch({ box: () => box, wake: async (_id, conversation) => { woken.push(conversation); }, log: () => {}, mergeMs: 5 });
+    context.box = box as never;
+    context.jobWatch = jobWatch;
+    const targetChild = ledger.forks!.get(cancelId)!.child;
+    let cancellingTarget = false;
+    const isActive = bus.isActive.bind(bus);
+    bus.isActive = ((id: string, conversation?: string) => {
+      if (cancellingTarget && id === agent.id && conversation === targetChild) stopOrder.push("idle-check");
+      return isActive(id, conversation);
+    }) as typeof bus.isActive;
+    const cancelConversation = bus.cancelConversation.bind(bus);
+    bus.cancelConversation = ((id: string, conversation: string) => {
+      if (id === agent.id && conversation === targetChild) cancellingTarget = true;
+      return cancelConversation(id, conversation);
+    }) as typeof bus.cancelConversation;
+    jobWatch.watch({ agentId: agent.id, conversation: targetChild, jobId: "job-target", command: "sleep 60" });
+    jobWatch.watch({ agentId: agent.id, conversation: "fork/sibling", jobId: "job-sibling", command: "sleep 60", onEnd: "record" });
+    try {
+      const cancelled = await dispatchTool("Fork", { action: "cancel", fork_id: cancelId, reason: "no longer needed" }, context);
+      assert.ok(!cancelled.isError);
+      assert.match(cancelled.text, /cancelled and recorded as aborted/);
+      await until(() => abortedSlow, "cancelled fork abort signal");
+      assert.equal(ledger.forks.get(cancelId)?.status, "cancelled");
+      assert.equal(ledger.forks.get(cancelId)?.reason, "no longer needed");
+      assert.equal(ledger.open().some(item => item.id === cancelId), false, "committed aborted in pending-work");
+      assert.deepEqual([...stopped], ["job-target"], "cancellation stops only the target fork's watched job");
+      assert.equal(jobWatch.openJobs(agent.id, "fork/sibling").length, 1, "sibling job remains watched");
+      assert.ok(stopOrder.indexOf("target-stop") < stopOrder.indexOf("idle-check"), "stop the watched job before waiting for the child turn to idle");
+      await new Promise(resolve => setTimeout(resolve, 15));
+      assert.deepEqual(woken, [], "a stop-triggered job failure must not wake a cancelled fork");
+      assert.deepEqual(parentCancellationNotices, [], "parent-tool cancellation suppresses the cancellation notification");
+    } finally {
+      await box.killJob("job-sibling");
+    }
   } finally {
     releaseGate();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a foreground job adopted after cancellation is stopped and its exit is confirmed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-adoption-race-"));
+  try {
+    const registry = new AgentRegistry(root);
+    const agent = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    let stopped = false;
+    let waits = 0;
+    const box = {
+      exec: async () => {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { stdout: "", stderr: "", exit_code: 0, still_running: { job_id: "job-adopted", pid: 1, log_path: "disposable" } };
+      },
+      killJob: async (jobId: string) => { assert.equal(jobId, "job-adopted"); stopped = true; },
+      waitForJob: async () => {
+        waits += 1;
+        if (!stopped) await new Promise(resolve => setTimeout(resolve, 10));
+        return { running: !stopped, log_path: "disposable", tail: "", reason: stopped ? "exited" : "running" };
+      },
+    };
+    const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+    const controller = new AbortController();
+    const context = { agent, registry, bus, box, jobWatch, signal: controller.signal, conversation: "fork/main-adoption" } as never;
+    const foreground = dispatchTool("bash", { command: "sleep 60" }, context);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    controller.abort(SEND_NOW);
+    const outcome = await foreground;
+    assert.ok(outcome.isError);
+    assert.equal(stopped, true, "the late Box adoption result is killed before the fork turn exits");
+    assert.ok(waits > 0, "exit is checked after the stop request");
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

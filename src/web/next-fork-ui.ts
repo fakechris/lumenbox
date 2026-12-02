@@ -39,6 +39,9 @@ export const NEXT_FORK_CSS = `
 .bg-work-wait { flex: none; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
 .bg-work-hint { flex: none; font-size: 11.5px; color: var(--muted); }
 .fork-pane { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; height: 100%; }
+@media (max-width: 720px) {
+  .screen:not([hidden]):has(.fork-pane) { z-index: 4; }
+}
 .fork-pane-head { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .fork-pane-top { display: flex; align-items: center; gap: 8px; }
 .fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -62,7 +65,7 @@ export const NEXT_FORK_CSS = `
 `;
 
 export const NEXT_FORK_JS = `
-var forkUi = { selectedId: "", entries: [], loading: false, request: 0, stopping: {}, liveDoing: {} };
+var forkUi = { selectedId: "", entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
 
 function forkDoingText(value) {
   if (!value) return "";
@@ -72,6 +75,24 @@ function forkDoingText(value) {
 
 function forkActive(fork) {
   return !!fork && (fork.status === "running" || fork.status === "waiting");
+}
+
+function forkCanGuide(fork) {
+  return !!fork && fork.status !== "done" && fork.status !== "cancelled" && fork.status !== "dropped";
+}
+
+function forkVisibleText(value) {
+  var text = typeof value === "string" ? value.trim() : "";
+  var marker = /(?:^|\\n)HANDOFF: (\\{[^\\r\\n]*\\})[ \\t]*$/.exec(text);
+  if (!marker) return text;
+  try {
+    var handoff = JSON.parse(marker[1]);
+    if (!handoff || typeof handoff !== "object" || Array.isArray(handoff) ||
+        (handoff.status !== "done" && handoff.status !== "partial" && handoff.status !== "blocked")) return text;
+  } catch (_) {
+    return text;
+  }
+  return text.slice(0, marker.index).trimEnd();
 }
 
 function forkStatusLabel(status) {
@@ -145,15 +166,68 @@ function renderForkChip(fork) {
   return btn;
 }
 
+function forkSpawnResultContains(result, forkId) {
+  if (typeof result !== "string" || !/^Started \\d+ forks? in the background\\./.test(result)) return false;
+  var ids = /Fork IDs \\(for steer\\/cancel\\): ([\\s\\S]*?) Each reports here as a message when it lands\\./.exec(result);
+  if (!ids) return false;
+  var token = String(forkId) + " (", index = ids[1].indexOf(token);
+  return index === 0 || (index > 0 && ids[1].slice(0, index).trimEnd().endsWith(","));
+}
+
+function forkSpawnReply(thread, fork) {
+  var entries = Array.isArray(chat.entries) ? chat.entries : [];
+  var spawned = -1, spawnTurn;
+  for (var i = 0; i < entries.length; i += 1) {
+    var entry = entries[i];
+    if (entry.kind !== "tools" || !Array.isArray(entry.tools)) continue;
+    var spawnTool = entry.tools.find(function (tool) {
+      return tool && tool.name === "Fork" && forkSpawnResultContains(tool.result, fork.id);
+    });
+    if (spawnTool) { spawned = i; spawnTurn = spawnTool.turnId; break; }
+  }
+  if (spawned < 0) return null;
+  var crossedUser = false;
+  var children = Array.prototype.slice.call(thread.childNodes || []);
+  for (var j = spawned + 1; j < entries.length; j += 1) {
+    var candidate = entries[j];
+    if (candidate.kind !== "text") continue;
+    if (candidate.role === "user") { crossedUser = true; continue; }
+    if (candidate.role !== "assistant") continue;
+    var sameTurn = typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId === spawnTurn;
+    if (typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId !== spawnTurn) break;
+    if (crossedUser && !sameTurn) break;
+    var reply = children.find(function (node) { return node.dataset && node.dataset.entry === String(j); });
+    if (reply) return reply;
+  }
+  return null;
+}
+
+function forkFallbackAnchor(thread) {
+  var children = Array.prototype.slice.call(thread.childNodes || []);
+  return children.find(function (node) { return node.dataset && node.dataset.entry !== undefined; }) || children[0] || null;
+}
+
 /** Renders inline parallel worker chips for forks belonging to the current conversation. */
 function renderConversationForkStrip(thread) {
   var forks = chat.forks || [];
   if (forks.length === 0) return;
-  var strip = el("div", "fork-strip");
-  strip.setAttribute("role", "list");
-  strip.dataset.forkStrip = "1";
-  forks.forEach(function (fork) { strip.appendChild(renderForkChip(fork)); });
-  thread.appendChild(strip);
+  var groups = new Map();
+  forks.forEach(function (fork) {
+    var reply = forkSpawnReply(thread, fork);
+    var group = groups.get(reply) || [];
+    group.push(fork);
+    groups.set(reply, group);
+  });
+  groups.forEach(function (group, reply) {
+    var strip = el("div", "fork-strip");
+    strip.setAttribute("role", "list");
+    strip.dataset.forkStrip = "1";
+    group.forEach(function (fork) { strip.appendChild(renderForkChip(fork)); });
+    if (!reply) { thread.insertBefore(strip, forkFallbackAnchor(thread)); return; }
+    var children = Array.prototype.slice.call(thread.childNodes || []);
+    var index = children.indexOf(reply);
+    thread.insertBefore(strip, index >= 0 ? children[index + 1] || null : null);
+  });
 }
 
 /** Quiet, non-blocking background activity bar above the composer when active forks exist. */
@@ -161,7 +235,7 @@ function renderBackgroundForkBar() {
   var bar = $("bg-work-bar");
   if (!bar) return;
   var active = (chat.forks || []).filter(forkActive);
-  if (next.view !== "chat" || !chat.agentId || active.length === 0) {
+  if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {
     bar.hidden = true;
     bar.replaceChildren();
     return;
@@ -175,7 +249,7 @@ function renderBackgroundForkBar() {
   bar.appendChild(el("span", "bg-work-text", tCount("ui.next.fork.bgSummary", active.length, { titles: titles })));
   var waiting = active.filter(function (f) { return f.status === "waiting"; });
   if (waiting.length > 0) bar.appendChild(el("span", "bg-work-wait", t("ui.next.fork.bgWaiting", { n: waiting.length })));
-  if (!chat.live) bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
+  bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
   bar.onclick = function () { openForkInspector((waiting[0] || active[0]).id); };
 }
 
@@ -183,14 +257,16 @@ function loadForkStream(fork) {
   if (!fork || !chat.agentId) return;
   var reqId = ++forkUi.request;
   forkUi.loading = true;
-  getJson("/api/transcript?agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (entries) {
+  getJson("/api/transcript?sync=1&agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (snapshot) {
     if (reqId !== forkUi.request || forkUi.selectedId !== fork.id) return;
     forkUi.loading = false;
-    forkUi.entries = Array.isArray(entries) ? entries : (entries && entries.entries) || [];
+    forkUi.entries = Array.isArray(snapshot) ? snapshot : (snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : []);
+    forkUi.live = Array.isArray(snapshot) ? null : snapshot && snapshot.live || null;
     renderScreen();
   }, function () {
     if (reqId !== forkUi.request) return;
     forkUi.loading = false;
+    forkUi.live = null;
     renderScreen();
   });
 }
@@ -199,6 +275,7 @@ function openForkInspector(forkId) {
   var fork = (chat.forks || []).find(function (item) { return item.id === forkId || item.child === forkId; }) || (chat.forks || [])[0];
   forkUi.selectedId = fork ? fork.id : "";
   forkUi.entries = [];
+  forkUi.live = null;
   screen2.open = true;
   screen2.tab = "worker";
   if (fork) loadForkStream(fork);
@@ -213,6 +290,7 @@ function stopForkFromInspector(fork) {
     delete forkUi.stopping[fork.id];
     fork.status = "cancelled";
     fork.doing = "";
+    forkUi.live = null;
     toast(t("ui.next.fork.stopped", { title: fork.title || fork.brief }));
     render();
     renderBackgroundForkBar();
@@ -226,7 +304,7 @@ function stopForkFromInspector(fork) {
 
 function guideForkViaParent(fork, agent) {
   var input = $("composer-text");
-  if (!input || watchOnly()) return;
+  if (!input || watchOnly() || !forkCanGuide(fork)) return;
   var prefix = t("ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
   if (input.value.indexOf(prefix) !== 0) {
     setChatDraft(chatTarget(), prefix + input.value);
@@ -236,6 +314,17 @@ function guideForkViaParent(fork, agent) {
 }
 
 /** Right split-pane read-only Worker Session Inspector with collapsible Handoff Contract header. */
+function forkInlineCodePaths(toolFold, lines) {
+  var list = toolFold.childNodes && toolFold.childNodes[1];
+  if (!list || !list.childNodes) return;
+  lines.forEach(function (line, index) {
+    if (!line.inlineCode) return;
+    var item = list.childNodes[index], content = item && item.childNodes && item.childNodes[1];
+    if (!item || !content || typeof item.replaceChild !== "function") return;
+    item.replaceChild(el("code", "", " " + line.text), content);
+  });
+}
+
 function forkInspectorBlock(agent) {
   var pane = el("div", "fork-pane");
   var forks = chat.forks || [];
@@ -273,7 +362,7 @@ function forkInspectorBlock(agent) {
     stopBtn.addEventListener("click", function () { stopForkFromInspector(fork); });
     acts.appendChild(stopBtn);
   }
-  if (!watchOnly()) {
+  if (!watchOnly() && forkCanGuide(fork)) {
     var guideBtn = el("button", "act-primary", t("ui.next.fork.guide", { name: agentName }));
     guideBtn.type = "button";
     guideBtn.dataset.forkGuide = fork.id;
@@ -285,8 +374,9 @@ function forkInspectorBlock(agent) {
 
   // Pinned collapsible Handoff Contract header
   var contract = el("details", "fork-contract");
-  contract.open = true;
+  contract.open = forkUi.contractOpen[fork.id] !== false;
   contract.dataset.forkContract = fork.id;
+  contract.addEventListener("toggle", function () { forkUi.contractOpen[fork.id] = contract.open; });
   contract.appendChild(el("summary", "", t("ui.next.fork.contract")));
   var cBody = el("div", "fork-contract-body");
   if (fork.forwardedRequest) {
@@ -324,20 +414,52 @@ function forkInspectorBlock(agent) {
   if (forkUi.loading && forkUi.entries.length === 0) {
     stream.appendChild(el("p", "why", t("ui.next.auto.reading")));
   } else {
-    var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tool" || entry.kind === "steps"; });
+    var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tools" || entry.kind === "tool" || entry.kind === "steps"; });
     shown.forEach(function (entry) {
-      if (entry.kind === "steps" && Array.isArray(entry.steps)) {
-        entry.steps.forEach(function (step) {
-          stream.appendChild(el("div", "fork-stream-tool", (step.tool || step.name || t("ui.next.fork.stepFallback")) + (step.summary ? " · " + clip(step.summary, 120) : "")));
+      var lines = [];
+      if (entry.kind === "tools" && Array.isArray(entry.tools)) {
+        lines = entry.tools.map(function (tool, toolIndex) {
+          var detail = tool.detail || "";
+          var inlineCode = tool.name === "read_file" && typeof detail === "string" && detail.charAt(0) === "/";
+          return {
+            head: forkDoingText(tool.phrase) || tool.name || t("ui.next.fork.toolFallback"),
+            text: inlineCode ? detail : clip(detail, 160),
+            bad: !!tool.isError,
+            inlineCode: inlineCode,
+            key: tool.toolUseId || tool.id || (tool.turnId || "") + ":" + (tool.name || "tool") + ":" + toolIndex,
+          };
+        });
+      } else if (entry.kind === "steps" && Array.isArray(entry.steps)) {
+        lines = entry.steps.map(function (step, stepIndex) {
+          return {
+            head: step.tool || step.name || t("ui.next.fork.stepFallback"),
+            text: clip(step.summary || "", 160),
+            bad: !!step.isError,
+            key: step.toolUseId || step.id || (step.turnId || "") + ":" + (step.tool || step.name || "step") + ":" + stepIndex,
+          };
         });
       } else if (entry.kind === "tool") {
-        stream.appendChild(el("div", "fork-stream-tool", (entry.tool || t("ui.next.fork.toolFallback")) + (entry.summary ? " · " + clip(entry.summary, 120) : "")));
-      } else if (typeof entry.text === "string" && entry.text.trim()) {
-        stream.appendChild(el("div", "fork-stream-item", entry.text.trim()));
+        lines = [{ head: entry.tool || t("ui.next.fork.toolFallback"), text: clip(entry.summary || "", 160), bad: !!entry.isError, key: entry.toolUseId || entry.id || entry.tool || "tool" }];
+      }
+      if (lines.length > 0) {
+        var toolFold = fold(tCount("ui.next.chat.steps", lines.length), lines);
+        var entryIndex = (forkUi.entries || []).indexOf(entry);
+        var foldKey = String(fork.id) + ":" + String(entry.id || entry.at || entryIndex) + ":" + String(entry.turnId || "") + ":" + lines.map(function (line, index) { return line.key || String(index); }).join("|");
+        toolFold.dataset.forkToolFold = foldKey;
+        toolFold.open = forkUi.toolFoldOpen[foldKey] === true;
+        toolFold.addEventListener("toggle", function () { forkUi.toolFoldOpen[foldKey] = toolFold.open; });
+        forkInlineCodePaths(toolFold, lines);
+        stream.appendChild(toolFold);
+        if (agent && agent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(toolFold, agent.boxId);
+      } else if (typeof entry.text === "string" && forkVisibleText(entry.text)) {
+        stream.appendChild(el("div", "fork-stream-item", forkVisibleText(entry.text)));
       }
     });
-    if (forkActive(fork) && forkDoingText(fork.doing)) {
-      stream.appendChild(el("div", "fork-stream-tool", "••• " + forkDoingText(fork.doing)));
+    var liveText = forkVisibleText(forkUi.live && forkUi.live.text);
+    if (liveText) stream.appendChild(el("div", "fork-stream-item", liveText));
+    var doing = forkDoingText(forkUi.live && forkUi.live.doing) || forkDoingText(fork.doing);
+    if (forkActive(fork) && doing) {
+      stream.appendChild(el("div", "fork-stream-tool", "••• " + doing));
     }
   }
   pane.appendChild(stream);

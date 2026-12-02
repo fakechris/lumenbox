@@ -196,3 +196,68 @@ test("real stack: compound directive spawns structured background forks with ver
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("real stack forwards and replays a complete request beyond the former cap (INV-2616)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-long-handoff-"));
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const attachmentPath = "/home/box/work/ios-acceptance.png";
+  const requestTail = "FINAL CONSTRAINT: Keep PR #15 untouched and preserve every trailing requirement.";
+  const originalRequest = `Review iOS parity and the uploaded reference at ${attachmentPath}. ${"Retain all user-provided conditions and existing behavior. ".repeat(130)}\n${requestTail}`;
+  let frontAgentId = "";
+  let childSawCompleteRequest = false;
+  let childSawContract = false;
+  let childPromptLength = 0;
+  let spawned = false;
+
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    pendingWork,
+    script: ({ system, messages }) => {
+      const serialized = JSON.stringify(messages);
+      if (/You are a fork/.test(system)) {
+        const prompt = typeof messages[0]?.content === "string" ? messages[0].content : "";
+        childPromptLength = prompt.length;
+        childSawCompleteRequest ||= prompt.includes(originalRequest) && prompt.includes(requestTail) && prompt.includes(attachmentPath);
+        childSawContract ||= /## Do Not Touch\n- PR #15/.test(prompt) && /## Done When\nOriginal request preserved/.test(prompt);
+        return { say: 'Received the complete original request.\nHANDOFF: {"status":"done","reason":"complete request received"}' };
+      }
+      if (!spawned) {
+        spawned = true;
+        return {
+          call: "Fork",
+          input: {
+            background: true,
+            briefs: [{ title: "Full request check", scope: "Verify the entire original request is present", do_not_touch: ["PR #15"], done_when: "Original request preserved" }],
+          },
+        };
+      }
+      if (/A fork you started/.test(serialized)) return { say: "The complete request reached the child and its result returned." };
+      return { say: "Starting the full-request check." };
+    },
+    drive: async ({ bus, frontId }) => {
+      frontAgentId = frontId;
+      bus.sendFromUser(frontId, originalRequest);
+      await bus.runExclusive(frontId, { userDriven: true });
+      const deadline = Date.now() + 8_000;
+      while (pendingWork.open().length > 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      await bus.idle();
+    },
+  });
+
+  try {
+    assert.ok(originalRequest.length > 7500 && originalRequest.length < 8000, "the real-stack request approaches but fits the inbound bus limit");
+    assert.ok(childPromptLength > 8000, "the structured child prompt exceeds the default bus limit");
+    assert.equal(childSawCompleteRequest, true, "the complete text and referenced attachment path reach the child prompt");
+    assert.equal(childSawContract, true, "structured task boundaries remain alongside the forwarded request");
+    const children = pendingWork.forks!.children(frontAgentId);
+    assert.equal(children.length, 1);
+    assert.equal(children[0]?.forwardedRequest, originalRequest, "the child ledger stores the exact original request");
+    const replayed = new ForkEvents(join(dir, "fork-events.jsonl")).children(frontAgentId);
+    assert.equal(replayed[0]?.forwardedRequest, originalRequest, "the complete request survives event replay");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
