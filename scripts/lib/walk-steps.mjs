@@ -333,14 +333,16 @@ export const STEPS = [
   {
     name: "parked again; Reply on the card: the bubble quotes the request and the agent gets exactly one turn",
     act: async c => {
+      c.parkReplyTurnsBefore = c.turns().filter(([said]) => said.includes(c.w.parkReply)).reduce((n, [, count]) => n + count, 0);
       await c.send(c.w.parkAgain); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle();
       await c.dockButton(c.t("ui.next.need.reply")); c.replying = (await c.seen()).replyTo;
       await c.send(c.w.parkReply); await until(c.page, async () => inc((await c.seen()).visible, c.s.parkDone), 15000); await c.idle(); await c.page.waitForTimeout(1500);
     },
     expect: async (c, seen) => {
-      const bubble = seen.bubbles.find(b => inc(b.text, c.w.parkReply)), turns = c.turns().filter(([said]) => said.includes(c.w.parkReply)).reduce((n, [, k]) => n + k, 0);
+      const bubble = seen.bubbles.find(b => inc(b.text, c.w.parkReply)), matchingTurns = c.turns().filter(([said]) => said.includes(c.w.parkReply));
+      const totalTurns = matchingTurns.reduce((n, [, count]) => n + count, 0), turns = totalTurns - c.parkReplyTurnsBefore;
       return [...want(!!c.replying, "Reply did not mark the box as a reply"), ...want(!!bubble?.quote, `the reply bubble quotes nothing: ${JSON.stringify(bubble)}`),
-        ...want(turns === 1, `the agent got ${turns} turn(s) from the reply`), ...want(!seen.needPill, "the answered card still waits")];
+        ...want(turns === 1, `the reply started ${turns} new turn(s) (counted ${totalTurns}, previously ${c.parkReplyTurnsBefore})`), ...want(!seen.needPill, "the answered card still waits")];
     },
     needs: 0,
   },

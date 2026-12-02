@@ -78,9 +78,10 @@ function chatEvent(event, cursor) {
   chatSendNowEvent(event);
   // Agent-wide failure/interruption notices have no conversation; the bus always follows with scoped turn_finished.
   if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
-  if (event.agentId !== chat.agentId || next.view !== "chat") return;
-  if (typeof handleForkEvent === "function" && handleForkEvent(event)) return;
+  if (event.agentId !== chat.agentId) return;
+  if (next.view === "chat" && typeof handleForkEvent === "function" && handleForkEvent(event)) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
+  if (next.view !== "chat") return;
   if (chatSync.key !== chatTarget()) chatSyncReset();
   var position = chatCursor(cursor);
   if (position && chatSync.seen && position.epoch === chatSync.seen.epoch && position.seq <= chatSync.seen.seq) return;

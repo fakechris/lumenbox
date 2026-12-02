@@ -1,5 +1,7 @@
-import type { WatchedQuestion } from "../host/question-expiry.ts";
+import type { Principals } from "../host/principals.ts";
+import type { QuestionWatch, WatchedQuestion } from "../host/question-expiry.ts";
 import { questionOf } from "./transcript.ts";
+import type { SendMessageDeps } from "./send-message.ts";
 
 export type QuestionAnswerRefusal = "question-not-waiting" | "question-not-for-you";
 
@@ -44,6 +46,19 @@ export function questionCallIds(entries: readonly unknown[], questions: readonly
   return mapped;
 }
 
+export function questionIdForCall(entries: readonly unknown[], questions: readonly WatchedQuestion[], agentId: string, conversation: string) {
+  const ids = questionCallIds(entries, questions.filter(question => question.agentId === agentId && question.conversation === conversation));
+  return (turn: string, call: string) => ids.get(`${turn}\u0000${call}`);
+}
+
+export function questionCallContext(input: Pick<Parameters<QuestionWatch["ask"]>[0], "options" | "turnId" | "toolUseId">) {
+  return {
+    ...(input.options !== undefined ? { options: input.options } : {}),
+    ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+    ...(input.toolUseId !== undefined ? { toolUseId: input.toolUseId } : {}),
+  };
+}
+
 /** Reject a stale or misaddressed answer before it becomes a person-message turn. */
 export function questionAnswerOf(
   questions: readonly WatchedQuestion[],
@@ -58,4 +73,22 @@ export function questionAnswerOf(
   const owner = principalIdFor(recipient, people);
   const caller = input.userId ?? input.operatorId;
   return caller !== undefined && principalIdFor(caller, people) === owner ? undefined : "question-not-for-you";
+}
+
+export function questionSendCallbacks(
+  questions: Pick<QuestionWatch, "list" | "noteReply" | "noteSaid">,
+  principals: Pick<Principals, "list" | "resolve">,
+  operatorId: () => string | undefined,
+  publish: (event: Parameters<SendMessageDeps["admitted"]>[0]) => void
+): Pick<SendMessageDeps, "questionAnswer" | "admitted"> {
+  return {
+    questionAnswer: input => questionAnswerOf(questions.list(), principals.list(), { ...input, operatorId: operatorId() }),
+    admitted: event => {
+      if (event.questionId !== undefined) {
+        const question = questions.list().find(item => item.id === event.questionId && item.agentId === event.agentId && item.conversation === event.conversation);
+        if (question) questions.noteReply(event.agentId, question.asker ?? question.forPerson, event.questionId, event.conversation);
+      } else questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, operatorId());
+      publish(event);
+    },
+  };
 }

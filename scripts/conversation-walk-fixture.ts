@@ -58,14 +58,14 @@ if (existsSync(join(root, "src/host/this-computer.ts"))) {
 type Block = Record<string, unknown>;
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map(b => (b as Block).type === "text" ? String((b as Block).text) : "").join("") : "";
-/** How many model requests each person-side message started a turn with: the walk checks a reply on a card makes exactly one. */
+/** How many agent requests each person-side message started; auxiliary asks without the agent tool list are not turns. */
 const turns = new Map<string, number>();
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
   return Array.isArray(got) ? got : got.tasks ?? [];
 }
-async function answer(body: { messages: { role: string; content: unknown }[] }): Promise<Block[]> {
+async function answer(body: { messages: { role: string; content: unknown }[]; tools?: unknown[] }): Promise<Block[]> {
   const msgs = body.messages;
   let i = msgs.length - 1, rounds = 0;
   for (; i >= 0; i--) {
@@ -76,7 +76,7 @@ async function answer(body: { messages: { role: string; content: unknown }[] }):
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
-  if (rounds === 0) turns.set(said, (turns.get(said) ?? 0) + 1);
+  if (rounds === 0 && Array.isArray(body.tools)) turns.set(said, (turns.get(said) ?? 0) + 1);
   const tasks = await board();
   const taskOf = (words: string) => tasks.find(task => task.title.startsWith(words.slice(0, 8)))?.id;
   // The tags of the calls made since (walk-script.mjs `call`), read off the assistant's turns after the message.

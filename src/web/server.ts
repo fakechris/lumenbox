@@ -397,7 +397,7 @@ import { REPLAY_MAX_AGE_MS } from "../channels/feishu.ts";
 import { ActivityLog } from "./activity.ts";
 import { a2uiPath, vendorPath } from "./markdown.ts";
 import { toDisplayEntries } from "./transcript.ts";
-import { questionAnswerOf, questionCallIds } from "./question-inbox.ts";
+import { questionCallContext, questionIdForCall, questionSendCallbacks } from "./question-inbox.ts";
 import { isReactionEmoji, readReactions, setReaction } from "./reactions.ts";
 import { editDiffOf } from "./line-diff.ts";
 
@@ -831,8 +831,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         agentName: input.agentName,
         conversation: input.conversation ?? "main",
         question: input.question,
-        ...(input.options !== undefined ? { options: input.options } : {}),
-        ...(input.turnId !== undefined ? { turnId: input.turnId } : {}), ...(input.toolUseId !== undefined ? { toolUseId: input.toolUseId } : {}),
+        ...questionCallContext(input),
         ...(input.fallback !== undefined ? { fallback: input.fallback } : {}), ...(input.recommended !== undefined ? { recommended: input.recommended } : {}),
         ...(input.expiresInMinutes !== undefined ? { ttlMs: input.expiresInMinutes * 60_000 } : {}),
         ...(forPerson !== undefined ? { forPerson } : {}),
@@ -3108,23 +3107,16 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string) => {
     const transcript = registry.readTranscript(id, conversation);
-    const questionIds = questionCallIds(transcript, questions.list().filter(question => question.agentId === id && question.conversation === conversation));
     return toDisplayEntries(transcript, registry.list().map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
-      (turn, call) => questionIds.get(`${turn}\u0000${call}`));
+      questionIdForCall(transcript, questions.list(), id, conversation));
   };
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: id => modelReady(registry, orchestrator.provider, id), log, settle: () => orchestrator.settle(), // a person's message (send-message.ts)
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
     pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.prompt(...args),
     transcriptLength: (id, conversation) => registry.readTranscript(id, conversation).length, replySince: (id, from, conversation) => orchestrator.replySince(id, from, conversation),
-    questionAnswer: input => questionAnswerOf(questions.list(), principals.list(), { ...input, operatorId: soleAdmin(principals.list()) }),
-    admitted: event => {
-      if (event.questionId !== undefined) {
-        const question = questions.list().find(item => item.id === event.questionId && item.agentId === event.agentId && item.conversation === event.conversation);
-        if (question) questions.noteReply(event.agentId, question.asker ?? question.forPerson, event.questionId, event.conversation);
-      } else questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, soleAdmin(principals.list()));
-      broadcast({ type: "prompt", ...withHandedFiles(event) });
-    },
+    ...questionSendCallbacks(questions, principals, () => soleAdmin(principals.list()),
+      event => broadcast({ type: "prompt", ...withHandedFiles(event) })),
     failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
   const v1 = mountClientApi({ tokens: mcpTokens, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
     registry, tasks: () => orchestrator.tasks?.list() ?? [], working: id => orchestrator.bus.isActive(id), unavailable: unavailableHere, taskActive, checkPending,
