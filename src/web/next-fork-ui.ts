@@ -207,7 +207,7 @@ function stopForkFromInspector(fork) {
   if (!fork || !chat.agentId || watchOnly() || forkUi.stopping[fork.id]) return;
   forkUi.stopping[fork.id] = true;
   renderScreen();
-  postJson("/api/forks/cancel", { agent: chat.agentId, forkId: fork.id, reason: "stopped by user" }).then(function () {
+  postJson("/api/forks/cancel", { agent: chat.agentId, forkId: fork.id }).then(function () {
     delete forkUi.stopping[fork.id];
     fork.status = "cancelled";
     fork.doing = "";
@@ -314,10 +314,10 @@ function forkInspectorBlock(agent) {
     shown.forEach(function (entry) {
       if (entry.kind === "steps" && Array.isArray(entry.steps)) {
         entry.steps.forEach(function (step) {
-          stream.appendChild(el("div", "fork-stream-tool", (step.tool || step.name || "step") + (step.summary ? " · " + clip(step.summary, 120) : "")));
+          stream.appendChild(el("div", "fork-stream-tool", (step.tool || step.name || t("ui.next.fork.stepFallback")) + (step.summary ? " · " + clip(step.summary, 120) : "")));
         });
       } else if (entry.kind === "tool") {
-        stream.appendChild(el("div", "fork-stream-tool", (entry.tool || "tool") + (entry.summary ? " · " + clip(entry.summary, 120) : "")));
+        stream.appendChild(el("div", "fork-stream-tool", (entry.tool || t("ui.next.fork.toolFallback")) + (entry.summary ? " · " + clip(entry.summary, 120) : "")));
       } else if (typeof entry.text === "string" && entry.text.trim()) {
         stream.appendChild(el("div", "fork-stream-item", entry.text.trim()));
       }

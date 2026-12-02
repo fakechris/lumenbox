@@ -62,4 +62,6 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.fork.empty": ["点击主对话中的后台子任务胶囊即可查看实时进度与交接契约。", "Click any background run chip in the conversation to inspect its handoff contract and live progress."],
   "ui.next.fork.stopped": ["已停止「{title}」", "Stopped “{title}”"],
   "ui.next.fork.steps": ["执行过程", "Live stream"],
+  "ui.next.fork.stepFallback": ["步骤", "Step"],
+  "ui.next.fork.toolFallback": ["工具", "Tool"],
 };
