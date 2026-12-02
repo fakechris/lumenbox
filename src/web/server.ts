@@ -76,6 +76,8 @@ import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts";
 import { classifyBox, auditNotice } from "../box/access.ts";
 import { boxBackendFromEnvironment, configPath, envNumber } from "../config.ts";
 import { SharedBoxStart } from "./shared-box-start.ts";
+import { seedConnectedStarterSkills } from "./starter-skills-on-box-connect.ts";
+import { registerTemplateStagedNotification } from "./template-staged-notification.ts";
 import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
 import { gatewayTrust } from "./gateway-identity.ts";
 import { gatewayIdentityKey } from "../config.ts"; // who a signing gateway says a person is (S-4)
@@ -378,14 +380,13 @@ import { MESSAGES, tr } from "../i18n/messages.ts";
 import { QuestionWatch, spokeSince, type WatchedQuestion } from "../host/question-expiry.ts";
 import { compileSurface, parseActionText, SurfaceLedger, surfaceLedgerPath, type A2uiMessage } from "../host/show-ui.ts";
 import { appendLine } from "../host/jsonl.ts";
-import { seedStarterSkills } from "../host/starter-skills.ts";
 import { chatFilesRoot, firstRunCue } from "../host/prompt.ts";
 import { ChatRoute } from "../host/chat-route.ts";
 import { chatBoxFor, chatFiles } from "./chat-files.ts";
 import { PersonReach } from "../host/reach-person.ts";
 import { attachedBox, tokenOf } from "../box/boxes.ts";
 import { MemberOnboarding } from "./member-onboarding.ts";
-import { catalogTemplate, describeTemplate, parseTemplate, resolveBundleRefs, rewriteFrontmatter, templatesEnabled, unresolvedPlaceholders } from "../host/template.ts";
+import { catalogTemplate, parseTemplate, resolveBundleRefs, rewriteFrontmatter, templatesEnabled, unresolvedPlaceholders } from "../host/template.ts";
 import { readTemplateAt } from "../host/template-directory.ts";
 import { SKILL_FILENAME, authoringHints, parseSkillFile, slugify } from "../host/skills.ts";
 import { type BoxPlace, skillsDir, workDir } from "../host/box-paths.ts";
@@ -2551,8 +2552,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
   // Mutable: the UI can bring the box up after this server started without one.
   for (const id of connectCodes.revokedBoxIds()) orchestrator.revokeBox(id); // revoked stays revoked across a restart: nothing redials it (INV-1697)
+  const seedConnectedSkills = () => seedConnectedStarterSkills(orchestrator, id => skillsDir(registry.boxById(id)), log);
+  registerTemplateStagedNotification(orchestrator, id => registry.tryGet(id)?.profile.name, broadcast, log);
   let box = await orchestrator.connectBox();
-  const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, up: async onOutput => {
+  const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, afterConnected: seedConnectedSkills, up: async onOutput => {
     releaseBoxDown(defaultBoxConfig().containerName);
     await ownManager().up({ onOutput });
     box = await orchestrator.connectBox();
@@ -2627,31 +2630,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     );
   }
 
-  // Every agent's desktop, up front: the point of this UI is that a person can
-  // take over any of them at any moment, which cannot wait on that agent's first
-  // turn. Costs a few seconds at startup and nothing after.
-  if (box.connected) {
-    // Each box gets the starters once; a box somebody else runs is seeded the same way,
-    // under its own `.seeded` marker.
-    for (const status of orchestrator.boxStatus()) {
-      const client = orchestrator.boxClientById(status.id);
-      if (client) void seedStarterSkills(client, line => log(`${status.name}: ${line}`), skillsDir(registry.boxById(status.id)));
-    }
-    orchestrator.onTemplateStaged = staged => {
-      const agentName = registry.tryGet(staged.agentId)?.profile.name ?? staged.agentId;
-      log(`${agentName} staged template version ${staged.version} (${describeTemplate(staged.template)})`);
-      broadcast({
-        type: "template_staged",
-        agentId: staged.agentId,
-        agentName,
-        id: staged.id,
-        version: staged.version,
-        name: staged.template.profile.name,
-        description: staged.template.profile.description,
-        counts: describeTemplate(staged.template),
-      });
-    };
-  }
+  void seedConnectedSkills().catch(error => log(`starter skills: ${error instanceof Error ? error.message : String(error)}`));
 
 
   /**
