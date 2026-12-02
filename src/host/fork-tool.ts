@@ -19,16 +19,16 @@ import {
 } from "./worktree-isolation.ts";
 
 /** Fork ids explicitly cancelled before completion so late callbacks do not overwrite `aborted`. */
-const CANCELLED_FORKS = new Set<string>();
+const CANCELLED_FORKS = new Map<string, { notifyParent: boolean }>();
 /** Recent `(forkId, normalized message)` steers for idempotent deduplication (docs/81). */
 const SEEN_STEERS = new Map<string, Set<string>>();
 /** Managed git worktrees provisioned for fork ids, retained until cleaned or discarded. */
 const FORK_WORKTREES = new Map<string, ManagedWorktree>();
 
-function rememberCancelled(id: string): void {
-  CANCELLED_FORKS.add(id);
+function rememberCancelled(id: string, notifyParent: boolean): void {
+  CANCELLED_FORKS.set(id, { notifyParent });
   if (CANCELLED_FORKS.size > 1000) {
-    const oldest = CANCELLED_FORKS.values().next().value;
+    const oldest = CANCELLED_FORKS.keys().next().value;
     if (oldest !== undefined) CANCELLED_FORKS.delete(oldest);
   }
 }
@@ -138,6 +138,11 @@ function parentWakeMessage(
   return `${intro}${pauseHint}\n\n${text}`;
 }
 
+function parentCancelledMessage(forkId: string | undefined): string {
+  const tag = forkId !== undefined ? `${forkTag(forkId)} ` : "";
+  return `${tag}A fork you started was cancelled and will not continue. Do not wait for additional findings or invent a final result. Continue any remaining work and report only what is known.`;
+}
+
 /**
  * Cancels one fork child by its ledger id (`pw-…`) or child conversation (`fork/…`), used both
  * by `Fork({ action: "cancel" })` and by the web UI's Stop button (Stage 2).
@@ -146,14 +151,15 @@ export function cancelForkById(
   deps: Pick<ToolContext, "agent" | "bus" | "pendingWork" | "work"> & { box?: ToolContext["box"] },
   forkRef: string,
   reason = "cancelled by parent",
-  parent?: string
+  parent?: string,
+  notifyParent = true
 ): { ok: true; id: string; child: string } | { ok: false; error: string } {
   const target = resolveForkTarget(deps, forkRef, parent);
   if (target === undefined) return { ok: false, error: `No fork matching "${forkRef}" was found.` };
   if (target.status !== undefined && target.status !== "running" && target.status !== "waiting" && target.status !== "stuck") {
     return { ok: false, error: `${target.id} is already ${target.status}.` };
   }
-  rememberCancelled(target.id);
+  rememberCancelled(target.id, notifyParent);
   SEEN_STEERS.delete(target.id);
   const cancelledReason = reason.trim() || "cancelled by parent";
   deps.bus.cancelConversation?.(deps.agent.id, target.child);
@@ -259,7 +265,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const forkId = String(input.fork_id ?? input.id ?? "").trim();
     if (forkId === "") return { text: "Fork cancel needs `fork_id`.", isError: true };
     const reason = typeof input.reason === "string" ? input.reason.trim() : "cancelled by parent";
-    const stopped = cancelForkById(context, forkId, reason || "cancelled by parent", parent);
+    const stopped = cancelForkById(context, forkId, reason || "cancelled by parent", parent, false);
     if (!stopped.ok) return { text: stopped.error, isError: true };
     return { text: `${stopped.id}: cancelled and recorded as aborted.` };
   }
@@ -386,6 +392,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     try {
       const seq = context.bus.sendFromUser(context.agent.id, promptText, {
         conversation,
+        maxTextLength: promptText.length,
         ...(context.work ? { work: context.work } : {}),
         ...(context.taskBinding && context.turnId && context.workId && forkId
           ? {
@@ -477,7 +484,14 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     for (const [index, run] of runs.entries()) {
       void run.then(text => {
         const forkId = ids[index];
-        if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;
+        if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
+        const cancellation = forkId === undefined ? undefined : CANCELLED_FORKS.get(forkId);
+        if (cancellation !== undefined) {
+          if (cancellation.notifyParent) {
+            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work);
+          }
+          return;
+        }
         const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
         const seq = context.bus.deliverSystem(
           context.agent.id,
@@ -485,7 +499,6 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           parent,
           context.work
         );
-        if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
         if (forkId !== undefined && (seq !== undefined || context.bus.inboxless)) {
           context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late" }]);
         }
