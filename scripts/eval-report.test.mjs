@@ -118,8 +118,11 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     symlinkSync(join(root, "evals"), join(versionHarness, "evals"), "dir");
     symlinkSync(join(root, "node_modules"), join(versionHarness, "node_modules"), "dir");
     const versionLock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
-    versionLock.version = "0.4.20";
-    versionLock.packages[""].version = "0.4.20";
+    const originalVersion = versionLock.version;
+    const syntheticVersion = `${originalVersion}-root-version-only-test`;
+    assert.notEqual(syntheticVersion, originalVersion);
+    versionLock.version = syntheticVersion;
+    versionLock.packages[""].version = syntheticVersion;
     writeFileSync(join(versionHarness, "package-lock.json"), `${JSON.stringify(versionLock, null, 2)}\n`);
     const versionOnly = await freezeRef({ repo, harness: versionHarness, ref: "HEAD" });
     try { assert.equal(versionOnly.ref, "HEAD", "a root-package-version-only lock change is accepted"); }
