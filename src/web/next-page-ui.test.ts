@@ -1720,23 +1720,23 @@ test("sandbox file links open in the current conversation's Files pane with rend
   type Listing = { root: string; path: string; entries: { name: string; type: string; size?: number }[] };
   const makeHarness = () => {
     const screen2 = {
-      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "",
-      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewTruncated: false, text: null as string | null,
+      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "", errorCode: "",
+      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewFailure: "", previewReady: false, previewTruncated: false, text: null as string | null,
     };
     const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
     const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
     const listings: { url: string; resolve: (result: Listing) => void; reject: (error: Error) => void }[] = [];
-    const contents: { url: string; resolve: (result: { ok: boolean; text: () => Promise<string> }) => void }[] = [];
+    const contents: { url: string; resolve: (result: { ok: boolean; status?: number; text: () => Promise<string> }) => void }[] = [];
     const globals = {
       screen2, chat, boxes, next,
       URL,
       boxById: (id: string) => boxes.list.find(box => box.id === id),
       getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
-      fetch: (url: string) => new Promise<{ ok: boolean; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
+      fetch: (url: string) => new Promise<{ ok: boolean; status?: number; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -1750,6 +1750,17 @@ test("sandbox file links open in the current conversation's Files pane with rend
   };
   const find = (node: FakeNode, predicate: (candidate: FakeNode) => boolean): FakeNode | undefined => predicate(node) ? node : node.kids.map(child => find(child, predicate)).find(Boolean);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  const failPreview = async (code: string, status: number) => {
+    const page = makeHarness();
+    page.ui.openSandboxFile("/work/reports/failure-47.md");
+    page.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "failure-47.md", type: "file" }] });
+    await settle();
+    const loading = page.ui.previewBlock() as FakeNode;
+    assert.equal(loading.kids.some(item => item.cls === "acts"), false, "preview actions stay hidden until the file is readable");
+    page.contents[0]!.resolve({ ok: false, status, text: async () => JSON.stringify({ code, error: "/fs/download: invented path does not exist. The box hit an internal error mid-request, so the effect is unknown." }) });
+    await settle();
+    return { page, shown: page.ui.previewBlock() as FakeNode };
+  };
   const fileListPage = makeHarness();
   fileListPage.screen2.box = "box-a"; fileListPage.screen2.dir = "/work"; fileListPage.screen2.root = "/work";
   fileListPage.screen2.entries = [
@@ -1811,9 +1822,30 @@ test("sandbox file links open in the current conversation's Files pane with rend
   assert.equal(find(shown, item => item.tag === "pre")!.textContent, content);
   shown.kids[1]!.kids[0]!.events.click!();
   assert.ok(find(page.ui.previewBlock() as FakeNode, item => item.cls === "report"), "Markdown returns to rendered view");
+  const missingPreview = await failPreview("file-not-found", 404);
+  assert.equal(missingPreview.page.screen2.previewFailure, "file-not-found");
+  assert.equal(find(missingPreview.shown, item => item.cls.includes("file-error"))!.text, "ui.next.screen.fileNotFound");
+  assert.equal(find(missingPreview.shown, item => item.tag === "a" || item.cls === "acts"), undefined, "missing files have no Open, Download, or raw-view action");
+  assert.equal(find(missingPreview.shown, item => item.text === "ui.next.screen.retryFile"), undefined, "a missing file offers Back rather than a futile retry");
+  assert.doesNotMatch(JSON.stringify(missingPreview.shown), /\/fs\/download|effect is unknown/);
+  const deniedPreview = await failPreview("file-access-denied", 403);
+  assert.equal(deniedPreview.page.screen2.previewFailure, "file-access-denied");
+  assert.equal(find(deniedPreview.shown, item => item.cls.includes("file-error"))!.text, "ui.next.screen.fileAccessDenied");
+  assert.ok(find(deniedPreview.shown, item => item.text === "ui.next.screen.retryFile"), "access can be retried after permission is restored");
+  const offlinePreview = await failPreview("file-unavailable", 503);
+  assert.equal(offlinePreview.page.screen2.previewFailure, "file-unavailable");
+  assert.equal(find(offlinePreview.shown, item => item.cls.includes("file-error"))!.text, "ui.next.screen.fileUnavailable");
+  assert.ok(find(offlinePreview.shown, item => item.text === "ui.next.screen.retryFile"), "an unavailable Box can be retried");
   page.ui.selectScreenFile("/work/reports/photo-47.png");
   shown = page.ui.previewBlock() as FakeNode;
   assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
+  assert.equal(find(shown, item => item.cls === "acts"), undefined, "an image is not actionable until it loads");
+  find(shown, item => item.tag === "img")!.events.load!();
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "a readable image keeps its Download action");
+  const binary = makeHarness(); binary.screen2.box = "box-a"; binary.screen2.preview = "/work/reports/archive-47.zip";
+  shown = binary.ui.previewBlock() as FakeNode;
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "normal binary downloads remain available");
 
   const longPreview = makeHarness(), longContent = "invented-47 ".repeat(20001);
   longPreview.ui.openSandboxFile("/work/reports/long-47.txt");

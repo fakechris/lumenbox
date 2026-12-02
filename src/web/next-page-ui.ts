@@ -251,6 +251,7 @@ header.bar { position: relative; }
 .screen-offline .acts { justify-content: center; flex-wrap: wrap; }
 .screen-controls { display: grid; gap: 8px; }
 .files { display: flex; flex-direction: column; }
+.files .file-error { white-space: normal; overflow-wrap: anywhere; }
 .files .file { width: 100%; text-align: left; background: none; cursor: pointer; }
 .setting { max-width: 640px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
 .setting h2.group { margin: 0 0 8px; }

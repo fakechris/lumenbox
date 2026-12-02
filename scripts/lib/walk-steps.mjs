@@ -613,9 +613,12 @@ export const STEPS = [
       await c.page.locator("#screen-close").click();
       await c.page.locator("a.workspace-file-path").filter({ hasText: "Missing artifact" }).click();
       await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
-        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.previewError.includes("file not found"),
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.previewFailure === "file-not-found",
       { boxId, path: c.missingPath }), 15000, 100);
       c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      c.missingFailure = await c.page.evaluate(() => screen2.previewFailure);
+      c.missingActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+      c.missingErrorWhiteSpace = await c.page.locator("#screen-body .files .file-error").evaluate(node => getComputedStyle(node).whiteSpace);
       c.missingBack = await c.page.locator("#screen-body .files button.file").textContent();
       await c.page.locator("#screen-body .files button.file").click();
       await until(c.page, async () => c.page.evaluate(() => screen2.preview === ""), 5000, 100);
@@ -631,23 +634,25 @@ export const STEPS = [
         const request = new URL(route.request().url());
         if (request.pathname === "/api/files" && request.searchParams.get("dir") === deletedParent) {
           c.deletedFolderListingIntercepted = true;
-          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "file not found", root }) });
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "file-not-found", error: "file not found", root }) });
         } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deletedFolderPath) {
           c.deletedFolderFileIntercepted = true;
-          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "file not found" }) });
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "file-not-found", error: "file not found" }) });
         } else await route.continue();
       };
       await c.page.route("**/api/**", rejectDeletedArtifact);
       try {
         await c.page.locator("a.workspace-file-path").filter({ hasText: "Deleted-folder artifact" }).click();
         await until(c.page, async () => c.page.evaluate(({ path, root }) => screen2.preview === path && screen2.dir === root && !screen2.loading, { path: c.deletedFolderPath, root }), 15000, 100);
-        c.deletedFolderPreviewErrorVisible = await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("file not found")), 15000, 100);
+        c.deletedFolderPreviewErrorVisible = await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-not-found"), 15000, 100);
         c.deletedFolderState = await c.page.evaluate(() => ({
           root: screen2.root,
           dir: screen2.dir,
           listingError: screen2.error,
           previewError: screen2.previewError,
+          previewFailure: screen2.previewFailure,
           backCount: document.querySelectorAll("#screen-body .files button.file").length,
+          actionCount: document.querySelectorAll("#screen-body .files .acts a, #screen-body .files .acts button").length,
         }));
         await c.page.locator("#screen-body .files button.file").first().click();
         await until(c.page, async () => c.page.evaluate(root => screen2.preview === "" && screen2.dir === root && !screen2.loading && !screen2.error, root), 5000, 100);
@@ -662,7 +667,7 @@ export const STEPS = [
         const request = new URL(route.request().url());
         if (request.pathname === "/api/files" && request.searchParams.get("dir") === c.unreadableFolderPath) {
           c.unreadableFolderListingIntercepted = true;
-          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "permission denied", root }) });
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied", root }) });
         } else await route.continue();
       };
       await c.page.route("**/api/**", rejectUnreadableFolder);
@@ -678,6 +683,7 @@ export const STEPS = [
           root: screen2.root,
           dir: screen2.dir,
           error: screen2.error,
+          errorCode: screen2.errorCode,
           errorText: Array.from(document.querySelectorAll("#screen-body .files .why"), node => node.textContent).join(" "),
           upCount: document.querySelectorAll("#screen-body .files button.file").length,
         }));
@@ -691,9 +697,45 @@ export const STEPS = [
       }
       await c.page.locator("#screen-close").click();
 
-      await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
-      await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("permission denied")), 15000, 100);
-      c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
+      const rejectUnreadableFile = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.accessDeniedPath) {
+          c.unreadableFileIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+        } else await route.continue();
+      };
+      c.unreadableFileIntercepted = false;
+      await c.page.route("**/api/**", rejectUnreadableFile);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied"), 15000, 100);
+        c.accessDeniedError = await c.page.locator("#screen-body .files .file-error").textContent();
+        c.accessDeniedFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.accessDeniedActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnreadableFile);
+      }
+
+      let unavailableAttempts = 0;
+      const rejectUnavailablePreview = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.workspacePath) {
+          unavailableAttempts += 1;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "file-unavailable", error: "box unavailable" }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectUnavailablePreview);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.workspacePath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-unavailable"), 15000, 100);
+        c.offlinePreviewError = await c.page.locator("#screen-body .files .file-error").textContent();
+        c.offlinePreviewActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        await c.page.locator("#screen-body .files button.act").click();
+        await until(c.page, async () => (await c.page.evaluate(() => screen2.previewFailure === "file-unavailable")) && unavailableAttempts >= 2, 15000, 100);
+        c.offlinePreviewAttempts = unavailableAttempts;
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnavailablePreview);
+      }
 
       const slowPath = `${root}/annual.txt`;
       let beginSlow, releaseSlow;
@@ -742,11 +784,12 @@ export const STEPS = [
       ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
       ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
       ...want(c.downloadedFile?.ok && c.downloadedFile.text === c.rawPreview, "the generated artifact download differs from the preview content"),
-      ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
+      ...want(c.missingFailure === "file-not-found" && c.missingActions === 0 && c.missingErrorWhiteSpace === "normal" && !String(c.missingError).includes("/fs/download") && !String(c.missingError).includes("effect is unknown"), "a nonexistent file did not show a complete scoped error without invalid actions"),
       ...want(inc(c.missingBack, "SKILL.md") && c.chatContextAfterMissing?.agentId === c.workspaceAgent && c.chatContextAfterMissing.hasGeneratedMessage && c.chatContextAfterMissing.filesClosed, "the missing-file preview had no usable return to the same conversation"),
-      ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && inc(c.deletedFolderState?.previewError, "file not found") && c.deletedFolderState?.backCount > 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
-      ...want(c.unreadableFolderListingIntercepted && c.unreadableFolderState?.dir === c.unreadableFolderPath && inc(c.unreadableFolderState?.errorText, "permission denied") && c.unreadableFolderState?.upCount > 0 && c.unreadableFolderReturnedToRoot, `an unreadable folder was redirected or had no visible error and usable return: ${JSON.stringify(c.unreadableFolderState)}; returned=${c.unreadableFolderReturnedToRoot}`),
-      ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
+      ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && c.deletedFolderState?.previewFailure === "file-not-found" && c.deletedFolderState?.backCount > 0 && c.deletedFolderState?.actionCount === 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
+      ...want(c.unreadableFolderListingIntercepted && c.unreadableFolderState?.dir === c.unreadableFolderPath && c.unreadableFolderState?.errorCode === "file-access-denied" && c.unreadableFolderState?.upCount > 0 && c.unreadableFolderReturnedToRoot, `an unreadable folder was redirected or had no usable error/recovery: ${JSON.stringify(c.unreadableFolderState)}; returned=${c.unreadableFolderReturnedToRoot}`),
+      ...want(c.unreadableFileIntercepted && c.accessDeniedFailure === "file-access-denied" && c.accessDeniedActions === 0 && !String(c.accessDeniedError).includes("/fs/download"), "an unreadable file did not show a safe permission error without preview actions"),
+      ...want(c.offlinePreviewAttempts >= 2 && c.offlinePreviewActions === 0 && !String(c.offlinePreviewError).includes("effect is unknown"), "an unavailable preview lacked a retry or still exposed invalid actions"),
       ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
       ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
       ...want(JSON.stringify(c.commaOpenedPaths) === JSON.stringify(c.commaExpectedPaths), "the comma paths did not open separately in Files: " + JSON.stringify(c.commaOpenedPaths)),

@@ -32,6 +32,7 @@ test("Files lists and downloads from the requested box for its members only", as
   process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
   const calls: string[] = [];
   let legacy = false;
+  let fileFailure: { status: number; message: string } | undefined;
   const boxd = createHttpServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ protocol: BOXD_PROTOCOL })); return; }
@@ -41,6 +42,11 @@ test("Files lists and downloads from the requested box for its members only", as
     const input = JSON.parse(Buffer.concat(chunks).toString()) as { path: string; work_only?: true };
     const privateBox = req.headers.authorization === "Bearer private-fixture";
     if (input.work_only || req.url === "/fs/download") calls.push(`${privateBox ? "private" : "default"}:${req.url}:${input.path}`);
+    if (req.url === "/fs/download" && fileFailure) {
+      res.writeHead(fileFailure.status);
+      res.end(JSON.stringify({ error: fileFailure.message }));
+      return;
+    }
     if (req.url === "/fs/list") {
       res.end(JSON.stringify({ path: input.path, work_only: legacy ? undefined : input.work_only, entries: [{ name: "alice-47.md", type: "file", size: 10 }] }));
     } else {
@@ -91,6 +97,18 @@ test("Files lists and downloads from the requested box for its members only", as
     assert.equal(refused.status, 503);
     assert.equal((await refused.json()).code, "work-browsing-needs-update");
     assert.deepEqual(calls.splice(2), [`private:/fs/list:${work}`], "never send the subfolder path to a legacy daemon");
+
+    const failedDownload = async (upstreamStatus: number, message: string, status: number, code: string) => {
+      fileFailure = { status: upstreamStatus, message };
+      const response = await get(download, "alice"), body = await response.json() as { code: string; error: string };
+      assert.equal(response.status, status);
+      assert.equal(body.code, code);
+      assert.doesNotMatch(body.error, /\/fs\/download|effect is unknown/);
+    };
+    await failedDownload(500, `${work}/missing.md does not exist`, 404, "file-not-found");
+    await failedDownload(500, `EACCES: permission denied, open '${work}/private.md'`, 403, "file-access-denied");
+    await failedDownload(503, "box unavailable", 503, "file-unavailable");
+    await failedDownload(500, "unexpected daemon failure", 500, "file-read-failed");
   } finally {
     stop?.();
     boxd.close();

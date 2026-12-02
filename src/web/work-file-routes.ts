@@ -1,7 +1,25 @@
 import type { ServerResponse } from "node:http";
 import { posix } from "node:path";
+import { BoxError } from "../box/client.ts";
 import type { BoxClient } from "../box/client.ts";
 import { apiError } from "./api-error.ts";
+
+function fileReadFailure(error: unknown): { status: number; code: "file-not-found" | "file-access-denied" | "file-unavailable" | "file-read-failed" } {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof BoxError && (error.kind === "unreachable" || error.kind === "timeout")) {
+    return { status: 503, code: "file-unavailable" };
+  }
+  if ((error instanceof BoxError && error.status === 403) || /EACCES|EPERM|permission denied|operation not permitted|outside .*Only files under/i.test(message)) {
+    return { status: 403, code: "file-access-denied" };
+  }
+  if ((error instanceof BoxError && error.status === 404) || /\bdoes not exist\b|ENOENT|ENOTDIR|no such file or directory/i.test(message)) {
+    return { status: 404, code: "file-not-found" };
+  }
+  if (error instanceof BoxError && error.status === 503) {
+    return { status: 503, code: "file-unavailable" };
+  }
+  return { status: 500, code: "file-read-failed" };
+}
 
 export function withinWork(path: string, work: string): boolean {
   if (path.includes("\0")) return false;
@@ -60,7 +78,8 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       res.end(bytes);
     }
   } catch (error) {
-    deps.send(res, 404, { error: error instanceof Error ? error.message : String(error), ...root });
+    const failure = fileReadFailure(error);
+    deps.send(res, failure.status, { ...apiError(failure.code), ...root });
   }
   return true;
 }
