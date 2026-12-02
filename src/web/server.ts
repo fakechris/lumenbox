@@ -3460,13 +3460,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
       let unavailableBoxes: Set<string> | undefined;
       const agentBoxes = new Map<string, string>();
-      // What this caller may read: reach.ts, the same answer the client API gives (docs/106 §4.3).
+      // Read reach: same as the client API (docs/106 §4.3).
       const readable = reachOf(() => readerOf(principals, caller.userId), {
         boxById: id => registry.boxById(id), unavailable: () => (unavailableBoxes ??= unavailableHere()),
         boxIdOf: id => { let boxId = agentBoxes.get(id); if (!boxId && registry.has(id)) { boxId = registry.boxOf(id).id; agentBoxes.set(id, boxId); } return boxId; },
       });
       const mayReadBox = readable.box, mayReadAgent = readable.agent;
-      const seesAgent = (id: string): boolean => callerRole === "admin" || mayReadAgent(id); // an agent's approvals and grants: its box's members, any box for an admin (INV-2083)
+      const mayWrite = (id: string) => roleAtLeast(currentCallerRole(), "driver") && mayReadBox(id);
+      const seesAgent = (id: string): boolean => callerRole === "admin" || mayReadAgent(id); // approvals/grants: box members; admins may see any box (INV-2083)
       const fileRevision = (path: string): string => {
         try { const stat = statSync(path, { bigint: true }); return `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`; }
         catch { return "missing"; }
@@ -5045,7 +5046,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
           try {
             imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
-              caller, authorizeCommit: mayReadBox, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
+              caller, authorizeCommit: mayWrite, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
             } })));
           } catch (error) {
             send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
@@ -5101,7 +5102,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               connected: connectedHere(parsed.template.connectors),
               shareId: `shelf:${entry.slug}`,
               boxId,
-              authorizeCommit: mayReadBox,
+              authorizeCommit: mayWrite,
               name: name ?? entry.name,
               freeName: true,
               log,
@@ -5118,7 +5119,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             }
             let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
             try { imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
-              caller, authorizeCommit: mayReadBox, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
+              caller, authorizeCommit: mayWrite, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
               ...(name !== undefined && rows.length === 1 ? { name } : {}), log,
             } }))); }
             catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
@@ -5149,7 +5150,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
           try { imported = await orchestrator.importTemplate(parsed.template, {
             caller,
-            authorizeCommit: targetBoxId => mayReadBox(targetBoxId) && mayReadBox(sourceBoxId),
+            authorizeCommit: id => mayWrite(id) && mayReadBox(sourceBoxId),
             connected: connectedHere(parsed.template.connectors),
             boxId,
             ...(name !== undefined ? { name } : {}),
@@ -6229,7 +6230,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               bundleResolutions,
               ...(body.update === true ? { update: true } : {}),
               caller,
-              authorizeCommit: mayReadBox,
+              authorizeCommit: mayWrite,
               ...(typeof body.name === "string" && body.name.trim() !== "" ? { name: body.name.trim() } : {}),
               ...(shareId !== undefined ? { shareId } : {}),
               boxId,

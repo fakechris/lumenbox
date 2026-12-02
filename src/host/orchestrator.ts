@@ -1676,7 +1676,7 @@ export class Orchestrator {
   async importTemplateBatch(requests: readonly TemplateImportRequest<TemplateImportOptions>[]): Promise<TemplateImportResult[]> {
     const plans = await this.templateImportPlanner.plan(requests);
     if (plans.some(plan => plan.options.authorizeCommit !== undefined && !plan.options.authorizeCommit(plan.targetBoxId))) {
-      throw new TemplateImportAccessDenied("Box access was revoked before the template import could be committed; nothing was changed.");
+      throw new TemplateImportAccessDenied("Template import write access is no longer available; nothing was changed.");
     }
     const conflict = plans.find(plan => plan.versionConflict !== undefined)?.versionConflict;
     if (conflict !== undefined) throw new TemplateVersionConflict(conflict);

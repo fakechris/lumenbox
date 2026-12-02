@@ -13,6 +13,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry, clampLine } from "../agents/registry.ts";
 import { AGENT_NAME_MAX_LENGTH, normalizeAgentName } from "../agents/name.ts";
 import { BoxError, type BoxClient } from "../box/client.ts";
+import { roleAtLeast } from "./principals.ts";
 import { Orchestrator, TemplateVersionConflict } from "./orchestrator.ts";
 import { readLearnings } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
@@ -340,7 +341,7 @@ test("a later team conflict and an internal path collision reject the whole batc
   } finally { cleanup(); }
 });
 
-test("a template batch with revoked Box access creates no identities, learnings, or files", async () => {
+test("a batch from an already-demoted viewer who can still read the Box makes no writes", async () => {
   const { root, registry, files, provenance, cleanup } = fixture();
   const writes: string[] = [];
   try {
@@ -363,6 +364,9 @@ test("a template batch with revoked Box access creates no identities, learnings,
     const beforeFiles = [...files];
     const learningsDir = join(root, "learnings");
     const boxId = registry.defaultBox().id;
+    const currentRole = "viewer";
+    const mayReadBox = (checkedBoxId: string) => checkedBoxId === boxId;
+    assert.equal(mayReadBox(boxId), true, "the demoted viewer retains Box read access");
     let authorizationChecks = 0;
     const batch = ["Fresh Member One", "Fresh Member Two"].map((name, index) => ({
       template: { ...TEMPLATE, profile: { ...TEMPLATE.profile, name } },
@@ -373,7 +377,7 @@ test("a template batch with revoked Box access creates no identities, learnings,
         authorizeCommit: (checkedBoxId: string) => {
           authorizationChecks += 1;
           assert.equal(checkedBoxId, boxId);
-          return false;
+          return mayReadBox(checkedBoxId) && roleAtLeast(currentRole, "driver");
         },
         connected: [],
         log: () => undefined,
@@ -382,7 +386,7 @@ test("a template batch with revoked Box access creates no identities, learnings,
 
     await assert.rejects(orchestrator.importTemplateBatch(batch), error => {
       assert.equal((error as { status?: number }).status, 403);
-      assert.match((error as Error).message, /Box access was revoked/);
+      assert.match((error as Error).message, /Template import write access is no longer available/);
       return true;
     });
     assert.ok(authorizationChecks > 0);
