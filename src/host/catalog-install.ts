@@ -12,9 +12,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { type CatalogExpert, crewNamed, crewTeam, expertNamed, intersectTools, memberTemplatePath, profilesFor } from "./catalog.ts";
-import { type BotTemplate, catalogTemplate, type TemplatePending } from "./template.ts";
+import { type BotTemplate, catalogTemplate } from "./template.ts";
 import { fromDirectory } from "./template-directory.ts";
 import { routinesWaiting } from "./template-needs.ts";
+import type { TemplateImportResult } from "./template-import-planner.ts";
 
 export interface CatalogMember {
   slug: string;
@@ -63,7 +64,7 @@ export function catalogMembers(slug: string): CatalogMember[] | undefined {
  * box, for the person the creator is working for, with no tool the creator does not hold. `existing` says the box
  * already has an agent from this template, and that one is returned untouched.
  */
-export type CreateBeside = (template: BotTemplate, options: { shareId: string; tags: readonly string[] }) => { agent: AgentRecord; pending: TemplatePending; existing?: string };
+export type CreateBesideBatch = (requests: readonly { template: BotTemplate; options: { shareId: string; tags: readonly string[] } }[]) => Promise<TemplateImportResult[]>;
 
 export interface CatalogCreation {
   /** The slug CreateAgent was given in `from`. */
@@ -77,11 +78,11 @@ export interface CatalogCreation {
   /** Sends a new agent its first message from its creator. */
   greet: (agentId: string) => void;
   /** Absent in a turn that has no host to import a template. */
-  createBeside?: CreateBeside;
+  createBesideBatch?: CreateBesideBatch;
 }
 
 /** The CreateAgent branch for `from: <slug>`: one built-in agent, or every member of a team, skipping a name that is taken. */
-export function createFromCatalog(input: CatalogCreation): { text: string; isError?: boolean } {
+export async function createFromCatalog(input: CatalogCreation): Promise<{ text: string; isError?: boolean }> {
   const crew = crewNamed(input.from);
   // A member that is a whole template brings routines and connectors, which only the template import installs.
   if (crew?.members.some(member => expertNamed(member) === undefined)) return createTeamFromTemplates(input);
@@ -121,38 +122,36 @@ export function createFromCatalog(input: CatalogCreation): { text: string; isErr
 }
 
 /**
- * A team whose members are whole templates: each is imported beside the creator, onto the team named after the
- * template. A member whose name is taken in the creator's box is left as it is and named in the answer, so asking
- * twice makes nobody twice.
+ * A team whose members are whole templates: one batch is preflighted before any member is imported. Same-version
+ * members already present remain untouched; any conflicting member rejects the batch before it creates a partial team.
  */
-function createTeamFromTemplates(input: CatalogCreation): { text: string; isError?: boolean } {
-  const { from, creator, registry, createBeside } = input;
+async function createTeamFromTemplates(input: CatalogCreation): Promise<{ text: string; isError?: boolean }> {
+  const { from, creator, createBesideBatch } = input;
   const members = catalogMembers(from);
   if (members === undefined) return { text: `No catalog entry named ${from}.`, isError: true };
-  if (createBeside === undefined) return { text: `${from} is a team template, and this turn cannot install templates. Nothing was created.`, isError: true };
-  const taken = new Set(registry.agentsIn(registry.boxOf(creator.id).id).map(agent => agent.profile.name));
+  if (createBesideBatch === undefined) return { text: `${from} is a team template, and this turn cannot install templates. Nothing was created.`, isError: true };
+  let results: TemplateImportResult[];
+  try {
+    results = await createBesideBatch(members.map(member => ({
+      template: member.template,
+      options: { shareId: `catalog:${member.slug}`, tags: crewTeam(from) },
+    })));
+  } catch (error) {
+    return { text: `${from} could not be installed: ${error instanceof Error ? error.message : String(error)} Nothing was created or changed.`, isError: true };
+  }
   const lines: string[] = [];
   const skipped: string[] = [];
-  for (const member of members) {
-    if (taken.has(member.name)) {
-      skipped.push(member.name);
+  for (const [index, made] of results.entries()) {
+    const member = members[index]!;
+    const name = made.agent.profile.name;
+    if (made.existing !== undefined) {
+      skipped.push(name);
       continue;
     }
-    try {
-      const made = createBeside(member.template, { shareId: `catalog:${member.slug}`, tags: crewTeam(from) });
-      const name = made.agent.profile.name;
-      taken.add(name);
-      if (made.existing !== undefined) {
-        skipped.push(name);
-        continue;
-      }
-      const waiting = routinesWaiting(member.template, made.pending.connectors).map(entry => `"${entry.routine}" (needs ${entry.connectors.join(", ")})`);
-      const routines = member.template.routines.length === 0 ? "" : " Its routines arrive paused: a person turns them on in Automations.";
-      const waits = waiting.length === 0 ? "" : ` Not connected here, so these wait until a person connects it in Settings → Connectors: ${waiting.join("; ")}.`;
-      lines.push(`Created agent "${name}" (id: ${made.agent.id}) on team ${from}. It is installing its own skills and routines now; nothing to verify in the box.${routines}${waits}`);
-    } catch (error) {
-      lines.push(`${member.name} was not created: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    const waiting = routinesWaiting(member.template, made.pending.connectors).map(entry => `"${entry.routine}" (needs ${entry.connectors.join(", ")})`);
+    const routines = member.template.routines.length === 0 ? "" : " Its routines arrive paused: a person turns them on in Automations.";
+    const waits = waiting.length === 0 ? "" : ` Not connected here, so these wait until a person connects it in Settings → Connectors: ${waiting.join("; ")}.`;
+    lines.push(`Created agent "${name}" (id: ${made.agent.id}) on team ${from}. It is installing its own skills and routines now; nothing to verify in the box.${routines}${waits}`);
   }
   const made = lines.some(line => line.startsWith("Created agent"));
   // Asked again with everyone already here: an answer, not a fault, and it names who is here.
