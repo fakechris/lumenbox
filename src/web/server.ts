@@ -6867,6 +6867,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     clearInterval(reminderTimer); clearInterval(directoryRefresh);
     channels.stop();
     orchestrator.scheduler.stop();
+    orchestrator.mcp.stop();
     server.close();
     process.removeListener("SIGINT", markCleanExit);
     process.removeListener("SIGTERM", markCleanExit);
