@@ -13,7 +13,7 @@ class FakeNode {
   className = "";
   href = "";
   attributes: Record<string, string> = {};
-  listeners = new Map<string, (event: { preventDefault(): void }) => void>();
+  listeners = new Map<string, (event: { preventDefault(): void; key?: string; repeat?: boolean }) => void>();
 
   constructor(tag: string, value = "") {
     this.nodeType = tag === "#text" ? 3 : tag === "#fragment" ? 11 : 1;
@@ -54,10 +54,15 @@ class FakeNode {
     if (name === "href") this.href = "";
     if (name === "class") this.className = "";
   }
-  addEventListener(name: string, listener: (event: { preventDefault(): void }) => void): void { this.listeners.set(name, listener); }
+  addEventListener(name: string, listener: (event: { preventDefault(): void; key?: string; repeat?: boolean }) => void): void { this.listeners.set(name, listener); }
   click(): boolean {
     let prevented = false;
     this.listeners.get("click")?.({ preventDefault: () => { prevented = true; } });
+    return prevented;
+  }
+  keydown(key: string, repeat = false): boolean {
+    let prevented = false;
+    this.listeners.get("keydown")?.({ key, repeat, preventDefault: () => { prevented = true; } });
     return prevented;
   }
   get textContent(): string { return this.nodeType === 3 ? this.nodeValue ?? "" : this.childNodes.map(child => child.textContent).join(""); }
@@ -204,7 +209,7 @@ test("links only the active box workspace in prose and inline code, leaving link
     assert.ok(link, "comma path is a separate link: " + path);
     assert.equal(link.click(), true);
   }
-  assert.equal(artifactAnchor.click(), true);
+  assert.equal(artifactAnchor.keydown(" "), true, "Space activates the generated button-style link instead of scrolling");
   assert.equal(encodedAnchor.click(), true);
   assert.deepEqual(opened, ["/home/box/work/examples/demo/report.md", "/home/box/work/README", "/home/box/work/LICENSE", spacedPath, ...commaTargets, generatedArtifact, encodedArtifact]);
 });

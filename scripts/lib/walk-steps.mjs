@@ -573,7 +573,7 @@ export const STEPS = [
       c.externalHref = await externalLink.getAttribute("href");
       c.externalClass = await externalLink.getAttribute("class");
       c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
-      await artifactLink.click();
+      await artifactLink.press("Space");
       await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
         screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path: c.workspacePath }), 15000, 100);
       c.openedWorkspacePath = await c.page.evaluate(() => screen2.preview);

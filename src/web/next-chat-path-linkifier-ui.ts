@@ -88,6 +88,11 @@ function workspacePathAnchorPrepare(anchor, target, agentId, boxId) {
     state.clicked = true;
     if (state.phase === "retry") workspacePathAnchorRetry(state);
   });
+  anchor.addEventListener("keydown", function (event) {
+    if (state.phase !== "ready" || (event.key !== " " && event.key !== "Spacebar")) return;
+    event.preventDefault();
+    if (!event.repeat) anchor.click();
+  });
   return state;
 }
 
