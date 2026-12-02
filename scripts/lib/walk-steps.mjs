@@ -747,7 +747,7 @@ export const STEPS = [
         ...want(c.importSource?.name !== "" && c.importSource?.boxId !== "", "the source agent and its sandbox were not found"),
         ...want(inc(c.importNameLabel, c.t("ui.page.name")) && c.importInitialName === c.importSource.name, "the editable name was not shown with the source name"),
         ...want(c.importConflictStatus === 409 && c.importConflictError.includes("already exists here"), `the original name did not conflict: ${c.importConflictStatus} ${c.importConflictError}`),
-        ...want(c.importNameAfterConflict === c.importSource.name && inc(c.importConflictToast, "pass another name"), "the conflict left no actionable name to change"),
+        ...want(c.importNameAfterConflict === c.importSource.name && inc(c.importConflictToast, "Nothing was changed") && inc(c.importConflictToast, "under a different name") && inc(c.importConflictToast, "create a copy") && inc(c.importConflictToast, "will not update the original agent"), "the conflict did not preserve the name and explain the copy retry"),
         ...want(first.name === c.importSource.name && first.boxId === c.importSource.boxId, "the first attempt did not target the source agent's sandbox"),
         ...want(c.importRetryStatus === 200 && retried.name === c.importRenamedName, `the renamed retry did not create the second agent: ${c.importRetryStatus}`),
         ...want(c.importPreviewDocument === c.importSourceTemplate && first.template === c.importSourceTemplate && retried.template === c.importSourceTemplate, "the reviewed file changed before import"),
