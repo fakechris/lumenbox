@@ -930,9 +930,14 @@ function pageFunction(name: string, globals: Record<string, unknown>): (...args:
   return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
 }
 
-test("staging invalidates a cached same-agent template before Settings is reopened", async () => {
+test("staging refreshes an open same-agent template panel without switching details", async () => {
   const agentConfig = { forId: "cedar", template: { versions: [] as { version: number }[] } };
-  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", { agentConfig });
+  const member = { id: "cedar", open: "template" };
+  const memberPanel = { hidden: false };
+  let memberRenders = 0;
+  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", {
+    agentConfig, member, $: () => memberPanel, renderMember: () => { memberRenders++; },
+  });
   const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
   const next = { view: "chat", agents: {} };
   const root = { addEventListener() {} };
@@ -957,8 +962,18 @@ test("staging invalidates a cached same-agent template before Settings is reopen
   assert.ok(eventStream.onmessage);
   eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "other" }), lastEventId: "" });
   assert.deepEqual(agentConfig.template.versions, [], "another agent's template does not invalidate this cache");
+  assert.equal(memberRenders, 0, "another agent does not redraw the open details panel");
+  assert.equal(member.id, "cedar", "another agent's stage does not switch the selected agent");
   eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
   assert.equal(agentConfig.template, null);
+  assert.equal(memberRenders, 1, "the open template fold redraws in place after its cache is invalidated");
+  assert.equal(member.id, "cedar", "refreshing keeps the staged agent selected");
+
+  memberPanel.hidden = true;
+  agentConfig.template = { versions: [] };
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
+  assert.equal(agentConfig.template, null, "a closed panel still invalidates stale data for its next open");
+  assert.equal(memberRenders, 1, "a closed panel is not redrawn");
 
   const agentConfigFor = pageFunction("agentConfigFor", { agentConfig, STANDING_NAMES: ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"] });
   agentConfigFor("cedar");

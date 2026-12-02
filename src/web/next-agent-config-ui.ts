@@ -14,7 +14,9 @@ function agentConfigFor(id) {
 }
 
 function invalidateAgentTemplate(agentId) {
-  if (agentConfig.forId === agentId) agentConfig.template = null;
+  if (agentConfig.forId !== agentId) return;
+  agentConfig.template = null;
+  if (member.id === agentId && member.open === "template" && !$("member").hidden) renderMember();
 }
 
 /** A fold whose body is drawn, and its data asked for, the first time it is opened. */
