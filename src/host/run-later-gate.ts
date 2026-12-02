@@ -14,8 +14,9 @@ import { memoryDir, orgSkillsDir, skillsDir, standingRoot, templatesDir, workDir
 import { splitWhy } from "./consent-case.ts";
 import type { PolicyRequest } from "./policy.ts";
 import { packageRunChanges, runLaterPath } from "./run-later-paths.ts";
+import { awaitForkConsent } from "./fork-consent.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
-import type { ToolContext } from "./tools.ts";
+import { isForkConversation, type ToolContext } from "./tools.ts";
 
 /**
  * What dispatch asks the gate about a tool call: who is calling, for whom, on which task and
@@ -29,14 +30,22 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
   // Nor does a note or a report kept in the work folder, away from the agent's own skills, routines and memory (INV-2407).
   const own = { work: workDir(box), apart: [skillsDir(box), orgSkillsDir(box), memoryDir(box), standingRoot(box), templatesDir(box)], runsLater: (path: string) => runLaterPath(path) !== undefined };
   const level = handsBack(name, asked, task?.id) || keepsOwnWork(name, asked, own) ? undefined : task?.level;
+  const inFork = isForkConversation(context.conversation);
+  const fork = inFork && context.conversation !== undefined
+    ? context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation)
+    : undefined;
+  const forkLabel = fork ? `[子任务: ${fork.title ?? fork.brief}]` : inFork ? "[子任务]" : undefined;
+  const annotatedWhy = forkLabel !== undefined ? (why !== undefined ? `${forkLabel} ${why}` : forkLabel) : why;
+  const returnConversation = inFork ? (fork?.parent ?? MAIN_CONVERSATION) : (context.conversation ?? MAIN_CONVERSATION);
   return {
     kind: "tool",
-    ...(context.work ? { returnTo: { work: context.work, conversation: context.conversation ?? MAIN_CONVERSATION } } : {}),
+    ...(context.work ? { returnTo: { work: context.work, conversation: returnConversation } } : {}),
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
     tool: name,
     input: asked,
-    ...(why !== undefined ? { why } : {}),
+    ...(annotatedWhy !== undefined ? { why: annotatedWhy } : {}),
+    ...(inFork ? { harnessResumes: true } : {}),
     // Whose turn this is, so a rule a person wrote about their own routine work applies from whichever door they drove it (INV-156).
     ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
     ...(context.callerName !== undefined ? { principalName: context.callerName } : {}),
@@ -72,7 +81,13 @@ export async function runLaterContentCheck(
   if (entry?.byContent !== true || context.policy === undefined) return undefined;
   const was = before ?? (await box.readFile(path).then(file => (file.truncated ? undefined : file.content), () => undefined));
   if (packageRunChanges(was, after).length === 0) return undefined;
-  const decision = context.policy.check({ ...toolGateRequest(name, input, context), runLater: { path, by: entry.by } });
+  const gateReq = { ...toolGateRequest(name, input, context), runLater: { path, by: entry.by } };
+  const decision = context.policy.check(gateReq);
   if (decision.allow) return undefined;
+  if (isForkConversation(context.conversation) && decision.approval !== undefined) {
+    const verdict = await awaitForkConsent(context.policy, gateReq, { ...decision, approval: decision.approval }, context);
+    if (verdict.allow) return undefined;
+    return { text: verdict.reason, isError: true };
+  }
   return { text: decision.reason, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
 }

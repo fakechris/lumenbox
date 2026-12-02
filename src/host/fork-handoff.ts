@@ -26,6 +26,129 @@ export interface Handoff {
   body: string;
 }
 
+/** One child specification accepted by Fork (plain string or structured contract, INV-2603). */
+export interface ForkSpec {
+  title?: string;
+  scope: string;
+  doNotTouch?: string[];
+  doneWhen?: string;
+  /** Short one-line summary for ledgers and legacy callers. */
+  brief: string;
+  /** True when the caller supplied structured fields rather than a bare string. */
+  structured: boolean;
+}
+
+function cleanList(value: unknown): string[] | undefined {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed === "" ? undefined : [trimmed];
+  }
+  if (!Array.isArray(value)) return undefined;
+  const items = value.map(item => String(item ?? "").trim()).filter(Boolean);
+  return items.length > 0 ? items : undefined;
+}
+
+/** Parses `briefs` (strings or structured specs) into normalized ForkSpec entries. */
+export function parseForkSpecs(raw: unknown): ForkSpec[] {
+  if (!Array.isArray(raw)) return [];
+  const specs: ForkSpec[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      if (item.trim() === "") continue;
+      specs.push({ scope: item, brief: item, structured: false });
+      continue;
+    }
+    if (item !== null && typeof item === "object") {
+      const obj = item as Record<string, unknown>;
+      const title = typeof obj.title === "string" && obj.title.trim() !== "" ? obj.title.trim() : undefined;
+      const scopeRaw = typeof obj.scope === "string" ? obj.scope : typeof obj.brief === "string" ? obj.brief : "";
+      const scope = scopeRaw.trim();
+      if (scope === "" && title === undefined) continue;
+      const doNotTouch = cleanList(obj.do_not_touch ?? obj.doNotTouch);
+      const doneWhen = typeof (obj.done_when ?? obj.doneWhen) === "string"
+        ? String(obj.done_when ?? obj.doneWhen).trim() || undefined
+        : undefined;
+      const brief = title ?? scope;
+      specs.push({
+        ...(title !== undefined ? { title } : {}),
+        scope: scope || title!,
+        ...(doNotTouch !== undefined ? { doNotTouch } : {}),
+        ...(doneWhen !== undefined ? { doneWhen } : {}),
+        brief,
+        structured: true,
+      });
+    }
+  }
+  return specs;
+}
+
+/**
+ * Formats a child's opening message. Plain string briefs without a host-forwarded request stay
+ * byte-identical for backward compatibility; structured specs or a forwarded user request render
+ * an explicit contract envelope so verbatim user constraints and boundaries are never lost.
+ */
+export function formatForkPrompt(spec: ForkSpec, forwardedRequest?: string, parentName?: string): string {
+  if (!spec.structured) return spec.brief;
+  const forwarded = forwardedRequest?.trim();
+  const sections: string[] = [];
+  if (forwarded !== undefined && forwarded !== "") {
+    const by = parentName !== undefined && parentName !== "" ? ` (from ${parentName})` : "";
+    sections.push(`## Forwarded Request${by}\n${forwarded}`);
+  }
+  const heading = spec.title !== undefined ? `## Assignment: ${spec.title}` : "## Assignment";
+  sections.push(`${heading}\n${spec.scope}`);
+  if (spec.doNotTouch !== undefined && spec.doNotTouch.length > 0) {
+    sections.push(`## Do Not Touch\n${spec.doNotTouch.map(line => `- ${line}`).join("\n")}`);
+  }
+  if (spec.doneWhen !== undefined && spec.doneWhen !== "") {
+    sections.push(`## Done When\n${spec.doneWhen}`);
+  }
+  return sections.join("\n\n");
+}
+
+interface ForwardableMessage {
+  fromId?: string;
+  role?: string;
+  text?: string;
+  synthetic?: boolean;
+  kind?: string;
+  attachments?: readonly { path?: string; name?: string }[];
+}
+
+function formatAttachments(attachments?: readonly { path?: string; name?: string }[]): string {
+  if (!attachments || attachments.length === 0) return "";
+  const lines = attachments
+    .map(att => (att.path ? `- ${att.path}${att.name ? ` (${att.name})` : ""}` : att.name ? `- ${att.name}` : ""))
+    .filter(Boolean);
+  return lines.length > 0 ? `\n\nAttachments:\n${lines.join("\n")}` : "";
+}
+
+/**
+ * Extracts the verbatim triggering user request (plus any uploaded file/image paths) from the
+ * parent turn's inbound messages, falling back to the latest non-synthetic user entry in history.
+ */
+export function extractForwardedRequest(
+  inbound: readonly ForwardableMessage[],
+  history: readonly ForwardableMessage[] = []
+): string | undefined {
+  const direct = inbound.filter(
+    msg => msg.fromId === "user" && msg.synthetic !== true && typeof msg.text === "string" && msg.text.trim() !== ""
+  );
+  if (direct.length > 0) {
+    return direct
+      .map(msg => `${msg.text!.trim()}${formatAttachments(msg.attachments)}`)
+      .join("\n\n")
+      .slice(0, 4000);
+  }
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    if (entry?.role === "user" && entry.kind === undefined && typeof entry.text === "string" && entry.text.trim() !== "") {
+      return entry.text.trim().slice(0, 4000);
+    }
+  }
+  return undefined;
+}
+
 /**
  * Reads a fork's handoff line off the end of its findings.
  *

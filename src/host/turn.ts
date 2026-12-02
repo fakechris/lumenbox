@@ -147,6 +147,7 @@ import {
   type ToolOutcome,
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
+import { extractForwardedRequest } from "./fork-handoff.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
@@ -2057,9 +2058,9 @@ ${outcome.text}`;
     deps.docReader !== undefined,
     deps.templates !== undefined,
     isForkConversation(conversation),
-    // Connected services (INV-422): offered only where a live grant covers this agent —
-    // the box's bundles or the secret's own grants — and never to a fork.
-    isForkConversation(conversation) ? [] : connectorsFor(deps, agent, registry)
+    // Connected services (INV-422): offered where a live grant covers this agent; in a fork,
+    // gated calls bubble approvals to the parent's Needs you queue (INV-2603).
+    connectorsFor(deps, agent, registry)
   )
     // Only an agent the person actually talks to may reach them (docs/42 §2). A worker created by another agent
     // and woken only by teammates has a chat nobody is reading, and its question would sit there unseen; what
@@ -2074,14 +2075,12 @@ ${outcome.text}`;
     // A routine's own skill said what it needs (INV-691). Applied as an intersection, so it can
     // only take away: a name the agent was never offered stays unoffered.
     .filter(tool => routineScope === undefined || routineScope.has(tool.name)).filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
-  // The split (INV-1341): the resident built-ins ride in the list; the deferred ones wait in the
-  // catalog behind the lookup pair, which a fork never gets (MCP tools are outward channels too,
-  // docs/32 §2). A routine that named a deferred tool or an external one keeps the pair.
+  // The split (INV-1341): resident built-ins ride in the list; deferred built-ins and over-budget
+  // allowlisted MCP tools ride behind the lookup pair (INV-2603: forks inherit parent allowlist,
+  // still fenced on FORK_WITHHELD_TOOLS and governed by PolicyGate consent bubbling).
   const roster = splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered); // as this box reads them (INV-1737), engines and all (INV-2359)
-  const deferred = isForkConversation(conversation) ? [] : roster.deferred;
-  const tools: Anthropic.Tool[] = isForkConversation(conversation)
-    ? roster.resident
-    : [...roster.resident, ...directMcp, ...gatewayTools(deferred)].filter(
+  const deferred = roster.deferred;
+  const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)].filter(
         tool =>
           routineScope === undefined ||
           !MCP_GATEWAY_TOOLS.has(tool.name) ||
@@ -3376,11 +3375,12 @@ ${outcome.text}`;
             // A routine's or a webhook's run, which nobody watches: no command on this computer (INV-2394).
             unattended: !personOpened && inbound.length > 0 && inbound.every(message => message.fromId === "user" && message.synthetic === true && laneOf(message) === "background"),
             vault: deps.vault,
-            oauth: isForkConversation(conversation) ? undefined : deps.oauth,
+            oauth: deps.oauth,
             tasks: deps.tasks, taskBinding: callBinding, progressContext, audit, resultChecks: deps.resultChecks, work, historyConversation, side: sideWork, unrequested: unrequestedTurn(inbound, work, personOpened, registry),
             ...(deps.goalGate !== undefined ? { goalGate: deps.goalGate } : {}),
             scopes: deps.scopes,
-            mcp: isForkConversation(conversation) ? undefined : deps.mcp,
+            mcp: deps.mcp,
+            ...(isForkConversation(conversation) ? {} : { forwardedRequest: extractForwardedRequest(inbound, history) }),
             askUser: deps.askUser,
             chainHops,
             showUI: deps.showUI, tell: deps.tell, personWaiting: personOpened && !silenceOffered,
