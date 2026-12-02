@@ -31,6 +31,8 @@ test("Files lists and downloads from the requested box for its members only", as
   process.env.AGENTBOX_HOME = home;
   process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
   const calls: string[] = [];
+  const markdownBytes = Buffer.from("Ada’s cloud fixture — ec89.\nUTF-8 text body.\nok", "utf8");
+  const binaryBytes = Buffer.from([0x00, 0x01, 0x7f, 0x80, 0xff]);
   let legacy = false;
   let fileFailure: { status: number; message: string } | undefined;
   const boxd = createHttpServer(async (req, res) => {
@@ -50,7 +52,9 @@ test("Files lists and downloads from the requested box for its members only", as
     if (req.url === "/fs/list") {
       res.end(JSON.stringify({ path: input.path, work_only: legacy ? undefined : input.work_only, entries: [{ name: "alice-47.md", type: "file", size: 10 }] }));
     } else {
-      res.end(JSON.stringify({ path: input.path, media_type: "text/markdown", base64: Buffer.from("ALICE-ONLY").toString("base64") }));
+      const bytes = input.path.endsWith(".pdf") ? binaryBytes : markdownBytes;
+      const media_type = input.path.endsWith(".pdf") ? "application/pdf" : "text/markdown";
+      res.end(JSON.stringify({ path: input.path, media_type, base64: bytes.toString("base64") }));
     }
   });
   let stop: (() => void) | undefined;
@@ -87,8 +91,21 @@ test("Files lists and downloads from the requested box for its members only", as
     const file = await get(download, "alice");
     assert.equal(file.status, 200);
     assert.match(file.headers.get("content-disposition") ?? "", /^attachment; filename="alice-47.md"/);
-    assert.equal(await file.text(), "ALICE-ONLY");
+    assert.equal(file.headers.get("content-type"), "text/markdown", "native download keeps the Box media type");
+    assert.equal(markdownBytes.length, 51);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), markdownBytes, "native download preserves all 51 UTF-8 bytes");
     assert.deepEqual(calls, [`private:/fs/list:${work}`, `private:/fs/download:${work}/alice-47.md`]);
+
+    const opened = await get(`${download}&download=0`, "alice");
+    assert.equal(opened.headers.get("content-type"), "text/markdown; charset=utf-8");
+    assert.match(opened.headers.get("content-disposition") ?? "", /^inline;/);
+    assert.deepEqual(Buffer.from(await opened.arrayBuffer()), markdownBytes);
+    const binary = await get(`/api/file?boxId=alice-box&path=${encodeURIComponent(`${work}/report.pdf`)}&download=0`, "alice");
+    assert.equal(binary.headers.get("content-type"), "application/pdf");
+    assert.match(binary.headers.get("content-disposition") ?? "", /^inline;/);
+    assert.deepEqual(Buffer.from(await binary.arrayBuffer()), binaryBytes);
+    assert.deepEqual(calls.splice(2), [`private:/fs/download:${work}/alice-47.md`, `private:/fs/download:${work}/report.pdf`]);
+
     const subfolder = list + "&dir=" + encodeURIComponent(work + "/reports");
     assert.equal((await get(subfolder, "alice")).status, 200);
     assert.deepEqual(calls.splice(2), [`private:/fs/list:${work}`, `private:/fs/list:${work}/reports`]);

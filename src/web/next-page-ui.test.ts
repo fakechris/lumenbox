@@ -930,9 +930,48 @@ function pageFunction(name: string, globals: Record<string, unknown>): (...args:
   return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
 }
 
-test("staging invalidates a cached same-agent template before Settings is reopened", async () => {
-  const agentConfig = { forId: "cedar", template: { versions: [] as { version: number }[] } };
-  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", { agentConfig });
+test("staging refreshes an open same-agent template panel without switching details", async () => {
+  type UiNode = {
+    tag: string; cls: string; text: string; kids: UiNode[]; dataset: Record<string, string>;
+    href: string; disabled: boolean; hidden: boolean; open: boolean; value: string;
+    refresh?: () => void; querySelector?: (selector: string) => UiNode | null;
+    appendChild(child: UiNode): void; replaceChildren(...children: UiNode[]): void; addEventListener(event: string, handler: () => void): void;
+  };
+  const makeNode = (tag: string, cls = "", text = ""): UiNode => ({
+    tag, cls, text, kids: [], dataset: {}, href: "", disabled: false, hidden: false, open: false, value: "",
+    appendChild(child) { this.kids.push(child); },
+    replaceChildren(...children) { this.kids = children; },
+    addEventListener() {},
+  });
+  const agentConfig = { forId: "cedar", template: null as null | { versions: { version: number; name: string; stagedAt: string }[] }, templateRequest: 0 };
+  const member = { id: "cedar", open: "template" };
+  const requests: { path: string; resolve: (value: unknown) => void }[] = [];
+  const lazyFold = pageFunction("lazyFold", { member, el: makeNode, t: (key: string) => key }) as
+    (title: string, key: string, draw: (body: UiNode) => void) => UiNode;
+  let memberRenders = 0;
+  const unsavedModel = makeNode("input");
+  unsavedModel.value = "unsaved model edit";
+  const templateFold = pageFunction("templateFold", {
+    agentConfig, member, lazyFold, el: makeNode, t: (key: string) => key,
+    getJson: (path: string) => new Promise<unknown>(resolve => requests.push({ path, resolve })),
+    renderMember() { memberRenders++; unsavedModel.value = "saved model"; },
+    postJson() { return Promise.resolve({}); }, toast() {}, failed() {}, fact: () => makeNode("div"), encodeURIComponent,
+  }) as (agent: { id: string; name: string }) => UiNode;
+  const template = templateFold({ id: "cedar", name: "Cedar" });
+  assert.equal(requests.length, 1, "opening the template fold starts its initial request");
+  member.open = "history";
+  const history = lazyFold("History", "history", body => body.replaceChildren(makeNode("p", "", "history")));
+  const memberPanel = makeNode("aside");
+  memberPanel.appendChild(unsavedModel);
+  memberPanel.appendChild(template);
+  memberPanel.appendChild(history);
+  memberPanel.querySelector = selector => {
+    assert.equal(selector, 'details[data-lazy-fold="template"]');
+    return template.dataset.lazyFold === "template" ? template : null;
+  };
+  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", {
+    agentConfig, member, $: () => memberPanel, renderMember() { memberRenders++; unsavedModel.value = "saved model"; },
+  });
   const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
   const next = { view: "chat", agents: {} };
   const root = { addEventListener() {} };
@@ -956,41 +995,45 @@ test("staging invalidates a cached same-agent template before Settings is reopen
   nextStart();
   assert.ok(eventStream.onmessage);
   eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "other" }), lastEventId: "" });
-  assert.deepEqual(agentConfig.template.versions, [], "another agent's template does not invalidate this cache");
+  assert.equal(agentConfig.template, null, "another agent's event does not change this agent's cache");
+  assert.equal(requests.length, 1, "another agent's event does not refresh the open fold");
+  assert.equal(agentConfig.templateRequest, 1, "another agent's event does not invalidate this request");
+  assert.equal(member.id, "cedar", "another agent's stage does not switch the selected agent");
+
+  assert.equal(template.open, true);
+  assert.equal(history.open, true, "both folds can remain open even though history was opened last");
+  assert.equal(member.open, "history", "the last-open scalar does not describe the template fold");
   eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
-  assert.equal(agentConfig.template, null);
+  assert.equal(requests.length, 2, "staging refreshes the actually open template fold despite history being last opened");
+  assert.equal(memberRenders, 0, "staging does not rebuild the whole settings panel");
+  assert.equal(unsavedModel.value, "unsaved model edit", "an unrelated unsaved setting remains untouched");
+  assert.equal(member.id, "cedar", "refreshing keeps the staged agent selected");
+
+  const staged = { versions: [{ version: 1, name: "Cedar", stagedAt: "2026-12-02T08:00:00Z" }] };
+  requests[1]!.resolve(staged);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const nodes = (node: UiNode): UiNode[] => [node, ...node.kids.flatMap(nodes)];
+  assert.equal(agentConfig.template, staged);
+  assert.equal(nodes(template).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
+  assert.equal(unsavedModel.value, "unsaved model edit", "updating the fold body preserves unsaved sibling fields");
+  assert.equal(template.open, true);
+  assert.equal(history.open, true);
+
+  requests[0]!.resolve({ versions: [{ version: 0, name: "Stale", stagedAt: "2026-12-02T07:00:00Z" }] });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(agentConfig.template, staged, "an in-flight response from before staging cannot replace the staged data");
+  assert.equal(nodes(template).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
+
+  memberPanel.hidden = true;
+  agentConfig.template = { versions: [] };
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
+  assert.equal(agentConfig.template, null, "a closed panel still invalidates stale data for its next open");
+  assert.equal(requests.length, 2, "a closed panel is not redrawn");
+  assert.equal(memberRenders, 0);
 
   const agentConfigFor = pageFunction("agentConfigFor", { agentConfig, STANDING_NAMES: ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"] });
   agentConfigFor("cedar");
   assert.equal(agentConfig.template, null, "reopening the same agent retains the invalidated state");
-
-  type UiNode = {
-    tag: string; cls: string; text: string; kids: UiNode[]; href: string; disabled: boolean;
-    appendChild(child: UiNode): void; replaceChildren(...children: UiNode[]): void; addEventListener(event: string, handler: () => void): void;
-  };
-  const makeNode = (tag: string, cls = "", text = ""): UiNode => ({
-    tag, cls, text, kids: [], href: "", disabled: false,
-    appendChild(child) { this.kids.push(child); },
-    replaceChildren(...children) { this.kids = children; },
-    addEventListener() {},
-  });
-  const requests: string[] = [];
-  const templateFold = pageFunction("templateFold", {
-    agentConfig,
-    member: { id: "cedar" },
-    lazyFold: (_title: string, _key: string, draw: (body: UiNode) => void) => { const body = makeNode("div"); draw(body); return body; },
-    el: makeNode,
-    t: (key: string) => key,
-    getJson: (path: string) => { requests.push(path); return Promise.resolve({ versions: [{ version: 1, name: "Cedar", stagedAt: "2026-12-02T08:00:00Z" }] }); },
-    renderMember() {}, postJson() {}, toast() {}, failed() {}, fact: () => makeNode("div"), encodeURIComponent,
-  }) as (agent: { id: string; name: string }) => UiNode;
-  templateFold({ id: "cedar", name: "Cedar" });
-  await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(requests, ["/api/templates/mine?agent=cedar"]);
-  const content = templateFold({ id: "cedar", name: "Cedar" });
-  const nodes = (node: UiNode): UiNode[] => [node, ...node.kids.flatMap(nodes)];
-  assert.ok(nodes(content).some(node => node.text.includes("v1 · Cedar ·")));
-  assert.equal(nodes(content).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
 });
 
 test("opening Computers refreshes inventory even if the tab was already open", () => {

@@ -4,24 +4,34 @@
  * through. Each is a fold on the agent's page, read when opened; none is on a default surface.
  */
 export const NEXT_AGENT_CONFIG_JS = `
-var agentConfig = { presets: null, scopes: null, files: null, file: "AGENTS.md", cap: 0, versions: null, current: null, forId: "", template: null };
+var agentConfig = { presets: null, scopes: null, files: null, file: "AGENTS.md", cap: 0, versions: null, current: null, forId: "", template: null, templateRequest: 0 };
 var STANDING_NAMES = ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"];
 
 /** Opened on another agent, what was read for the last one is not this one's. */
 function agentConfigFor(id) {
   if (agentConfig.forId === id) return;
-  agentConfig.forId = id; agentConfig.template = null; agentConfig.files = null; agentConfig.versions = null; agentConfig.current = null; agentConfig.file = STANDING_NAMES[0];
+  agentConfig.forId = id; agentConfig.template = null;
+  agentConfig.templateRequest = (agentConfig.templateRequest || 0) + 1;
+  agentConfig.files = null; agentConfig.versions = null; agentConfig.current = null; agentConfig.file = STANDING_NAMES[0];
 }
 
 function invalidateAgentTemplate(agentId) {
-  if (agentConfig.forId === agentId) agentConfig.template = null;
+  if (agentConfig.forId !== agentId) return;
+  agentConfig.template = null;
+  agentConfig.templateRequest = (agentConfig.templateRequest || 0) + 1;
+  var panel = $("member");
+  if (member.id !== agentId || panel.hidden) return;
+  var fold = panel.querySelector('details[data-lazy-fold="template"]');
+  if (fold && fold.open) fold.refresh();
 }
 
 /** A fold whose body is drawn, and its data asked for, the first time it is opened. */
 function lazyFold(title, key, draw) {
   var fold = el("details", "fold"), body = el("div", "fold-body");
+  fold.dataset.lazyFold = key;
   fold.appendChild(el("summary", "", title)); fold.appendChild(body);
   fold.open = member.open === key;
+  fold.refresh = function () { if (fold.open) draw(body); };
   fold.addEventListener("toggle", function () { member.open = fold.open ? key : (member.open === key ? "" : member.open); if (fold.open) draw(body); });
   if (fold.open) draw(body);
   return fold;
@@ -135,14 +145,22 @@ function historyFold(agent) {
  * what was staged, and only a person publishes it or takes it down.
  */
 function templateFold(agent) {
-  return lazyFold(t("ui.next.template.title"), "template", function (body) {
-    var again = function () { agentConfig.template = null; if (member.id === agent.id) renderMember(); };
+  var draw = function (body) {
+    var again = function () {
+      agentConfig.template = null;
+      agentConfig.templateRequest = (agentConfig.templateRequest || 0) + 1;
+      if (member.id === agent.id) fold.refresh();
+    };
     if (agentConfig.template === null) {
       body.replaceChildren(el("p", "why", t("ui.next.auto.reading")));
+      var request = agentConfig.templateRequest = (agentConfig.templateRequest || 0) + 1;
       getJson("/api/templates/mine?agent=" + encodeURIComponent(agent.id)).then(function (got) {
+        if (request !== agentConfig.templateRequest || agentConfig.forId !== agent.id) return;
         agentConfig.template = got;
-        if (member.id === agent.id) renderMember();
-      }, function (error) { body.replaceChildren(el("p", "why", error.message)); });
+        draw(body);
+      }, function (error) {
+        if (request === agentConfig.templateRequest && agentConfig.forId === agent.id) body.replaceChildren(el("p", "why", error.message));
+      });
       return;
     }
     var mine = agentConfig.template, versions = mine.versions || [], draft = el("button", "act", t("ui.next.template.draft", { name: agent.name }));
@@ -172,6 +190,8 @@ function templateFold(agent) {
       });
       row.appendChild(who); row.appendChild(publish); body.appendChild(row);
     } else if (versions.length) body.appendChild(el("p", "why", t("ui.next.template.cannotPublish")));
-  });
+  };
+  var fold = lazyFold(t("ui.next.template.title"), "template", draw);
+  return fold;
 }
 `;
