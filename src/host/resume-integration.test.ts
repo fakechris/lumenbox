@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { MAX_RESUMES, TurnLedger } from "./resume.ts";
+import { answerApproval } from "../web/approval-answer.ts";
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "agentbox-resume-"));
@@ -334,6 +335,61 @@ const resultText = (registry: AgentRegistry, agentId: string, toolUseId: string)
     .filter(block => block.tool_use_id === toolUseId)
     .map(block => block.content?.[0]?.text ?? "")
     .join("\n");
+
+for (const outcome of ["allow", "deny", "expire"] as const) {
+  test(`approval ${outcome} outcome ${outcome === "allow" ? "executes one retry" : "does not execute"}`, async () => {
+    const f = stepFixture();
+    const previousApprovalTools = process.env.AGENTBOX_APPROVAL_TOOLS;
+    process.env.AGENTBOX_APPROVAL_TOOLS = "bash";
+    try {
+      const ada = f.registry.create({ name: "Ada" });
+      let firstRound = 0;
+      const first = await f.restart(() => {
+        firstRound += 1;
+        if (firstRound === 1) return call("c1", "bash", { command: "rm -rf build" });
+        return new Promise<never>(() => {});
+      });
+      void first.prompt(ada.id, "clean the build");
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(firstRound, 2, "the first turn is waiting after the approval request");
+      assert.equal(first.policy.pending().length, 1);
+      assert.deepEqual(f.ran, [], "the unapproved command has not run");
+      const approvalId = first.policy.pending()[0]!.id;
+
+      let resumedRound = 0;
+      const resumed = await f.restart(() => {
+        resumedRound += 1;
+        return outcome === "allow" && resumedRound === 1
+          ? call("c2", "bash", { command: "rm -rf build" })
+          : say("The approval outcome is settled.");
+      });
+      assert.deepEqual(resumed.resumeInterrupted(), { resumed: 0, abandoned: 0, parked: 1 });
+      const deps = {
+        policy: resumed.policy,
+        parked: (id: string) => resumed.approvalIsParked(id),
+        broadcast: () => {},
+        deliverSystem: (agentId: string, text: string, conversation: string, work?: Parameters<typeof resumed.bus.deliverSystem>[3]) => {
+          resumed.bus.deliverSystem(agentId, text, conversation, work);
+        },
+      };
+
+      if (outcome === "allow") {
+        assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true);
+      } else if (outcome === "deny") {
+        assert.equal(answerApproval(deps, { id: approvalId, allow: false, scope: "once", decider: "person" }), true);
+      } else {
+        assert.equal(resumed.policy.deny(approvalId, "host", "the turn that asked has ended", "approval-expired"), true);
+        assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), false, "a stale Allow is rejected");
+      }
+      await resumed.settle();
+      assert.equal(f.ran.length, outcome === "allow" ? 1 : 0, "only a live grant permits one retry");
+    } finally {
+      f.cleanup();
+      if (previousApprovalTools === undefined) delete process.env.AGENTBOX_APPROVAL_TOOLS;
+      else process.env.AGENTBOX_APPROVAL_TOOLS = previousApprovalTools;
+    }
+  });
+}
 
 test("killed after dispatch and before the result: the same turn continues, and the call reads outcome_unknown", async () => {
   const f = stepFixture();
