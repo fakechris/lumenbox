@@ -193,7 +193,7 @@ export const STEPS = [
     name: "an Inbox answer refreshes its already-open non-main topic and it stays collapsed",
     act: async c => {
       c.questionTopic = "inbox-isolation-topic";
-      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.ask }); c.said.push(c.w.ask);
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.askInboxTopic }); c.said.push(c.w.askInboxTopic);
       await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
       await until(c.page, async () => await c.page.locator(`[data-topic="${c.questionTopic}"]`).count() > 0, 15000, 50);
       const topic = c.page.locator(`[data-topic="${c.questionTopic}"]`);
@@ -238,17 +238,39 @@ export const STEPS = [
       c.inlineTopicQuestionId = await card.getAttribute("data-question-id");
       c.inlineAskCount = await topic.locator(".ask[data-question-id]").count();
       await card.locator(".question-answer textarea").fill(c.w.askTopicAnswer);
-      await card.locator(".question-answer button").click(); c.said.push(c.w.askTopicAnswer);
+      await card.locator(".question-answer button").click();
       c.inlineQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
       await until(c.page, async () => {
         const text = await topic.locator(".topic-body").innerText(); return inc(text, c.w.askTopicAnswer) && inc(text, c.s.topicRegionDone);
       }, 15000, 50);
-      c.inlineTopicAnswerText = await topic.locator(".topic-body").innerText();
+      const topicBody = topic.locator(".topic-body");
+      c.inlineTopicAnswerText = await topicBody.innerText();
+      const local = await topicBody.evaluate((body, { question, answer, reply }) => {
+        const own = node => {
+          const copy = node.cloneNode(true);
+          for (const part of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, button, .handed")) part.remove();
+          return (copy.textContent || "").replace(/\s+/g, " ").trim();
+        };
+        const entries = [...body.querySelectorAll(".msg-me, .msg")].map(node => ({
+          person: node.classList.contains("msg-me"), text: own(node),
+        }));
+        const questionAt = entries.findIndex(entry => entry.person && entry.text.includes(question));
+        const answerAt = entries.findIndex(entry => entry.person && entry.text.includes(answer));
+        const answerBubbles = entries.filter(entry => entry.person && entry.text.includes(answer)).length;
+        const replyAt = entries.findIndex(entry => !entry.person && entry.text.includes(reply));
+        return { answerBubbles, ordered: questionAt >= 0 && answerAt > questionAt && replyAt > answerAt };
+      }, { question: c.w.askTopic, answer: c.w.askTopicAnswer, reply: c.s.topicRegionDone });
+      c.inlineTopicAnswerBubbles = local.answerBubbles;
+      c.inlineTopicAnswerOrdered = local.ordered;
+      await topic.locator(".topic-foot button").click();
+      await until(c.page, async () => !(await topic.locator(".topic-body").count()), 5000, 50);
     },
     expect: async c => [
       ...want(Boolean(c.inlineTopicQuestionId), "the inline topic did not expose its stable question id"),
       ...want(c.inlineAskCount === 1, `the inline scripted turn repeated AskUser (${c.inlineAskCount} cards)`),
       ...want(c.inlineQuestionCleared, "the inline non-main answer was not accepted for its own question"),
+      ...want(c.inlineTopicAnswerBubbles === 1, `the expanded topic shows ${c.inlineTopicAnswerBubbles} answer bubbles, not one`),
+      ...want(c.inlineTopicAnswerOrdered, "the expanded topic's prompt, answer and reply are out of order"),
       ...want(inc(c.inlineTopicAnswerText, c.w.askTopicAnswer) && inc(c.inlineTopicAnswerText, c.s.topicRegionDone), `the inline topic omits its answer or Ada reply: ${JSON.stringify(c.inlineTopicAnswerText)}`),
     ],
     needs: 0,

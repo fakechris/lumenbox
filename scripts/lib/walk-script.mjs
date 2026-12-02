@@ -11,7 +11,7 @@ export const WORDS = {
   zh: {
     report: "生成季度报告", essay: "写一段很长的总结",
     quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
-    ask: "问我一个问题", askAnswer: "欧洲", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
+    ask: "问我一个问题", askAnswer: "欧洲", askInboxTopic: "在独立话题里提个问题", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
     park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
@@ -26,7 +26,7 @@ export const WORDS = {
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
     quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
-    ask: "Ask me something", askAnswer: "Europe", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
+    ask: "Ask me something", askAnswer: "Europe", askInboxTopic: "Ask a separate question in this topic", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
     park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
@@ -129,6 +129,7 @@ export function reply(lang, said, turn) {
   if (has(w.crossPerson)) return [text(s.crossPersonDone)];
   if (has(w.askTopicAnswer)) return [text(s.topicRegionDone)];
   if (has(w.askAnswer)) return [text(s.regionDone)];
+  if (has(w.askInboxTopic)) return plan([["ask-inbox-topic", () => call("AskUser", { question: s.region }, "ask-inbox-topic")]], s.askWait);
   if (has(w.askTopic)) return plan([["ask-topic", () => call("AskUser", { question: s.region }, "ask-topic")]], s.askWait);
   if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);
   // The host telling the agent what the person said on a card: the agent carries on from it and moves the work on, as it should.
