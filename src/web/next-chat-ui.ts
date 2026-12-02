@@ -711,7 +711,6 @@ async function sendMessage(now) {
   try {
     if (navigator.onLine !== false && !await composerCanSend(agent)) return;
     if (!stillHere() || watchOnly() || chatDraft(key) !== draft || (chatComposer.quotes.get(key) || null) !== quote) return;
-    if (navigator.onLine === false) { chatComposer.notices.set(key, t("ui.next.chat.sendOffline")); return; }
     // An explicit @recipient is a new message, not a reply to the card in either conversation.
     var replying = need.replying;
     try {

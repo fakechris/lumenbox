@@ -10,6 +10,7 @@
 export const WORDS = {
   zh: {
     report: "生成季度报告", essay: "写一段很长的总结",
+    offlineHintFalse: "浏览器显示离线时仍然发送", failedRequestDraft: "请求失败后重试这条草稿",
     quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
     ask: "问我一个问题", askAnswer: "欧洲", askInboxTopic: "在独立话题里提个问题", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
     park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
@@ -26,6 +27,7 @@ export const WORDS = {
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
+    offlineHintFalse: "Send this while the browser says offline", failedRequestDraft: "Keep this draft after request failure",
     quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
     ask: "Ask me something", askAnswer: "Europe", askInboxTopic: "Ask a separate question in this topic", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
     park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",

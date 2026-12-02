@@ -661,27 +661,18 @@ test("drafts follow the exact agent and conversation, including explicit @ routi
   f.go("ada"); assert.equal(f.input.value, "");
 });
 
-test("an offline send preserves the exact draft and existing turn; retry uses the same Send (INV-2107)", async () => {
+test("navigator.onLine=false does not block a send to the reachable backend (INV-2625)", async () => {
   const f = chatComposerTest();
   const existingLive = { text: "Already responding" }, existingEntries = [{ text: "Already sent" }];
   f.chat.live = existingLive; f.chat.entries = existingEntries;
-  f.input.value = "  Retry this  "; f.navigator.onLine = false;
-  await f.press();
-  assert.equal(f.posts.length, 0, "the fetch is never attempted when the browser is already offline");
-  assert.equal(f.input.value, "  Retry this  ");
-  assert.equal(f.status.textContent, "ui.next.chat.sendOffline");
-  assert.equal(f.status.hidden, false);
-  assert.equal(f.chat.live, existingLive);
-  assert.equal(f.chat.entries, existingEntries);
-  f.go("rex"); assert.equal(f.status.hidden, true);
-  f.go("ada"); assert.equal(f.status.hidden, false);
-  f.navigator.onLine = true;
-  const retry = f.press(); await f.settle();
-  await f.press();
-  assert.equal(f.posts.length, 1);
+  f.input.value = "  Send to the reachable local backend  "; f.navigator.onLine = false;
+  const sent = f.press(); await f.settle();
+  assert.equal(f.posts.length, 1, "the browser's offline hint does not suppress the backend request");
+  assert.equal(f.posts[0]!.path, "/api/prompt");
+  assert.equal((f.posts[0]!.body as { text: string }).text, "Send to the reachable local backend");
   assert.equal(f.send.disabled, true);
-  assert.equal(f.input.value, "  Retry this  ", "the draft stays until acceptance");
-  f.posts[0]!.accept(); await retry;
+  assert.equal(f.input.value, "  Send to the reachable local backend  ", "the draft stays until acceptance");
+  f.posts[0]!.accept(); await sent;
   assert.equal(f.input.value, "");
   assert.equal(f.send.disabled, false);
   assert.equal(f.status.hidden, true);
@@ -866,12 +857,12 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
   assert.equal(typeof handlers["window:focus"], "function", "focusing the window is a return too");
 });
 
-test("a lost response is uncertain, and a late response cannot clear another chat's draft (INV-2107)", async () => {
+test("a real request failure while navigator.onLine=false keeps a recoverable draft (INV-2107, INV-2625)", async () => {
   const f = chatComposerTest();
-  f.input.value = "First message";
+  f.input.value = "First message"; f.navigator.onLine = false;
   const lost = f.press(); await f.settle();
+  assert.equal(f.posts.length, 1, "the request is attempted despite the offline hint");
   f.go("rex"); f.input.value = "Rex's draft";
-  f.navigator.onLine = false;
   f.posts[0]!.reject(new TypeError("Failed to fetch")); await lost;
   assert.equal(f.input.value, "Rex's draft");
   assert.equal(f.status.hidden, true);
