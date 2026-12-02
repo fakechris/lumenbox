@@ -64,4 +64,8 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.fork.steps": ["执行过程", "Live stream"],
   "ui.next.fork.stepFallback": ["步骤", "Step"],
   "ui.next.fork.toolFallback": ["工具", "Tool"],
+  "ui.next.fork.modeExplore": ["只读探索", "Explore"],
+  "ui.next.fork.modeExecute": ["隔离执行", "Execute"],
+  "ui.next.fork.tokens": ["{n} tokens", "{n} tokens"],
+  "ui.next.fork.branch": ["分支{branch}", "Branch {branch}"],
 };

@@ -115,6 +115,9 @@ export interface UsageRecord {
   workId?: string;
   /** Which thread it ran in. A fork child has its own, which is what makes one costable. */
   conversation?: string;
+  /** The fork ledger id (`pw-…`) and execution mode when this turn ran inside a fork child (INV-2605). */
+  forkId?: string;
+  forkMode?: "explore" | "execute";
   /**
    * The box the agent lives in, by name, and the door the conversation came through
    * (INV-431, docs/50 J2). The two cuts Claude Tag's dashboard leads with — "which

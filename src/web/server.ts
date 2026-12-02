@@ -3057,7 +3057,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const taskExecutions = new TaskExecutions({ namespace: registry.box.id, turns: orchestrator.turns ?? { executionRecords: () => ({ records: [], partial: true }) }, registry });
   const taskExports = new TaskExports({ home: agentboxHome(), executions: taskExecutions, task: id => orchestrator.tasks?.get(id) });
   const changeFeed = new ChangeFeed({ stageOf: task => taskStage(task, sideDoorStage(task)) }); orchestrator.tasks?.onChange(task => { changeFeed.record(task); broadcast({ type: "task_changed", taskId: task.id, revision: task.updatedAt }); }); feedForks(changeFeed, orchestrator.pendingWork?.forks, id => orchestrator.tasks?.get(id)); // watch (INV-1508), with the forks of a task's turns (INV-1667)
-  bindForkBroadcast(orchestrator.pendingWork, conversationLive, orchestrator.bus, broadcast);
+  const forkUsageRecords = () => orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER);
+  bindForkBroadcast(orchestrator.pendingWork, conversationLive, orchestrator.bus, broadcast, forkUsageRecords);
   orchestrator.tasks?.onWorkChange(task=>broadcast({type:"task_changed",taskId:task.id,revision:task.updatedAt}));
   const stopExecutionFeed = orchestrator.turns?.onExecution((record, revision) => { const id = record.taskBinding?.taskId; const task = id ? orchestrator.tasks?.get(id) : undefined; if (task) { changeFeed.recordExecution(task, revision); broadcast({ type: "task_execution", taskId: task.id, revision }); } });
   const sideDoorTools = () => mcpServerTools({
@@ -5813,7 +5814,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
           const shown = displayOf(id, conversation), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
-          const forks = url.searchParams.get("sync") === "1" ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation) : undefined;
+          const forks = url.searchParams.get("sync") === "1"
+            ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
+            : undefined;
           send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId)),
             () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.isActive(id, conversation)), forks));
           return;
