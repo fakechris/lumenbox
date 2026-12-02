@@ -33,6 +33,10 @@ function loadFiles(dir) {
     renderScreen();
   }, function (error) {
     if (request !== screen2.filesRequest || screen2.box !== box || screenBox() !== box) return;
+    if (error && error.status === 404 && dir && dir !== screen2.root) {
+      loadFiles(screen2.root || "");
+      return;
+    }
     screen2.loading = false; screen2.error = error.message; renderScreen();
   });
 }

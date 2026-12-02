@@ -556,14 +556,15 @@ export const STEPS = [
       const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
       c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
       c.missingPath = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/")) + "/SKILL.md";
+      c.deletedFolderPath = `${root}/examples/deleted-folder-778d/file.md`;
       c.workspaceAgent = await c.page.evaluate(() => chat.agentId);
       const externalReference = "https://example.test/reference";
-      await c.page.evaluate(({ path, missingPath, externalReference }) => {
+      await c.page.evaluate(({ path, missingPath, deletedFolderPath, externalReference }) => {
         const tick = String.fromCharCode(96);
-        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nExternal: [Public reference](" + externalReference + ")";
+        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nDeleted folder: [Deleted-folder artifact](" + deletedFolderPath + ")\nExternal: [Public reference](" + externalReference + ")";
         chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: message }]);
         render();
-      }, { path: c.workspacePath, missingPath: c.missingPath, externalReference });
+      }, { path: c.workspacePath, missingPath: c.missingPath, deletedFolderPath: c.deletedFolderPath, externalReference });
       const artifactLink = c.page.locator("a.workspace-file-path").filter({ hasText: "Generated brief" });
       await artifactLink.waitFor({ state: "visible", timeout: 5000 });
       c.artifactHref = await artifactLink.getAttribute("href");
@@ -625,6 +626,37 @@ export const STEPS = [
         filesClosed: !screen2.open,
       }));
 
+      const deletedParent = c.deletedFolderPath.slice(0, c.deletedFolderPath.lastIndexOf("/"));
+      const rejectDeletedArtifact = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === deletedParent) {
+          c.deletedFolderListingIntercepted = true;
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "file not found", root }) });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deletedFolderPath) {
+          c.deletedFolderFileIntercepted = true;
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "file not found" }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectDeletedArtifact);
+      try {
+        await c.page.locator("a.workspace-file-path").filter({ hasText: "Deleted-folder artifact" }).click();
+        await until(c.page, async () => c.page.evaluate(({ path, root }) => screen2.preview === path && screen2.dir === root && !screen2.loading, { path: c.deletedFolderPath, root }), 15000, 100);
+        c.deletedFolderPreviewErrorVisible = await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("file not found")), 15000, 100);
+        c.deletedFolderState = await c.page.evaluate(() => ({
+          root: screen2.root,
+          dir: screen2.dir,
+          listingError: screen2.error,
+          previewError: screen2.previewError,
+          backCount: document.querySelectorAll("#screen-body .files button.file").length,
+        }));
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(root => screen2.preview === "" && screen2.dir === root && !screen2.loading && !screen2.error, root), 5000, 100);
+        c.deletedFolderReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && screen2.preview === "" && !screen2.error, root);
+      } finally {
+        await c.page.unroute("**/api/**", rejectDeletedArtifact);
+      }
+      await c.page.locator("#screen-close").click();
+
       await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
       await until(c.page, async () => c.page.evaluate(() => screen2.previewError.includes("permission denied")), 15000, 100);
       c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
@@ -678,6 +710,7 @@ export const STEPS = [
       ...want(c.downloadedFile?.ok && c.downloadedFile.text === c.rawPreview, "the generated artifact download differs from the preview content"),
       ...want(inc(c.missingError, "file not found"), "a nonexistent file did not show a scoped error"),
       ...want(inc(c.missingBack, "SKILL.md") && c.chatContextAfterMissing?.agentId === c.workspaceAgent && c.chatContextAfterMissing.hasGeneratedMessage && c.chatContextAfterMissing.filesClosed, "the missing-file preview had no usable return to the same conversation"),
+      ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && inc(c.deletedFolderState?.previewError, "file not found") && c.deletedFolderState?.backCount > 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
       ...want(inc(c.accessDeniedError, "permission denied"), "an unreadable file did not show a scoped error"),
       ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),
       ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
