@@ -10,7 +10,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
-import { AgentRegistry, AGENT_NAME_MAX_LENGTH, clampLine } from "../agents/registry.ts";
+import { AgentRegistry, clampLine } from "../agents/registry.ts";
+import { AGENT_NAME_MAX_LENGTH, normalizeAgentName } from "../agents/name.ts";
 import type { BoxClient } from "../box/client.ts";
 import { Orchestrator, TemplateVersionConflict } from "./orchestrator.ts";
 import { readLearnings } from "./learnings.ts";
@@ -378,7 +379,43 @@ test("an import name is checked after the registry's shared 72-character normali
     cleanup();
   }
 });
+test("a truncated agent name is normalized idempotently before import uniqueness and recipe-path checks", async () => {
+  const { registry, files, provenance, cleanup } = fixture();
+  const writes: string[] = [];
+  try {
+    const existingName = "中".repeat(AGENT_NAME_MAX_LENGTH - 1);
+    const requestedName = `${existingName} X`;
+    const existing = registry.create({ name: requestedName });
+    assert.equal(existing.profile.name, existingName);
+    registry.update(existing.id, { name: requestedName });
+    assert.equal(registry.get(existing.id).profile.name, existingName);
 
+    const orchestrator = new Orchestrator({ registry, useBox: true, boxClient: fakeBox(files, writes), inbox: null, turns: null, skillProvenance: provenance, hooks: null, claims: null, tasks: null, scopes: null, mcp: null });
+    const sourceRecipeDir = recipeDirFor(existingName, orchestrator.boxEntryOf(existing.id));
+    files.set(`${sourceRecipeDir}/recipe.md`, "source recipe bytes");
+    files.set(`${sourceRecipeDir}/recipe.json`, "source template bytes");
+    assert.equal((await orchestrator.connectBox()).connected, true);
+    const sourceFiles = new Map(files);
+    const beforeImportWrites = writes.length;
+
+    assert.equal(requestedName.length, AGENT_NAME_MAX_LENGTH + 1);
+    assert.equal(clampLine(requestedName, AGENT_NAME_MAX_LENGTH), `${existingName} `);
+    assert.equal(normalizeAgentName(requestedName), existingName);
+    assert.equal(normalizeAgentName(normalizeAgentName(requestedName)), existingName);
+    assert.equal(recipeDirFor(normalizeAgentName(requestedName), orchestrator.boxEntryOf(existing.id)), sourceRecipeDir);
+    assert.throws(
+      () => orchestrator.importTemplate(TEMPLATE, { name: requestedName, log: () => undefined }),
+      /already exists here; pass another name/
+    );
+    assert.equal(registry.list().length, 1);
+    assert.equal(registry.get(existing.id).profile.name, existingName);
+    assert.equal(writes.length, beforeImportWrites);
+    assert.deepEqual([...files], [...sourceFiles]);
+    assert.equal(files.get(`${sourceRecipeDir}/recipe.json`), "source template bytes");
+  } finally {
+    cleanup();
+  }
+});
 test("the same share imported twice is one bot; a newer version is a conflict until update, then the existing bot takes it up", async () => {
   const { root, registry, files, provenance, cleanup } = fixture();
   try {
