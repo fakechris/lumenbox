@@ -1726,13 +1726,13 @@ test("sandbox file links open in the current conversation's Files pane with rend
     const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
     const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
     const listings: { url: string; resolve: (result: Listing) => void; reject: (error: Error) => void }[] = [];
-    const contents: { url: string; resolve: (result: { ok: boolean; status?: number; text: () => Promise<string> }) => void }[] = [];
+    const contents: { url: string; resolve: (result: { ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }) => void }[] = [];
     const globals = {
       screen2, chat, boxes, next,
       URL,
       boxById: (id: string) => boxes.list.find(box => box.id === id),
       getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
-      fetch: (url: string) => new Promise<{ ok: boolean; status?: number; text: () => Promise<string> }>(resolve => contents.push({ url, resolve })),
+      fetch: (url: string) => new Promise<{ ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }>(resolve => contents.push({ url, resolve })),
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
       renderScreen() {},
     };
@@ -1869,6 +1869,29 @@ test("sandbox file links open in the current conversation's Files pane with rend
   find(shown, item => item.tag === "img")!.events.load!();
   shown = page.ui.previewBlock() as FakeNode;
   assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "a readable image keeps its Download action");
+  const decodeFailure = makeHarness(); decodeFailure.screen2.box = "box-a"; decodeFailure.ui.selectScreenFile("/work/reports/photo-47.png");
+  shown = decodeFailure.ui.previewBlock() as FakeNode;
+  find(shown, item => item.tag === "img")!.events.error!();
+  assert.equal(decodeFailure.contents.length, 1, "an image decode error verifies whether the file bytes were readable");
+  decodeFailure.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  await settle();
+  shown = decodeFailure.ui.previewBlock() as FakeNode;
+  assert.equal(decodeFailure.screen2.previewFailure, "file-render-failed");
+  assert.equal(find(shown, item => item.text === "ui.next.screen.imagePreviewFailed")?.text, "ui.next.screen.imagePreviewFailed");
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "readable image bytes remain downloadable if decoding fails");
+  assert.equal(find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=0")), undefined, "an undecodable image has no Open action");
+  const unreadableImage = async (code: string, status: number) => {
+    const image = makeHarness(); image.screen2.box = "box-a"; image.ui.selectScreenFile("/work/reports/photo-47.png");
+    const view = image.ui.previewBlock() as FakeNode; find(view, item => item.tag === "img")!.events.error!();
+    image.contents[0]!.resolve({ ok: false, status, text: async () => JSON.stringify({ code, error: "file read refused" }) });
+    await settle();
+    return { image, shown: image.ui.previewBlock() as FakeNode };
+  };
+  for (const [code, status] of [["file-not-found", 404], ["file-access-denied", 403]] as const) {
+    const unreadable = await unreadableImage(code, status);
+    assert.equal(unreadable.image.screen2.previewFailure, code);
+    assert.equal(find(unreadable.shown, item => item.tag === "a" || item.cls === "acts"), undefined, code + " image has no Download or Open action");
+  }
   const binary = makeHarness(); binary.screen2.box = "box-a"; binary.screen2.preview = "/work/reports/archive-47.zip";
   shown = binary.ui.previewBlock() as FakeNode;
   assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "normal binary downloads remain available");

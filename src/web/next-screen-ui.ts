@@ -122,7 +122,10 @@ function previewBlock() {
   box.appendChild(back);
   if (screen2.previewError) {
     box.appendChild(el("p", "why", screen2.previewError));
-    if (screen2.previewFailure !== "file-not-found") {
+    if (screen2.previewFailure === "file-render-failed") {
+      var download = el("a", "act", t("ui.next.template.download"));
+      download.href = href + "&download=1"; acts.appendChild(download); box.appendChild(acts);
+    } else if (screen2.previewFailure !== "file-not-found") {
       var retry = el("button", "act", t("ui.next.screen.retryFile"));
       retry.addEventListener("click", function () {
         screen2.previewRequest++; screen2.previewLoading = false; screen2.previewReady = false;
@@ -144,14 +147,35 @@ function previewBlock() {
   };
   if (kind === "image") {
     var picture = el("img"), boxId = screen2.box, previewRequest = screen2.previewRequest;
+    var currentImage = function () { return screen2.preview === path && screen2.box === boxId && screenBox() === boxId && screen2.previewRequest === previewRequest; };
     picture.alt = name;
     picture.addEventListener("load", function () {
-      if (screen2.preview !== path || screen2.box !== boxId || screenBox() !== boxId || screen2.previewRequest !== previewRequest || screen2.previewReady) return;
+      if (!currentImage() || screen2.previewReady) return;
       screen2.previewReady = true; renderScreen();
     });
     picture.addEventListener("error", function () {
-      if (screen2.preview !== path || screen2.box !== boxId || screenBox() !== boxId || screen2.previewRequest !== previewRequest) return;
-      screen2.previewFailure = "file-read-failed"; screen2.previewError = t("ui.next.screen.previewFailed"); renderScreen();
+      if (!currentImage()) return;
+      fetch(href).then(function (response) {
+        if (response.ok) return response.blob().then(function () {
+          if (!currentImage()) return;
+          screen2.previewFailure = "file-render-failed"; screen2.previewError = t("ui.next.screen.imagePreviewFailed"); renderScreen();
+        });
+        return response.text().then(function (text) {
+          var body; try { body = JSON.parse(text); } catch (error) {}
+          var problem = new Error(body && body.error ? body.error : String(response.status));
+          problem.code = body && body.code || (response.status === 404 ? "file-not-found" : response.status === 403 ? "file-access-denied" : response.status === 503 ? "file-unavailable" : "");
+          problem.status = response.status; throw problem;
+        });
+      }).catch(function (error) {
+        if (!currentImage()) return;
+        var code = error && error.code;
+        if (!code && error && error.status === 404) code = "file-not-found";
+        else if (!code && error && error.status === 403) code = "file-access-denied";
+        else if (!code && error && error.status === 503) code = "file-unavailable";
+        else if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
+        screen2.previewFailure = code;
+        screen2.previewError = fileErrorText(code, error && error.status, error instanceof TypeError ? t("ui.next.screen.fileUnavailable") : error && error.message); renderScreen();
+      });
     });
     picture.src = href;
     if (screen2.previewReady) appendActions(false);
