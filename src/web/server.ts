@@ -218,6 +218,7 @@ import {
   shelfTemplates, summaryIn,
 } from "../host/catalog.ts";
 import { connectedFor, type CreatedRow, createdReply, createdRow, shelfLists, templateDocumentOf, templatePreviewOf } from "./template-intake.ts"; import { catalogMembers } from "../host/catalog-install.ts";
+import { templateImportHttpStatus } from "../host/template-import-planner.ts";
 import { rescueMessage, rescueStuck } from "../host/rescue.ts";
 import { Deliveries, deliveriesPath } from "../host/deliveries.ts";
 import { Ingress, ingressPath } from "../channels/ingress.ts";
@@ -967,7 +968,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // A box made for a member came up: reconnected, their agent made, and told if an activation asked for it (INV-2220, member-onboarding.ts).
   const members = new MemberOnboarding({ registry, principals, boxes: personalBoxes, log, locale: localeOfPerson, memberTemplate: () => loadConfig().memberTemplate,
     changed: () => broadcast({ type: "activation_progress" }), reconnectBox: entry => orchestrator.reconnectBox(entry),
-    importTemplate: (template, boxId, owner) => orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log }).agent });
+    importTemplate: async (template, boxId, owner) => (await orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log })).agent });
   const reconnectPersonalBox = (id: string) => members.reconnected(id); // the retry route's box up: its person told if their activation made it and nobody has (INV-2304)
   const autoBoxes = new AutoPersonalBoxes({ home: join(agentboxHome(), "personal-boxes"), boxes: personalBoxes, quota: personalQuota, eligible: mayProvision, log,
     ready: (id, atActivation) => members.boxReady(id, atActivation), changed: () => broadcast({ type: "activation_progress" }),
@@ -5034,25 +5035,18 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 404, apiError("catalog-unknown", { slug }));
             return;
           }
-          const existing = new Set(registry.agentsIn(targetBox).map(agent => agent.profile.name));
-          const created: CreatedRow[] = [];
-          const skipped: string[] = [];
-          for (const row of rows) {
-            if (existing.has(row.name)) { skipped.push(row.name); continue; }
-            // The catalog is the first-party shelf of the same format (docs/29 §6): an expert
-            // is installed the way any template is, so its origin is on its profile and its
-            // first turn is the same first turn. A crew's members arrive on the crew's team.
-            const imported = orchestrator.importTemplate(row.template, {
-              caller,
-              connected: connectedHere(row.template.connectors),
-              shareId: `catalog:${row.slug}`, tags: crewTeam(slug),
-              ...(targetBox !== undefined ? { boxId: targetBox } : {}),
-              log,
-            });
-            existing.add(row.name);
-            created.push(createdRow(row.template, imported));
-            log(`catalog ${slug}: created ${imported.agent.profile.name} (${imported.agent.id})`);
+          let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
+          try {
+            imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
+              caller, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(slug), boxId: targetBox, log,
+            } })));
+          } catch (error) {
+            send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
+            return;
           }
+          const created = imported.flatMap((item, index) => item.existing === "same-version" ? [] : [createdRow(rows[index]!.template, item)]);
+          const skipped = imported.flatMap(item => item.existing === "same-version" ? [item.agent.profile.name] : []);
+          for (const item of imported) if (item.existing !== "same-version") log(`catalog ${slug}: created ${item.agent.profile.name} (${item.agent.id})`);
           send(res, 200, { slug, ...createdReply(created), skipped });
           return;
         }
@@ -5083,14 +5077,6 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const boxId = templateTarget(body.boxId);
           if (boxId === undefined) return;
           const name = typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : undefined;
-          // A name that is free: the template's own, or the template's own with a number,
-          // so nobody is asked to invent one (docs/39 §2 — the shelf's verb is one click).
-          const freeName = (wanted: string): string => {
-            const taken = new Set(registry.agentsIn(boxId).map(agent => agent.profile.name));
-            if (!taken.has(wanted)) return wanted;
-            for (let n = 2; n < 100; n += 1) if (!taken.has(`${wanted} ${n}`)) return `${wanted} ${n}`;
-            return `${wanted} ${Date.now()}`;
-          };
           if (typeof body.templateSlug === "string" && body.templateSlug !== "") {
             const entry = shelfTemplates().find(t => t.slug === body.templateSlug);
             if (entry === undefined) {
@@ -5102,35 +5088,33 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               send(res, 400, { error: parsed.problem });
               return;
             }
-            const imported = orchestrator.importTemplate(parsed.template, {
+            let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
+            try { imported = await orchestrator.importTemplate(parsed.template, {
               caller,
               connected: connectedHere(parsed.template.connectors),
               shareId: `shelf:${entry.slug}`,
-              ...(boxId !== undefined ? { boxId } : {}),
-              name: freeName(name ?? entry.name),
+              boxId,
+              name: name ?? entry.name,
+              freeName: true,
               log,
-            });
+            }); } catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
             send(res, 200, createdReply([createdRow(parsed.template, imported)]));
             return;
           }
-          if (typeof body.catalogSlug === "string" && body.catalogSlug !== "") {
-            const rows = catalogMembers(body.catalogSlug);
+          const catalogSlug = typeof body.catalogSlug === "string" ? body.catalogSlug : undefined;
+          if (catalogSlug !== undefined && catalogSlug !== "") {
+            const rows = catalogMembers(catalogSlug);
             if (rows === undefined) {
-              send(res, 404, apiError("catalog-unknown", { slug: body.catalogSlug }));
+              send(res, 404, apiError("catalog-unknown", { slug: catalogSlug }));
               return;
             }
-            const created: CreatedRow[] = [];
-            for (const row of rows) {
-              const imported = orchestrator.importTemplate(row.template, {
-                caller,
-                connected: connectedHere(row.template.connectors),
-                shareId: `catalog:${row.slug}`, tags: crewTeam(body.catalogSlug),
-                ...(boxId !== undefined ? { boxId } : {}),
-                ...(name !== undefined && rows.length === 1 ? { name } : {}),
-                log,
-              });
-              created.push(createdRow(row.template, imported));
-            }
+            let imported: Awaited<ReturnType<typeof orchestrator.importTemplateBatch>>;
+            try { imported = await orchestrator.importTemplateBatch(rows.map(row => ({ template: row.template, options: {
+              caller, connected: connectedHere(row.template.connectors), shareId: `catalog:${row.slug}`, tags: crewTeam(catalogSlug), boxId,
+              ...(name !== undefined && rows.length === 1 ? { name } : {}), log,
+            } }))); }
+            catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
+            const created = imported.map((item, index) => createdRow(rows[index]!.template, item));
             send(res, 200, createdReply(created));
             return;
           }
@@ -5153,13 +5137,14 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             send(res, 400, { error: parsed.problem });
             return;
           }
-          const imported = orchestrator.importTemplate(parsed.template, {
+          let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
+          try { imported = await orchestrator.importTemplate(parsed.template, {
             caller,
             connected: connectedHere(parsed.template.connectors),
-            ...(boxId !== undefined ? { boxId } : {}),
+            boxId,
             ...(name !== undefined ? { name } : {}),
             log,
-          });
+          }); } catch (error) { send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) }); return; }
           send(res, 200, createdReply([createdRow(parsed.template, imported)]));
           return;
         }
@@ -6228,9 +6213,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           }
           const targetBox = registry.boxById(boxId)!;
           const bundleResolutions = resolveBundleRefs(parsed.template.bundles, orchestrator.bundles.forBox(targetBox));
-          let imported: ReturnType<typeof orchestrator.importTemplate>;
+          let imported: Awaited<ReturnType<typeof orchestrator.importTemplate>>;
           try {
-            imported = orchestrator.importTemplate(parsed.template, {
+            imported = await orchestrator.importTemplate(parsed.template, {
               bundleResolutions,
               ...(body.update === true ? { update: true } : {}),
               caller,
@@ -6241,7 +6226,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               log,
             });
           } catch (error) {
-            send(res, 409, { error: error instanceof Error ? error.message : String(error) });
+            send(res, templateImportHttpStatus(error), { error: error instanceof Error ? error.message : String(error) });
             return;
           }
           const { agent, pending } = imported;
