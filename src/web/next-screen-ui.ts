@@ -16,7 +16,7 @@ var screen2 = {
 function screenBox() { var agent = next.agents[chat.agentId]; return (agent && agent.boxId) || boxes.own || ""; }
 function fileHref(path) { return "/api/file?boxId=" + encodeURIComponent(screen2.box) + "&path=" + encodeURIComponent(path); }
 
-function loadFiles(dir) {
+function loadFiles(dir, recoverPreviewParent) {
   var box = screenBox(), request = ++screen2.filesRequest;
   if (box !== screen2.box) {
     screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.preview = ""; screen2.text = null;
@@ -33,7 +33,7 @@ function loadFiles(dir) {
     renderScreen();
   }, function (error) {
     if (request !== screen2.filesRequest || screen2.box !== box || screenBox() !== box) return;
-    if (error && error.status === 404 && dir && dir !== screen2.root) {
+    if (recoverPreviewParent && error && error.status === 404 && dir && dir !== screen2.root) {
       loadFiles(screen2.root || "");
       return;
     }
@@ -50,7 +50,7 @@ function openSandboxFile(path) {
   }
   screen2.open = true; screen2.tab = "files"; screen2.preview = path; screen2.text = null;
   screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewTruncated = false;
-  loadFiles(parent);
+  loadFiles(parent, true);
   return true;
 }
 
@@ -153,11 +153,24 @@ function previewBlock() {
   return box;
 }
 
+function filesParentButton() {
+  if (!screen2.dir || !screen2.root || screen2.dir === screen2.root) return null;
+  var up = el("button", "file", "‹ " + screen2.dir.slice(screen2.root.length));
+  up.addEventListener("click", function () { loadFiles(screen2.dir.replace(/\\/[^\\/]+\\/?$/, "") || screen2.root); });
+  return up;
+}
+
 function filesBlock() {
   var box = el("div", "files"), sandbox = boxById(screen2.box);
   if (sandbox && sandbox.connected === false) return offlineScreen(sandbox, true);
   box.appendChild(el("p", "why", t("ui.next.screen.filesNote")));
-  if (screen2.error) { box.appendChild(el("p", "why", screen2.error)); return box; }
+  if (screen2.error) {
+    if (!screen2.preview) {
+      var errorUp = filesParentButton();
+      if (errorUp) box.appendChild(errorUp);
+    }
+    box.appendChild(el("p", "why", screen2.error)); return box;
+  }
   if (screen2.loading) { box.appendChild(el("p", "why", t("ui.next.auto.reading"))); return box; }
   if (screen2.preview) return previewBlock();
   // A file sent from here lands in the installation's own sandbox (POST /api/file): offered only beside that one's files.
@@ -168,11 +181,8 @@ function filesBlock() {
     pick.addEventListener("click", function () { input.click(); });
     box.appendChild(pick); box.appendChild(input);
   }
-  if (screen2.dir && screen2.root && screen2.dir !== screen2.root) {
-    var up = el("button", "file", "‹ " + screen2.dir.slice(screen2.root.length) );
-    up.addEventListener("click", function () { loadFiles(screen2.dir.replace(/\\/[^\\/]+\\/?$/, "") || screen2.root); });
-    box.appendChild(up);
-  }
+  var up = filesParentButton();
+  if (up) box.appendChild(up);
   screen2.entries.slice().sort(function (a, b) { return String(b.modified || "").localeCompare(String(a.modified || "")); }).forEach(function (entry) {
     var path = screen2.dir.replace(/\\/$/, "") + "/" + entry.name, row;
     if (entry.type === "directory") {
