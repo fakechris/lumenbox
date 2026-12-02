@@ -939,6 +939,69 @@ function pageFunction(name: string, globals: Record<string, unknown>): (...args:
   return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
 }
 
+test("staging invalidates a cached same-agent template before Settings is reopened", async () => {
+  const agentConfig = { forId: "cedar", template: { versions: [] as { version: number }[] } };
+  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", { agentConfig });
+  const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
+  const next = { view: "chat", agents: {} };
+  const root = { addEventListener() {} };
+  const nextStart = pageFunction("nextStart", {
+    getJson: () => new Promise(() => {}),
+    document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
+    window: { addEventListener() {} },
+    $: () => root,
+    location: { search: "" },
+    navigator: { userAgent: "" },
+    URLSearchParams,
+    next,
+    panel: { taskId: "", task: null },
+    settings: { pane: "" },
+    EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
+    readViewAddress() {}, panelStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, threadStart() {},
+    screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
+    refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
+    invalidateAgentTemplate,
+  });
+  nextStart();
+  assert.ok(eventStream.onmessage);
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "other" }), lastEventId: "" });
+  assert.deepEqual(agentConfig.template.versions, [], "another agent's template does not invalidate this cache");
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
+  assert.equal(agentConfig.template, null);
+
+  const agentConfigFor = pageFunction("agentConfigFor", { agentConfig, STANDING_NAMES: ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"] });
+  agentConfigFor("cedar");
+  assert.equal(agentConfig.template, null, "reopening the same agent retains the invalidated state");
+
+  type UiNode = {
+    tag: string; cls: string; text: string; kids: UiNode[]; href: string; disabled: boolean;
+    appendChild(child: UiNode): void; replaceChildren(...children: UiNode[]): void; addEventListener(event: string, handler: () => void): void;
+  };
+  const makeNode = (tag: string, cls = "", text = ""): UiNode => ({
+    tag, cls, text, kids: [], href: "", disabled: false,
+    appendChild(child) { this.kids.push(child); },
+    replaceChildren(...children) { this.kids = children; },
+    addEventListener() {},
+  });
+  const requests: string[] = [];
+  const templateFold = pageFunction("templateFold", {
+    agentConfig,
+    member: { id: "cedar" },
+    lazyFold: (_title: string, _key: string, draw: (body: UiNode) => void) => { const body = makeNode("div"); draw(body); return body; },
+    el: makeNode,
+    t: (key: string) => key,
+    getJson: (path: string) => { requests.push(path); return Promise.resolve({ versions: [{ version: 1, name: "Cedar", stagedAt: "2026-12-02T08:00:00Z" }] }); },
+    renderMember() {}, postJson() {}, toast() {}, failed() {}, fact: () => makeNode("div"), encodeURIComponent,
+  }) as (agent: { id: string; name: string }) => UiNode;
+  templateFold({ id: "cedar", name: "Cedar" });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ["/api/templates/mine?agent=cedar"]);
+  const content = templateFold({ id: "cedar", name: "Cedar" });
+  const nodes = (node: UiNode): UiNode[] => [node, ...node.kids.flatMap(nodes)];
+  assert.ok(nodes(content).some(node => node.text.includes("v1 · Cedar ·")));
+  assert.equal(nodes(content).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
+});
+
 test("opening Computers refreshes inventory even if the tab was already open", () => {
   const next = { view: "work" }, settings = { pane: "team" }, visits: string[] = [];
   const opened = { dataset: {} };
