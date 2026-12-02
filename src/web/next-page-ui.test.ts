@@ -2971,11 +2971,27 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const composerInput = makeEl("textarea");
   const posted: { url: string; body: unknown }[] = [];
   const transcriptUrls: string[] = [];
+  const linkedWorkspaceTargets: { target: Fake; boxId: string }[] = [];
+  const fakeFold = (summary: string, lines: { head: string; text: string; bad?: boolean }[]) => {
+    const box = makeEl("details", "fold"), list = makeEl("ul");
+    box.appendChild(makeEl("summary", "", summary));
+    lines.forEach(line => {
+      const item = makeEl("li", line.bad ? "bad" : "");
+      item.appendChild(makeEl("b", "", line.head));
+      item.appendChild(makeEl("#text", "", ` ${line.text}`));
+      list.appendChild(item);
+    });
+    box.appendChild(list);
+    return box;
+  };
   const screen2 = { open: false, tab: "desktop" };
-  const chat = {
+  type ChatEntry = { kind: string; role?: string; text?: string; turnId?: string; tools?: { name: string; detail?: string; result?: string }[] };
+  type ChatFork = { id: string; child: string; parent: string; brief: string; title: string; status: string; [key: string]: unknown };
+  const chat: { agentId: string; conversation: string; live: null | { text: string }; entries: ChatEntry[]; forks: ChatFork[] } = {
     agentId: "ada", conversation: "main", live: null as null | { text: string },
     entries: [
-      { kind: "tools", tools: [{ name: "Fork", result: "Fork IDs: pw-1, pw-2" }] },
+      { kind: "tools", tools: [{ name: "Fork", result: "pw-1: resumed the same fork session in the background with your guidance." }] },
+      { kind: "tools", tools: [{ name: "Fork", result: "Started 2 forks in the background. Fork IDs (for steer/cancel): pw-1 (iOS flows), pw-2 (Remaining iOS). Each reports here as a message when it lands." }] },
       { kind: "text", role: "assistant", text: "I started both workers." },
       { kind: "text", role: "assistant", text: "Correction received." },
     ],
@@ -2993,6 +3009,8 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   };
   const sandbox: Record<string, unknown> = {
     el: makeEl,
+    fold: fakeFold,
+    linkifyWorkspacePaths: (target: Fake, boxId: string) => { linkedWorkspaceTargets.push({ target, boxId }); },
     $: (id: string) => (id === "bg-work-bar" ? bgBar : id === "composer-text" ? composerInput : null),
     t: (k: string, vars?: Record<string, unknown>) => (vars ? `${k}(${Object.values(vars).join(",")})` : k),
     tCount: (k: string, n: number, vars?: Record<string, unknown>) => `${k}:${n}:${vars?.titles ?? ""}`,
@@ -3016,11 +3034,17 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   };
   const { runInNewContext } = await import("node:vm");
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
+  const visibleText = sandbox.forkVisibleText as (value: string) => string;
+  assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
+  assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
+  assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}'), "Findings");
+  assert.equal(visibleText('Findings\nHANDOFF: {"status":"unknown"}'), 'Findings\nHANDOFF: {"status":"unknown"}');
+  assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}\nquoted suffix'), 'Findings\nHANDOFF: {"status":"done","reason":"Index completed"}\nquoted suffix');
 
   // 1. Inline parallel worker strip renders both chips with status and live activity phrase.
   const thread = makeEl("div", "thread");
-  const spawnReply = makeEl("div", "msg"); spawnReply.dataset.entry = "1";
-  const correctionReply = makeEl("div", "msg"); correctionReply.dataset.entry = "2";
+  const spawnReply = makeEl("div", "msg"); spawnReply.dataset.entry = "2";
+  const correctionReply = makeEl("div", "msg"); correctionReply.dataset.entry = "3";
   thread.appendChild(spawnReply);
   thread.appendChild(correctionReply);
   (sandbox.renderConversationForkStrip as (n: Fake) => void)(thread);
@@ -3030,6 +3054,53 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(strip.kids[0]!.dataset.status, "running");
   assert.equal(strip.kids[1]!.dataset.status, "waiting");
   assert.equal(thread.kids[2], correctionReply, "the strip stays below the fork-spawning reply, not the newest reply");
+
+  const fallbackFork = {
+    id: "pw-unanchored", child: "fork/main-unanchored", parent: "main", brief: "Unknown spawn", title: "Unknown spawn", status: "running",
+  };
+  chat.forks = [fallbackFork];
+  chat.entries = [
+    { kind: "tools", tools: [{ name: "Fork", result: "pw-unanchored: resumed the same fork session in the background with your guidance." }] },
+    { kind: "text", role: "assistant", text: "Existing assistant reply." },
+  ];
+  const fallbackThread = makeEl("div", "thread"), fallbackReply = makeEl("div", "msg");
+  fallbackReply.dataset.entry = "1"; fallbackThread.appendChild(fallbackReply);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(fallbackThread);
+  assert.equal(fallbackThread.kids[0]!.dataset.forkStrip, "1", "a steer result that mentions an id does not count as a spawn");
+  assert.equal(fallbackThread.kids[1], fallbackReply);
+  chat.entries.push({ kind: "text", role: "assistant", text: "A later unrelated reply." });
+  const laterThread = makeEl("div", "thread"), earlier = makeEl("div", "msg"), later = makeEl("div", "msg");
+  earlier.dataset.entry = "1"; later.dataset.entry = "2"; laterThread.appendChild(earlier); laterThread.appendChild(later);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(laterThread);
+  assert.equal(laterThread.kids[0]!.dataset.forkStrip, "1", "the fallback stays before the transcript instead of jumping after a new reply");
+  chat.entries = [
+    { kind: "tools", turnId: "spawn-turn", tools: [{ name: "Fork", result: "Started 1 fork in the background. Fork IDs (for steer/cancel): pw-unanchored (Unknown spawn). Each reports here as a message when it lands." }] },
+    { kind: "text", role: "user", turnId: "later-turn", text: "A later request." },
+    { kind: "text", role: "assistant", turnId: "later-turn", text: "An unrelated response." },
+  ];
+  const unrelatedThread = makeEl("div", "thread"), laterUser = makeEl("div", "msg"), unrelatedReply = makeEl("div", "msg");
+  laterUser.dataset.entry = "1"; unrelatedReply.dataset.entry = "2";
+  unrelatedThread.appendChild(laterUser); unrelatedThread.appendChild(unrelatedReply);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(unrelatedThread);
+  assert.equal(unrelatedThread.kids[0]!.dataset.forkStrip, "1", "a missing spawn reply falls back before later turns rather than anchoring to an unrelated reply");
+  assert.equal(unrelatedThread.kids[2], unrelatedReply);
+  chat.forks = [
+    {
+      id: "pw-1", child: "fork/main-1", parent: "main", brief: "Fix iOS flows", title: "iOS flows",
+      status: "running", scope: "Verify implemented iOS flows", doNotTouch: ["PR #15"], doneWhen: "Tests pass",
+      forwardedRequest: "Check iOS parity and keep PR #15 untouched.", doing: "Running simulator",
+    },
+    {
+      id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS",
+      status: "waiting", waitingFor: "Approve simulator run", scope: "Implement missing flows",
+    },
+  ];
+  chat.entries = [
+    { kind: "tools", tools: [{ name: "Fork", result: "pw-1: resumed the same fork session in the background with your guidance." }] },
+    { kind: "tools", tools: [{ name: "Fork", result: "Started 2 forks in the background. Fork IDs (for steer/cancel): pw-1 (iOS flows), pw-2 (Remaining iOS). Each reports here as a message when it lands." }] },
+    { kind: "text", role: "assistant", text: "I started both workers." },
+    { kind: "text", role: "assistant", text: "Correction received." },
+  ];
 
   // 2. Idle-turn background summary bar shows active runs + waiting pill + ready hint without blocking composer.
   chat.live = { text: "Parent turn still running" };
@@ -3047,13 +3118,16 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(screen2.open, true);
   assert.equal(screen2.tab, "worker");
-  const pane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  const pane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
   const contract = pane.kids.find(k => k.cls === "fork-contract")!;
   assert.equal(contract.open, true);
   assert.ok(JSON.stringify(contract).includes("Check iOS parity and keep PR #15 untouched."));
   assert.ok(JSON.stringify(contract).includes("PR #15"));
   assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
-  assert.ok(JSON.stringify(pane).includes("read_file · /home/box/work/maple.txt"));
+  assert.ok(JSON.stringify(pane).includes("read_file"));
+  assert.ok(JSON.stringify(pane).includes("/home/box/work/maple.txt"));
+  assert.ok(pane.kids.some(k => k.cls === "fork-stream") && JSON.stringify(pane).includes('"cls":"fold"'), "completed tool entries use the collapsible work UI");
+  assert.ok(linkedWorkspaceTargets.some(item => item.boxId === "box-ada"), "tool details are passed through the existing workspace path linkifier");
   assert.ok(JSON.stringify(pane).includes("Maple scan in progress"));
   assert.ok(JSON.stringify(pane).includes("Reading /home/box/work/maple.txt"));
   assert.doesNotMatch(JSON.stringify(pane), /HANDOFF/);
@@ -3073,6 +3147,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.url, "/api/forks/cancel");
   assert.equal(chat.forks[0]!.status, "cancelled");
+  assert.equal(chat.forks[1]!.status, "waiting", "stopping one worker leaves the sibling's UI state unchanged");
   const stoppedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
   assert.equal(stoppedPane.kids.find(k => k.cls === "fork-contract")!.open, false, "status rerenders preserve the collapsed contract");
   const stoppedActs = stoppedPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");

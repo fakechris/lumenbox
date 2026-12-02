@@ -80,8 +80,16 @@ function forkCanGuide(fork) {
 
 function forkVisibleText(value) {
   var text = typeof value === "string" ? value.trim() : "";
-  var marker = text.lastIndexOf("HANDOFF:");
-  return marker < 0 ? text : text.slice(0, marker).trimEnd();
+  var marker = /(?:^|\\n)HANDOFF: (\\{[^\\r\\n]*\\})[ \\t]*$/.exec(text);
+  if (!marker) return text;
+  try {
+    var handoff = JSON.parse(marker[1]);
+    if (!handoff || typeof handoff !== "object" || Array.isArray(handoff) ||
+        (handoff.status !== "done" && handoff.status !== "partial" && handoff.status !== "blocked")) return text;
+  } catch (_) {
+    return text;
+  }
+  return text.slice(0, marker.index).trimEnd();
 }
 
 function forkStatusLabel(status) {
@@ -155,6 +163,14 @@ function renderForkChip(fork) {
   return btn;
 }
 
+function forkSpawnResultContains(result, forkId) {
+  if (typeof result !== "string" || !/^Started \\d+ forks? in the background\\./.test(result)) return false;
+  var ids = /Fork IDs \\(for steer\\/cancel\\): ([\\s\\S]*?) Each reports here as a message when it lands\\./.exec(result);
+  if (!ids) return false;
+  var token = String(forkId) + " (", index = ids[1].indexOf(token);
+  return index === 0 || (index > 0 && ids[1].slice(0, index).trimEnd().endsWith(","));
+}
+
 function forkSpawnReply(thread, fork) {
   var entries = Array.isArray(chat.entries) ? chat.entries : [];
   var spawned = -1;
@@ -162,17 +178,30 @@ function forkSpawnReply(thread, fork) {
     var entry = entries[i];
     if (entry.kind !== "tools" || !Array.isArray(entry.tools)) continue;
     if (entry.tools.some(function (tool) {
-      return tool && tool.name === "Fork" && typeof tool.result === "string" && tool.result.indexOf(fork.id) >= 0;
+      return tool && tool.name === "Fork" && forkSpawnResultContains(tool.result, fork.id);
     })) { spawned = i; break; }
   }
   if (spawned < 0) return null;
+  var spawnTurn = entries[spawned].turnId;
+  var crossedUser = false;
   var children = Array.prototype.slice.call(thread.childNodes || []);
   for (var j = spawned + 1; j < entries.length; j += 1) {
-    if (entries[j].kind !== "text" || entries[j].role !== "assistant") continue;
+    var candidate = entries[j];
+    if (candidate.kind !== "text") continue;
+    if (candidate.role === "user") { crossedUser = true; continue; }
+    if (candidate.role !== "assistant") continue;
+    var sameTurn = typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId === spawnTurn;
+    if (typeof spawnTurn === "string" && typeof candidate.turnId === "string" && candidate.turnId !== spawnTurn) break;
+    if (crossedUser && !sameTurn) break;
     var reply = children.find(function (node) { return node.dataset && node.dataset.entry === String(j); });
     if (reply) return reply;
   }
   return null;
+}
+
+function forkFallbackAnchor(thread) {
+  var children = Array.prototype.slice.call(thread.childNodes || []);
+  return children.find(function (node) { return node.dataset && node.dataset.entry !== undefined; }) || children[0] || null;
 }
 
 /** Renders inline parallel worker chips for forks belonging to the current conversation. */
@@ -191,7 +220,7 @@ function renderConversationForkStrip(thread) {
     strip.setAttribute("role", "list");
     strip.dataset.forkStrip = "1";
     group.forEach(function (fork) { strip.appendChild(renderForkChip(fork)); });
-    if (!reply) { thread.appendChild(strip); return; }
+    if (!reply) { thread.insertBefore(strip, forkFallbackAnchor(thread)); return; }
     var children = Array.prototype.slice.call(thread.childNodes || []);
     var index = children.indexOf(reply);
     thread.insertBefore(strip, index >= 0 ? children[index + 1] || null : null);
@@ -373,17 +402,26 @@ function forkInspectorBlock(agent) {
   } else {
     var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tools" || entry.kind === "tool" || entry.kind === "steps"; });
     shown.forEach(function (entry) {
+      var lines = [];
       if (entry.kind === "tools" && Array.isArray(entry.tools)) {
-        entry.tools.forEach(function (tool) {
-          var label = forkDoingText(tool.phrase) || tool.name || t("ui.next.fork.toolFallback");
-          stream.appendChild(el("div", "fork-stream-tool", label + (tool.detail ? " · " + clip(tool.detail, 120) : "")));
+        lines = entry.tools.map(function (tool) {
+          return {
+            head: forkDoingText(tool.phrase) || tool.name || t("ui.next.fork.toolFallback"),
+            text: clip(tool.detail || "", 160),
+            bad: !!tool.isError,
+          };
         });
       } else if (entry.kind === "steps" && Array.isArray(entry.steps)) {
-        entry.steps.forEach(function (step) {
-          stream.appendChild(el("div", "fork-stream-tool", (step.tool || step.name || t("ui.next.fork.stepFallback")) + (step.summary ? " · " + clip(step.summary, 120) : "")));
+        lines = entry.steps.map(function (step) {
+          return { head: step.tool || step.name || t("ui.next.fork.stepFallback"), text: clip(step.summary || "", 160), bad: !!step.isError };
         });
       } else if (entry.kind === "tool") {
-        stream.appendChild(el("div", "fork-stream-tool", (entry.tool || t("ui.next.fork.toolFallback")) + (entry.summary ? " · " + clip(entry.summary, 120) : "")));
+        lines = [{ head: entry.tool || t("ui.next.fork.toolFallback"), text: clip(entry.summary || "", 160), bad: !!entry.isError }];
+      }
+      if (lines.length > 0) {
+        var toolFold = fold(tCount("ui.next.chat.steps", lines.length), lines);
+        stream.appendChild(toolFold);
+        if (agent && agent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(toolFold, agent.boxId);
       } else if (typeof entry.text === "string" && forkVisibleText(entry.text)) {
         stream.appendChild(el("div", "fork-stream-item", forkVisibleText(entry.text)));
       }

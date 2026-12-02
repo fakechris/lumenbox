@@ -658,4 +658,97 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    name: "a worker pill stays with its spawning reply and the inspector keeps clickable completed file history and a collapsed contract after Stop",
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
+      const root = String(listing.root ?? "").replace(/\/+$/, "");
+      c.workerPath = `${root}/examples/demo/report.md`;
+      c.workerTitle = c.lang === "zh" ? "文件检查" : "File check";
+      await c.api("/api/file", { path: c.workerPath, base64: Buffer.from("# Synthetic workspace report\n\nFictional acceptance content.").toString("base64") });
+
+      await c.send(`${c.w.workerStart} ${c.workerPath}`);
+      await c.idle();
+      await until(c.page, async () => c.page.evaluate(title =>
+        (chat.forks || []).some(fork => fork.title === title && fork.status === "running"), c.workerTitle), 20000, 100);
+      c.workerId = await c.page.evaluate(title => (chat.forks || []).find(fork => fork.title === title)?.id ?? "", c.workerTitle);
+
+      await c.send(c.w.workerFollowup);
+      await c.idle();
+      await until(c.page, async () => c.page.evaluate(followup => {
+        const messages = Array.from(document.querySelectorAll(".thread .msg, .thread .msg-me"));
+        const user = messages.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
+        return !!user && messages.slice(messages.indexOf(user) + 1).some(node => !node.classList.contains("msg-me"));
+      }, c.w.workerFollowup), 15000, 100);
+      c.workerAnchor = await c.page.evaluate(({ forkId, started, followup }) => {
+        const thread = document.querySelector(".thread");
+        if (!thread) return null;
+        const chip = thread.querySelector(`.fork-chip[data-fork-id="${forkId}"]`);
+        const strip = chip?.closest(".fork-strip");
+        const bubbles = Array.from(thread.querySelectorAll(".msg, .msg-me"));
+        const spawn = bubbles.find(node => node.innerText.includes(started));
+        const userFollowup = bubbles.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
+        const followupIndex = bubbles.indexOf(userFollowup);
+        const laterReply = followupIndex >= 0 ? bubbles.slice(followupIndex + 1).find(node => !node.classList.contains("msg-me")) : null;
+        const follows = (first, second) => !!(first && second && (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING));
+        return {
+          afterSpawn: !!spawn && !!strip && spawn.nextElementSibling === strip,
+          beforeFollowup: follows(strip, userFollowup),
+          beforeFollowupReply: follows(strip, laterReply),
+        };
+      }, { forkId: c.workerId, started: c.s.workerStarted, followup: c.w.workerFollowup });
+
+      const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
+      await chip.click();
+      await until(c.page, async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
+      await until(c.page, async () => c.page.evaluate(() =>
+        (forkUi.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
+          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content.")))), 20000, 100);
+      c.workerToolHistory = await c.page.evaluate(() => (forkUi.entries || []).some(entry =>
+        entry.kind === "tools" && (entry.tools || []).some(tool =>
+          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content."))));
+      await c.page.locator(".fork-pane .fork-stream .fold > summary").first().click();
+      const fileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await fileLink.waitFor({ state: "visible", timeout: 10000 });
+      c.workerFileLink = await fileLink.getAttribute("aria-label");
+      await fileLink.click();
+      await until(c.page, async () => c.page.evaluate(path =>
+        screen2.open && screen2.tab === "files" && screen2.preview === path && screen2.text !== null, c.workerPath), 15000, 100);
+      c.workerOpenedPath = await c.page.evaluate(() => screen2.preview);
+      c.workerPreviewHeading = await c.page.locator("#screen-body .report h1").textContent();
+
+      await chip.click();
+      await c.page.locator(".fork-pane .fork-contract summary").waitFor({ state: "visible", timeout: 5000 });
+      const contract = c.page.locator(".fork-pane .fork-contract");
+      if (await contract.evaluate(node => node.open)) await contract.locator("summary").click();
+      await until(c.page, async () => !(await contract.evaluate(node => node.open)), 5000, 50);
+      let cancelStatus = 0;
+      const onResponse = response => {
+        if (new URL(response.url()).pathname === "/api/forks/cancel") cancelStatus = response.status();
+      };
+      c.page.on("response", onResponse);
+      await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
+      await until(c.page, async () => c.page.evaluate(id =>
+        (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
+      c.page.off("response", onResponse);
+      c.workerCancelStatus = cancelStatus;
+      c.workerStatus = await c.page.evaluate(id => (chat.forks || []).find(fork => fork.id === id)?.status ?? "", c.workerId);
+      c.workerContractAfterStop = await c.page.locator(".fork-pane .fork-contract").evaluate(node => node.open);
+    },
+    expect: async c => [
+      ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
+      ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
+      ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
+      ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
+      ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
+      ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
+      ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
+      ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
+    ],
+    note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
+    needs: 0,
+  },
 ];
