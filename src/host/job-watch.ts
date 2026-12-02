@@ -51,6 +51,23 @@ export interface JobWatchBox {
   killJob(jobId: string): Promise<unknown>;
 }
 
+export async function stopAndConfirmJob(box: JobWatchBox, jobId: string, timeoutMs = 5_000): Promise<{ confirmed: boolean; reason?: string }> {
+  let killError: string | undefined;
+  try { await box.killJob(jobId); }
+  catch (error) { killError = error instanceof Error ? error.message : String(error); }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const status = await box.waitForJob({ job_id: jobId, timeout_ms: Math.min(250, Math.max(1, deadline - Date.now())) });
+      if (!status.running) return { confirmed: true };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return { confirmed: false, reason: `could not verify job exit: ${detail}${killError ? `; stop request failed: ${killError}` : ""}` };
+    }
+  }
+  return { confirmed: false, reason: `job remained running after stop request${killError ? `: ${killError}` : ""}` };
+}
+
 export interface JobWatchDeps {
   observed?: (job:WatchedJob,end:JobEnd) => void;
   isCancelled?: (workId: string) => boolean;
@@ -110,6 +127,7 @@ export function mergedEndsNote(notes: readonly string[]): string {
 export class JobWatch {
   private readonly open = new Map<string, WatchedJob>();
   private readonly recorded = new Map<string, RecordedEnd[]>();
+  private readonly unconfirmedStops = new Map<string, string[]>();
   private readonly held = new Map<string, { notes: string[]; jobs: WatchedJob[]; timer: ReturnType<typeof setTimeout> }>();
 
   constructor(private readonly deps: JobWatchDeps) {}
@@ -133,6 +151,18 @@ export class JobWatch {
   /** The jobs still running that this agent let go of in this conversation. */
   openJobs(agentId: string, conversation: string): WatchedJob[] {
     return [...this.open.values()].filter(job => job.agentId === agentId && job.conversation === conversation);
+  }
+  noteUnconfirmedStop(agentId: string, conversation: string, detail: string): void {
+    const key = `${agentId}\u0000${conversation}`;
+    const details = this.unconfirmedStops.get(key) ?? [];
+    details.push(detail);
+    this.unconfirmedStops.set(key, details);
+  }
+  takeUnconfirmedStops(agentId: string, conversation: string): string[] {
+    const key = `${agentId}\u0000${conversation}`;
+    const details = this.unconfirmedStops.get(key) ?? [];
+    this.unconfirmedStops.delete(key);
+    return details;
   }
   /** Ends a job nobody waits on: a command a person stopped before it became one (INV-2421). On the box itself, as the cap's kill is: its work is already settled. */
   async kill(jobId: string): Promise<void> { await this.deps.box()?.killJob(jobId); }

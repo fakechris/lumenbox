@@ -2196,6 +2196,37 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
+test("an explore fork is not offered a shell capability", async () => {
+  const root = mkdtempSync(join(tmpdir(), "inv2612-explore-scenario-"));
+  const { PendingWork } = await import("./pending-work.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  let childOffered: string[] | undefined;
+  const episode = await runEpisode({
+    team: [{ name: "Front" }],
+    says: ["Inspect the repository without changing it."],
+    pendingWork,
+    script: ({ system, round, offered }) => {
+      if (/You are a fork/.test(system)) {
+        childOffered = offered;
+        return { say: 'Read-only findings ready.\nHANDOFF: {"status":"done"}' };
+      }
+      if (round === 0) {
+        return { call: "Fork", input: { mode: "explore", background: true, briefs: [{ title: "Inspect", scope: "Read repository files" }] } };
+      }
+      return { say: "I started a read-only inspection." };
+    },
+  });
+  try {
+    assert.ok(childOffered, "the explore child ran");
+    assert.equal(childOffered.includes("bash"), false);
+  } finally {
+    episode.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ── 2026-09-09, the tool that belongs to another product ──────────────────────────────────
 //
 // What happened: an agent found `update_state` in Grok Bot's transcripts on the shared VM,

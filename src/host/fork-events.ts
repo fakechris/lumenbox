@@ -58,6 +58,8 @@ export interface ForkEvent {
   cwd?: string;
   worktreePath?: string;
   worktreeBranch?: string;
+  worktreeRepoRoot?: string;
+  worktreeBaseRef?: string;
   worktreeStatus?: string;
   model?: string;
   taskId?: string;
@@ -83,6 +85,8 @@ export interface ForkChild {
   cwd?: string;
   worktreePath?: string;
   worktreeBranch?: string;
+  worktreeRepoRoot?: string;
+  worktreeBaseRef?: string;
   worktreeStatus?: string;
   model?: string;
   waitingFor?: string;
@@ -184,6 +188,8 @@ export class ForkEvents {
       cwd?: string;
       worktreePath?: string;
       worktreeBranch?: string;
+      worktreeRepoRoot?: string;
+      worktreeBaseRef?: string;
       taskId?: string;
     },
     now = new Date()
@@ -204,6 +210,8 @@ export class ForkEvents {
       ...(input.cwd !== undefined && input.cwd !== "" ? { cwd: input.cwd.slice(0, 400) } : {}),
       ...(input.worktreePath !== undefined && input.worktreePath !== "" ? { worktreePath: input.worktreePath.slice(0, 400) } : {}),
       ...(input.worktreeBranch !== undefined && input.worktreeBranch !== "" ? { worktreeBranch: input.worktreeBranch.slice(0, 160) } : {}),
+      ...(input.worktreeRepoRoot !== undefined && input.worktreeRepoRoot !== "" ? { worktreeRepoRoot: input.worktreeRepoRoot.slice(0, 400) } : {}),
+      ...(input.worktreeBaseRef !== undefined && input.worktreeBaseRef !== "" ? { worktreeBaseRef: input.worktreeBaseRef.slice(0, 160) } : {}),
       ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       at: now.toISOString(),
     });
@@ -344,6 +352,8 @@ export class ForkEvents {
         ...(event.cwd !== undefined ? { cwd: event.cwd } : {}),
         ...(event.worktreePath !== undefined ? { worktreePath: event.worktreePath } : {}),
         ...(event.worktreeBranch !== undefined ? { worktreeBranch: event.worktreeBranch } : {}),
+        ...(event.worktreeRepoRoot !== undefined ? { worktreeRepoRoot: event.worktreeRepoRoot } : {}),
+        ...(event.worktreeBaseRef !== undefined ? { worktreeBaseRef: event.worktreeBaseRef } : {}),
         ...(event.taskId !== undefined ? { taskId: event.taskId } : {}),
         status: "running",
         lastAt: event.at,
@@ -406,6 +416,8 @@ export class ForkEvents {
             ...(fork.cwd !== undefined ? { cwd: fork.cwd } : {}),
             ...(fork.worktreePath !== undefined ? { worktreePath: fork.worktreePath } : {}),
             ...(fork.worktreeBranch !== undefined ? { worktreeBranch: fork.worktreeBranch } : {}),
+            ...(fork.worktreeRepoRoot !== undefined ? { worktreeRepoRoot: fork.worktreeRepoRoot } : {}),
+            ...(fork.worktreeBaseRef !== undefined ? { worktreeBaseRef: fork.worktreeBaseRef } : {}),
             ...(fork.worktreeStatus !== undefined ? { worktreeStatus: fork.worktreeStatus } : {}),
             ...(fork.model !== undefined ? { model: fork.model } : {}),
             ...(fork.taskId !== undefined ? { taskId: fork.taskId } : {}),
@@ -420,4 +432,3 @@ export class ForkEvents {
     this.lines = lines.length;
   }
 }
-

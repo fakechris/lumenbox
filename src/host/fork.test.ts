@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { dispatchTool, FORK_PREFIX, MAX_FORKS } from "./tools.ts";
+import { JobWatch } from "./job-watch.ts";
+import { SEND_NOW } from "../agents/step-interrupt.ts";
 
 /**
  * A bus whose turns answer with whatever the brief asked for, recording the
@@ -443,15 +445,76 @@ test("parent can steer a running background fork idempotently and cancel it to a
     const spawned2 = await dispatchTool("Fork", { briefs: [{ title: "Cancellable", scope: "SLOW_CANCEL" }], background: true }, context);
     const cancelId = spawned2.text.match(/pw-[a-f0-9-]+/)![0]!;
     await until(() => startedSlow, "cancellable fork to start");
-    const cancelled = await dispatchTool("Fork", { action: "cancel", fork_id: cancelId, reason: "no longer needed" }, context);
-    assert.ok(!cancelled.isError);
-    assert.match(cancelled.text, /cancelled and recorded as aborted/);
-    await until(() => abortedSlow, "cancelled fork abort signal");
-    assert.equal(ledger.forks.get(cancelId)?.status, "cancelled");
-    assert.equal(ledger.forks.get(cancelId)?.reason, "no longer needed");
-    assert.equal(ledger.open().some(item => item.id === cancelId), false, "committed aborted in pending-work");
+    const stopped = new Set<string>();
+    const waiters = new Map<string, ((status: { running: boolean; log_path: string; tail: string; reason: string }) => void)[]>();
+    const box = {
+      killJob: async (jobId: string) => {
+        stopped.add(jobId);
+        for (const resolve of waiters.get(jobId) ?? []) resolve({ running: false, log_path: "", tail: "", reason: "exited" });
+      },
+      waitForJob: async ({ job_id }: { job_id: string }) => {
+        if (stopped.has(job_id)) return { running: false, log_path: "", tail: "", reason: "exited" };
+        return new Promise<{ running: boolean; log_path: string; tail: string; reason: string }>(resolve => {
+          waiters.set(job_id, [...(waiters.get(job_id) ?? []), resolve]);
+        });
+      },
+    };
+    const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+    context.box = box as never;
+    context.jobWatch = jobWatch;
+    const targetChild = ledger.forks!.get(cancelId)!.child;
+    jobWatch.watch({ agentId: agent.id, conversation: targetChild, jobId: "job-target", command: "sleep 60" });
+    jobWatch.watch({ agentId: agent.id, conversation: "fork/sibling", jobId: "job-sibling", command: "sleep 60" });
+    try {
+      const cancelled = await dispatchTool("Fork", { action: "cancel", fork_id: cancelId, reason: "no longer needed" }, context);
+      assert.ok(!cancelled.isError);
+      assert.match(cancelled.text, /cancelled and recorded as aborted/);
+      await until(() => abortedSlow, "cancelled fork abort signal");
+      assert.equal(ledger.forks.get(cancelId)?.status, "cancelled");
+      assert.equal(ledger.forks.get(cancelId)?.reason, "no longer needed");
+      assert.equal(ledger.open().some(item => item.id === cancelId), false, "committed aborted in pending-work");
+      assert.deepEqual([...stopped], ["job-target"], "cancellation stops only the target fork's watched job");
+      assert.equal(jobWatch.openJobs(agent.id, "fork/sibling").length, 1, "sibling job remains watched");
+    } finally {
+      await box.killJob("job-sibling");
+    }
   } finally {
     releaseGate();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a foreground job adopted after cancellation is stopped and its exit is confirmed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-adoption-race-"));
+  try {
+    const registry = new AgentRegistry(root);
+    const agent = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    let stopped = false;
+    let waits = 0;
+    const box = {
+      exec: async () => {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { stdout: "", stderr: "", exit_code: 0, still_running: { job_id: "job-adopted", pid: 1, log_path: "disposable" } };
+      },
+      killJob: async (jobId: string) => { assert.equal(jobId, "job-adopted"); stopped = true; },
+      waitForJob: async () => {
+        waits += 1;
+        if (!stopped) await new Promise(resolve => setTimeout(resolve, 10));
+        return { running: !stopped, log_path: "disposable", tail: "", reason: stopped ? "exited" : "running" };
+      },
+    };
+    const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+    const controller = new AbortController();
+    const context = { agent, registry, bus, box, jobWatch, signal: controller.signal, conversation: "fork/main-adoption" } as never;
+    const foreground = dispatchTool("bash", { command: "sleep 60" }, context);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    controller.abort(SEND_NOW);
+    const outcome = await foreground;
+    assert.ok(outcome.isError);
+    assert.equal(stopped, true, "the late Box adoption result is killed before the fork turn exits");
+    assert.ok(waits > 0, "exit is checked after the stop request");
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

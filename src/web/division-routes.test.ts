@@ -6,14 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { AgentRegistry } from "../agents/registry.ts";
+import { AgentBus } from "../agents/bus.ts";
 import { ForkEvents, forkEventsPath } from "../host/fork-events.ts";
+import { PendingWork } from "../host/pending-work.ts";
+import { JobWatch } from "../host/job-watch.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { startWebServer } from "./server.ts";
+import { handleForkCancelRoute } from "./fork-routes.ts";
 
 const PORT = await new Promise<number>((resolve, reject) => {
   const probe = createServer().listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port")))); });
@@ -34,7 +38,10 @@ test("forks are folded under the thread that started them, ride on their task, a
     const forks = new ForkEvents(forkEventsPath(join(home, "pending-work.jsonl")));
     forks.spawned({ id: "pw-1", agentId: ada, parent: "main", child: "fork/main-k-1", brief: "find pricing", taskId: task.id });
     forks.spawned({ id: "pw-2", agentId: ada, parent: "main", child: "fork/main-k-2", brief: "tell the team", taskId: task.id });
-    forks.spawned({ id: "pw-3", agentId: ada, parent: "feishu-oc_1", child: "fork/feishu-oc_1-k-1", brief: "read the doc" });
+    const retainedWorktree = join(home, "pw-3-worktree");
+    mkdirSync(retainedWorktree);
+    writeFileSync(join(retainedWorktree, "untracked.txt"), "keep me\n");
+    forks.spawned({ id: "pw-3", agentId: ada, parent: "feishu-oc_1", child: "fork/feishu-oc_1-k-1", brief: "read the doc", worktreePath: retainedWorktree });
     forks.reported("pw-1", "done");
     forks.fenced(ada, "fork/main-k-2", "SendToAgent");
 
@@ -68,22 +75,116 @@ test("forks are folded under the thread that started them, ride on their task, a
       ["pw-2", "fork/main-k-2", "fenced"],
     ]);
 
-    // Cancelling a running fork via POST /api/forks/cancel marks it cancelled cleanly.
+    // With no connected Box or runtime ownership, cancellation must not claim the child stopped.
     const cancelRes = await fetch(`${BASE}/api/forks/cancel`, {
       method: "POST",
       headers,
       body: JSON.stringify({ agent: ada, forkId: "pw-3", reason: "no longer needed" }),
     });
-    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelRes.status, 409);
     const feishuSnap = (await get(`/api/transcript?sync=1&agent=${ada}&conversation=feishu-oc_1`)) as {
-      forks: { id: string; status: string; reason?: string }[];
+      forks: { id: string; status: string; reason?: string; worktreeStatus?: string }[];
     };
-    assert.equal(feishuSnap.forks[0]?.status, "cancelled");
-    assert.equal(feishuSnap.forks[0]?.reason, "no longer needed");
+    assert.equal(feishuSnap.forks[0]?.status, "stuck");
+    assert.match(feishuSnap.forks[0]?.reason ?? "", /stop unconfirmed/);
+    assert.match(feishuSnap.forks[0]?.worktreeStatus ?? "", /worktree retained/);
+    assert.equal(existsSync(join(retainedWorktree, "untracked.txt")), true);
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;
     else process.env.AGENTBOX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("fork cancel route waits for its child turn to stop before recording cancellation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-route-"));
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const agent = registry.create({ name: "Ada" });
+    const child = "fork/main-cancel-route";
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    ledger.forks.spawned({ id: "pw-cancel-route", agentId: agent.id, parent: "main", child, brief: "safe stop" });
+    const bus = new AgentBus(registry, async (_record, _inbound, signal) => {
+      await new Promise<void>(resolve => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    });
+    bus.sendFromUser(agent.id, "work", { conversation: child });
+    const turn = bus.runExclusive(agent.id, { conversation: child });
+    const deadline = Date.now() + 5_000;
+    while (!bus.isActive(agent.id, child) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(bus.isActive(agent.id, child), true);
+    const box = {
+      killJob: async () => {},
+      waitForJob: async () => ({ running: false, log_path: "", tail: "", reason: "exited" }),
+    };
+    const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+    const result = await handleForkCancelRoute({ agent: agent.id, forkId: "pw-cancel-route" }, {
+      registry,
+      bus,
+      pendingWork: ledger,
+      boxForAgent: () => box as never,
+      jobWatch,
+      mayControl: () => true,
+    });
+    await turn;
+    assert.equal(result.status, 200);
+    assert.equal(ledger.forks.get("pw-cancel-route")?.status, "cancelled");
+    assert.equal(bus.isActive(agent.id, child), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an empty JobWatch after restart is not proof of exit; durable worktree is retained", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-restart-"));
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const agent = registry.create({ name: "Ada" });
+    const child = "fork/main-cancel-restart";
+    const worktreePath = join(root, "worktree");
+    mkdirSync(worktreePath);
+    const file = join(worktreePath, "untracked.txt");
+    writeFileSync(file, "preserve after restart\n");
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    ledger.forks.spawned({
+      id: "pw-cancel-restart",
+      agentId: agent.id,
+      parent: "main",
+      child,
+      brief: "safe restart cancellation",
+      worktreePath,
+      worktreeBranch: "worker/pw-cancel-restart",
+      worktreeRepoRoot: root,
+      worktreeBaseRef: "main",
+    });
+    const bus = new AgentBus(registry, async () => {});
+    let boxCalls = 0;
+    const box = {
+      exec: async () => { boxCalls += 1; return { stdout: "", stderr: "", exit_code: 0 }; },
+      killJob: async () => { boxCalls += 1; },
+      waitForJob: async () => ({ running: false, log_path: "", tail: "", reason: "exited" }),
+    };
+    const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+    const result = await handleForkCancelRoute({ agent: agent.id, forkId: "pw-cancel-restart" }, {
+      registry,
+      bus,
+      pendingWork: ledger,
+      boxForAgent: () => box as never,
+      jobWatch,
+      mayControl: () => true,
+    });
+    assert.equal(result.status, 409);
+    assert.equal(boxCalls, 0, "no target-specific durable job ID is available to stop or verify");
+    assert.equal(ledger.forks.get("pw-cancel-restart")?.status, "stuck");
+    assert.match(ledger.forks.get("pw-cancel-restart")?.reason ?? "", /stop unconfirmed/);
+    assert.equal(existsSync(file), true);
+    assert.equal(readFileSync(file, "utf8"), "preserve after restart\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
