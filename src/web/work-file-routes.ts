@@ -12,7 +12,7 @@ function fileReadFailure(error: unknown): { status: number; code: "file-not-foun
   if ((error instanceof BoxError && error.status === 403) || /EACCES|EPERM|permission denied|operation not permitted|outside .*Only files under/i.test(message)) {
     return { status: 403, code: "file-access-denied" };
   }
-  if ((error instanceof BoxError && error.status === 404) || /\bdoes not exist\b|ENOENT|ENOTDIR|no such file or directory/i.test(message)) {
+  if ((error instanceof BoxError && error.status === 404) || /\bfile not found\b|\bdoes not exist\b|ENOENT|ENOTDIR|no such file or directory/i.test(message)) {
     return { status: 404, code: "file-not-found" };
   }
   if (error instanceof BoxError && error.status === 503) {

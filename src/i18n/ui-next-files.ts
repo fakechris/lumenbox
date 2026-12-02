@@ -1,0 +1,6 @@
+export const UI_NEXT_FILES: Record<string, readonly [string, string]> = {
+  "ui.next.screen.fileNotFound": ["这个文件不存在或已被移除。返回文件列表并选择其他文件，或请智能体重新生成。", "This file is missing or was removed. Go back to Files and choose another file, or ask the agent to recreate it."],
+  "ui.next.screen.fileAccessDenied": ["沙盒不允许读取这个文件。返回文件列表，或请管理员恢复读取权限。", "The sandbox does not allow reading this file. Go back to Files or ask its owner to restore access."],
+  "ui.next.screen.fileUnavailable": ["无法连接到沙盒。检查或启动沙盒后重试。", "The sandbox could not be reached. Check or start it, then retry."],
+  "ui.next.screen.retryFile": ["重试", "Retry"],
+};

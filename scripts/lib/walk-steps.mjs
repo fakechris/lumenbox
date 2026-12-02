@@ -611,7 +611,15 @@ export const STEPS = [
       }
 
       await c.page.locator("#screen-close").click();
+      const missingResponse = c.page.waitForResponse(response => {
+        const request = new URL(response.url());
+        return request.pathname === "/api/file" && request.searchParams.get("path") === c.missingPath;
+      });
       await c.page.locator("a.workspace-file-path").filter({ hasText: "Missing artifact" }).click();
+      const missingResult = await missingResponse;
+      c.missingHttpStatus = missingResult.status();
+      c.missingHttpBody = await missingResult.text();
+      try { c.missingHttpCode = JSON.parse(c.missingHttpBody).code; } catch {}
       await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
         screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.previewFailure === "file-not-found",
       { boxId, path: c.missingPath }), 15000, 100);
@@ -784,7 +792,7 @@ export const STEPS = [
       ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
       ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
       ...want(c.downloadedFile?.ok && c.downloadedFile.text === c.rawPreview, "the generated artifact download differs from the preview content"),
-      ...want(c.missingFailure === "file-not-found" && c.missingActions === 0 && c.missingErrorWhiteSpace === "normal" && !String(c.missingError).includes("/fs/download") && !String(c.missingError).includes("effect is unknown"), "a nonexistent file did not show a complete scoped error without invalid actions"),
+      ...want(c.missingHttpStatus === 404 && c.missingHttpCode === "file-not-found" && c.missingFailure === "file-not-found" && c.missingActions === 0 && c.missingErrorWhiteSpace === "normal" && !String(c.missingError).includes("/fs/download") && !String(c.missingError).includes("effect is unknown"), `a nonexistent file did not show a complete scoped error without invalid actions: ${JSON.stringify({ status: c.missingHttpStatus, code: c.missingHttpCode, failure: c.missingFailure, error: c.missingError, actions: c.missingActions, whiteSpace: c.missingErrorWhiteSpace })}`),
       ...want(inc(c.missingBack, "SKILL.md") && c.chatContextAfterMissing?.agentId === c.workspaceAgent && c.chatContextAfterMissing.hasGeneratedMessage && c.chatContextAfterMissing.filesClosed, "the missing-file preview had no usable return to the same conversation"),
       ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && c.deletedFolderState?.previewFailure === "file-not-found" && c.deletedFolderState?.backCount > 0 && c.deletedFolderState?.actionCount === 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
       ...want(c.unreadableFolderListingIntercepted && c.unreadableFolderState?.dir === c.unreadableFolderPath && c.unreadableFolderState?.errorCode === "file-access-denied" && c.unreadableFolderState?.upCount > 0 && c.unreadableFolderReturnedToRoot, `an unreadable folder was redirected or had no usable error/recovery: ${JSON.stringify(c.unreadableFolderState)}; returned=${c.unreadableFolderReturnedToRoot}`),

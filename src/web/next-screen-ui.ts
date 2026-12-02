@@ -176,7 +176,11 @@ function previewBlock() {
           screen2.text = screen2.previewTruncated ? text.slice(0, 200000) + "\\n…" : text; screen2.previewLoading = false; renderScreen();
         }).catch(function (error) {
           if (screen2.preview !== path || screen2.box !== boxId || screenBox() !== boxId || screen2.previewRequest !== previewRequest) return;
-          var code = error && error.code || (error && error.status === 404 ? "file-not-found" : error && error.status === 403 ? "file-access-denied" : error && error.status === 503 ? "file-unavailable" : error instanceof TypeError ? "file-unavailable" : "file-read-failed");
+          var code = error && error.code;
+          if (!code && error && error.status === 404) code = "file-not-found";
+          else if (!code && error && error.status === 403) code = "file-access-denied";
+          else if (!code && error && error.status === 503) code = "file-unavailable";
+          else if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
           screen2.previewLoading = false; screen2.previewFailure = code;
           screen2.previewError = fileErrorText(code, error && error.status, error instanceof TypeError ? t("ui.next.screen.fileUnavailable") : error && error.message); renderScreen();
         });
