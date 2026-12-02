@@ -148,6 +148,7 @@ import {
   describeCall,
 } from "./tools.ts"; import { delegateIn } from "./delegate-tool.ts";
 import { extractForwardedRequest } from "./fork-handoff.ts";
+import { resolveForkRuntime } from "./worktree-isolation.ts";
 import type { HostRunner } from "./host-runner.ts"; import { TELL } from "./tell.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
@@ -1465,7 +1466,14 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     if (event.type === "text") { const textStart = textThrough; textThrough += event.delta.length; event = { ...event, textStart, textEnd: textThrough }; }
     baseEmit(observeExecution(event, { turnId, executionId, attempt, workId, agentId: agent.id, boxId: registry.boxOf(agent.id).id, conversation, contextEpoch: registry.contextVersion(agent.id, conversation), taskBinding }, deps.turns));
   };
-  const provider = deps.provider ?? FULL_CLAUDE; let answering = provider; const triedProviders = new Set([fallbackKey(provider)]); // who answers this turn: the agent's provider until it is out of usage (INV-1578)
+  const activeFork = isForkConversation(conversation)
+    ? deps.pendingWork?.forks?.byChildConversation(agent.id, conversation)
+    : undefined;
+  const forkRuntime = resolveForkRuntime(activeFork?.mode, deps.provider, client);
+  client = forkRuntime.client;
+  const provider = forkRuntime.provider ?? FULL_CLAUDE;
+  let answering = provider;
+  const triedProviders = new Set([fallbackKey(provider)]); // who answers this turn: the agent's provider until it is out of usage (INV-1578)
 
   // Recorded before anything else, so a process that dies at any point after this leaves a begin
   // with no end — a fact, rather than a turn that simply stopped existing.
@@ -2060,7 +2068,8 @@ ${outcome.text}`;
     isForkConversation(conversation),
     // Connected services (INV-422): offered where a live grant covers this agent; in a fork,
     // gated calls bubble approvals to the parent's Needs you queue (INV-2603).
-    connectorsFor(deps, agent, registry)
+    connectorsFor(deps, agent, registry),
+    activeFork?.mode
   )
     // Only an agent the person actually talks to may reach them (docs/42 §2). A worker created by another agent
     // and woken only by teammates has a chat nobody is reading, and its question would sit there unseen; what
@@ -2187,7 +2196,12 @@ ${outcome.text}`;
 
   // Setup still belongs to the inbox. Persist the message ids before acknowledging
   // them, so startup can reconcile a crash between these two synchronous writes.
-  if (isForkConversation(conversation)) deps.pendingWork?.forks?.started(agent.id, conversation); /* a fork's first turn is a step of its chain (INV-1667) */ const agentVersion = agentVersionOf(standing, offeredSkills); const configVersion = registry.configVersions.beginTurn({ agentId: agent.id, profile: agent.profile, turnId, conversation, standing: agentVersion.standing, task: taskBinding?.taskId }); deps.turns?.begin({ // configVersion: the version this turn is held to until it ends (INV-1669)
+  if (isForkConversation(conversation)) {
+    deps.pendingWork?.forks?.started(agent.id, conversation, new Date(), answering.model);
+  }
+  const agentVersion = agentVersionOf(standing, offeredSkills);
+  const configVersion = registry.configVersions.beginTurn({ agentId: agent.id, profile: agent.profile, turnId, conversation, standing: agentVersion.standing, task: taskBinding?.taskId });
+  deps.turns?.begin({ // configVersion: the version this turn is held to until it ends (INV-1669)
     id: turnId, executionId, ...(audit ? { audit } : {}), boxId: registry.boxOf(agent.id).id, ...(taskBinding ? { taskBinding } : {}),
     agentId: agent.id,
     causedBy: inbound.map(message => message.id),
@@ -2752,6 +2766,8 @@ ${outcome.text}`;
       // a task spans conversations and a conversation spans tasks — but it does make a fork
       // child costable, which is the case an estimate cares about most.
       conversation,
+      ...(activeFork !== undefined ? { forkId: activeFork.id } : {}),
+      ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
       // Who this spend is on behalf of. Absent when no person drove it — a wake, a
       // scheduled run — which is exactly what byPrincipalSince groups separately.
       ...(deps.caller?.userId !== undefined ? { principal: deps.caller.userId } : {}),
@@ -3381,6 +3397,10 @@ ${outcome.text}`;
             scopes: deps.scopes,
             mcp: deps.mcp,
             ...(isForkConversation(conversation) ? {} : { forwardedRequest: extractForwardedRequest(inbound, history) }),
+            ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
+            ...((activeFork?.worktreePath ?? activeFork?.cwd) !== undefined
+              ? { defaultCwd: activeFork!.worktreePath ?? activeFork!.cwd }
+              : {}),
             askUser: deps.askUser,
             chainHops,
             showUI: deps.showUI, tell: deps.tell, personWaiting: personOpened && !silenceOffered,

@@ -14,6 +14,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { normalizeAgentName } from "./name.ts";
 import { ContextEpochStore, type ContextMode } from "./context-epoch.ts"; import { ConfigVersions } from "./config-versions.ts";
 import {
   closeSync,
@@ -49,7 +50,6 @@ import { envNumber } from "../config.ts";
 import { redactDeep } from "../host/secret-redaction.ts";
 import { TranscriptCache } from "./transcript-cache.ts"; import { readBoundedEpochs, type TranscriptReadBudget, type TranscriptEpochs } from "./transcript-bounded.ts";
 
-export const AGENT_NAME_MAX_LENGTH = 72;
 export const AGENT_DESCRIPTION_MAX_LENGTH = 12_000;
 export const PROFILE_FILENAME = "profile.json";
 export const TRANSCRIPT_FILENAME = "conversation.jsonl";
@@ -782,7 +782,7 @@ export class AgentRegistry {
     if (input.beside !== undefined && input.boxId === undefined) {
       input = { ...input, boxId: this.boxOf(input.beside).id };
     }
-    const name = clampLine(input.name ?? "", AGENT_NAME_MAX_LENGTH);
+    const name = normalizeAgentName(input.name ?? "");
     if (!name) throw new Error("An agent needs a non-empty name.");
     const box = input.boxId === undefined || input.boxId === "" ? this.defaultBox() : this.boxById(input.boxId);
     if (box === undefined) throw new Error(`No box with id ${input.boxId}; attach it first.`);
@@ -861,7 +861,7 @@ export class AgentRegistry {
       else profile.tags = tags;
     }
     if (changes.name !== undefined) {
-      const name = clampLine(changes.name, AGENT_NAME_MAX_LENGTH);
+      const name = normalizeAgentName(changes.name);
       if (name) profile.name = name;
     }
     if (changes.description !== undefined) {

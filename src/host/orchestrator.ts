@@ -60,7 +60,7 @@ import {
   type InterruptedTurn,
   openTurnFor,
 } from "./resume.ts"; import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
-import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
+import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { normalizeAgentName } from "../agents/name.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
 import { AutoReviewer } from "./auto-review.ts";
@@ -1696,7 +1696,7 @@ export class Orchestrator {
   ): { agent: AgentRecord; id: string; pending: TemplatePending; settled: Promise<ReconcileResult | undefined>; existing?: "same-version" | "updated" } {
     const log = options.log ?? ((line: string) => console.error(`[template] ${line}`));
     const id = options.shareId ?? templateId();
-    const name = options.name?.trim() || template.profile.name;
+    const name = normalizeAgentName(options.name?.trim() || template.profile.name);
     // The same share, again (INV-411 A3): the version says whether this is the same
     // recipe — one bot, not two — or a newer one, which is the existing bot's to take up
     // on request, never a second install and never a silent overwrite.
