@@ -42,6 +42,8 @@ export const NEXT_FORK_CSS = `
 .fork-pane-head { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .fork-pane-top { display: flex; align-items: center; gap: 8px; }
 .fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fork-pane-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.fork-meta-tag { padding: 1px 7px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; }
 .fork-pane-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .fork-contract { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 8px 10px; }
 .fork-contract summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--soft); }
@@ -250,6 +252,18 @@ function forkInspectorBlock(agent) {
   var badge = el("span", "fork-chip-badge", forkStatusLabel(fork.status));
   top.appendChild(badge);
   head.appendChild(top);
+  var metaRow = el("div", "fork-pane-meta");
+  if (fork.mode) {
+    metaRow.appendChild(el("span", "fork-meta-tag", t(fork.mode === "explore" ? "ui.next.fork.modeExplore" : "ui.next.fork.modeExecute")));
+  }
+  if (fork.model) metaRow.appendChild(el("span", "fork-meta-tag", fork.model));
+  if (typeof fork.tokens === "number" && fork.tokens > 0) {
+    metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.tokens", { n: fork.tokens })));
+  }
+  if (fork.worktreeBranch) {
+    metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.branch", { branch: fork.worktreeBranch })));
+  }
+  if (metaRow.childNodes.length) head.appendChild(metaRow);
   var acts = el("div", "fork-pane-acts");
   if (forkActive(fork) && !watchOnly()) {
     var stopBtn = el("button", "act", t("ui.next.fork.stop"));

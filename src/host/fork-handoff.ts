@@ -26,12 +26,17 @@ export interface Handoff {
   body: string;
 }
 
-/** One child specification accepted by Fork (plain string or structured contract, INV-2603). */
+import type { ForkIsolation, ForkMode } from "./worktree-isolation.ts";
+
+/** One child specification accepted by Fork (plain string or structured contract, INV-2603/2605). */
 export interface ForkSpec {
   title?: string;
   scope: string;
   doNotTouch?: string[];
   doneWhen?: string;
+  mode?: ForkMode;
+  cwd?: string;
+  isolation?: ForkIsolation;
   /** Short one-line summary for ledgers and legacy callers. */
   brief: string;
   /** True when the caller supplied structured fields rather than a bare string. */
@@ -68,12 +73,21 @@ export function parseForkSpecs(raw: unknown): ForkSpec[] {
       const doneWhen = typeof (obj.done_when ?? obj.doneWhen) === "string"
         ? String(obj.done_when ?? obj.doneWhen).trim() || undefined
         : undefined;
+      const rawMode = typeof obj.mode === "string" ? obj.mode.trim().toLowerCase() : "";
+      const mode: ForkMode | undefined = rawMode === "explore" || rawMode === "execute" ? rawMode : undefined;
+      const cwd = typeof obj.cwd === "string" && obj.cwd.trim() !== "" ? obj.cwd.trim() : undefined;
+      const rawIso = typeof obj.isolation === "string" ? obj.isolation.trim().toLowerCase() : "";
+      const isolation: ForkIsolation | undefined =
+        rawIso === "auto" || rawIso === "worktree" || rawIso === "shared" ? rawIso : undefined;
       const brief = title ?? scope;
       specs.push({
         ...(title !== undefined ? { title } : {}),
         scope: scope || title!,
         ...(doNotTouch !== undefined ? { doNotTouch } : {}),
         ...(doneWhen !== undefined ? { doneWhen } : {}),
+        ...(mode !== undefined ? { mode } : {}),
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(isolation !== undefined ? { isolation } : {}),
         brief,
         structured: true,
       });
@@ -82,23 +96,54 @@ export function parseForkSpecs(raw: unknown): ForkSpec[] {
   return specs;
 }
 
+export interface ForkPromptExtras {
+  worktreePath?: string;
+  worktreeBranch?: string;
+  occupancyNotice?: string;
+  mode?: ForkMode;
+}
+
 /**
- * Formats a child's opening message. Plain string briefs without a host-forwarded request stay
- * byte-identical for backward compatibility; structured specs or a forwarded user request render
- * an explicit contract envelope so verbatim user constraints and boundaries are never lost.
+ * Formats a child's opening message. Plain string briefs without extras stay byte-identical for
+ * backward compatibility; structured specs or workspace/mode extras render an explicit contract
+ * envelope so verbatim user constraints, isolated worktree coordinates, and boundaries are never lost.
  */
-export function formatForkPrompt(spec: ForkSpec, forwardedRequest?: string, parentName?: string): string {
-  if (!spec.structured) return spec.brief;
+export function formatForkPrompt(
+  spec: ForkSpec,
+  forwardedRequest?: string,
+  parentName?: string,
+  extras?: ForkPromptExtras
+): string {
+  const hasExtras =
+    extras !== undefined &&
+    (extras.worktreePath !== undefined || extras.occupancyNotice !== undefined || extras.mode === "explore");
+  if (!spec.structured && !hasExtras) return spec.brief;
   const forwarded = forwardedRequest?.trim();
   const sections: string[] = [];
-  if (forwarded !== undefined && forwarded !== "") {
+  if (spec.structured && forwarded !== undefined && forwarded !== "") {
     const by = parentName !== undefined && parentName !== "" ? ` (from ${parentName})` : "";
     sections.push(`## Forwarded Request${by}\n${forwarded}`);
   }
   const heading = spec.title !== undefined ? `## Assignment: ${spec.title}` : "## Assignment";
-  sections.push(`${heading}\n${spec.scope}`);
+  sections.push(spec.structured ? `${heading}\n${spec.scope}` : spec.brief);
+  if (extras?.mode === "explore") {
+    sections.push(
+      "## Mode: Explore (Read-Only)\n" +
+        "Gather evidence and report findings without modifying repository files or external systems."
+    );
+  }
+  if (extras?.worktreePath !== undefined) {
+    const br = extras.worktreeBranch !== undefined ? `\nBranch: \`${extras.worktreeBranch}\`` : "";
+    sections.push(
+      `## Isolated Workspace\nWorking directory: \`${extras.worktreePath}\`${br}\n` +
+        "Stay inside this isolated worktree and commit any finished edits on this branch."
+    );
+  }
   if (spec.doNotTouch !== undefined && spec.doNotTouch.length > 0) {
     sections.push(`## Do Not Touch\n${spec.doNotTouch.map(line => `- ${line}`).join("\n")}`);
+  }
+  if (extras?.occupancyNotice !== undefined && extras.occupancyNotice.trim() !== "") {
+    sections.push(extras.occupancyNotice.trim());
   }
   if (spec.doneWhen !== undefined && spec.doneWhen !== "") {
     sections.push(`## Done When\n${spec.doneWhen}`);

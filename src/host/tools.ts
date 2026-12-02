@@ -89,6 +89,7 @@ import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
 import { runForkTool } from "./fork-tool.ts";
+import { EXPLORE_WITHHELD_TOOLS, type ForkMode, isExploreMutatingCall, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
@@ -326,6 +327,9 @@ export interface ToolContext extends TellContext {
   forwardedRequest?: string;
   /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
   forkConsentOptions?: { pollMs?: number; waitMs?: number };
+  /** Execution mode (`explore` read-only vs `execute`) and bound working dir for a fork child (INV-2605). */
+  forkMode?: ForkMode;
+  defaultCwd?: string;
   /** Runs fan-out plans (INV-862). Absent means the Orchestrate tool answers that it is unavailable. */
   orchestrations?: Orchestrations;
   /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
@@ -662,7 +666,9 @@ export function buildTools(
   /** Whether this is a fork child's tool list (docs/32 §2): the withheld set is removed. */
   fork = false,
   /** The connected services this agent may call through the OAuth gate (INV-422), by provider id. */
-  connectors: readonly string[] = []
+  connectors: readonly string[] = [],
+  /** Execution mode for a fork child (`explore` strips mutating tools, INV-2605). */
+  forkMode?: ForkMode
 ): Anthropic.Tool[] {
   const tools: Anthropic.Tool[] = [];
 
@@ -883,24 +889,16 @@ export function buildTools(
       {
         name: "Fork",
         description:
-          "Hand independent workstreams to clean-context copies of yourself, or guide/stop running " +
-          "ones. With `background: true`, your turn ends quickly while each fork runs behind your " +
-          "reply and reports back as a message. Without it, waits and returns findings. The host " +
-          "forwards the user's verbatim request automatically; each item in `briefs` can be a string " +
-          "or `{ title, scope, do_not_touch?, done_when? }`. Use `action: \"steer\"` with `fork_id` " +
-          "and `message` to guide a running fork, or `action: \"cancel\"` with `fork_id` to stop it.",
+          "Run parallel clean-context forks, or guide/stop them. `background: true` returns at once and " +
+          "delivers results when done. `mode: \"explore\"` is read-only; repo `cwd` in `execute` mode " +
+          "isolates a git worktree. Use `action: \"steer\"` to guide a running/paused fork or `cancel` to stop it.",
         input_schema: {
           type: "object",
           properties: {
-            action: {
-              type: "string",
-              enum: ["spawn", "steer", "cancel"],
-              description: "Default `spawn`. Use `steer` to guide or `cancel` to stop a running fork.",
-            },
+            action: { type: "string", enum: ["spawn", "steer", "cancel"] },
             briefs: {
               type: "array",
-              description:
-                "Workstreams to spawn: plain brief strings or objects with `title`, `scope`, optional `do_not_touch` (string[]), and `done_when`.",
+              description: "Brief strings or `{ title, scope, do_not_touch?, done_when?, mode?, cwd?, isolation? }`.",
               items: {
                 anyOf: [
                   { type: "string" },
@@ -911,19 +909,22 @@ export function buildTools(
                       scope: { type: "string" },
                       do_not_touch: { type: "array", items: { type: "string" } },
                       done_when: { type: "string" },
+                      mode: { type: "string", enum: ["explore", "execute"] },
+                      cwd: { type: "string" },
+                      isolation: { type: "string", enum: ["auto", "worktree", "shared"] },
                     },
                     required: ["scope"],
                   },
                 ],
               },
             },
-            background: {
-              type: "boolean",
-              description: "Return at once; each fork reports here as a message when it lands.",
-            },
-            fork_id: { type: "string", description: "Target fork id (`pw-…`) for `steer` or `cancel`." },
-            message: { type: "string", description: "Steering instruction for `action: \"steer\"`." },
-            reason: { type: "string", description: "Why the fork is stopped (`action: \"cancel\"`)." },
+            background: { type: "boolean", description: "Return at once; results arrive as messages." },
+            mode: { type: "string", enum: ["explore", "execute"] },
+            cwd: { type: "string" },
+            isolation: { type: "string", enum: ["auto", "worktree", "shared"] },
+            fork_id: { type: "string", description: "Fork id (`pw-…`) for `steer`/`cancel`." },
+            message: { type: "string", description: "Guidance for `steer`." },
+            reason: { type: "string", description: "Reason for `cancel`." },
           },
         },
       },
@@ -2227,7 +2228,10 @@ evidence: {
   tools.push(...poppyToolDefinitions()); // withheld by the turn where Poppy is off (docs/poppy.md)
 
   const offered = withheldFrom(allowed, tools);
-  return fork ? offered.filter(tool => !FORK_WITHHELD_TOOLS.has(tool.name)) : offered;
+  if (!fork) return offered;
+  return offered.filter(
+    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || !EXPLORE_WITHHELD_TOOLS.has(tool.name))
+  );
 }
 
 /**
@@ -2515,6 +2519,13 @@ export async function dispatchTool(
       isError: true,
     };
   }
+  if (isForkConversation(context.conversation) && context.forkMode === "explore") {
+    const exploreRefusal = isExploreMutatingCall(name, input);
+    if (exploreRefusal !== undefined) {
+      context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
+      return { text: exploreRefusal, isError: true };
+    }
+  }
 
   if (DESKTOP_TOOLS.has(name)) {
     try { await context.ensureDesktop?.(); }
@@ -2687,7 +2698,7 @@ export async function dispatchTool(
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(command, {
-          ...(input.cwd ? { cwd: String(input.cwd) } : {}),
+          ...(input.cwd ? { cwd: String(input.cwd) } : context.defaultCwd ? { cwd: context.defaultCwd } : {}),
           ...(secrets !== undefined ? { env: secrets.env } : {}),
           ...(context.displayIndex !== undefined ? { display: context.displayIndex } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
@@ -2705,7 +2716,7 @@ export async function dispatchTool(
       }
       const foregroundMs = foregroundWindowMs();
       const running = box.exec(command, {
-        cwd: input.cwd ? String(input.cwd) : undefined,
+        cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
         // Per-agent AND per-conversation session, so each agent keeps its own working
@@ -3138,7 +3149,7 @@ export async function dispatchTool(
 
     case "read_file": {
       const box = requireBox(context);
-      const path = String(input.path ?? "");
+      const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
       // An image is read by looking at it. This used to refuse images (text decode),
       // so the agent's only road to "what is in this picture" was the desktop viewer
       // plus a screenshot — slow enough that agents answered "收到图片" without
@@ -3309,7 +3320,7 @@ export async function dispatchTool(
 
     case "edit_file": {
       const box = requireBox(context);
-      const path = String(input.path ?? "");
+      const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
       const oldText = String(input.old ?? "");
       const newText = String(input.new ?? "");
       if (oldText === "") {
@@ -3390,7 +3401,7 @@ export async function dispatchTool(
 
     case "write_file": {
       const box = requireBox(context);
-      const path = String(input.path ?? "");
+      const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
       const content = String(input.content ?? "");
 
       // What the file is right now, read immediately before writing. Compared against what this
@@ -3475,7 +3486,8 @@ export async function dispatchTool(
 
     case "list_dir": {
       const box = requireBox(context);
-      const result = await box.listDir(String(input.path ?? ""));
+      const rawDir = String(input.path ?? "");
+      const result = await box.listDir(rawDir !== "" ? resolveChildToolPath(rawDir, context.defaultCwd) : (context.defaultCwd ?? ""));
       if (result.entries.length === 0) return { text: `${result.path} is empty.` };
       const lines = result.entries.map(entry =>
         entry.type === "directory"
