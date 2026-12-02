@@ -2146,6 +2146,7 @@ export class Orchestrator {
         synthetic: true, // model-text: resume
         ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
         resumeOf: { ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}), id: turn.id, attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
+          ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
           ...(turn.workId !== undefined ? { workId: turn.workId } : {}) },
         // The turn resumes in the conversation it was interrupted in: an answer to a
         // group chat's question must not surface in the team room.
@@ -2192,6 +2193,7 @@ export class Orchestrator {
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
       steerable: false,
       resumeOf: { ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}), id: turn.id, attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
+        ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
         ...(turn.workId !== undefined ? { workId: turn.workId } : {}),
         continues: true, ...(approval !== undefined ? { approval } : {}) },
     });

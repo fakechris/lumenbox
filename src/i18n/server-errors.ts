@@ -358,6 +358,8 @@ export const SERVER_ERRORS = {
   "err.step-up-required": ["允许这一步需要在设备上用生物识别确认（stepUp）。没有登记确认密钥的令牌不能允许它。", "Allowing this needs a biometric step-up on the device (stepUp). A token without a registered step-up key cannot allow it."],
   "err.step-up-invalid": ["这个确认签名不是本设备登记的密钥对这个决定的签名。", "This step-up proof is not this device's registered key's signature over this decision."],
   "err.inbox-answer-invalid": ["这个回答不适合这一项：{why}。", "This answer does not fit this item: {why}."],
+  "err.question-not-waiting": ["这个问题已处理或过期，请刷新收件箱。", "This question is already resolved or expired. Refresh the inbox."],
+  "err.question-not-for-you": ["这个问题不是留给你回答的。", "This question is addressed to somebody else."],
   "err.decision-refused": ["看板拒绝了这个决定：{why}。", "The board refused this decision: {why}."],
   "err.device-unknown": ["没有这台设备，或它不是你的。", "No such device, or it is not yours."],
   // ── conversations and files from a phone (docs/106 §4.2, INV-2214) ──

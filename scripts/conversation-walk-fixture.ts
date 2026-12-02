@@ -10,7 +10,7 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,10 +24,11 @@ const root = resolve(process.env.WALK_ROOT ?? join(dirname(fileURLToPath(import.
 const lang = process.env.WALK_LANG === "en" ? "en" : "zh";
 const from = async (path: string) => import(pathToFileURL(join(root, path)).href);
 const { AgentRegistry } = await from("src/agents/registry.ts");
-const { Principals } = await from("src/host/principals.ts");
+const { Principals, principalsPath } = await from("src/host/principals.ts");
 const { startWebServer } = await from("src/web/server.ts");
 const { agentboxHome } = await from("src/config.ts");
 const { resolveProviderPreset } = await from("src/host/provider.ts");
+let personalRosterFile = "";
 
 new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }]);
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
@@ -57,14 +58,14 @@ if (existsSync(join(root, "src/host/this-computer.ts"))) {
 type Block = Record<string, unknown>;
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map(b => (b as Block).type === "text" ? String((b as Block).text) : "").join("") : "";
-/** How many model requests each person-side message started a turn with: the walk checks a reply on a card makes exactly one. */
+/** How many agent requests each person-side message started; auxiliary asks without the agent tool list are not turns. */
 const turns = new Map<string, number>();
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
   return Array.isArray(got) ? got : got.tasks ?? [];
 }
-async function answer(body: { messages: { role: string; content: unknown }[] }): Promise<Block[]> {
+async function answer(body: { messages: { role: string; content: unknown }[]; tools?: unknown[] }): Promise<Block[]> {
   const msgs = body.messages;
   let i = msgs.length - 1, rounds = 0;
   for (; i >= 0; i--) {
@@ -75,12 +76,12 @@ async function answer(body: { messages: { role: string; content: unknown }[] }):
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
-  if (rounds === 0) turns.set(said, (turns.get(said) ?? 0) + 1);
+  if (rounds === 0 && Array.isArray(body.tools)) turns.set(said, (turns.get(said) ?? 0) + 1);
   const tasks = await board();
   const taskOf = (words: string) => tasks.find(task => task.title.startsWith(words.slice(0, 8)))?.id;
   // The tags of the calls made since (walk-script.mjs `call`), read off the assistant's turns after the message.
   const done = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_use")
-    .map(b => /^w-([a-z]+)-/.exec(String(b.id))?.[1] ?? "");
+    .map(b => /^w-([a-z]+(?:-[a-z]+)*)-/.exec(String(b.id))?.[1] ?? "");
   // What the tools answered since, so a reply can say what it read (a file given in the conversation, INV-2492).
   const seen = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_result").map(b => textOf(b.content)).join("\n");
   return reply(lang, said, { rounds, done, taskOf, seen }) as Block[];
@@ -121,6 +122,25 @@ const model = createServer((req, res) => {
   let raw = ""; req.on("data", c => { raw += c; });
   req.on("end", () => {
     if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
+    if (req.url === "/walk/add-other") {
+      try {
+        const path = principalsPath(), file = JSON.parse(readFileSync(path, "utf8")) as { installation?: Record<string, unknown> };
+        file.installation = { ...(file.installation ?? {}), mode: "organisation" };
+        writeFileSync(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+        const principals = new Principals(path);
+        principals.save([...principals.list(), { id: "other", name: "Other", role: "driver", identities: ["web:other"] }]);
+        res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ principals: principals.list() }));
+      } catch (error) { res.writeHead(500); res.end(String(error)); }
+      return;
+    }
+    if (req.url === "/walk/restore-personal") {
+      try {
+        const path = principalsPath(); writeFileSync(path, personalRosterFile, { mode: 0o600 });
+        const principals = new Principals(path);
+        res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ principals: principals.list() }));
+      } catch (error) { res.writeHead(500); res.end(String(error)); }
+      return;
+    }
     const body = JSON.parse(raw || "{}");
     answer(body).then(blocks => respond(res, body, blocks), error => { res.writeHead(500); res.end(String(error)); });
   });
@@ -184,6 +204,7 @@ const stop = await startWebServer({
   port: 0, host: "127.0.0.1", useBox: true, boxProvisioner, token: "walk", provider, shellToken: "walk-shell", desktop: true,
   onLog: (line: string) => process.stderr.write(line + "\n"), onReady: (url: string) => { base = url; },
 });
+personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask }) + "\n");

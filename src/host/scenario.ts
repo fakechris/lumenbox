@@ -60,6 +60,7 @@ import type { Vault } from "./vault.ts";
 export type ScriptedReply =
   // `stop` replays a reply that ran to the output cap (INV-761); a say ends its turn otherwise.
   | { say: string; stop?: "max_tokens" }
+  | { calls: { call: string; input: Record<string, unknown> }[] }
   // `saying` is prose in the same reply as the call: what a model says while it starts to work.
   | { call: string; input: Record<string, unknown>; saying?: string; then?: ScriptedReply };
 
@@ -491,6 +492,13 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     if ("say" in reply) {
       observations.push({ at: clock++, agent, kind: "say", text: reply.say });
       return message([{ type: "text", text: reply.say } as Anthropic.ContentBlock], reply.stop ?? "end_turn");
+    }
+    if ("calls" in reply) {
+      const blocks = reply.calls.map(({ call, input }) => {
+        observations.push({ at: clock++, agent, kind: "call", name: call, input });
+        return { type: "tool_use", id: `t${clock}`, name: call, input } as unknown as Anthropic.ContentBlock;
+      });
+      return message(blocks, "tool_use");
     }
     observations.push({ at: clock++, agent, kind: "call", name: reply.call, input: reply.input });
     return message(

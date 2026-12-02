@@ -22,7 +22,8 @@ export function asRequests(display: readonly DisplayEntry[]): DisplayEntry[] {
   /** How the request now open has already been said to have ended: a stopped turn refuses every call after the stop, in the same words each time. */
   let ended: string | undefined;
   display.forEach((entry, index) => {
-    if (entry.background !== true) {
+    const pendingQuestion = entry.kind === "tools" && entry.tools.some(tool => tool.question?.questionId !== undefined);
+    if (entry.background !== true || pendingQuestion) {
       if (entry.kind === "text" && entry.role === "user") ended = undefined;
       if (entry.kind === "status") { if (ended === entry.what) return; ended = entry.what; }
       run = undefined; out.push(entry); return;
@@ -60,7 +61,15 @@ export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchPa
   const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
   if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
-  const newest: (DisplayEntry | UnreadEntry)[] = params.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000));
+  const questionId = params.get("questionId");
+  const questionAt = questionId ? drawn.findIndex(entry => entry.kind === "tools" && entry.tools.some(tool => tool.question?.questionId === questionId)) : -1;
+  const limit = Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000);
+  let selected = params.get("all") === "1" ? drawn : latestForDisplay(drawn, limit);
+  if (questionAt >= 0 && params.get("all") !== "1") {
+    const start = Math.max(0, Math.min(questionAt - Math.floor(limit / 3), drawn.length - limit));
+    selected = drawn.slice(start, start + limit);
+  }
+  const newest: (DisplayEntry | UnreadEntry)[] = selected;
   const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(({ messageId, ...row }) =>
     ({ ...row, kind: "text", role: "user", causedBy: [messageId], unread: true })));
   return all.map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));

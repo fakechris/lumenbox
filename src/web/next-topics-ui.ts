@@ -151,6 +151,7 @@ function openTopic(id, quiet, tail) {
   chat.topics[id] = { entries: was.entries, loading: true, request: request, tail: tail || was.tail || 0 };
   if (!quiet) render();
   var url = "/api/transcript?sent=1&requests=1" + (chat.topics[id].tail ? "&tail=" + chat.topics[id].tail : "");
+  if (chat.questionFocusId && chat.focus === id) url += "&questionId=" + encodeURIComponent(chat.questionFocusId);
   getJson(url + "&agent=" + encodeURIComponent(agentId) + "&conversation=" + encodeURIComponent(id)).then(function (entries) {
     var state = chat.topics[id];
     if (chat.agentId !== agentId || !state || state.request !== request) return;
@@ -196,7 +197,6 @@ function focusTopic(view) {
     return false;
   }
   if (!chat.topics[id]) openTopic(id, true);
-  else if (chat.topics[id].entries) { chat.focus = ""; chat.focusAsked = ""; }
   node.scrollIntoView({ block: "start" });
   return true;
 }

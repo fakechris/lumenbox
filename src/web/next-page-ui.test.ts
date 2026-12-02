@@ -1377,9 +1377,9 @@ test("a result waiting for the person says where it came from and what was repor
 });
 
 test("a draft waiting to be sent and a proposal to close are decided on their inbox rows", async () => {
-  interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; replaceChildren(): void; querySelectorAll(): Fake[] }
+  interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; dataset: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; replaceChildren(): void; querySelectorAll(): Fake[] }
   const el = (_tag: string, _cls = "", text = ""): Fake => {
-    const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, style: {}, appendChild(kid) { node.kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, replaceChildren() {}, querySelectorAll: () => [] };
+    const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, style: {}, dataset: {}, appendChild(kid) { node.kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, replaceChildren() {}, querySelectorAll: () => [] };
     return node;
   };
   const posted: unknown[] = [];
@@ -1414,6 +1414,18 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   placed({ kind: "routine-paused", ref: "t12", title: "x" }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
   placed({ kind: "spend-limit", ref: "mia", title: "x" }).kids[0]!.press!();
   assert.deepEqual(opened, ["settings boxes", "settings boxes", "auto", "chat mia"]);
+
+  const questionRoute: string[] = [];
+  const questionRow = pageFunction("inboxRow", {
+    el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
+    failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), inboxPlace: () => ({ go: () => questionRoute.push("place"), label: "other place" }),
+    openInboxQuestion: (question: { answer: { questionId: string } }) => questionRoute.push("question " + question.answer.questionId),
+    questionAnswerForm: () => el("div"), next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
+  }) as (item: unknown) => Fake;
+  const question = questionRow({ kind: "question", ref: "t12", title: "Which region?", answer: { agentId: "ada", questionId: "q-12" } });
+  question.kids[0]!.press!();
+  assert.equal(question.dataset.questionId, "q-12");
+  assert.deepEqual(questionRoute, ["question q-12"], "a question target wins over both a place and its work reference");
 });
 
 test("a turn's process is one line saying how long it took, a teammate's messages one line saying who and how many; a click opens all of it", () => {
@@ -1477,8 +1489,100 @@ test("a turn's process is one line saying how long it took, a teammate's message
   assert.equal(asked.lastAsk, question);
   assert.equal((drawEntries(fakeEl("div", "thread"), [{ kind: "tools", tools: [question] }, { kind: "text", role: "user", text: "ops.md" }]) as { lastAsk: unknown }).lastAsk, null);
   assert.equal((drawEntries(fakeEl("div", "thread"), [{ kind: "tools", tools: [{ ...question, isError: true }] }]) as { lastAsk: unknown }).lastAsk, null, "a question the tools refused was never asked");
-  const waits = (mine: unknown[]) => (pageFunction("questionWaits", { next: { mine }, chat: { agentId: "ada", conversation: "main" } }) as () => boolean)();
-  assert.deepEqual([waits([{ kind: "question", agentId: "ada", answer: { conversation: "main" } }]), waits([{ kind: "question", agentId: "bob", answer: { conversation: "main" } }]), waits([])], [true, false, false], "and it shows while the inbox says it still waits");
+  const pending = { kind: "question", answer: { agentId: "ada", conversation: "main", questionId: "q-template" } };
+  const waits = (mine: unknown[], questionId?: string) => (pageFunction("questionWaits", { next: { mine }, chat: { agentId: "ada", conversation: "main", focus: "" } }) as (id?: string) => boolean)(questionId);
+  assert.deepEqual([waits([pending]), waits([pending], "q-other"), waits([{ kind: "question", answer: { agentId: "bob", conversation: "main", questionId: "q-template" } }]), waits([])], [true, false, false, false], "recipient-specific canonical pending state drives the question card");
+  const activeCard = fakeEl("div", "ask");
+  const activeTarget = fakeEl("div", "thread");
+  const activeWaits = pageFunction("questionWaits", { next: { mine: [pending] }, chat: { agentId: "ada", conversation: "main", focus: "" } });
+  const activeDraw = pageFunction("drawEntries", { ...shared, next: { mine: [pending], agents: { ada: { name: "Ada" } } }, chat: { agentId: "ada", conversation: "main", focus: "" }, askCard: () => activeCard, questionWaits: activeWaits, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => { lastAsk: unknown };
+  const activeQuestion = { ...question, question: { ...question.question, questionId: "q-template" } };
+  const afterOtherPerson = activeDraw(activeTarget, [{ kind: "tools", tools: [activeQuestion] }, { kind: "text", role: "user", text: "somebody else's later message" }]);
+  assert.equal(afterOtherPerson.lastAsk, null);
+  assert.equal(activeTarget.kids.includes(activeCard), true, "another person's later message does not hide the original pending question");
+});
+
+test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
+  const item = { kind: "question", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" } };
+  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", questionFocusId: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
+  const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
+  const openInboxQuestion = pageFunction("openInboxQuestion", {
+    next, chat,
+    openChat: (agentId: string) => { opened.push("agent " + agentId); focusAtOpen.push(chat.focus); },
+    showConversation: (agentId: string, conversation: string) => opened.push(`conversation ${agentId}/${conversation}`),
+    render: () => opened.push("render"),
+    failed: (error: unknown) => failed.push(error), refreshSoon: () => opened.push("refresh"),
+    t: (key: string) => key, Error,
+  }) as (question: typeof item) => void;
+  openInboxQuestion(item);
+  assert.deepEqual(opened, ["agent ada", "conversation ada/feishu-oc_7"]);
+  assert.deepEqual(focusAtOpen, ["feishu-oc_7"], "the target conversation is set before openChat renders the pending question");
+  assert.equal(chat.questionFocusId, "q-7");
+  assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
+  chat.loadedFor = "ada"; chat.entries = ["old"];
+  let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
+  const sendQuestionAnswer = pageFunction("sendQuestionAnswer", {
+    next, chat, loadThread: () => { loads++; }, openTopic: (conversation: string, quiet: boolean) => { topicReads.push([conversation, quiet]); },
+    postJson: (path: string, body: unknown) => { posts.push([path, body]); return posts.length === 1 ? Promise.reject({ status: 503, error: "offline" }) : posts.length === 2 ? Promise.reject({ status: 409, error: "resolved" }) : Promise.resolve({}); },
+    failed: (error: unknown) => failed.push(error), refreshSoon: () => { refreshes++; },
+  }) as (question: typeof item, text: string, controls: { disabled: boolean }[], onSent: () => void) => void;
+  const field = { disabled: false, value: "Europe, because the data is there." }, button = { disabled: false };
+  sendQuestionAnswer(item, field.value, [field, button], () => {});
+  assert.deepEqual([field.disabled, button.disabled], [true, true], "controls cannot double-submit while a reply is pending");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([field.disabled, button.disabled, field.value], [false, false, "Europe, because the data is there."], "a transient failure restores the controls and keeps the typed answer");
+  sendQuestionAnswer(item, field.value, [field, button], () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [
+    ["/api/prompt", { agent: "ada", conversation: "feishu-oc_7", questionId: "q-7", text: "Europe, because the data is there." }],
+    ["/api/prompt", { agent: "ada", conversation: "feishu-oc_7", questionId: "q-7", text: "Europe, because the data is there." }],
+  ], "each retry stays bound to the original agent, conversation and question");
+  assert.equal(refreshes, 1, "a stale response refreshes the pending list");
+  assert.equal(failed.length, 2);
+  let sent = 0;
+  sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([next.view, chat.loadedFor, chat.questionFocusId, chat.entries.length, loads, sent], ["inbox", "", "", 0, 0, 1], "an Inbox answer stays in the Inbox, clears its resolved focus and invalidates the matching chat snapshot");
+  assert.deepEqual(topicReads, [["feishu-oc_7", true]], "an already-open topic is quietly reloaded after the answer");
+  next.view = "chat"; chat.loadedFor = "ada"; chat.entries = ["old"];
+  sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([chat.questionFocusId, chat.loadedFor, chat.entries.length, loads, sent], ["", "", 0, 1, 2], "answering in chat reloads the exact question thread without stale question focus");
+  assert.deepEqual(topicReads, [["feishu-oc_7", true], ["feishu-oc_7", true]]);
+});
+
+test("AskUser choices disable together and keep the rendered non-main target", () => {
+  const el = (_tag: string, cls = "", text = "") => {
+    const kids: any[] = [], node: any = { cls, text, kids, childNodes: kids, dataset: {}, disabled: false, appendChild(kid: any) { kids.push(kid); }, addEventListener(_name: string, run: () => void) { node.press = run; } };
+    return node;
+  };
+  let controls: { disabled: boolean }[] = [], submitted: unknown;
+  const chat = { agentId: "ada", conversation: "main", focus: "other-topic" };
+  const askCard = pageFunction("askCard", {
+    el, t: (key: string) => key, chat,
+    sendQuestionAnswer: (item: { answer: { agentId: string; conversation: string; questionId: string } }, answer: string, group: { disabled: boolean }[]) => {
+      submitted = { ...item.answer, text: answer }; controls = group; group.forEach(button => { button.disabled = true; });
+    },
+    settle: () => {}, refreshSoon: () => {}, questionAnswerForm: () => el("div"),
+  }) as (tool: unknown, agent: { name: string }, agentId: string, conversation: string) => any;
+  const card = askCard({ question: { question: "Which region?", questionId: "q-1", options: ["EU", "US"] } }, { name: "Ada" }, "ada", "inbox-isolation-topic");
+  chat.agentId = "bob"; chat.conversation = "main"; chat.focus = "changed-after-render";
+  const buttons = card.kids.find((kid: { cls: string }) => kid.cls === "acts").kids as { disabled: boolean; press?: () => void }[];
+  buttons[0]!.press!();
+  assert.equal(controls.length, 2);
+  assert.deepEqual(buttons.map(button => button.disabled), [true, true]);
+  assert.deepEqual(submitted, { agentId: "ada", conversation: "inbox-isolation-topic", questionId: "q-1", text: "EU" });
+});
+
+test("an open non-main topic refreshes on turn events while Inbox stays selected", () => {
+  const next = { view: "inbox" }, chat = { agentId: "ada", conversation: "main" }, seen: string[] = [];
+  const topicEvent = (event: { type: string }) => seen.push(event.type);
+  const applyChatEvent = pageFunction("applyChatEvent", { next, chat, topicEvent }) as (event: unknown) => void;
+  const chatEvent = pageFunction("chatEvent", { next, chat, topicEvent, chatSendNowEvent: () => {} }) as (event: unknown) => void;
+  const finished = { agentId: "ada", conversation: "inbox-isolation-topic", type: "turn_finished" };
+  applyChatEvent(finished); chatEvent(finished);
+  assert.deepEqual(seen, ["turn_finished", "turn_finished"], "both live-event paths refresh topic state in the background");
+  assert.equal(next.view, "inbox", "refreshing the topic does not navigate away from Inbox");
 });
 
 test("a conversation exported is what was said, by whom, in order; steps and asides stay behind", () => {

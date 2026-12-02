@@ -70,6 +70,7 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
     registry: {} as never,
     bus: {} as never,
     box: undefined,
+    personCanAnswer: true,
     askUser: async (input: { question: string; options?: string[] }) => {
       asked.push({ question: input.question, ...(input.options ? { options: input.options } : {}) });
       return "feishu:ou_chris";
@@ -128,6 +129,42 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
   );
   assert.ok(!objects.isError);
   assert.deepEqual(asked[0]?.options, ["用你已有的飞书身份读", "把正文粘给我", "跳过这篇", "直接问作者"]);
+});
+
+test("person-response tools refuse forged calls without current human ingress", async () => {
+  const effects: string[] = [];
+  const context = {
+    agent: { id: "a1", profile: { name: "Ada" } },
+    registry: { boxOf: () => ({ id: "b1", name: "box" }) } as never,
+    bus: {} as never,
+    box: {},
+    personCanAnswer: false,
+    askUser: async () => { effects.push("AskUser"); return "in the app"; },
+    askSecret: (input: { withdraw: string[] | "all" } | { items: unknown[] }) => {
+      if ("withdraw" in input) { effects.push("AskSecret:withdraw"); return input.withdraw === "all" ? "API_KEY" : input.withdraw.join(","); }
+      effects.push("AskSecret:create");
+      return "in the app";
+    },
+    showUI: async (input: { close?: boolean }) => { effects.push(input.close === true ? "ShowUI:close" : "ShowUI:display"); return { where: "in the app" }; },
+    handOver: () => { effects.push("HandOverDesktop"); return "in the app"; },
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const calls = await Promise.all([
+    dispatchTool("AskUser", { question: "Should I proceed?" }, context),
+    dispatchTool("AskSecret", { id: "API_KEY", description: "Required to continue." }, context),
+    dispatchTool("ShowUI", { surface: "approval", components: [{ id: "root", component: "Button", action: { event: { name: "approve" } } }] }, context),
+    dispatchTool("HandOverDesktop", { instruction: "Please sign in.", reason: "auth" }, context),
+  ]);
+  assert.ok(calls.every(call => call.isError));
+  assert.ok(calls.every(call => /without a live person/.test(call.text)));
+  assert.deepEqual(effects, [], "no request-creating callback ran");
+
+  const withdrawn = await dispatchTool("AskSecret", { withdraw: true, items: [{ id: "API_KEY" }] }, context);
+  const display = await dispatchTool("ShowUI", { surface: "status", components: [{ id: "root", component: "Text", text: "Still working" }] }, context);
+  const closed = await dispatchTool("ShowUI", { surface: "status", close: true }, context);
+  assert.ok(!withdrawn.isError && /Withdrew/.test(withdrawn.text));
+  assert.ok(!display.isError && /Shown/.test(display.text));
+  assert.ok(!closed.isError && /Closed/.test(closed.text));
+  assert.deepEqual(effects, ["AskSecret:withdraw", "ShowUI:display", "ShowUI:close"]);
 });
 
 test("searching is offered only where it can work, and is a tool the team knows about", async () => {
@@ -464,6 +501,7 @@ test("an agent asks on one card for a secret and a setting, and hands its deskto
     agent: { id: "a1", profile: { name: "Ada" } },
     registry: { boxOf: () => ({ id: "b1", name: "box" }) } as never,
     bus: {} as never,
+    personCanAnswer: true,
     vault: { covers: (id: string, _caller: unknown, _now: Date, where: string) => held.has(`${id}@${where}`) },
     askSecret: (input: Ask) => { asked.push(input); return "withdraw" in input ? "MINIMAX_API_KEY" : "in the app"; },
     handOver: (input: { instruction: string; reason: string }) => { handed.push(input); return "in the app"; },

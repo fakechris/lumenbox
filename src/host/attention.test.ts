@@ -39,8 +39,9 @@ test("two lists, soonest first, and somebody else's items are not mine", () => {
     identities: ["feishu:ou_chris"],
     nameOf,
     questions: [
-      question({ asker: "feishu:ou_chris", fallback: "the work account" }),
+      question({ asker: "feishu:ou_chris", fallback: "the work account", options: ["us", "eu"], turnId: "turn-1", toolUseId: "call-1" }),
       question({ id: "q2", asker: "feishu:ou_mia", question: "Mia's question" }),
+      question({ id: "q-expired", asker: "feishu:ou_chris", question: "Expired question", expiresAt: T0 }),
     ],
     tasks: [
       task({ id: "t-close", title: "old thread", closeProposal: { by: "bot", at: "2026-09-14T09:00:00Z", reason: "superseded", decideBy: "2026-09-16T09:00:00Z" } }),
@@ -62,6 +63,8 @@ test("two lists, soonest first, and somebody else's items are not mine", () => {
     ["review", "t-review"],
   ], "soonest deadline first; the review has no date so it is last");
   assert.match(answer.mine.find(item => item.kind === "question")!.detail, /with no answer it goes with: the work account/);
+  assert.deepEqual(answer.mine.find(item => item.kind === "question")!.answer, { agentId: "a1", conversation: "feishu-oc_x", options: ["us", "eu"], questionId: "q1" }, "choices and stable identity survive the pending projection");
+  assert.equal(answer.mine.some(item => item.title === "Expired question"), false, "an expired watch is not still presented as pending");
   assert.match(answer.mine.find(item => item.kind === "close-proposal")!.detail, /Say nothing and it closes/);
   assert.deepEqual(answer.theirs.map(item => [item.ref, item.detail]), [["t-waiting", "waiting on the supplier"]]);
 
