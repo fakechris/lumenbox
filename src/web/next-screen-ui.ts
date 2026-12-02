@@ -9,7 +9,7 @@ export const NEXT_SCREEN_JS = `
 var screen2 = {
   open: false, tab: "desktop", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
-  previewLoading: false, previewError: "", previewTruncated: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
+  previewLoading: false, previewError: "", previewTruncated: false, previewObjectUrl: "", previewObjectUrlUsed: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
 };
 
 /** The sandbox the open agent lives in: the one its Desktop tab shows, so both tabs ask the server about the same one (INV-2493). */
@@ -19,6 +19,7 @@ function fileHref(path) { return "/api/file?boxId=" + encodeURIComponent(screen2
 function loadFiles(dir, recoverPreviewParent) {
   var box = screenBox(), request = ++screen2.filesRequest;
   if (box !== screen2.box) {
+    revokePreviewObjectUrl();
     screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.preview = ""; screen2.text = null; screen2.previewReady = false;
     screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewFailure = ""; screen2.previewTruncated = false; dir = "";
   }
@@ -46,6 +47,7 @@ function loadFiles(dir, recoverPreviewParent) {
 function openSandboxFile(path) {
   var box = screenBox();
   if (!box || typeof path !== "string" || !path.startsWith("/") || path.endsWith("/") || path.indexOf("\\0") >= 0) return false;
+  revokePreviewObjectUrl();
   var parent = path.slice(0, path.lastIndexOf("/")) || "/";
   if (box !== screen2.box) {
     screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.error = ""; screen2.errorCode = ""; screen2.loading = false;
@@ -59,6 +61,7 @@ function openSandboxFile(path) {
 }
 
 function selectScreenFile(path) {
+  revokePreviewObjectUrl();
   screen2.preview = path; screen2.text = null; screen2.previewReady = false; screen2.previewRequest++;
   screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewFailure = ""; screen2.previewTruncated = false;
 }
@@ -123,6 +126,14 @@ function fileResponseCode(status) {
   return "";
 }
 
+function revokePreviewObjectUrl() {
+  var url = screen2.previewObjectUrl, used = screen2.previewObjectUrlUsed;
+  screen2.previewObjectUrl = ""; screen2.previewObjectUrlUsed = false;
+  if (!url) return;
+  if (used) setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  else URL.revokeObjectURL(url);
+}
+
 /** One file, looked at in place: what it holds when that can be shown, and always the way back. */
 function previewBlock() {
   var box = el("div", "files"), path = screen2.preview, name = path.split("/").pop(), href = fileHref(path), kind = previewKind(name);
@@ -137,6 +148,7 @@ function previewBlock() {
     } else if (screen2.previewFailure !== "file-not-found" && screen2.previewFailure !== "file-too-large") {
       var retry = el("button", "act", t("ui.next.screen.retryFile"));
       retry.addEventListener("click", function () {
+        revokePreviewObjectUrl();
         screen2.previewRequest++; screen2.previewLoading = false; screen2.previewReady = false;
         screen2.previewError = ""; screen2.previewFailure = ""; screen2.text = null; renderScreen();
       });
@@ -152,6 +164,14 @@ function previewBlock() {
     }
     var open = el("a", "act", t("ui.next.screen.openFile")), keep = el("a", "act", t("ui.next.template.download"));
     open.href = href + "&download=0"; open.target = "_blank"; open.rel = "noopener"; keep.href = href + "&download=1";
+    acts.appendChild(open); acts.appendChild(keep); box.appendChild(acts);
+  };
+  var appendBinaryActions = function (url) {
+    var open = el("a", "act", t("ui.next.screen.openFile")), keep = el("a", "act", t("ui.next.template.download"));
+    var rememberUse = function () { if (screen2.preview === path && screen2.previewObjectUrl === url) screen2.previewObjectUrlUsed = true; };
+    open.href = url; open.target = "_blank"; open.rel = "noopener";
+    keep.href = url; keep.download = name;
+    [open, keep].forEach(function (link) { ["click", "auxclick", "contextmenu"].forEach(function (event) { link.addEventListener(event, rememberUse); }); });
     acts.appendChild(open); acts.appendChild(keep); box.appendChild(acts);
   };
   if (kind === "image") {
@@ -231,7 +251,7 @@ function previewBlock() {
   } else {
     var boxId = screen2.box, previewRequest = screen2.previewRequest;
     var currentFile = function () { return screen2.preview === path && screen2.box === boxId && screenBox() === boxId && screen2.previewRequest === previewRequest; };
-    if (screen2.previewReady) appendActions(false);
+    if (screen2.previewReady) appendBinaryActions(screen2.previewObjectUrl);
     else {
       if (!screen2.previewLoading) {
         screen2.previewLoading = true;
@@ -243,11 +263,13 @@ function previewBlock() {
             problem.code = body && body.code || fileResponseCode(response.status);
             problem.status = response.status; throw problem;
           });
-        }).then(function () {
+        }).then(function (blob) {
           if (!currentFile()) return;
+          screen2.previewObjectUrl = URL.createObjectURL(blob); screen2.previewObjectUrlUsed = false;
           screen2.previewLoading = false; screen2.previewReady = true; renderScreen();
         }).catch(function (error) {
           if (!currentFile()) return;
+          revokePreviewObjectUrl();
           var code = error && error.code || fileResponseCode(error && error.status);
           if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
           screen2.previewLoading = false; screen2.previewFailure = code;

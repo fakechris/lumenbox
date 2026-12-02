@@ -1692,7 +1692,7 @@ test("a managed row says its state, where it came from and when it next acts, an
 test("sandbox file links open in the current conversation's Files pane with rendered Markdown, raw view, and downloads", async () => {
   type FakeNode = {
     tag: string; cls: string; text: string; kids: FakeNode[]; events: Record<string, () => void>;
-    href?: string; src?: string; alt?: string; target?: string; rel?: string; textContent?: string; innerHTML?: string;
+    href?: string; src?: string; alt?: string; target?: string; rel?: string; download?: string; textContent?: string; innerHTML?: string;
     appendChild(child: FakeNode): void; addEventListener(event: string, run: () => void): void; setAttribute(name: string, value: string): void;
     querySelectorAll(selector: string): { getAttribute(name: string): string | null; setAttribute?(name: string, value: string): void; target?: string; rel?: string }[];
   };
@@ -1719,9 +1719,17 @@ test("sandbox file links open in the current conversation's Files pane with rend
   };
   type Listing = { root: string; path: string; entries: { name: string; type: string; size?: number }[] };
   const makeHarness = () => {
+    const objectUrls: { href: string; blob: Blob }[] = [], revokedUrls: string[] = [], timers: { run: () => void; delay: number }[] = [];
+    class PreviewURL extends URL {
+      static override createObjectURL(blob: Parameters<typeof URL.createObjectURL>[0]) {
+        const href = "blob:preview-" + (objectUrls.length + 1); objectUrls.push({ href, blob: blob as Blob }); return href;
+      }
+      static override revokeObjectURL(href: string) { revokedUrls.push(href); }
+    }
     const screen2 = {
       open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "", errorCode: "",
-      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewFailure: "", previewReady: false, previewTruncated: false, text: null as string | null,
+      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewFailure: "", previewReady: false, previewTruncated: false,
+      previewObjectUrl: "", previewObjectUrlUsed: false, text: null as string | null,
     };
     const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
     const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
@@ -1729,14 +1737,15 @@ test("sandbox file links open in the current conversation's Files pane with rend
     const contents: { url: string; resolve: (result: { ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }) => void }[] = [];
     const globals = {
       screen2, chat, boxes, next,
-      URL,
+      URL: PreviewURL,
       boxById: (id: string) => boxes.list.find(box => box.id === id),
       getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
       fetch: (url: string) => new Promise<{ ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }>(resolve => contents.push({ url, resolve })),
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
+      setTimeout: (run: () => void, delay: number) => { timers.push({ run, delay }); return timers.length; },
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -1746,7 +1755,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
       filesBlock: functions.filesBlock!,
       fileTypeKind: functions.fileTypeKind!,
     };
-    return { screen2, chat, boxes, listings, contents, ui };
+    return { screen2, chat, boxes, listings, contents, objectUrls, revokedUrls, timers, ui };
   };
   const find = (node: FakeNode, predicate: (candidate: FakeNode) => boolean): FakeNode | undefined => predicate(node) ? node : node.kids.map(child => find(child, predicate)).find(Boolean);
   const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -1871,11 +1880,24 @@ test("sandbox file links open in the current conversation's Files pane with rend
   let readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
   assert.equal(readablePdf.contents.length, 1, "a PDF behind a non-listable parent is read before actions are offered");
   assert.equal(find(readablePdfView, item => item.cls === "acts"), undefined, "a traversable PDF has no actions while its read is pending");
-  readablePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  readablePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["%PDF-1.4"], { type: "application/pdf" }) });
   await settle();
   readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
-  assert.ok(find(readablePdfView, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=0")), "a readable PDF can still be opened");
-  assert.ok(find(readablePdfView, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "a readable PDF can still be downloaded");
+  const readablePdfActions = find(readablePdfView, item => item.cls === "acts")!.kids;
+  const pdfOpen = readablePdfActions[0]!, pdfDownload = readablePdfActions[1]!;
+  assert.match(pdfOpen.href!, /^blob:/, "the readable PDF Open action reuses the checked bytes");
+  assert.equal(pdfDownload.href, pdfOpen.href, "Open and Download use the same checked bytes");
+  assert.equal(pdfDownload.download, "readable-47.pdf", "the blob download retains the filename");
+  assert.deepEqual(readablePdf.objectUrls.map(item => item.blob.type), ["application/pdf"], "the blob preserves the response MIME type");
+  assert.equal(readablePdf.contents.length, 1, "creating actions does not fetch the PDF a second time");
+  assert.equal(pdfOpen.target, "_blank");
+  assert.equal(pdfOpen.rel, "noopener");
+  pdfOpen.events.click!();
+  readablePdf.ui.selectScreenFile("");
+  assert.equal(readablePdf.revokedUrls.length, 0, "navigation gives an opened PDF time to finish loading");
+  assert.equal(readablePdf.timers[0]!.delay, 60000);
+  readablePdf.timers[0]!.run();
+  assert.deepEqual(readablePdf.revokedUrls, [pdfOpen.href]);
   const deniedPdf = makeHarness();
   deniedPdf.ui.openSandboxFile("/work/private-47/denied-47.pdf");
   deniedPdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
@@ -1892,10 +1914,40 @@ test("sandbox file links open in the current conversation's Files pane with rend
   assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "a denied PDF has no Open or Download action");
   assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied");
   assert.ok(find(deniedPdfView, item => item.text === "ui.next.screen.retryFile"), "a denied PDF can be retried after permission is restored");
+  assert.equal(deniedPdf.objectUrls.length, 0, "a denied response creates no blob URL");
+  find(deniedPdfView, item => item.tag === "button" && item.text === "ui.next.screen.retryFile")!.events.click!();
+  deniedPdf.ui.previewBlock();
+  assert.equal(deniedPdf.contents.length, 2, "Retry performs a fresh readable-file check");
+  deniedPdf.contents[1]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["restored"], { type: "application/pdf" }) });
+  await settle();
+  deniedPdfView = deniedPdf.ui.previewBlock() as FakeNode;
+  assert.equal(deniedPdf.objectUrls.length, 1, "the restored PDF receives a usable blob URL");
+  assert.equal(find(deniedPdfView, item => item.tag === "a" && item.target === "_blank")?.href, deniedPdf.objectUrls[0]!.href);
   find(deniedPdfView, item => item.tag === "button" && item.text.includes("denied-47.pdf"))!.events.click!();
   deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
   assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back restores the parent listing error");
   assert.ok(find(deniedPdfView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back retains Up recovery for the denied parent listing");
+  assert.equal(deniedPdf.objectUrls.length, 1, "only the successful retry created a blob URL");
+  assert.deepEqual(deniedPdf.revokedUrls, [deniedPdf.objectUrls[0]!.href], "Back revokes an unused URL immediately");
+  const stalePdf = makeHarness();
+  stalePdf.ui.openSandboxFile("/work/private-47/stale-47.pdf");
+  stalePdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  stalePdf.ui.filesBlock();
+  stalePdf.ui.selectScreenFile("/work/private-47/current-47.pdf");
+  stalePdf.ui.previewBlock();
+  stalePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["stale"], { type: "application/pdf" }) });
+  await settle();
+  assert.equal(stalePdf.screen2.preview, "/work/private-47/current-47.pdf");
+  assert.equal(stalePdf.screen2.previewReady, false, "a stale PDF response cannot ready the new selection");
+  assert.equal(stalePdf.objectUrls.length, 0, "a stale PDF response creates no object URL");
+  stalePdf.contents[1]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["current"], { type: "application/pdf" }) });
+  await settle();
+  const currentPdfView = stalePdf.ui.previewBlock() as FakeNode;
+  assert.equal(stalePdf.objectUrls.length, 1);
+  assert.equal(find(currentPdfView, item => item.tag === "a" && item.target === "_blank")?.href, stalePdf.objectUrls[0]!.href);
   page.ui.selectScreenFile("/work/reports/photo-47.png");
   shown = page.ui.previewBlock() as FakeNode;
   assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
@@ -1939,10 +1991,13 @@ test("sandbox file links open in the current conversation's Files pane with rend
   shown = binary.ui.previewBlock() as FakeNode;
   assert.equal(binary.contents.length, 1, "normal binary actions wait for a successful read");
   assert.equal(find(shown, item => item.cls === "acts"), undefined);
-  binary.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  binary.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["zip"], { type: "application/zip" }) });
   await settle();
   shown = binary.ui.previewBlock() as FakeNode;
-  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "normal binary downloads remain available");
+  const binaryActions = find(shown, item => item.cls === "acts")!.kids;
+  assert.match(binaryActions[1]!.href!, /^blob:/, "normal binary downloads reuse the checked bytes");
+  assert.equal(binaryActions[1]!.download, "archive-47.zip");
+  assert.equal(binary.contents.length, 1, "the normal binary file is transferred once");
 
   const longPreview = makeHarness(), longContent = "invented-47 ".repeat(20001);
   longPreview.ui.openSandboxFile("/work/reports/long-47.txt");
