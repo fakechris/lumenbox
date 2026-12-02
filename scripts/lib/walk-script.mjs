@@ -21,6 +21,7 @@ export const WORDS = {
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
+    workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明",
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次",
   },
   en: {
@@ -36,6 +37,7 @@ export const WORDS = {
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
+    workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up",
     setup: "Set up aimdr", setupAgain: "Set up aimdr again",
   },
 };
@@ -51,6 +53,7 @@ export const SAYS = {
     consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
+    workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
     fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
     setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。",
@@ -66,6 +69,7 @@ export const SAYS = {
     delivered: "The release notes are with you.", queuedDone: "June checked too: the numbers match.",
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
+    workerStarted: "The file-check worker is underway.", workerFollowupDone: "Got it; I have noted that follow-up too.", workerDone: "The file has been read.",
     fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
     setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.",
@@ -92,6 +96,25 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
+  const workerPath = /^## Assignment: (?:文件检查|File check)\n(?:读取文件|Read the file): (\/[^\r\n]+)/m.exec(said)?.[1];
+  if (workerPath) {
+    return rounds < 1
+      ? [call("read_file", { path: workerPath }, "workerRead")]
+      : [text(`${s.workerDone}\nHANDOFF: ${JSON.stringify({ status: "done", reason: "The synthetic file was read." })}`, { wait: 20000 })];
+  }
+  if (has(w.workerStart)) {
+    const path = said.startsWith(w.workerStart) ? said.slice(w.workerStart.length).trim() : "";
+    if (!path) return [text(s.workerStarted)];
+    return rounds < 1
+      ? [call("Fork", { action: "spawn", background: true, briefs: [{
+        title: lang === "zh" ? "文件检查" : "File check",
+        scope: `${lang === "zh" ? "读取文件" : "Read the file"}: ${path}`,
+        mode: "explore",
+        done_when: lang === "zh" ? "报告文件已读取" : "Report that the file was read",
+      }] }, "workerFork")]
+      : [text(s.workerStarted)];
+  }
+  if (has(w.workerFollowup)) return [text(s.workerFollowupDone)];
   // A file handed with the message (the note the host adds, drop-files.ts): read it, then say what it says.
   const handed = /\[随这条消息收到的文件: (\S+) \(/.exec(said)?.[1];
   if (handed) return rounds < 1 ? [call("read_file", { path: handed }, "read")] : [text(String(turn.seen ?? "").includes(FILE.text) ? s.fileRead : s.fileMissing)];
