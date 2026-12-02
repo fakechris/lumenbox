@@ -234,7 +234,7 @@ test("dist fails a --mac build that is not Developer-ID signed, unless DIST_SKIP
 test("release workflow runs Mac artifact checks before every image push and release", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const workflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
-  assert.match(workflow, /^  mac:\n    needs: preflight$/m);
+  assert.match(workflow, /^  mac:\n    needs: preflight\n    runs-on: macos-15$/m);
   assert.match(workflow, /^  image:\n    needs: \[preflight, mac\]$/m);
   assert.match(workflow, /^  image-manifest:\n    needs: image$/m);
   assert.match(workflow, /^  release:\n    needs: \[mac, image-manifest\]$/m);
