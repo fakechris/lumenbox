@@ -23,6 +23,9 @@ export const SERVER_ERRORS = {
   "err.task-check-refused": ["检查授权未变更：{reason}", "Check authority unchanged: {reason}"],
   "err.task-export-unavailable": ["任务记录暂时不可用，请从当前任务重新生成。", "Task record unavailable. Recreate it from the current task."],
   "err.task-execution-reset": ["任务过程快照已过期或不可用，请重新加载任务概览。", "Execution snapshot unavailable; reload the task overview."],
+  "err.fork-cancel-fields": ["需要指定智能体和后台运行 ID。", "agent and forkId are required."],
+  "err.fork-cancel-forbidden": ["你无权停止这个智能体的后台运行。", "You cannot stop background runs for this agent."],
+  "err.fork-cancel-failed": ["未能停止该后台运行：{reason}", "Could not stop that background run: {reason}"],
   // ── hooks and webhooks ───────────────────────────────────────────────────────────────────────
   "err.hook-refused": ["没有这个 hook，或者密钥不对。", "Unknown hook, or the secret is wrong."],
   "err.hook-post-only": ["请用 POST 把内容发到这个地址。", "POST the content to this URL."],

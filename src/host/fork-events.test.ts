@@ -65,3 +65,52 @@ test("a child that reports anything but done is stuck, with its word; one still 
   assert.equal(forks.tallyLine("t2"), "分了 2 个子任务，0 个完成，1 个仍在进行。");
   assert.deepEqual(seen, [], "only events on a known fork reach a listener");
 });
+
+test("structured handoff contract fields, waiting/resumed transitions, steering, and cancellation persist across reload (INV-2603)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-events-v2-"));
+  try {
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    forks.spawned(
+      {
+        id: "pw-a",
+        agentId: "a1",
+        parent: "main",
+        child: "fork/main-a-1",
+        brief: "Fix iOS parity",
+        title: "iOS parity check",
+        scope: "Verify implemented iOS flows against Android",
+        doNotTouch: ["PR #15", "src/biometric/"],
+        doneWhen: "All flow tests pass",
+        forwardedRequest: "Check iOS parity and keep PR #15 untouched.",
+        taskId: "t10",
+      },
+      at(0)
+    );
+    forks.spawned({ id: "pw-b", agentId: "a1", parent: "main", child: "fork/main-a-2", brief: "Stop me", taskId: "t10" }, at(1));
+    forks.waiting("a1", "fork/main-a-1", "Run simulator test", "ap-1", at(2));
+    assert.equal(forks.get("pw-a")?.status, "waiting");
+    assert.equal(forks.get("pw-a")?.waitingFor, "Run simulator test");
+    assert.equal(forks.get("pw-a")?.waitingApprovalId, "ap-1");
+    forks.resumed("a1", "fork/main-a-1", "approved", at(3));
+    assert.equal(forks.get("pw-a")?.status, "running");
+    assert.equal(forks.get("pw-a")?.waitingFor, undefined);
+    forks.steered("pw-a", "Also check tablet layout", at(4));
+    forks.cancelled("pw-b", "user changed scope", at(5));
+
+    const reloaded = new ForkEvents(path);
+    const a = reloaded.get("pw-a")!;
+    assert.equal(a.title, "iOS parity check");
+    assert.equal(a.scope, "Verify implemented iOS flows against Android");
+    assert.deepEqual(a.doNotTouch, ["PR #15", "src/biometric/"]);
+    assert.equal(a.doneWhen, "All flow tests pass");
+    assert.equal(a.forwardedRequest, "Check iOS parity and keep PR #15 untouched.");
+    assert.equal(a.status, "running");
+    assert.ok(a.steps.some(s => s.event === "fork.steered" && s.detail === "Also check tablet layout"));
+    const b = reloaded.get("pw-b")!;
+    assert.equal(b.status, "cancelled");
+    assert.equal(b.reason, "user changed scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

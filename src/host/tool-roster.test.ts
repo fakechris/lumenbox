@@ -40,9 +40,9 @@ test("a list already within budget is sent whole: a narrowed verifier keeps its 
 });
 
 test("the resident set keeps what is used, what faces the person, and the credential door; the deferred set has the once-a-month names", () => {
-  for (const name of ["bash", "read_file", "edit_file", "AskUser", "NothingToSay", "RunOnHost", "browser_act", "FeishuWrite"]) assert.ok(RESIDENT_TOOLS.has(name), name);
+  for (const name of ["bash", "read_file", "edit_file", "Fork", "AskUser", "NothingToSay", "RunOnHost", "browser_act", "FeishuWrite"]) assert.ok(RESIDENT_TOOLS.has(name), name);
   const deferred = splitRoster(everything).deferred.map(tool => tool.name);
-  for (const name of ["PackTemplate", "CreateAgent", "UpdateAgent", "Forget", "NoteSiteLearning", "browser_upload", "ClaimWork"]) assert.ok(deferred.includes(name), name);
+  for (const name of ["PackTemplate", "CreateAgent", "UpdateAgent", "Forget", "NoteSiteLearning", "browser_upload", "ClaimWork", "ReadHistory"]) assert.ok(deferred.includes(name), name);
 });
 
 test("the pair is offered only when something is behind it, and says what: externals over budget, built-ins by name", () => {

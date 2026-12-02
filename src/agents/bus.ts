@@ -730,10 +730,7 @@ export class AgentBus {
   /** Which of one agent's conversations have a turn in flight: where what it says it is doing now can be true (INV-1926). */
   activeConversationsOf(agentId: string): string[] { return [...this.active.keys()].filter(key => agentOfKey(key) === agentId).map(key => key.slice(agentId.length + 1)); }
 
-  /**
-   * Stops every turn these agents have in flight, saying why — their box went away under them
-   * (INV-1550). A stopped turn keeps what it completed; the keeper wakes the agent when the box is back.
-   */
+  /** Stops every turn these agents have in flight, saying why (INV-1550). */
   interruptAgents(agentIds: readonly string[], reason: string): string[] {
     const stopped = new Set<string>();
     for (const [key, running] of this.active) {
@@ -770,6 +767,25 @@ export class AgentBus {
   interruptWork(workId: string): void {
     for (const run of this.active.values()) if (run.workId === workId) run.controller.abort();
     for (const agentId of this.pending.keys()) this.dropStaleWork(agentId);
+  }
+
+  steerConversation(agentId: string, conversation: string, text: string, work?: WorkStamp): "delivered" | "idle" {
+    const running = this.active.get(workerKey(agentId, conversation));
+    if (running === undefined) return "idle";
+    this.sendFromUser(agentId, text, { conversation, ...(work ? { work } : {}), ...(running.principalId ? { principalId: running.principalId } : {}), steerable: true, origin: "host:fork" });
+    return "delivered";
+  }
+  cancelConversation(agentId: string, conversation: string): boolean {
+    const queue = this.pending.get(agentId); let dropped = false;
+    if (queue !== undefined) {
+      const kept = queue.filter(m => (m.conversation ?? MAIN_CONVERSATION) !== conversation);
+      for (const m of queue) if ((m.conversation ?? MAIN_CONVERSATION) === conversation) this.inbox?.drop(m.admission);
+      dropped = kept.length < queue.length;
+      if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
+    }
+    const running = this.active.get(workerKey(agentId, conversation));
+    if (running !== undefined) { running.controller.abort(); return true; }
+    return dropped;
   }
 
   /** The distinct conversations an agent currently has messages queued for. */

@@ -86,7 +86,9 @@ import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHea
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
 import { runOperationTool, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
-import { type CommitHow, forkTag, type PendingWork } from "./pending-work.ts";
+import type { PendingWork } from "./pending-work.ts";
+import { awaitForkConsent } from "./fork-consent.ts";
+import { runForkTool } from "./fork-tool.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
@@ -320,6 +322,10 @@ export interface ToolContext extends TellContext {
   workId?: string;
   /** The fork ledger (docs/32). Absent means forks are not recorded — tests, or nobody. */
   pendingWork?: PendingWork;
+  /** Verbatim triggering user request forwarded by the host to spawned forks (INV-2603). */
+  forwardedRequest?: string;
+  /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
+  forkConsentOptions?: { pollMs?: number; waitMs?: number };
   /** Runs fan-out plans (INV-862). Absent means the Orchestrate tool answers that it is unavailable. */
   orchestrations?: Orchestrations;
   /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
@@ -469,7 +475,6 @@ export function isForkConversation(conversation: string | undefined): boolean {
   return (conversation ?? "").startsWith(FORK_PREFIX);
 }
 
-import { readHandoff, type Handoff } from "./fork-handoff.ts";
 import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
 import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
@@ -878,39 +883,48 @@ export function buildTools(
       {
         name: "Fork",
         description:
-          "Hand work to copies of yourself, each with its own fresh context, and get back " +
-          "what each one found. Two uses. With `background: true` it is how you keep your own " +
-          "turns short: any heavy piece — an investigation, many files, a long command " +
-          "sequence — runs behind your reply and reports into this conversation as a message " +
-          "when it lands, while you keep answering the person. When a [host] note says this turn " +
-          "has read a lot, that is the moment: hand what remains and stands alone to a background " +
-          "fork rather than reading on. Without it, this call waits for " +
-          "the forks and returns their findings, for when the material is too large to read " +
-          "yourself and divides into independent pieces: slice it first with the shell (ls, " +
-          "grep, split) so each brief names its own piece, then fork over the slices.\n\n" +
-          "Each fork starts knowing nothing but its brief: say which files or range it " +
-          "owns, and what to report back. They cannot see each other's work, which is " +
-          "the point — none of them fills your context, and only their answers come " +
-          "back. Give each one work that does not depend on another's, and do the " +
-          "combining yourself: they find, you decide.",
+          "Hand independent workstreams to clean-context copies of yourself, or guide/stop running " +
+          "ones. With `background: true`, your turn ends quickly while each fork runs behind your " +
+          "reply and reports back as a message. Without it, waits and returns findings. The host " +
+          "forwards the user's verbatim request automatically; each item in `briefs` can be a string " +
+          "or `{ title, scope, do_not_touch?, done_when? }`. Use `action: \"steer\"` with `fork_id` " +
+          "and `message` to guide a running fork, or `action: \"cancel\"` with `fork_id` to stop it.",
         input_schema: {
           type: "object",
           properties: {
+            action: {
+              type: "string",
+              enum: ["spawn", "steer", "cancel"],
+              description: "Default `spawn`. Use `steer` to guide or `cancel` to stop a running fork.",
+            },
             briefs: {
               type: "array",
               description:
-                "One self-contained brief per fork. Each is the whole of what that fork " +
-                "will be told.",
-              items: { type: "string" },
+                "Workstreams to spawn: plain brief strings or objects with `title`, `scope`, optional `do_not_touch` (string[]), and `done_when`.",
+              items: {
+                anyOf: [
+                  { type: "string" },
+                  {
+                    type: "object",
+                    properties: {
+                      title: { type: "string" },
+                      scope: { type: "string" },
+                      do_not_touch: { type: "array", items: { type: "string" } },
+                      done_when: { type: "string" },
+                    },
+                    required: ["scope"],
+                  },
+                ],
+              },
             },
             background: {
               type: "boolean",
-              description:
-                "Return at once; each fork reports here as a message when it lands. This is the " +
-                "normal way to do heavy work while staying answerable.",
+              description: "Return at once; each fork reports here as a message when it lands.",
             },
+            fork_id: { type: "string", description: "Target fork id (`pw-…`) for `steer` or `cancel`." },
+            message: { type: "string", description: "Steering instruction for `action: \"steer\"`." },
+            reason: { type: "string", description: "Why the fork is stopped (`action: \"cancel\"`)." },
           },
-          required: ["briefs"],
         },
       },
       {
@@ -2480,9 +2494,15 @@ export async function dispatchTool(
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
   // the model sees why, and can stop or ask, rather than retrying into a wall.
   // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
-  const decision = context.policy?.check(toolGateRequest(name, input, context));
+  const gateRequest = toolGateRequest(name, input, context);
+  const decision = context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {
-    return { text: decision.reason, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
+    if (isForkConversation(context.conversation) && decision.approval !== undefined && context.policy !== undefined) {
+      const verdict = await awaitForkConsent(context.policy, gateRequest, { ...decision, approval: decision.approval }, context);
+      if (!verdict.allow) return { text: verdict.reason, isError: true };
+    } else {
+      return { text: decision.reason, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
+    }
   }
   // The fence (docs/32 §2), at dispatch and not only in the offer: a forged or replayed call
   // for a withheld tool is refused here whatever list the model was shown. `Fork` keeps its
@@ -2733,232 +2753,8 @@ export async function dispatchTool(
       return { text: submitted.text };
     }
 
-    case "Fork": {
-      const briefs = Array.isArray(input.briefs)
-        ? input.briefs.map(brief => String(brief)).filter(brief => brief.trim() !== "")
-        : [];
-      if (briefs.length === 0) {
-        return { text: "Fork needs at least one brief.", isError: true };
-      }
-      // A fork that forks is a fan-out with no bottom, and the cost is exponential
-      // rather than linear. One level, said plainly rather than silently capped.
-      if ((context.conversation ?? "").startsWith(FORK_PREFIX)) {
-        return {
-          text:
-            "You are already a fork, and a fork cannot fork again — that is a fan-out " +
-            "with no bottom. Do this piece yourself and report back.",
-          isError: true,
-        };
-      }
-      if (briefs.length > MAX_FORKS) {
-        return {
-          text: `${briefs.length} forks is more than the ${MAX_FORKS} allowed at once. Send fewer, larger pieces.`,
-          isError: true,
-        };
-      }
-
-      const parent = context.conversation ?? MAIN_CONVERSATION;
-      const stamp = Date.now().toString(36);
-      const children = briefs.map((_, index) => `${FORK_PREFIX}${parent}-${stamp}-${index + 1}`);
-
-      // The ledger first (docs/32 §1): every fork is recorded, durably, before any message is
-      // queued. A record that cannot be written means no fork starts — this is the one place
-      // bookkeeping may stop work, because a fork nobody can find after a restart is the
-      // failure the ledger exists to end.
-      const ids: string[] = [];
-      if (context.pendingWork !== undefined) {
-        try {
-          for (const [index, brief] of briefs.entries()) {
-            ids.push(
-              context.pendingWork.prepare({
-                agentId: context.agent.id,
-                parent,
-                child: children[index]!,
-                brief,
-                ...(context.workId !== undefined ? { workId: context.workId } : {}),
-                ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.taskBinding ? { data: { taskBinding: context.taskBinding } } : {}),
-              })
-            );
-          }
-        } catch (error) {
-          // Records already written for earlier briefs are settled as never-admitted, so the
-          // next sweep does not report forks that were never started.
-          for (const id of ids) context.pendingWork.dropped(id, "unrecorded");
-          return {
-            text:
-              `Could not record the fork${briefs.length === 1 ? "" : "s"} before starting ` +
-              `(${error instanceof Error ? error.message : String(error)}), so nothing was started. ` +
-              `Do the work in this conversation instead, or try again.`,
-            isError: true,
-          };
-        }
-      }
-
-      // Filled in as each fork lands, so an interrupted join can report what has finished
-      // without waiting for what has not.
-      const landed: (string | undefined)[] = briefs.map(() => undefined);
-      const hows: CommitHow[] = briefs.map(() => "done");
-      const handoffs: Handoff["status"][] = briefs.map(() => "unstated");
-      const runs = briefs.map(async (brief, index) => {
-        // Each fork is its own conversation of the same agent, which is what makes
-        // the context separate and the runs concurrent — the bus already serialises
-        // per agent *and* conversation, so this needs no new machinery.
-        const conversation = children[index]!;
-        let result: string;
-        try {
-          const seq = context.bus.sendFromUser(context.agent.id, brief, {
-            conversation, ...(context.work ? { work: context.work } : {}),
-            ...(context.taskBinding && context.turnId && context.workId && ids[index] ? { taskBinding: { taskId: context.taskBinding.taskId, role: "child" as const, ...(context.taskBinding.progressAdmission ? { progressAdmission: { ...context.taskBinding.progressAdmission, kind: "child" as const } } : {}), parent: { conversation: parent, turnId: context.turnId, workId: context.workId, forkId: ids[index]! } } } : {}),
-            steerable: false, origin: "host:fork", // the parent agent's brief, not the person's words (INV-1571)
-          });
-          if (ids[index] !== undefined) { context.pendingWork?.admitted(ids[index]!, seq); const taskId = context.taskBinding?.taskId; context.pendingWork?.forks?.spawned({ id: ids[index]!, agentId: context.agent.id, parent, child: conversation, brief, ...(taskId !== undefined ? { taskId } : {}) }); } // what a person sees of it (INV-1667)
-          await context.bus.runExclusive(context.agent.id, { conversation });
-          const said = context.registry
-            .readTranscript(context.agent.id, conversation)
-            .filter(
-              (entry): entry is { role: string; text: string; kind?: string } =>
-                (entry as { role?: string }).role === "assistant" &&
-                (entry as { kind?: string }).kind === undefined &&
-                typeof (entry as { text?: string }).text === "string"
-            )
-            .map(entry => entry.text)
-            .join("\n\n");
-          // The header says how the slice ended, from the child's own line: the parent
-          // reads "blocked: needs the board" before the prose, and "unstated" is a fact
-          // about the child, not a success by default.
-          const handoff = readHandoff(said);
-          handoffs[index] = handoff.status; if (ids[index] !== undefined) context.pendingWork?.forks?.reported(ids[index]!, handoff.status, handoff.reason);
-          const label =
-            handoff.status === "done"
-              ? ""
-              : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
-          result = `--- fork ${index + 1}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}`;
-        } catch (error) {
-          // One fork failing is a gap in the findings, not a failure of the fan-out:
-          // reported in place so the caller can see which piece is missing.
-          hows[index] = "failed"; if (ids[index] !== undefined) context.pendingWork?.forks?.reported(ids[index]!, "failed", error instanceof Error ? error.message.slice(0, 200) : undefined);
-          result = `--- fork ${index + 1} FAILED ---\n${error instanceof Error ? error.message : String(error)}`;
-        }
-        landed[index] = result;
-        return result;
-      });
-
-      // Background (docs/42 §3): no join. Each fork reports into the parent as a message when
-      // it lands, the same path a cut-short join already uses, so the front agent's turn ends
-      // now and the person keeps getting answers.
-      if (input.background === true) {
-        if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child);
-        for (const [index, run] of runs.entries()) {
-          void run.then(text => {
-            const tag = ids[index] !== undefined ? `${forkTag(ids[index]!)} ` : "";
-            const seq = context.bus.deliverSystem(
-              context.agent.id,
-              `${tag}A fork you started has finished. Fold it into what you tell the person; ` +
-                `they never heard of the fork. If it changes nothing you need to say, call ` +
-                `${SILENCE_TOOL} with the reason.\n\n${text}`,
-              parent, context.work
-            );
-            if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
-            if (ids[index] !== undefined && (seq !== undefined || context.bus.inboxless)) {
-              context.pendingWork?.commit([{ id: ids[index]!, how: hows[index]! === "failed" ? "failed" : "late" }]);
-            }
-          });
-        }
-        // The receipt says what to do next and what not to do. It used to say only "end your
-        // turn"; a parent that was not told otherwise went on to check on the forks, guess at
-        // their findings and promise a time — none of which it can know (INV-785).
-        return {
-          text:
-            `Started ${briefs.length} fork${briefs.length === 1 ? "" : "s"} in the background. ` +
-            `Each reports here as a message when it lands. End your turn now with what the ` +
-            `person should hear — that you are on it, in your own words, not that you forked. ` +
-            `Until a fork's result arrives there is nothing more for you to do about it: do not ` +
-            `check on the forks' progress, do not predict or invent what they will find, do not ` +
-            `estimate how long they will take, and do not keep writing about the delegated work. ` +
-            `Each result reaches you as its own message, and that is when you fold it in.`,
-        };
-      }
-
-      // The join, racing the person. A coordinator parked here for minutes could not be
-      // reached: steering is read at a round boundary, and a join is one long tool call
-      // with no boundary inside it. So an instruction arriving mid-join ends the join
-      // early (R8's second condition): what has finished is returned now, the rest keep
-      // running and report into this conversation as they land, and the steering is read
-      // at the boundary this return creates.
-      const all = Promise.all(runs).then(() => "done" as const);
-      let unsubscribe = (): void => {};
-      const woken = new Promise<"steered">(resolve => {
-        unsubscribe =
-          typeof context.bus.onSteering === "function"
-            ? context.bus.onSteering(context.agent.id, parent, () => resolve("steered"))
-            : () => {};
-      });
-      const outcome = await Promise.race([all, woken]);
-      unsubscribe();
-
-      // What the engine commits once this result is on disk in the parent's transcript.
-      const commitFor = (indices: readonly number[]) =>
-        indices.filter(index => ids[index] !== undefined).map(index => ({ id: ids[index]!, how: hows[index]! }));
-
-      if (outcome === "done") {
-        // Count thrown forks as failed too, so the tally covers every brief (INV-755).
-        const outcomes = briefs.map((_, index) => (hows[index] === "failed" ? "failed" : handoffs[index] ?? "unstated"));
-        const tally = (["done", "partial", "blocked", "unstated", "failed"] as const)
-          .map(status => [status, outcomes.filter(h => h === status).length] as const)
-          .filter(([, n]) => n > 0)
-          .map(([status, n]) => `${n} ${status}`)
-          .join(", ");
-        const unfinished = outcomes.map((status, index) => [status, index + 1] as const)
-          .filter(([status]) => status !== "done" && status !== "unstated");
-        const unstated = outcomes.flatMap((status, index) => status === "unstated" ? [`fork ${index + 1}`] : []);
-        const verdict = unstated.length === 0 ? "" : ` Returned without a verdict line: ${unstated.join(", ")} — ` +
-          "read their findings below to judge whether each is done.";
-        const retry =
-          unfinished.length === 0
-            ? ""
-            : ` Not finished: ${unfinished.map(([status, n]) => `fork ${n} (${status})`).join(", ")} — ` +
-              `retry those once if they matter, and say which are still missing.`;
-        return {
-          text:
-            `${briefs.length} fork${briefs.length === 1 ? "" : "s"} finished (${tally}).${retry}${verdict} Their findings ` +
-            `are below; combining them is yours to do.\n\n${landed.join("\n\n")}`,
-          commit: commitFor(briefs.map((_, index) => index)),
-        };
-      }
-
-      const finished = briefs.map((_, index) => index).filter(index => landed[index] !== undefined);
-      const stillRunning = briefs.map((_, index) => index).filter(index => landed[index] === undefined);
-      for (const index of stillRunning) {
-        void runs[index]?.then(text => {
-          // Admitted to the durable inbox is delivered, by the inbox's own contract: the
-          // note survives a restart and opens a turn of its own (docs/32 §1, "late").
-          const tag = ids[index] !== undefined ? `${forkTag(ids[index]!)} ` : "";
-          const seq = context.bus.deliverSystem(
-            context.agent.id,
-            `${tag}A fork you were waiting on when a new instruction arrived has finished. ` +
-              `Fold it into what you already reported if it still matters; if it does not, call ` +
-              `${SILENCE_TOOL} with the reason.\n\n${text}`,
-            parent, context.work
-          );
-          // Admitted durably is delivered. The tag lets a restart's sweep see the note is
-          // already queued if this commit line never lands.
-          if (ids[index] !== undefined && (seq !== undefined || context.bus.inboxless)) {
-            context.pendingWork?.commit([{ id: ids[index]!, how: "late" }]);
-          }
-        });
-      }
-      return {
-        text:
-          `A new instruction arrived while ${briefs.length} fork${briefs.length === 1 ? "" : "s"} ` +
-          `ran, so the join was cut short: ${finished.length} of ${briefs.length} finished ` +
-          `(below), and fork${stillRunning.length === 1 ? "" : "s"} ` +
-          `${stillRunning.map(index => index + 1).join(", ")} ${stillRunning.length === 1 ? "is" : "are"} ` +
-          `still running — each will arrive here as a message when it lands. The instruction ` +
-          `is in your next round; read it before deciding what to do with these.` +
-          (finished.length > 0 ? `\n\n${finished.map(index => landed[index]!).join("\n\n")}` : ""),
-        commit: commitFor(finished),
-      };
-    }
+    case "Fork":
+      return runForkTool(input, context);
 
     case "Delegate": {
       const box = requireBox(context);

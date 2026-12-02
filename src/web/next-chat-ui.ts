@@ -9,7 +9,8 @@ import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
  */
 export const NEXT_CHAT_JS = `
 ${CHAT_SYNC_JS}
-var chat = { sent: [], agentId: "", conversation: "main", conversations: [], plan: null, box: "", entries: [], live: null, loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
+var chat = { sent: [], agentId: "", conversation: "main", conversations: [], forks: [], plan: null, box: "", entries: [], live: null,
+  loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
   unread: [], expandedMsgs: {} }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
@@ -101,7 +102,7 @@ function openChat(agentId) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
   // Another agent's half-written words and its thread are not this one's.
   if (agentId !== chat.agentId) {
-    chat.live = null; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
+    chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
     if (typeof need !== "undefined") need.focusOpen = false;
     if (typeof clearChatJump === "function") clearChatJump();
   }
@@ -481,6 +482,7 @@ function renderThread(view) {
   if (agent && typeof inlineApprovalCards === "function") {
     inlineApprovalCards(agent).forEach(function (card) { thread.appendChild(card); });
   }
+  if (typeof renderConversationForkStrip === "function") renderConversationForkStrip(thread);
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
   if (focusTopic(view)) return;
@@ -507,6 +509,7 @@ function renderChat(view) {
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
   renderModelNotice();
+  if (typeof renderBackgroundForkBar === "function") renderBackgroundForkBar();
 }
 
 /** Whether the roster says this agent's conversation holds something the person has not seen. */

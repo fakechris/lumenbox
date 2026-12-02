@@ -373,7 +373,14 @@ function renderScreen() {
   $("screen-toggle").hidden = next.view !== "chat" || !agent;
   $("screen-toggle").setAttribute("aria-pressed", String(shown));
   if (!shown) { body.replaceChildren(); return; }
-  document.querySelectorAll("[data-screen]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab)); });
+  document.querySelectorAll("[data-screen]").forEach(function (button) {
+    if (button.dataset.screen === "worker") button.hidden = !(chat.forks && chat.forks.length) && screen2.tab !== "worker";
+    button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab));
+  });
+  if (screen2.tab === "worker") {
+    body.replaceChildren(typeof forkInspectorBlock === "function" ? forkInspectorBlock(agent) : el("p", "empty", t("ui.next.fork.empty")));
+    return;
+  }
   if (screen2.tab === "review") {
     var sig = typeof reviewSignature === "function" ? reviewSignature(agent) : "";
     if (body.firstChild && body.firstChild.className === "review-pane" && screen2.reviewSig === sig) return;

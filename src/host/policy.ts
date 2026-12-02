@@ -122,6 +122,8 @@ export type PolicyRequest =
       inputScope?: SensitiveInput & {
         turnId: string; conversation: string; principal: string; target: string;
       };
+      /** Set by dispatch for fork consent bubbling (INV-2603): the harness resumes the child in place. */
+      harnessResumes?: boolean;
     };
 
 export type PolicyDecision =
@@ -713,6 +715,7 @@ export class PolicyGate {
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local }),
       // A write on this computer is answered once (INV-2394), like a tainted turn's call.
       ...(this.lastTaint !== undefined || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
+      ...(request.harnessResumes === true ? { harnessResumes: true } : {}),
     };
     this.awaiting.set(fingerprint, approval);
     this.log(`waiting for a person to approve: ${description}`);
@@ -730,6 +733,7 @@ export class PolicyGate {
         fingerprint,
         agentId: approval.agentId, ...(approval.returnTo ? {returnTo:approval.returnTo,grantFingerprint:approval.grantFingerprint} : {}),
         description, ...(approval.runLater !== undefined ? { runLater: approval.runLater } : {}), ...(approval.tier !== undefined ? { tier: approval.tier } : {}),
+        ...(approval.harnessResumes === true ? { harnessResumes: true } : {}),
         ...cardOf(approval),
       },
     };
