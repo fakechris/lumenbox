@@ -60,7 +60,9 @@ import {
   type InterruptedTurn,
   openTurnFor,
 } from "./resume.ts"; import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
-import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { normalizeAgentName } from "../agents/name.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
+import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
+import { TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
+import { TemplateRecipePathStore } from "./template-recipe-paths.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
 import { AutoReviewer } from "./auto-review.ts";
@@ -85,7 +87,6 @@ import {
   resolveBundleRefs,
   type BundleResolution,
   type TemplatePending,
-  recipeDirFor,
   reconcile,
   renderRecipe,
   templateId,
@@ -273,7 +274,7 @@ function sameBoxIdentity(left: BoxClient["identity"], right: BoxClient["identity
   return left.protocol === right.protocol && JSON.stringify(left.build) === JSON.stringify(right.build);
 }
 
-export class TemplateVersionConflict extends Error {}
+export class TemplateVersionConflict extends Error { readonly status = 409; }
 
 /** The heartbeat cadence (INV-777). Parsed once; the text is ours, so a problem is a bug. */
 const HEARTBEAT_SCHEDULE: Schedule = (() => {
@@ -354,6 +355,7 @@ export class Orchestrator {
    * Set around the setup prompt and cleared after it, never by the agent.
    */
   private readonly templateSetups = new Map<string, string>();
+  private readonly templateImportPlanner: TemplateImportPlanner;
   private resolution: ResolutionConfig | undefined;
   /** What kind of box the connected box is; see docs/18. */
   private boxAccess: BoxClass | undefined;
@@ -980,6 +982,7 @@ export class Orchestrator {
             log: line => console.error(`[hooks] ${line}`),
           }));
     this.registry = options.registry ?? new AgentRegistry();
+    this.templateImportPlanner = new TemplateImportPlanner(this.registry, new TemplateRecipePathStore(), boxId => this.boxClientById(boxId));
     this.governance.restorePauses((id,by,at)=>{if(!this.registry.has(id))return false;const dir=this.registry.dirFor(id);if(!readPause(dir))writePause(dir,{by,at,reason:"Restored pending member pause"});return true;});
     this.memoryMirror = new MemoryMirror({
       registry: this.registry,
@@ -1666,59 +1669,83 @@ export class Orchestrator {
    * box for it to read, and its first turn installs the rest (docs/29 §5). Returns as soon as
    * the agent exists; `settled` resolves with what actually landed once the setup turn ends.
    */
-  importTemplate(
-    template: BotTemplate,
-    options: {
-      caller?: { userId?: string };
-      /** A name to use instead of the template's, when that one is taken. */
-      name?: string;
-      /** Connector names this installation has, so the cue asks only about the missing ones. */
-      connected?: readonly string[];
-      /** How the template's bundle references resolved against the target box (INV-421). */
-      bundleResolutions?: readonly BundleResolution[];
-      /**
-       * A newer version of a template already imported here (INV-411 A3): with this, the
-       * existing bot is asked to update its recipe instead of a second bot being created,
-       * and told not to overwrite what it or a person changed locally.
-       */
-      update?: boolean;
-      /** Where this installation keeps site learnings; the template's go to the target box's (INV-1728). */
-      learningsDir?: string;
-      /** The importing person's tool set, which the new agent may not exceed. */
-      creatorTools?: readonly string[];
-      /** Where the template came from, for the profile's `importedFrom`. */
-      shareId?: string;
-      /** Which box the new agent lives in (docs/30). Absent means the installation's own. */
-      boxId?: string;
-      /** Team labels for a newly created agent (docs/45); an existing one keeps its own. */ tags?: readonly string[];
-      log?: (line: string) => void;
-    } = {}
-  ): { agent: AgentRecord; id: string; pending: TemplatePending; settled: Promise<ReconcileResult | undefined>; existing?: "same-version" | "updated" } {
+  async importTemplate(template: BotTemplate, options: TemplateImportOptions = {}): Promise<TemplateImportResult> {
+    return (await this.importTemplateBatch([{ template, options }]))[0]!;
+  }
+
+  async importTemplateBatch(requests: readonly TemplateImportRequest<TemplateImportOptions>[]): Promise<TemplateImportResult[]> {
+    const plans = await this.templateImportPlanner.plan(requests);
+    const conflict = plans.find(plan => plan.versionConflict !== undefined)?.versionConflict;
+    if (conflict !== undefined) throw new TemplateVersionConflict(conflict);
+    const reservation = this.templateImportPlanner.reserve(plans);
+    const results: TemplateImportResult[] = [];
+    try {
+      const agents = this.registerTemplateImportBatch(plans);
+      for (let index = 0; index < plans.length; index += 1) results.push(this.commitTemplateImport(plans[index]!, agents[index]!));
+    } catch (error) {
+      if (results.length === 0) reservation.release();
+      else void Promise.allSettled(results.map(result => result.settled)).then(() => reservation.release());
+      throw error;
+    }
+    void Promise.allSettled(results.map(result => result.settled)).then(() => reservation.release());
+    return results;
+  }
+
+  private registerTemplateImportBatch(plans: readonly TemplateImportPlan<TemplateImportOptions>[]): AgentRecord[] {
+    const agents: AgentRecord[] = [];
+    const created: AgentRecord[] = [];
+    try {
+      for (const plan of plans) {
+        const agent = plan.existing ?? this.createTemplateAgent(plan);
+        agents.push(agent);
+        if (plan.existing === undefined) created.push(agent);
+      }
+      this.templateImportPlanner.persistPaths(plans.flatMap((plan, index) =>
+        plan.noWrite ? [] : [{ plan, agentId: agents[index]!.id }]
+      ));
+      return agents;
+    } catch (error) {
+      for (const agent of created) this.registry.remove(agent.id, { archive: false });
+      throw error;
+    }
+  }
+
+  private createTemplateAgent(plan: TemplateImportPlan<TemplateImportOptions>): AgentRecord {
+    const { template, options, id, name, targetBoxId } = plan;
+    const wanted = toolsOf(template);
+    const tools = wanted === undefined ? options.creatorTools : intersectTools(wanted, options.creatorTools);
+    return this.registry.create({
+      name,
+      description: template.profile.description,
+      ...(template.profile.title !== undefined ? { title: template.profile.title } : {}),
+      ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
+      ...(tools !== undefined ? { tools: [...tools] } : {}),
+      ...(options.caller?.userId !== undefined ? { ownerUserId: options.caller.userId } : {}),
+      boxId: targetBoxId,
+      ...(options.tags !== undefined && options.tags.length > 0 ? { tags: options.tags } : {}),
+      visibility: "shared",
+      importedFrom: {
+        id,
+        name: template.profile.name,
+        ...(template.meta?.createdBy !== undefined ? { createdBy: template.meta.createdBy } : {}),
+        ...(template.meta?.version !== undefined ? { version: template.meta.version } : {}),
+        at: new Date().toISOString(),
+      },
+    });
+  }
+
+  private commitTemplateImport(plan: TemplateImportPlan<TemplateImportOptions>, agent: AgentRecord): TemplateImportResult {
+    const { template, options, id, name, targetBoxId, recipeDir, existing: already } = plan;
     const log = options.log ?? ((line: string) => console.error(`[template] ${line}`));
-    const id = options.shareId ?? templateId();
-    const name = normalizeAgentName(options.name?.trim() || template.profile.name);
     // The same share, again (INV-411 A3): the version says whether this is the same
     // recipe — one bot, not two — or a newer one, which is the existing bot's to take up
     // on request, never a second install and never a silent overwrite.
-    const targetBoxId = options.boxId ?? this.registry.box.id;
     const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
-    if (this.registry.boxById(targetBoxId) === undefined) throw new Error("No such template target box.");
-    const assertRecipePathAvailable = (agentName: string, exceptAgentId?: string): void => {
-      const conflict = this.registry.agentsIn(targetBoxId).find(agent => {
-        if (agent.id === exceptAgentId) return false;
-        const box = this.boxEntryOf(agent.id);
-        return recipeDirFor(agent.profile.name, box) === recipeDirFor(agentName, box);
-      });
-      if (conflict !== undefined) {
-        throw new Error(`Template recipe path for "${agentName}" conflicts with "${conflict.profile.name}" in this box; rename one of the agents so their recipe paths differ.`);
-      }
-    };
     // Idempotency is local to the destination: another box's copy is not ours to read or update.
-    const already = options.shareId !== undefined ? this.registry.agentsIn(targetBoxId).find(agent => agent.profile.importedFrom?.id === options.shareId) : undefined;
     if (already !== undefined) {
       const have = already.profile.importedFrom?.version;
       const incoming = template.meta?.version;
-      if (have === incoming || incoming === undefined) {
+      if (plan.noWrite) {
         log(`import ${id}: ${already.profile.name} already carries this template${have !== undefined ? ` (v${have})` : ""}; nothing created`);
         return { agent: already, id, pending, settled: Promise.resolve(undefined), existing: "same-version" };
       }
@@ -1727,17 +1754,15 @@ export class Orchestrator {
           `${already.profile.name} was imported from this template at v${have ?? "?"}; this is v${incoming}. Import again with update to have ${already.profile.name} take up the new version — nothing is overwritten without that.`
         );
       }
-      assertRecipePathAvailable(already.profile.name, already.id);
       const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
       const settled = (async (): Promise<ReconcileResult | undefined> => {
         const box = this.boxFor(already.id);
         if (box === undefined) return undefined;
-        const dir = recipeDirFor(already.profile.name, this.boxEntryOf(already.id));
-        const recipePath = `${dir}/recipe.md`;
+        const recipePath = `${recipeDir}/recipe.md`;
         try {
-          await box.exec(`mkdir -p ${dir}`, { timeoutMs: 15_000, actor: "host:template" });
-          await box.writeFile(recipePath, renderRecipe(template, { self: already.profile.name, skills: skillsDir(this.boxEntryOf(already.id)) }));
-          await box.writeFile(`${dir}/recipe.json`, `${JSON.stringify(template, null, 2)}\n`);
+          await box.exec(`mkdir -p ${recipeDir}`, { timeoutMs: 15_000, actor: "host:template" });
+          await box.writeFile(recipePath, renderRecipe(template, { self: name, skills: skillsDir(this.boxEntryOf(already.id)) }));
+          await box.writeFile(`${recipeDir}/recipe.json`, `${JSON.stringify(template, null, 2)}\n`);
         } catch (error) {
           log(`import ${id}: could not place the updated recipe: ${error instanceof Error ? error.message : String(error)}`);
           return undefined;
@@ -1766,28 +1791,6 @@ export class Orchestrator {
       })();
       return { agent: already, id, pending, settled, existing: "updated" };
     }
-    if (this.registry.agentsIn(targetBoxId).some(agent => agent.profile.name === name)) throw new Error(`An agent named ${name} already exists here; pass another name.`);
-    assertRecipePathAvailable(name);
-    const wanted = toolsOf(template);
-    const tools = wanted === undefined ? options.creatorTools : intersectTools(wanted, options.creatorTools);
-    const agent = this.registry.create({
-      name,
-      description: template.profile.description,
-      ...(template.profile.title !== undefined ? { title: template.profile.title } : {}),
-      ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
-      ...(tools !== undefined ? { tools: [...tools] } : {}),
-      ...(options.caller?.userId !== undefined ? { ownerUserId: options.caller.userId } : {}),
-      ...(options.boxId !== undefined ? { boxId: options.boxId } : {}),
-      ...(options.tags !== undefined && options.tags.length > 0 ? { tags: options.tags } : {}),
-      visibility: "shared",
-      importedFrom: {
-        id,
-        name: template.profile.name,
-        ...(template.meta?.createdBy !== undefined ? { createdBy: template.meta.createdBy } : {}),
-        ...(template.meta?.version !== undefined ? { version: template.meta.version } : {}),
-        at: new Date().toISOString(),
-      },
-    });
     // The site notes come first and land host-side (INV-411 A1): the new bot's first
     // browser_open reads them with everyone else's, before it has taken a single turn.
     const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
@@ -1801,19 +1804,18 @@ export class Orchestrator {
         log(`import ${id}: no box, so ${agent.profile.name} cannot install its recipe; it will start blank`);
         return undefined;
       }
-      const dir = recipeDirFor(agent.profile.name, this.boxEntryOf(agent.id));
-      const recipePath = `${dir}/recipe.md`;
+      const recipePath = `${recipeDir}/recipe.md`;
       try {
-        await box.exec(`mkdir -p ${dir}`, { timeoutMs: 15_000, actor: "host:template" });
-        await box.writeFile(recipePath, renderRecipe(template, { self: agent.profile.name, skills: skillsDir(this.boxEntryOf(agent.id)) }));
-        await box.writeFile(`${dir}/recipe.json`, `${JSON.stringify(template, null, 2)}\n`);
+        await box.exec(`mkdir -p ${recipeDir}`, { timeoutMs: 15_000, actor: "host:template" });
+        await box.writeFile(recipePath, renderRecipe(template, { self: name, skills: skillsDir(this.boxEntryOf(agent.id)) }));
+        await box.writeFile(`${recipeDir}/recipe.json`, `${JSON.stringify(template, null, 2)}\n`);
       } catch (error) {
         log(`import ${id}: could not place the recipe in the box: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
       }
       const cue = templateSetupCue({
         template,
-        self: agent.profile.name, skills: skillsDir(this.boxEntryOf(agent.id)),
+        self: name, skills: skillsDir(this.boxEntryOf(agent.id)),
         recipePath,
         ...(options.caller?.userId !== undefined ? { createdBy: this.personName?.(options.caller.userId) ?? options.caller.userId } : {}), // a name, not the raw id (INV-2061)
         pending,
@@ -1968,8 +1970,16 @@ export class Orchestrator {
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       ...(this.effects !== undefined ? { effects: this.effects } : {}),
       ...(this.orchestrations !== undefined ? { orchestrations: this.orchestrations } : {}),
-      createBeside: (template, made) => this.importTemplate(template, { ...made, boxId: agentBoxId, caller: this.callerFor(agent.id), creatorTools: agent.profile.tools, // INV-2396
-        connected: ["browser", ...this.mcp.statuses().map(server => `mcp:${server.name}`)] }),
+      createBesideBatch: requests => this.importTemplateBatch(requests.map(({ template, options: made }) => ({
+        template,
+        options: {
+          ...made,
+          boxId: agentBoxId,
+          caller: this.callerFor(agent.id),
+          creatorTools: agent.profile.tools,
+          connected: ["browser", ...this.mcp.statuses().map(server => `mcp:${server.name}`)],
+        },
+      }))),
       mcpFace: this.mcpFace, modelRelay: this.modelRelay,
       delegateSessions: this.delegateSessions,
       acpDelegates: this.acpDelegates,
