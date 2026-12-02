@@ -44,6 +44,7 @@ export const UI_APP: Record<string, readonly [zh: string, en: string]> = {
   "ui.app.answer-failed": ["回答失败：", "answer failed:"],
   "ui.app.answer-rejected": ["回答被拒绝：", "answer rejected:"],
   "ui.app.answered-elsewhere": ["已在别处回答", "answered elsewhere"],
+  "ui.app.request-changed": ["请求已更新；请检查最新卡片。", "This request changed; check the latest card."],
   "ui.app.answered-in": ["响应用时", "answered in"],
   "ui.app.approve-failed": ["确认失败：", "approve failed:"],
   "ui.app.armed": ["已启用", "armed"],

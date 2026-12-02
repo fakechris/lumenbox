@@ -179,9 +179,14 @@ function secretAskSend(key, rows, body, values, saved) {
   secretAskUpdateStatus(key);
   postJson("/api/secrets/requests/answer", body).then(function () {
     secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards(true);
-  }, function () {
+  }, function (error) {
     if (!secretAsks.saving[key]) return;
-    delete secretAsks.saving[key]; secretAsks.errors[key] = true;
+    delete secretAsks.saving[key];
+    if (error && error.status === 409) {
+      secretAskForget(key, rows); toast(t("ui.next.ask.requestChanged")); loadCards(true);
+      return;
+    }
+    secretAsks.errors[key] = true;
     values.forEach(function (item) {
       if (cards.secrets.some(function (row) { return secretAskKey(row) === secretAskKey(item.row); })) secretAskInput(item.row).value = item.value;
     });
@@ -209,10 +214,10 @@ function secretAskCard(key, rows, agent) {
     if (secretAsks.saving[key]) return;
     var answers = [], skip = [], missing = null;
     rows.forEach(function (row) {
-      if (secretAsks.skip[secretAskKey(row)]) { skip.push(row.id); return; }
+      if (secretAsks.skip[secretAskKey(row)]) { skip.push({ id: row.id, group: row.group }); return; }
       var input = secretAskInput(row);
       if (!input.value) { missing = missing || input; return; }
-      var answer = { id: row.id, value: input.value };
+      var answer = { id: row.id, value: input.value, group: row.group };
       if (row.kind !== "value") answer.scope = secretAskScope(row);
       answers.push(answer);
     });
@@ -223,7 +228,7 @@ function secretAskCard(key, rows, agent) {
   later.addEventListener("click", function () {
     if (secretAsks.saving[key]) return;
     var values = rows.map(function (row) { return { row: row, value: secretAskInput(row).value }; });
-    secretAskSend(key, rows, { answers: [], skip: ids }, values, false);
+    secretAskSend(key, rows, { answers: [], skip: rows.map(function (row) { return { id: row.id, group: row.group }; }) }, values, false);
   });
   acts.appendChild(save); acts.appendChild(later); box.appendChild(acts);
   redraw();

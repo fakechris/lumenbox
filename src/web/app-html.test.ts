@@ -22,6 +22,34 @@ import { APP_PAGE } from "./page-locale.ts";
 /** The page as an English reader receives it: its words filled from the bundle (INV-1684). */
 const APP_HTML = APP_PAGE("en");
 
+test("classic AskSecret cards distinguish and submit the request generation (INV-2591)", () => {
+  const source = /function secretCardKey\(id, group\) \{[\s\S]*?\n\}/.exec(APP_HTML)?.[0];
+  assert.ok(source, "classic cards have one generation-aware key");
+  const key = new Function(`${source}; return secretCardKey;`)() as (id: string, group: string) => string;
+  assert.notEqual(key("AIMDR_BASE_URL", "ask-old"), key("AIMDR_BASE_URL", "ask-new"));
+  assert.match(APP_HTML, /post\("\/api\/secrets\/requests\/answer", \{ id: item\.id, value: value, group: item\.group \}\)/);
+  assert.match(APP_HTML, /post\("\/api\/secrets\/requests\/dismiss", \{ id: item\.id, group: item\.group \}\)/);
+  assert.match(APP_HTML, /var key = secretCardKey\(r\.id, r\.group\);[\s\S]{0,200}showCard\(key, \{ card: "secret"/);
+  assert.match(APP_HTML, /showCard\(secretCardKey\(e\.id, e\.group\)/);
+  assert.match(APP_HTML, /response\.status === 409[\s\S]{0,160}feed\("This request changed; check the latest card\."/);
+  const secretActions = APP_HTML.slice(APP_HTML.indexOf('if (t.getAttribute("data-secret-save"))'), APP_HTML.indexOf('if (t.getAttribute("data-handback"))'));
+  assert.doesNotMatch(secretActions, /field\.value = value/, "a failed old Save never copies its captured value into a card");
+  assert.match(secretActions, /post\("\/api\/secrets\/requests\/answer"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
+  assert.match(secretActions, /post\("\/api\/secrets\/requests\/dismiss"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
+});
+
+test("classic Hand back cards distinguish and submit the handover generation (INV-2590)", () => {
+  const source = /function handoverCardKey\(agentId, id\) \{[\s\S]*?\n\}/.exec(APP_HTML)?.[0];
+  assert.ok(source, "classic cards have one generation-aware key");
+  const key = new Function(`${source}; return handoverCardKey;`)() as (agentId: string, id: string) => string;
+  assert.notEqual(key("ada", "handover-old"), key("ada", "handover-new"));
+  assert.match(APP_HTML, /post\("\/api\/handover\/back", \{ agent: item\.agentId, id: item\.handoverId \}\)/);
+  assert.match(APP_HTML, /var key = handoverCardKey\(h\.agentId, h\.id\);[\s\S]{0,120}showCard\(key, handoverCard\(h, h\.desktopPath\)\)/);
+  assert.match(APP_HTML, /showCard\(handoverCardKey\(e\.agentId, e\.id\), handoverCard\(e,/);
+  assert.match(APP_HTML, /response\.status === 409[\s\S]{0,160}feed\("This request changed; check the latest card\."/);
+  assert.match(APP_HTML, /post\("\/api\/handover\/back"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
+});
+
 test("classic onboarding checks model readiness but does not require a Kubernetes shared box", async () => {
   const source = APP_HTML.slice(APP_HTML.indexOf("function maybeOnboard()"), APP_HTML.indexOf("function markOnboarded()"));
   const opensWelcome = async (backend: string, configured: boolean, ok: boolean) => {

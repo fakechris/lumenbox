@@ -139,7 +139,12 @@ function handoverCard(handover, agent) {
   box.appendChild(kept(el("div", "", handover.instruction)));
   var open = el("a", "act-primary", t("ui.next.card.openComputer")), back = el("button", "act", t("ui.next.card.handBack")), more = cardMore(box);
   open.href = handover.desktopPath || agent.desktopUrl || "#"; open.target = "_blank"; open.rel = "noopener";
-  back.addEventListener("click", function () { postJson("/api/handover/back", { agent: agent.id }).then(function () { loadCards(true); refreshSoon(); }, failed); });
+  back.addEventListener("click", function () {
+    postJson("/api/handover/back", { agent: agent.id, id: handover.id }).then(function () { loadCards(true); refreshSoon(); }, function (error) {
+      if (error && error.status === 409) { toast(t("ui.next.ask.requestChanged")); loadCards(true); }
+      else failed(error);
+    });
+  });
   acts.appendChild(open); acts.appendChild(back);
   box.appendChild(acts);
   more.appendChild(el("div", "why", t("ui.next.card.handoverNote")));

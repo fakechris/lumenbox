@@ -2065,31 +2065,6 @@ $("setchadd").onclick = function () {
 document.getElementById("setknocks").addEventListener("click", function (event) {
   var target = event.target;
   if (!target.getAttribute) return;
-  var secretSave = event.target.getAttribute && event.target.getAttribute("data-secret-save");
-  if (secretSave) {
-    event.preventDefault();
-    var field = document.querySelector('[data-secret-input="' + secretSave + '"]');
-    var value = field ? field.value : "";
-    if (!value) { field && field.focus(); return; }
-    fetch("/api/secrets/requests/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: secretSave, value: value }) })
-      .then(function () { if (field) field.value = ""; return refreshPolicy(); })
-      .catch(function () {});
-    return;
-  }
-  var secretDismiss = event.target.getAttribute && event.target.getAttribute("data-secret-dismiss");
-  if (secretDismiss) {
-    event.preventDefault();
-    fetch("/api/secrets/requests/dismiss", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: secretDismiss }) })
-      .then(function () { return refreshPolicy(); }).catch(function () {});
-    return;
-  }
-  var handback = event.target.getAttribute && event.target.getAttribute("data-handback");
-  if (handback) {
-    event.preventDefault();
-    fetch("/api/handover/back", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent: handback }) })
-      .then(function () { return refreshPolicy(); }).catch(function () {});
-    return;
-  }
   var approve = target.getAttribute("data-approve");
   if (approve) {
     (window.rosterFetch || fetch)("/api/channels/approve", {
@@ -3981,6 +3956,19 @@ function showCard(key, item) {
   return cards.get(key);
 }
 
+function secretCardKey(id, group) {
+  return "secret:" + JSON.stringify([id, group || ""]);
+}
+
+function handoverCardKey(agentId, id) {
+  return "computer:" + JSON.stringify([agentId, id || ""]);
+}
+
+function handoverCard(item, desktopPath) {
+  return { card: "computer", handoverId: item.id, agentId: item.agentId, agentName: item.agentName,
+    instruction: item.instruction, reason: item.reason, desktopPath: desktopPath, at: item.at };
+}
+
 function settleCard(key, line) {
   var item = cards.get(key);
   if (!item || item.state !== "pending") return;
@@ -4187,17 +4175,26 @@ function drawItem(item) {
         var field = div.querySelector("input"); var value = field ? field.value : "";
         if (!value) { field && field.focus(); return; }
         t.disabled = true;
-        post("/api/secrets/requests/answer", { id: item.id, value: value }).then(function () { if (field) field.value = ""; settleCard(item.key, "{{ui.app.saved-to-the-vault}}"); });
+        post("/api/secrets/requests/answer", { id: item.id, value: value, group: item.group }).then(function (response) {
+          if (!response.ok) { if (response.status === 409) { if (field) field.value = ""; feed("{{ui.app.request-changed}}", "err"); } else { t.disabled = false; feed("{{ui.app.failed}}", "err"); } return refreshPolicy(); }
+          if (field) field.value = ""; settleCard(item.key, "{{ui.app.saved-to-the-vault}}");
+        }).catch(function () { if (item.state === "pending") { t.disabled = false; feed("{{ui.app.failed}}", "err"); } });
         return;
       }
       if (t.getAttribute("data-secret-dismiss")) {
         t.disabled = true;
-        post("/api/secrets/requests/dismiss", { id: item.id }).then(function () { settleCard(item.key, "{{ui.app.dismissed-without-saving}}"); });
+        post("/api/secrets/requests/dismiss", { id: item.id, group: item.group }).then(function (response) {
+          if (!response.ok) { if (response.status === 409) feed("{{ui.app.request-changed}}", "err"); else { t.disabled = false; feed("{{ui.app.failed}}", "err"); } return refreshPolicy(); }
+          settleCard(item.key, "{{ui.app.dismissed-without-saving}}");
+        }).catch(function () { if (item.state === "pending") { t.disabled = false; feed("{{ui.app.failed}}", "err"); } });
         return;
       }
       if (t.getAttribute("data-handback")) {
         t.disabled = true;
-        post("/api/handover/back", { agent: item.agentId }).then(function () { settleCard(item.key, "{{ui.app.handed-back-the-agent-looks}}"); });
+        post("/api/handover/back", { agent: item.agentId, id: item.handoverId }).then(function (response) {
+          if (!response.ok) { if (response.status === 409) feed("{{ui.app.request-changed}}", "err"); else { t.disabled = false; feed("{{ui.app.failed}}", "err"); } return refreshPolicy(); }
+          settleCard(item.key, "{{ui.app.handed-back-the-agent-looks}}");
+        }).catch(function () { if (item.state === "pending") { t.disabled = false; feed("{{ui.app.failed}}", "err"); } });
       }
     });
     return div;
@@ -4714,13 +4711,15 @@ function reconcileCards(pending, secretRequests, handovers) {
   });
   secretRequests.forEach(function (r) {
     if (r.agentId !== current) return;
-    alive["secret:" + r.id] = true;
-    showCard("secret:" + r.id, { card: "secret", id: r.id, agentId: r.agentId, agentName: r.agentName, description: r.description, at: r.at });
+    var key = secretCardKey(r.id, r.group);
+    alive[key] = true;
+    showCard(key, { card: "secret", id: r.id, group: r.group, agentId: r.agentId, agentName: r.agentName, description: r.description, at: r.at });
   });
   handovers.forEach(function (h) {
     if (h.agentId !== current) return;
-    alive["computer:" + h.agentId] = true;
-    showCard("computer:" + h.agentId, { card: "computer", agentId: h.agentId, agentName: h.agentName, instruction: h.instruction, reason: h.reason, desktopPath: h.desktopPath, at: h.at });
+    var key = handoverCardKey(h.agentId, h.id);
+    alive[key] = true;
+    showCard(key, handoverCard(h, h.desktopPath));
   });
   cards.forEach(function (item, key) {
     if (item.state === "pending" && !alive[key]) settleCard(key, "{{ui.app.answered-elsewhere}}");
@@ -6100,11 +6099,11 @@ stream.onmessage = function (raw) {
 
   if (e.type === "credentials_needed" || e.type === "credentials_covered") { if (e.type === "credentials_covered") settleCard("credentials:" + e.key, "{{ui.app.in-place-the-work-starts}}"); else if (e.agentId === current) showCard("credentials:" + e.key, { card: "credentials", agentId: e.agentId, agentName: e.agentName, title: e.title, items: e.items }); return; } // INV-1666
   if (e.type === "secret_requested") {
-    if (e.agentId === current) showCard("secret:" + e.id, { card: "secret", id: e.id, agentId: e.agentId, agentName: e.agentName, description: e.description });
+    if (e.agentId === current) showCard(secretCardKey(e.id, e.group), { card: "secret", id: e.id, group: e.group, agentId: e.agentId, agentName: e.agentName, description: e.description });
     return;
   }
   if (e.type === "handover_pending") {
-    if (e.agentId === current) showCard("computer:" + e.agentId, { card: "computer", agentId: e.agentId, agentName: e.agentName, instruction: e.instruction, reason: e.reason, desktopPath: agentById(e.agentId) && agentById(e.agentId).desktopUrl });
+    if (e.agentId === current) showCard(handoverCardKey(e.agentId, e.id), handoverCard(e, agentById(e.agentId) && agentById(e.agentId).desktopUrl));
     return;
   }
 

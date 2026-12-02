@@ -31,13 +31,13 @@ const all = (node: Node): Node[] => [node, ...node.kids.flatMap(all), ...(node.m
 const words = (node: Node): string => all(node).map(kid => kid.textContent).filter(Boolean).join(" | ");
 const find = (node: Node, test: (kid: Node) => boolean): Node => { const found = all(node).find(test); assert.ok(found, "drawn"); return found; };
 
-function page(lang: Locale, rows: Record<string, unknown>[]) {
+function page(lang: Locale, rows: Record<string, unknown>[], submit: (path: string, body: Record<string, unknown>) => Promise<unknown> = () => Promise.resolve({})) {
   const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
   const globals: Record<string, unknown> = {
     cards: { secrets: rows }, el, t: (key: string, vars?: Record<string, string>) => tr(key, lang, vars ?? {}),
     cardBox: (_tone: string, head: string) => { const box = el("div", "card-need"); box.appendChild(el("div", "card-head", head)); return box; },
     cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
-    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return submit(path, body); },
     toast: (text: string) => { toasts.push(text); }, loadCards: () => {}, failed: () => {}, URL, next: { view: "chat" }, render: () => {}, secretListError: false,
   };
   vm.createContext(globals);
@@ -89,10 +89,49 @@ for (const lang of ["en", "zh"] as const) {
     assert.ok(key!.disabled, "a put-off item's field is set aside");
     assert.equal(notNow[1]!.textContent, tr("ui.next.ask.give", lang), "and the same button takes it back");
     save.on.click!();
-    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api" }], skip: ["AIMDR_COPILOT_API_KEY"] } }]);
+    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api", group: "ask-1" }], skip: [{ id: "AIMDR_COPILOT_API_KEY", group: "ask-1" }] } }]);
     assert.ok(all(card).filter(node => node.tag === "input").every(node => node.value === ""), "no value is left on the page once sent");
   });
 }
+
+test("INV-2590: the rebuilt Hand back submission carries its handover generation", async () => {
+  const posts: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [];
+  let loads = 0;
+  const globals: Record<string, unknown> = {
+    el, t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars ?? {}),
+    cardBox: (_tone: string, head: string) => { const box = el("div", "card-need", head); return box; },
+    cardMore: (box: Node) => (box.more ??= el("div", "more")), kept: (node: Node) => node,
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push({ path, body }); return Promise.reject(Object.assign(new Error("handover changed"), { status: 409 })); },
+    loadCards: () => { loads++; }, refreshSoon: () => {}, failed: () => {}, toast: (message: string) => { toasts.push(message); },
+  };
+  const context = vm.createContext(globals);
+  vm.runInContext(NEXT_CARDS_JS, context);
+  globals.loadCards = () => { loads++; };
+  const handoverCard = globals.handoverCard as (handover: Record<string, unknown>, agent: { id: string; name: string }) => Node;
+  const card = handoverCard({ id: "handover-new", agentId: "ada", reason: "synthetic review", instruction: "Check the sample desktop" }, { id: "ada", name: "Ada" });
+  find(card, node => node.textContent === "Hand back").on.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ path: "/api/handover/back", body: { agent: "ada", id: "handover-new" } }]);
+  assert.equal(toasts[0], tr("ui.next.ask.requestChanged", "en"));
+  assert.equal(loads, 1, "a stale response refreshes the current card");
+});
+
+test("an old Save identifies its AskSecret generation and cannot restore its value into a newer request", async () => {
+  const oldRequest = { ...ROWS[0]!, group: "ask-old" }, newRequest = { ...ROWS[0]!, group: "ask-new" };
+  let rejectSave!: (error: Error & { status?: number }) => void;
+  const view = page("en", [oldRequest], () => new Promise((_resolve, reject) => { rejectSave = reject; }));
+  const oldCard = view.draw()[0]!, input = all(oldCard).find(node => node.tag === "input")!;
+  input.value = "https://old.example.test/api";
+  find(oldCard, node => node.textContent === "Save").on.click!();
+  assert.deepEqual(view.posts[0]!.body, { answers: [{ id: "AIMDR_BASE_URL", value: "https://old.example.test/api", group: "ask-old" }], skip: [] });
+
+  view.set([newRequest]);
+  rejectSave(Object.assign(new Error("request changed"), { status: 409 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(view.toasts.at(-1), tr("ui.next.ask.requestChanged", "en"));
+  const newCard = view.draw()[0]!;
+  assert.equal(all(newCard).find(node => node.tag === "input")!.value, "", "the old generation's value never fills the new request");
+});
 
 test("a failed save can be retried; a late list cannot restore it over a new request, and GET failure keeps that request editable", async () => {
   const oldRequest = { agentId: "ada", agentName: "Security operations", id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "copilot API key", group: "ask-old" };
@@ -184,12 +223,12 @@ test("a secret saved for its sandbox carries the choice; the whole card put off;
   view.set([ROWS[1]!]);
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Save").on.click!();
-  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }], skip: [] });
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, group: "ask-1", scope: "sandbox" }], skip: [] });
   await new Promise(resolve => setImmediate(resolve));
   view.set(ROWS.slice(0, 2).map(row => ({ ...row, group: "ask-reopened" })));
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Not now").on.click!();
-  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: ["AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY"] });
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: [{ id: "AIMDR_BASE_URL", group: "ask-reopened" }, { id: "AIMDR_COPILOT_API_KEY", group: "ask-reopened" }] });
 });
 
 test("Settings → Team → Secrets says who may use a secret where, and when it was last used, and changes where in place (INV-2496)", async () => {

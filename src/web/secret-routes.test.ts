@@ -20,7 +20,7 @@ function world() {
   const dir = mkdtempSync(join(tmpdir(), "agentbox-secret-routes-"));
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, SecretRequest>();
-  const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string }[] = [];
+  const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string; group: string }[] = [];
   const deps = { pending, vault, deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => { logs.push(line); } };
   const ask = secretAsker({ pending, broadcast: event => events.push(event), publicUrl: () => "https://box.example.test", log: line => logs.push(line) });
   const post = async (route: string, body: Record<string, unknown>) => {
@@ -31,7 +31,7 @@ function world() {
     });
     return reply!;
   };
-  const card = (items: SecretAsk[]) => ask({ agentId: "ada", agentName: "Ada", group: "ask-1", items });
+  const card = (items: SecretAsk[], group = "ask-1") => ask({ agentId: "ada", agentName: "Ada", group, items });
   return { dir, vault, pending, told, logs, acts, events, ask, post, card, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -45,8 +45,8 @@ test("a card of a setting and two secrets is answered whole: the setting said, o
     ]);
     assert.deepEqual(w.events.map(event => event.id), ["AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY", "LATER_KEY"], "one event per item: the classic page draws each");
     const done = await w.post("POST /api/secrets/requests/answer", {
-      answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api" }, { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }],
-      skip: ["LATER_KEY"], note: "下周再给",
+      answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api", group: "ask-1" }, { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-1" }],
+      skip: [{ id: "LATER_KEY", group: "ask-1" }], note: "下周再给",
     });
     assert.equal(done.status, 200);
     assert.deepEqual(w.vault.list().map(secret => [secret.id, secret.grants]), [["AIMDR_COPILOT_API_KEY", [{ holder: "agent:ada", sandbox: true }]]], "the person's scope, not the agent's preselection; the setting is not stored");
@@ -68,6 +68,7 @@ test("the old one-item body still saves, for commands on this computer when that
   try {
     w.vault.setSecret({ id: "GITHUB_TOKEN", value: "FAKE-OLD-0123456789", grants: [{ holder: "principal:chris" }] });
     w.card([{ id: "GITHUB_TOKEN", kind: "secret", description: "push", use: "host", usable: { host: true, sandbox: true } }]);
+    w.pending.set("GITHUB_TOKEN", { ...w.pending.get("GITHUB_TOKEN")!, group: undefined });
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "GITHUB_TOKEN", value: "" })).status, 400);
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "NOT_ASKED", value: FAKE })).status, 404);
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "GITHUB_TOKEN", value: FAKE })).status, 200);
@@ -75,7 +76,7 @@ test("the old one-item body still saves, for commands on this computer when that
     assert.match(w.told.at(-1)!, /GITHUB_TOKEN: saved for commands on this computer — name it in `secrets` of RunOnHost or local_run/);
     // A key the person keeps to this computer, for an agent with nothing there: it is told so, plainly.
     w.card([{ id: "ONLY_HERE", kind: "secret", description: "x", use: "sandbox", usable: { host: false, sandbox: true } }]);
-    await w.post("POST /api/secrets/requests/answer", { answers: [{ id: "ONLY_HERE", value: FAKE, scope: "host" }] });
+    await w.post("POST /api/secrets/requests/answer", { answers: [{ id: "ONLY_HERE", value: FAKE, scope: "host", group: "ask-1" }] });
     assert.match(w.told.at(-1)!, /you have no such command, so you cannot use it\. Do not ask for it in the chat or a terminal/);
     // Withdrawn by the agent: gone from the page, and an answer to it is refused.
     w.card([{ id: "CHANGED_PLAN", kind: "secret", description: "x", use: "sandbox", usable: { host: false, sandbox: true } }]);
@@ -85,6 +86,101 @@ test("the old one-item body still saves, for commands on this computer when that
     assert.equal(w.events.length, events, "no event: on the classic page that event draws a card");
     assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "CHANGED_PLAN", value: FAKE })).status, 404);
     assert.deepEqual((await w.post("POST /api/secrets/requests/dismiss", { id: "CHANGED_PLAN" })).body, { dismissed: false });
+  } finally {
+    w.cleanup();
+  }
+});
+
+test("INV-2591: a delayed non-secret Save cannot answer a newer AskSecret generation for the same setting", async () => {
+  const w = world();
+  try {
+    w.card([{ id: "AIMDR_BASE_URL", kind: "value", description: "address" }], "ask-old");
+    w.card([{ id: "AIMDR_BASE_URL", kind: "value", description: "address" }], "ask-new");
+    const stale = await w.post("POST /api/secrets/requests/answer", { id: "AIMDR_BASE_URL", value: "https://old.example.test/api", group: "ask-old" });
+    assert.equal(stale.status, 409);
+    assert.equal(w.pending.get("AIMDR_BASE_URL")?.group, "ask-new");
+    assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "AIMDR_BASE_URL", value: "https://unversioned.example.test/api" })).status, 409,
+      "a group-less old client cannot answer a grouped current request");
+    assert.deepEqual(w.told, [], "the stale setting is not delivered to the agent");
+
+    const current = await w.post("POST /api/secrets/requests/answer", { id: "AIMDR_BASE_URL", value: "https://new.example.test/api", group: "ask-new" });
+    assert.equal(current.status, 200);
+    assert.match(w.told[0]!, /https:\/\/new\.example\.test\/api/);
+    assert.doesNotMatch(w.told[0]!, /old\.example\.test/);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test("INV-2591: a delayed dummy-secret Save cannot answer a newer same-key AskSecret generation", async () => {
+  const w = world();
+  try {
+    w.card([{ id: "SYNTHETIC_API_KEY", kind: "secret", description: "synthetic key" }], "ask-old");
+    w.card([{ id: "SYNTHETIC_API_KEY", kind: "secret", description: "synthetic key" }], "ask-new");
+    const stale = await w.post("POST /api/secrets/requests/answer", { id: "SYNTHETIC_API_KEY", value: FAKE, group: "ask-old" });
+    assert.equal(stale.status, 409);
+    assert.equal(w.pending.get("SYNTHETIC_API_KEY")?.group, "ask-new");
+    assert.deepEqual(w.vault.list(), [], "the stale value never reaches the vault");
+    assert.deepEqual(w.told, [], "the stale save is not delivered to the agent");
+    assert.deepEqual(w.acts, [], "a rejected generation does not create a vault administration act");
+
+    assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "SYNTHETIC_API_KEY", value: FAKE, group: "ask-new" })).status, 200);
+    assert.deepEqual(w.vault.list().map(secret => secret.id), ["SYNTHETIC_API_KEY"]);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test("INV-2591: a stale or group-less skip/dismiss cannot partially complete the current batch", async () => {
+  const w = world();
+  try {
+    w.card([
+      { id: "SYNTHETIC_API_KEY", kind: "secret", description: "current", use: "host", usable: { host: true, sandbox: true } },
+      { id: "LATER_KEY", kind: "secret", description: "later", use: "host", usable: { host: true, sandbox: true } },
+    ], "ask-current");
+    const answer = { id: "SYNTHETIC_API_KEY", value: FAKE, group: "ask-current" };
+    const unchanged = () => {
+      assert.equal(w.pending.size, 2);
+      assert.equal(w.pending.get("SYNTHETIC_API_KEY")?.group, "ask-current");
+      assert.equal(w.pending.get("LATER_KEY")?.group, "ask-current");
+      assert.deepEqual(w.vault.list(), [], "the valid answer in a refused batch never reaches the vault");
+      assert.deepEqual(w.acts, [], "a refused batch creates no vault act");
+      assert.deepEqual(w.told, [], "a refused batch is not delivered");
+    };
+
+    assert.equal((await w.post("POST /api/secrets/requests/answer", { answers: [answer], skip: [{ id: "LATER_KEY", group: "ask-old" }] })).status, 409);
+    unchanged();
+    assert.equal((await w.post("POST /api/secrets/requests/answer", { answers: [answer], skip: [{ id: "LATER_KEY" }] })).status, 409);
+    unchanged();
+    assert.equal((await w.post("POST /api/secrets/requests/dismiss", { id: "LATER_KEY", group: "ask-old" })).status, 409);
+    unchanged();
+    assert.equal((await w.post("POST /api/secrets/requests/dismiss", { id: "LATER_KEY" })).status, 409);
+    unchanged();
+
+    assert.equal((await w.post("POST /api/secrets/requests/answer", { answers: [answer], skip: [{ id: "LATER_KEY", group: "ask-current" }] })).status, 200);
+    assert.deepEqual(w.vault.list().map(secret => secret.id), ["SYNTHETIC_API_KEY"]);
+    assert.equal(w.acts.length, 1);
+    assert.equal(w.told.length, 1);
+    assert.equal(w.pending.size, 0);
+  } finally {
+    w.cleanup();
+  }
+});
+
+test("INV-2591: duplicate current saves have one vault write and one delivery", async () => {
+  const w = world();
+  try {
+    w.card([{ id: "SYNTHETIC_API_KEY", kind: "secret", description: "synthetic" }], "ask-current");
+    const body = { id: "SYNTHETIC_API_KEY", value: FAKE, group: "ask-current" };
+    const replies = await Promise.all([
+      w.post("POST /api/secrets/requests/answer", body),
+      w.post("POST /api/secrets/requests/answer", body),
+    ]);
+    assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 404]);
+    assert.equal(w.pending.size, 0);
+    assert.deepEqual(w.vault.list().map(secret => secret.id), ["SYNTHETIC_API_KEY"]);
+    assert.equal(w.acts.length, 1);
+    assert.equal(w.told.length, 1);
   } finally {
     w.cleanup();
   }

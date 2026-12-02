@@ -99,6 +99,8 @@ export const SERVER_ERRORS = {
   "err.desktop-path-unknown": ["不是桌面地址：{path}", "Not a desktop path: {path}"],
   "err.desktop-not-yours": ["这个桌面所在的沙盒只对它的成员开放，你不是成员。管理员可以把你加进来。", "This desktop is in a sandbox open only to its members, and you are not one. An admin can add you."],
   "err.desktop-not-handed-over": ["这个智能体没有交出桌面。", "No desktop is handed over for that agent."],
+  "err.request-changed": ["请求已更新；请检查最新请求。", "This request changed; check the latest request."],
+  "err.handover-changed": ["桌面交接已更新；请检查最新卡片。", "This handover changed; check the latest card."],
   "err.desktop-start-failed": ["桌面没能启动。等沙盒准备好后再试。", "Could not start the desktop. Retry when the sandbox is ready."],
   "err.watchdog-query-failed": ["查询 xwatchdog 失败：{detail}", "Failed to query xwatchdog: {detail}"],
   "err.browse-outside-work": ["只能浏览{dir}及其下级目录。", "Only {dir} and below can be browsed."],

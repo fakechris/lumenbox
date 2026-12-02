@@ -5,19 +5,20 @@
  *   item, and the chat the agent was driven from is told what is asked and where to fill it in — as words, with no field
  *   and no button, because a secret is never collected in a chat (a card whose reply could carry a value would invite
  *   one). A setting is pointed to the same place: one card, one place to answer it.
- * - The answer: `POST /api/secrets/requests/answer` takes one item (`{id, value}`, as before) or a card (`{answers:
- *   [{id, value, scope}], skip: [id], note}`). Each saved secret is an administration act, named with where it may be
- *   used — never with its value.
+ * - The answer: `POST /api/secrets/requests/answer` takes one item (`{id, value, group}`) or a card (`{answers:
+ *   [{id, value, group, scope}], skip: [{id, group}], note}`). A group-less body remains valid for legacy requests without a
+ *   group. Each saved secret is an administration act, named with where it may be used — never with its value.
  */
 
 import { type A2uiMessage, SHOW_UI_CATALOG_ID } from "../host/show-ui-catalog.ts";
 import type { AskSecretCall } from "../host/ask-secret-tool.ts";
 import type { SecretUse } from "../host/vault.ts";
 import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, answerSecrets, dismissSecret, withdrawSecrets } from "./secret-requests.ts";
+import { apiError } from "./api-error.ts";
 
 export interface SecretAskerDeps {
   pending: Map<string, SecretRequest>;
-  broadcast(event: { type: "secret_requested"; agentId: string; agentName: string; id: string; description: string }): void;
+  broadcast(event: { type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string }): void;
   /** The chat door that drove the agent, when there is one; undefined when nobody is there. */
   toChat?(input: { agentId: string; agentName: string; conversation?: string; principalId?: string; surfaceId: string; title: string; messages: A2uiMessage[] }): string | undefined;
   publicUrl(): string | undefined;
@@ -66,7 +67,7 @@ export function secretAsker(deps: SecretAskerDeps): (input: AskSecretCall) => st
     }));
     for (const row of rows) {
       deps.pending.set(row.id, row); // the same agent asking for the same name again replaces what was waiting
-      deps.broadcast({ type: "secret_requested", agentId: row.agentId, agentName: row.agentName, id: row.id, description: row.description });
+      deps.broadcast({ type: "secret_requested", agentId: row.agentId, agentName: row.agentName, id: row.id, group: input.group, description: row.description });
     }
     const notice = chatNotice(input.agentName, rows, deps.publicUrl());
     const chat = deps.toChat?.({ agentId: input.agentId, agentName: input.agentName, ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
@@ -102,20 +103,34 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
   if (context.refusedAdmin()) return true;
   const body = await context.body();
   if (route === "POST /api/secrets/requests/dismiss") {
-    context.send(200, { dismissed: dismissSecret(deps, String(body.id ?? ""), context.by) });
+    const id = String(body.id ?? ""), group = typeof body.group === "string" ? body.group : undefined;
+    const current = deps.pending.get(id);
+    if (current !== undefined && current.group !== group) { context.send(409, { ...apiError("request-changed"), id }); return true; }
+    context.send(200, { dismissed: dismissSecret(deps, id, context.by) });
     return true;
   }
   const answerOf = (raw: Record<string, unknown> | undefined): SecretAnswer => {
     const scope = scopeOf(raw?.scope);
-    return { id: String(raw?.id ?? ""), value: typeof raw?.value === "string" ? raw.value : "", ...(scope !== undefined ? { scope } : {}) };
+    const group = typeof raw?.group === "string" ? raw.group : undefined;
+    return { id: String(raw?.id ?? ""), value: typeof raw?.value === "string" ? raw.value : "", ...(group !== undefined ? { group } : {}), ...(scope !== undefined ? { scope } : {}) };
   };
   const answers: SecretAnswer[] = Array.isArray(body.answers) ? (body.answers as Record<string, unknown>[]).map(answerOf) : body.id !== undefined ? [answerOf(body)] : [];
-  const skipped = Array.isArray(body.skip) ? body.skip.map(String) : [];
-  const first = answers[0]?.id ?? skipped[0] ?? "";
+  const skipped = Array.isArray(body.skip) ? body.skip.map(item => {
+    const raw = typeof item === "object" && item !== null ? item as Record<string, unknown> : undefined;
+    const group = typeof raw?.group === "string" ? raw.group : undefined;
+    return { id: String(raw?.id ?? item ?? ""), ...(group !== undefined ? { group } : {}) };
+  }) : [];
+  const first = answers[0]?.id ?? skipped[0]?.id ?? "";
   if (answers.length === 0 && skipped.length === 0) { context.send(400, context.valueRequired()); return true; }
   if (answers.some(answer => answer.value === "")) { context.send(400, context.valueRequired()); return true; }
-  // The act first, for every value that would go to the vault (an unknown name too: a refusal after a written line is
-  // safe, a store before one is not); named with where it may be used, never with the value.
+  const changed = [...answers, ...skipped].find(reference => {
+    const current = deps.pending.get(reference.id);
+    return current !== undefined && current.group !== reference.group;
+  });
+  if (changed !== undefined) { context.send(409, { ...apiError("request-changed"), id: changed.id }); return true; }
+  const missing = [...answers, ...skipped].find(reference => !deps.pending.has(reference.id));
+  if (missing !== undefined) { context.send(404, context.notPending(missing.id)); return true; }
+  // Record the act first for every pending secret: refusal before a written line is safe, a store before one is not.
   const acts = answers
     .filter(answer => deps.pending.get(answer.id)?.kind !== "value")
     .map(answer => {
