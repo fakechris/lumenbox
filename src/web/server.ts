@@ -5858,8 +5858,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           return;
         }
 
-        // Every thread an agent has, so the page can offer a switcher. The team room
-        // is always first; the rest are outside chats, newest activity first.
+        // Threads for the page switcher: team room first; outside chats by newest activity.
         if (route === "GET /api/conversations") {
           const id = url.searchParams.get("agent") ?? "";
           if (!registry.has(id)) {
