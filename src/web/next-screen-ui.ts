@@ -119,7 +119,7 @@ function previewBlock() {
   back.addEventListener("click", function () { selectScreenFile(""); renderScreen(); });
   box.appendChild(back);
   if (screen2.previewError) {
-    box.appendChild(el("p", "why file-error", screen2.previewError));
+    box.appendChild(el("p", "why", screen2.previewError));
     if (screen2.previewFailure !== "file-not-found") {
       var retry = el("button", "act", t("ui.next.screen.retryFile"));
       retry.addEventListener("click", function () {
@@ -220,7 +220,7 @@ function filesBlock() {
       var errorUp = filesParentButton();
       if (errorUp) box.appendChild(errorUp);
     }
-    box.appendChild(el("p", "why file-error", screen2.error));
+    box.appendChild(el("p", "why", screen2.error));
     if (screen2.errorCode !== "file-not-found") {
       var retryFiles = el("button", "act", t("ui.next.screen.retryFile"));
       retryFiles.addEventListener("click", function () { loadFiles(screen2.dir, !!screen2.preview); });
