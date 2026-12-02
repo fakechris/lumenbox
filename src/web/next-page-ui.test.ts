@@ -1736,7 +1736,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
       markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -1862,6 +1862,40 @@ test("sandbox file links open in the current conversation's Files pane with rend
   traverseView = traverseOnly.ui.filesBlock() as FakeNode;
   assert.equal(find(traverseView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back retains the listing error");
   assert.ok(find(traverseView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back exposes Up to a readable parent");
+  const readablePdf = makeHarness();
+  readablePdf.ui.openSandboxFile("/work/private-47/readable-47.pdf");
+  readablePdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  let readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
+  assert.equal(readablePdf.contents.length, 1, "a PDF behind a non-listable parent is read before actions are offered");
+  assert.equal(find(readablePdfView, item => item.cls === "acts"), undefined, "a traversable PDF has no actions while its read is pending");
+  readablePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  await settle();
+  readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
+  assert.ok(find(readablePdfView, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=0")), "a readable PDF can still be opened");
+  assert.ok(find(readablePdfView, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "a readable PDF can still be downloaded");
+  const deniedPdf = makeHarness();
+  deniedPdf.ui.openSandboxFile("/work/private-47/denied-47.pdf");
+  deniedPdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  let deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(deniedPdf.contents.length, 1, "the PDF read is checked even when its parent cannot be listed");
+  assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "an unreadable PDF has no actions while its read is pending");
+  deniedPdf.contents[0]!.resolve({ ok: false, status: 403, text: async () => JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+  await settle();
+  deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(deniedPdf.screen2.previewFailure, "file-access-denied");
+  assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "a denied PDF has no Open or Download action");
+  assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied");
+  assert.ok(find(deniedPdfView, item => item.text === "ui.next.screen.retryFile"), "a denied PDF can be retried after permission is restored");
+  find(deniedPdfView, item => item.tag === "button" && item.text.includes("denied-47.pdf"))!.events.click!();
+  deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back restores the parent listing error");
+  assert.ok(find(deniedPdfView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back retains Up recovery for the denied parent listing");
   page.ui.selectScreenFile("/work/reports/photo-47.png");
   shown = page.ui.previewBlock() as FakeNode;
   assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
@@ -1902,6 +1936,11 @@ test("sandbox file links open in the current conversation's Files pane with rend
   assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.retryFile"), undefined, "a fixed size limit is not recoverable by retrying");
   assert.equal(find(tooLargeView, item => item.cls === "acts"), undefined, "an oversized unreadable preview has no file actions");
   const binary = makeHarness(); binary.screen2.box = "box-a"; binary.screen2.preview = "/work/reports/archive-47.zip";
+  shown = binary.ui.previewBlock() as FakeNode;
+  assert.equal(binary.contents.length, 1, "normal binary actions wait for a successful read");
+  assert.equal(find(shown, item => item.cls === "acts"), undefined);
+  binary.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  await settle();
   shown = binary.ui.previewBlock() as FakeNode;
   assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "normal binary downloads remain available");
 

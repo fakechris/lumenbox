@@ -559,6 +559,8 @@ export const STEPS = [
       c.deletedFolderPath = `${root}/examples/deleted-folder-778d/file.md`;
       c.workBrowsingPath = `${root}/examples/legacy-47/notes.md`;
       c.traversePath = `${root}/traverse-only-47/readable.txt`;
+      c.traversePdfPath = `${root}/traverse-only-47/readable-47.pdf`;
+      c.deniedPdfPath = `${root}/traverse-only-47/denied-47.pdf`;
       c.largeFilePath = `${root}/examples/demo/large-47.md`;
       c.workspaceAgent = await c.page.evaluate(() => chat.agentId);
       const externalReference = "https://example.test/reference";
@@ -749,6 +751,8 @@ export const STEPS = [
 
       c.traverseListingIntercepted = false;
       c.traverseFileIntercepted = false;
+      c.traversePdfReadIntercepted = false;
+      c.deniedPdfReadIntercepted = false;
       const allowTraverseOnlyRead = async route => {
         const request = new URL(route.request().url());
         const parent = c.traversePath.slice(0, c.traversePath.lastIndexOf("/"));
@@ -758,6 +762,12 @@ export const STEPS = [
         } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePath) {
           c.traverseFileIntercepted = true;
           await route.fulfill({ status: 200, contentType: "text/plain", body: "Readable through execute-only parent" });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePdfPath) {
+          c.traversePdfReadIntercepted = true;
+          await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\\nreadable test artifact" });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deniedPdfPath) {
+          c.deniedPdfReadIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
         } else await route.continue();
       };
       await c.page.route("**/api/**", allowTraverseOnlyRead);
@@ -772,6 +782,23 @@ export const STEPS = [
         await c.page.locator("#screen-body .files button.file").first().click();
         await until(c.page, async () => c.page.evaluate(root => screen2.dir === root && !screen2.error && !screen2.loading, root), 10000, 100);
         c.traverseReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && !screen2.error, root);
+
+        await c.page.evaluate(path => window.openSandboxFile(path), c.traversePdfPath);
+        await until(c.page, async () => c.page.evaluate(path => screen2.preview === path && screen2.previewReady && !screen2.previewLoading, c.traversePdfPath), 15000, 100);
+        c.traversePdfActions = await c.page.locator("#screen-body .files .acts a").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+
+        await c.page.evaluate(path => window.openSandboxFile(path), c.deniedPdfPath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied" && !screen2.previewLoading), 15000, 100);
+        c.deniedPdfFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.deniedPdfError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.deniedPdfActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        c.deniedPdfRetry = await c.page.locator("#screen-body .files button.act").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+        c.deniedPdfBackErrorCode = await c.page.evaluate(() => screen2.errorCode);
+        c.deniedPdfUpCount = await c.page.locator("#screen-body .files button.file").count();
       } finally {
         await c.page.unroute("**/api/**", allowTraverseOnlyRead);
       }
@@ -874,6 +901,8 @@ export const STEPS = [
       ...want(c.unreadableFileIntercepted && c.accessDeniedFailure === "file-access-denied" && c.accessDeniedActions === 0 && !String(c.accessDeniedError).includes("/fs/download"), "an unreadable file did not show a safe permission error without preview actions"),
       ...want(c.workBrowsingListingIntercepted && c.workBrowsingCode === "work-browsing-needs-update" && c.workBrowsingError === (c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder."), `a running old Box's version requirement was not preserved: ${JSON.stringify({ code: c.workBrowsingCode, error: c.workBrowsingError })}`),
       ...want(c.traverseListingIntercepted && c.traverseFileIntercepted && c.traversePreviewText === "Readable through execute-only parent" && c.traverseBackErrorCode === "file-access-denied" && c.traverseUpCount > 0 && c.traverseReturnedToRoot, `a readable artifact behind a traverse-only parent was blocked or lost its listing recovery: ${JSON.stringify({ listing: c.traverseListingIntercepted, read: c.traverseFileIntercepted, text: c.traversePreviewText, error: c.traverseBackErrorCode, up: c.traverseUpCount, returned: c.traverseReturnedToRoot })}`),
+      ...want(c.traversePdfReadIntercepted && c.traversePdfActions === 2, `a readable PDF behind a traverse-only parent did not become actionable after its read: ${JSON.stringify({ read: c.traversePdfReadIntercepted, actions: c.traversePdfActions })}`),
+      ...want(c.deniedPdfReadIntercepted && c.deniedPdfFailure === "file-access-denied" && c.deniedPdfError === c.t("ui.next.screen.fileAccessDenied") && c.deniedPdfActions === 0 && c.deniedPdfRetry === 1 && c.deniedPdfBackErrorCode === "file-access-denied" && c.deniedPdfUpCount > 0, `an unreadable PDF behind a traverse-only parent exposed actions or lost recovery: ${JSON.stringify({ read: c.deniedPdfReadIntercepted, failure: c.deniedPdfFailure, error: c.deniedPdfError, actions: c.deniedPdfActions, retry: c.deniedPdfRetry, backError: c.deniedPdfBackErrorCode, up: c.deniedPdfUpCount })}`),
       ...want(c.largeFileIntercepted && c.largeFileFailure === "file-too-large" && c.largeFileError === c.t("ui.next.screen.fileTooLarge") && c.largeFileActions === 0 && c.largeFileBackCount > 0 && c.largeFileReturned, `an oversized artifact lost its actionable limit guidance or Back recovery: ${JSON.stringify({ intercepted: c.largeFileIntercepted, failure: c.largeFileFailure, error: c.largeFileError, actions: c.largeFileActions, back: c.largeFileBackCount, returned: c.largeFileReturned })}`),
       ...want(c.offlinePreviewAttempts >= 2 && c.offlinePreviewActions === 0 && !String(c.offlinePreviewError).includes("effect is unknown"), "an unavailable preview lacked a retry or still exposed invalid actions"),
       ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "", "a stale file response changed the current Box panel"),

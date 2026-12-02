@@ -229,7 +229,33 @@ function previewBlock() {
       } else { var shown = el("pre", "raw"); shown.textContent = screen2.text; box.appendChild(shown); }
     }
   } else {
-    appendActions(false);
+    var boxId = screen2.box, previewRequest = screen2.previewRequest;
+    var currentFile = function () { return screen2.preview === path && screen2.box === boxId && screenBox() === boxId && screen2.previewRequest === previewRequest; };
+    if (screen2.previewReady) appendActions(false);
+    else {
+      if (!screen2.previewLoading) {
+        screen2.previewLoading = true;
+        fetch(href, { headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (response) {
+          if (response.ok) return response.blob();
+          return response.text().then(function (text) {
+            var body; try { body = JSON.parse(text); } catch (error) {}
+            var problem = new Error(body && body.error ? body.error : String(response.status));
+            problem.code = body && body.code || fileResponseCode(response.status);
+            problem.status = response.status; throw problem;
+          });
+        }).then(function () {
+          if (!currentFile()) return;
+          screen2.previewLoading = false; screen2.previewReady = true; renderScreen();
+        }).catch(function (error) {
+          if (!currentFile()) return;
+          var code = error && error.code || fileResponseCode(error && error.status);
+          if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
+          screen2.previewLoading = false; screen2.previewFailure = code;
+          screen2.previewError = fileErrorText(code, error && error.status, error instanceof TypeError ? t("ui.next.screen.fileUnavailable") : error && error.message); renderScreen();
+        });
+      }
+      box.appendChild(el("p", "why", t("ui.next.auto.reading")));
+    }
     box.appendChild(el("p", "why", t("ui.next.screen.noPreview")));
   }
   if (screen2.previewTruncated) box.appendChild(el("p", "why", t("ui.next.screen.previewTruncated")));
