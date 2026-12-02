@@ -251,7 +251,7 @@ export async function cancelForkById(
     ].join("; "));
   }
   const childFork = deps.pendingWork?.forks?.get(target.id);
-  const hasEarlierTurn = childFork?.steps.some(step => step.event === "fork.waiting" || step.event === "fork.resumed" || (step.event === "fork.reported" && step.status !== "done")) === true;
+  const hasEarlierTurn = childFork?.steps.some(step => step.event === "fork.resumed" || (step.event === "fork.reported" && step.status !== "done")) === true;
   if (!wasActive && !foundTargetJob) return failUnconfirmed("there is no active turn or durable child-job record to verify after restart");
   if (hasEarlierTurn) return failUnconfirmed("this fork has prior turns but no durable child-job ownership record");
   const wt = managedWorktreeForFork(deps, target.id);

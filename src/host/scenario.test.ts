@@ -2230,27 +2230,30 @@ test("an explore fork is not offered a shell capability", async () => {
   }
 });
 
-test("cancelling a running fork wakes its parent after the child turn terminates (INV-2616)", async () => {
+test("cancelling an approval-waiting fork wakes its parent after the child turn terminates (INV-2616)", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-scenario-"));
   const workAttention = new WorkAttention();
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  const policy = new PolicyGate({
+    path: join(root, "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["read_file"], approvalRequiredCommands: [] },
+  });
   let frontId = "";
   let childConversation = "";
-  let childScriptStarted = false;
   let childTurnFinished = false;
   let parentSawCancellation = false;
   let cancellationArrivedAfterTerminal = false;
   let forkCalls = 0;
-  let releaseChildTurn: (() => void) | undefined;
-  const childTurnGate = new Promise<void>(resolve => { releaseChildTurn = resolve; });
   let cancellationRuntime: { box: NonNullable<Parameters<typeof cancelForkById>[0]["box"]>; jobWatch: JobWatch } | undefined;
 
   const episode = await runEpisode({
     team: [{ name: "Mia" }],
     says: [],
+    files: { "/home/box/work/status.txt": "ready" },
     workAttention,
     pendingWork,
+    policy,
     jobWatch: ({ box }) => {
       const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
       cancellationRuntime = { box, jobWatch };
@@ -2259,13 +2262,9 @@ test("cancelling a running fork wakes its parent after the child turn terminates
     onBusEvent: event => {
       if (event.type === "turn_finished" && event.conversation === childConversation) childTurnFinished = true;
     },
-    script: async ({ system, messages }) => {
+    script: ({ system, messages }) => {
       const serialized = JSON.stringify(messages);
-      if (/You are a fork/.test(system)) {
-        childScriptStarted = true;
-        await childTurnGate;
-        return { say: "The child turn was cancelled." };
-      }
+      if (/You are a fork/.test(system)) return { call: "read_file", input: { path: "/home/box/work/status.txt" } };
       if (/cancelled and will not continue/.test(serialized)) {
         parentSawCancellation = true;
         cancellationArrivedAfterTerminal = childTurnFinished;
@@ -2284,11 +2283,10 @@ test("cancelling a running fork wakes its parent after the child turn terminates
       childConversation = child.child;
       assert.equal(workAttention.get(id, "main")?.status, "waiting", "the parent initially waits on the active child");
 
-      const childStartDeadline = Date.now() + 5_000;
-      while (!childScriptStarted && Date.now() < childStartDeadline) await new Promise(resolve => setTimeout(resolve, 10));
-      assert.equal(childScriptStarted, true, "the child turn is active before cancellation");
+      const approvalDeadline = Date.now() + 5_000;
+      while (policy.pending().length === 0 && Date.now() < approvalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(policy.pending().length, 1, "the child is waiting on parent approval before cancellation");
       assert.ok(cancellationRuntime);
-      releaseChildTurn?.();
       const stopped = await cancelForkById(
         { agent: { id }, bus, pendingWork, ...cancellationRuntime } as Parameters<typeof cancelForkById>[0],
         child.id,
@@ -2300,6 +2298,7 @@ test("cancelling a running fork wakes its parent after the child turn terminates
       const terminalDeadline = Date.now() + 5_000;
       while (!childTurnFinished && Date.now() < terminalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(childTurnFinished, true, "wait for the child's actual terminal turn event");
+      assert.equal(policy.pending().length, 0, "cancellation clears the child's pending approval");
       assert.equal(pendingWork.forks!.get(child.id)?.status, "cancelled");
       assert.equal(pendingWork.open().length, 0, "the pending-work record is aborted");
 
@@ -2315,7 +2314,6 @@ test("cancelling a running fork wakes its parent after the child turn terminates
     assert.equal(workAttention.get(frontId, "main")?.status, "answered", "the parent work settles instead of remaining waiting");
     assert.match(episode.score.said.map(item => item.text).join("\n"), /cancelled worker is terminal/);
   } finally {
-    releaseChildTurn?.();
     episode.cleanup();
     rmSync(root, { recursive: true, force: true });
   }
