@@ -528,8 +528,9 @@ function notifyParentOfSandboxConfiguration(context: ToolContext, configuration:
     "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
     "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.";
   const key = `${context.agent.id}\0${fork.id}`;
-  FORK_CONFIGURATION_NOTICES.get(key)?.push(notice);
-  context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
+  const collector = FORK_CONFIGURATION_NOTICES.get(key);
+  if (collector !== undefined) collector.push(notice);
+  else context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
   return true;
 }
 

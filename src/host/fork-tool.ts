@@ -522,7 +522,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   try {
     outcome = await Promise.race([all, woken]);
   } catch (error) {
-    for (const collect of configurationNoticeCollectors) collect?.();
+    const notices = configurationNoticeCollectors.flatMap(collect => collect?.() ?? []);
+    for (const notice of notices) context.bus.deliverSystem(context.agent.id, notice, parent, context.work);
     throw error;
   } finally {
     unsubscribe();
