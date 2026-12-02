@@ -81,7 +81,7 @@ async function answer(body: { messages: { role: string; content: unknown }[] }):
   const taskOf = (words: string) => tasks.find(task => task.title.startsWith(words.slice(0, 8)))?.id;
   // The tags of the calls made since (walk-script.mjs `call`), read off the assistant's turns after the message.
   const done = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_use")
-    .map(b => /^w-([a-z]+)-/.exec(String(b.id))?.[1] ?? "");
+    .map(b => /^w-([a-z]+(?:-[a-z]+)*)-/.exec(String(b.id))?.[1] ?? "");
   // What the tools answered since, so a reply can say what it read (a file given in the conversation, INV-2492).
   const seen = msgs.slice(i + 1).flatMap(m => (Array.isArray(m.content) ? m.content as Block[] : [])).filter(b => b.type === "tool_result").map(b => textOf(b.content)).join("\n");
   return reply(lang, said, { rounds, done, taskOf, seen }) as Block[];

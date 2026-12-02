@@ -236,6 +236,7 @@ export const STEPS = [
       if (!(await topic.locator(".topic-body").count())) await topic.locator(".topic-foot button").click();
       const card = topic.locator(".ask[data-question-id]").last(); await card.waitFor({ state: "visible", timeout: 15000 });
       c.inlineTopicQuestionId = await card.getAttribute("data-question-id");
+      c.inlineAskCount = await topic.locator(".ask[data-question-id]").count();
       await card.locator(".question-answer textarea").fill(c.w.askTopicAnswer);
       await card.locator(".question-answer button").click(); c.said.push(c.w.askTopicAnswer);
       c.inlineQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
@@ -246,6 +247,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(Boolean(c.inlineTopicQuestionId), "the inline topic did not expose its stable question id"),
+      ...want(c.inlineAskCount === 1, `the inline scripted turn repeated AskUser (${c.inlineAskCount} cards)`),
       ...want(c.inlineQuestionCleared, "the inline non-main answer was not accepted for its own question"),
       ...want(inc(c.inlineTopicAnswerText, c.w.askTopicAnswer) && inc(c.inlineTopicAnswerText, c.s.topicRegionDone), `the inline topic omits its answer or Ada reply: ${JSON.stringify(c.inlineTopicAnswerText)}`),
     ],
