@@ -31,8 +31,11 @@ test("classic AskSecret cards distinguish and submit the request generation (INV
   assert.match(APP_HTML, /post\("\/api\/secrets\/requests\/dismiss", \{ id: item\.id, group: item\.group \}\)/);
   assert.match(APP_HTML, /var key = secretCardKey\(r\.id, r\.group\);[\s\S]{0,200}showCard\(key, \{ card: "secret"/);
   assert.match(APP_HTML, /showCard\(secretCardKey\(e\.id, e\.group\)/);
-  assert.match(APP_HTML, /response\.status === 409[\s\S]{0,160}feed\("This request changed; check the latest card\."/);
   const secretActions = APP_HTML.slice(APP_HTML.indexOf('if (t.getAttribute("data-secret-save"))'), APP_HTML.indexOf('if (t.getAttribute("data-handback"))'));
+  assert.ok(secretActions.includes('feedActionError("save", true)'), "Save changes are reported with the action name");
+  assert.equal(secretActions.match(/feedActionError\("save", false\)/g)?.length, 2, "ordinary HTTP and network Save failures are reported with the action name");
+  assert.ok(secretActions.includes('feedActionError("dismiss", true)'), "Dismiss changes are reported with the action name");
+  assert.equal(secretActions.match(/feedActionError\("dismiss", false\)/g)?.length, 2, "ordinary HTTP and network Dismiss failures are reported with the action name");
   assert.doesNotMatch(secretActions, /field\.value = value/, "a failed old Save never copies its captured value into a card");
   assert.match(secretActions, /post\("\/api\/secrets\/requests\/answer"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
   assert.match(secretActions, /post\("\/api\/secrets\/requests\/dismiss"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
@@ -46,7 +49,8 @@ test("classic Hand back cards distinguish and submit the handover generation (IN
   assert.match(APP_HTML, /post\("\/api\/handover\/back", \{ agent: item\.agentId, id: item\.handoverId \}\)/);
   assert.match(APP_HTML, /var key = handoverCardKey\(h\.agentId, h\.id\);[\s\S]{0,120}showCard\(key, handoverCard\(h, h\.desktopPath\)\)/);
   assert.match(APP_HTML, /showCard\(handoverCardKey\(e\.agentId, e\.id\), handoverCard\(e,/);
-  assert.match(APP_HTML, /response\.status === 409[\s\S]{0,160}feed\("This request changed; check the latest card\."/);
+  assert.ok(APP_HTML.includes('feedActionError("handback", true)'), "Hand back changes are reported with the action name");
+  assert.equal(APP_HTML.match(/feedActionError\("handback", false\)/g)?.length, 2, "ordinary HTTP and network Hand back failures are reported with the action name");
   assert.match(APP_HTML, /post\("\/api\/handover\/back"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
 });
 

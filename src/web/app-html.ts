@@ -4176,25 +4176,25 @@ function drawItem(item) {
         if (!value) { field && field.focus(); return; }
         t.disabled = true;
         post("/api/secrets/requests/answer", { id: item.id, value: value, group: item.group }).then(function (response) {
-          if (!response.ok) { if (response.status === 409) { if (field) field.value = ""; feed("{{ui.app.request-changed}}", "err"); } else { t.disabled = false; feed("{{ui.app.failed}}", "err"); } return refreshPolicy(); }
+          if (!response.ok) { if (response.status === 409) { if (field) field.value = ""; feedActionError("save", true); } else { t.disabled = false; feedActionError("save", false); } return refreshPolicy(); }
           if (field) field.value = ""; settleCard(item.key, "{{ui.app.saved-to-the-vault}}");
-        }).catch(function () { if (item.state === "pending") { t.disabled = false; feed("{{ui.app.failed}}", "err"); } });
+        }).catch(function () { if (item.state === "pending") { t.disabled = false; feedActionError("save", false); } });
         return;
       }
       if (t.getAttribute("data-secret-dismiss")) {
         t.disabled = true;
         post("/api/secrets/requests/dismiss", { id: item.id, group: item.group }).then(function (response) {
-          if (!response.ok) { if (response.status === 409) feed("{{ui.app.request-changed}}", "err"); else { t.disabled = false; feed("{{ui.app.failed}}", "err"); } return refreshPolicy(); }
+          if (!response.ok) { if (response.status === 409) feedActionError("dismiss", true); else { t.disabled = false; feedActionError("dismiss", false); } return refreshPolicy(); }
           settleCard(item.key, "{{ui.app.dismissed-without-saving}}");
-        }).catch(function () { if (item.state === "pending") { t.disabled = false; feed("{{ui.app.failed}}", "err"); } });
+        }).catch(function () { if (item.state === "pending") { t.disabled = false; feedActionError("dismiss", false); } });
         return;
       }
       if (t.getAttribute("data-handback")) {
         t.disabled = true;
         post("/api/handover/back", { agent: item.agentId, id: item.handoverId }).then(function (response) {
-          if (!response.ok) { if (response.status === 409) feed("{{ui.app.request-changed}}", "err"); else { t.disabled = false; feed("{{ui.app.failed}}", "err"); } return refreshPolicy(); }
+          if (!response.ok) { if (response.status === 409) feedActionError("handback", true); else { t.disabled = false; feedActionError("handback", false); } return refreshPolicy(); }
           settleCard(item.key, "{{ui.app.handed-back-the-agent-looks}}");
-        }).catch(function () { if (item.state === "pending") { t.disabled = false; feed("{{ui.app.failed}}", "err"); } });
+        }).catch(function () { if (item.state === "pending") { t.disabled = false; feedActionError("handback", false); } });
       }
     });
     return div;
