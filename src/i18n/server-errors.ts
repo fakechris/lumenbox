@@ -90,6 +90,7 @@ export const SERVER_ERRORS = {
   "err.box-not-running": ["沙盒没有在运行。", "The sandbox is not running."],
   "err.file-not-found": ["这个文件不存在或已被移除。返回文件列表并选择其他文件，或请智能体重新生成。", "This file is missing or was removed. Go back to Files and choose another file, or ask the agent to recreate it."],
   "err.file-access-denied": ["沙盒不允许读取这个文件。返回文件列表，或请管理员恢复读取权限。", "The sandbox does not allow reading this file. Go back to Files or ask its owner to restore access."],
+  "err.file-too-large": ["文件超过沙盒文件交接大小限制。请压缩归档或拆分为更小的部分，再让智能体提供。", "The file exceeds the sandbox handoff size limit. Archive/compress it or split it into smaller parts, then ask the agent to share those."],
   "err.file-unavailable": ["无法连接到沙盒。检查或启动沙盒后重试。", "The sandbox could not be reached. Check or start it, then retry."],
   "err.file-read-failed": ["无法读取这个文件。返回文件列表或重试。", "This file could not be read. Return to Files or try again."],
   "err.no-box": ["没有接入的沙盒。", "No sandbox is connected."],

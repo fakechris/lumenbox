@@ -1892,6 +1892,15 @@ test("sandbox file links open in the current conversation's Files pane with rend
     assert.equal(unreadable.image.screen2.previewFailure, code);
     assert.equal(find(unreadable.shown, item => item.tag === "a" || item.cls === "acts"), undefined, code + " image has no Download or Open action");
   }
+  const tooLarge = makeHarness(); tooLarge.screen2.box = "box-a"; tooLarge.ui.selectScreenFile("/work/reports/large-47.md");
+  tooLarge.ui.previewBlock();
+  tooLarge.contents[0]!.resolve({ ok: false, status: 413, text: async () => JSON.stringify({ code: "file-too-large", error: "Archive or split this file before previewing it." }) });
+  await settle();
+  const tooLargeView = tooLarge.ui.previewBlock() as FakeNode;
+  assert.equal(tooLarge.screen2.previewFailure, "file-too-large");
+  assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.fileTooLarge")?.text, "ui.next.screen.fileTooLarge");
+  assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.retryFile"), undefined, "a fixed size limit is not recoverable by retrying");
+  assert.equal(find(tooLargeView, item => item.cls === "acts"), undefined, "an oversized unreadable preview has no file actions");
   const binary = makeHarness(); binary.screen2.box = "box-a"; binary.screen2.preview = "/work/reports/archive-47.zip";
   shown = binary.ui.previewBlock() as FakeNode;
   assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "normal binary downloads remain available");

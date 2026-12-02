@@ -109,6 +109,7 @@ test("Files lists and downloads from the requested box for its members only", as
     await failedDownload(500, "file not found", 404, "file-not-found");
     await failedDownload(500, `EACCES: permission denied, open '${work}/private.md'`, 403, "file-access-denied");
     await failedDownload(503, "box unavailable", 503, "file-unavailable");
+    await failedDownload(500, `${work}/large.md is 10485761 bytes, over the 10485760-byte limit for handing a file over. Archive it or split it, and say which part is which.`, 413, "file-too-large");
     await failedDownload(500, "unexpected daemon failure", 500, "file-read-failed");
   } finally {
     stop?.();

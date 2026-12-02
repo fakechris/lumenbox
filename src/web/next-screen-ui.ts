@@ -107,11 +107,20 @@ function previewKind(name) {
 
 function fileErrorText(code, status, fallback) {
   if (code === "work-browsing-needs-update") return fallback || t("ui.next.screen.previewFailed");
+  if (code === "file-too-large" || status === 413) return t("ui.next.screen.fileTooLarge");
   if (code === "file-not-found" || status === 404) return t("ui.next.screen.fileNotFound");
   if (code === "file-access-denied" || status === 403) return t("ui.next.screen.fileAccessDenied");
   if (code === "file-unavailable" || code === "box-unavailable" || code === "box-not-running" || status === 503) return t("ui.next.screen.fileUnavailable");
   if (code === "file-read-failed") return t("ui.next.screen.previewFailed");
   return fallback || t("ui.next.screen.previewFailed");
+}
+
+function fileResponseCode(status) {
+  if (status === 404) return "file-not-found";
+  if (status === 403) return "file-access-denied";
+  if (status === 413) return "file-too-large";
+  if (status === 503) return "file-unavailable";
+  return "";
 }
 
 /** One file, looked at in place: what it holds when that can be shown, and always the way back. */
@@ -125,7 +134,7 @@ function previewBlock() {
     if (screen2.previewFailure === "file-render-failed") {
       var download = el("a", "act", t("ui.next.template.download"));
       download.href = href + "&download=1"; acts.appendChild(download); box.appendChild(acts);
-    } else if (screen2.previewFailure !== "file-not-found") {
+    } else if (screen2.previewFailure !== "file-not-found" && screen2.previewFailure !== "file-too-large") {
       var retry = el("button", "act", t("ui.next.screen.retryFile"));
       retry.addEventListener("click", function () {
         screen2.previewRequest++; screen2.previewLoading = false; screen2.previewReady = false;
@@ -163,7 +172,7 @@ function previewBlock() {
         return response.text().then(function (text) {
           var body; try { body = JSON.parse(text); } catch (error) {}
           var problem = new Error(body && body.error ? body.error : String(response.status));
-          problem.code = body && body.code || (response.status === 404 ? "file-not-found" : response.status === 403 ? "file-access-denied" : response.status === 503 ? "file-unavailable" : "");
+          problem.code = body && body.code || fileResponseCode(response.status);
           problem.status = response.status; throw problem;
         });
       }).catch(function (error) {
@@ -171,6 +180,7 @@ function previewBlock() {
         var code = error && error.code;
         if (!code && error && error.status === 404) code = "file-not-found";
         else if (!code && error && error.status === 403) code = "file-access-denied";
+        else if (!code && error && error.status === 413) code = "file-too-large";
         else if (!code && error && error.status === 503) code = "file-unavailable";
         else if (!code) code = error instanceof TypeError ? "file-unavailable" : "file-read-failed";
         screen2.previewFailure = code;
@@ -191,7 +201,7 @@ function previewBlock() {
             if (!response.ok) {
               var body; try { body = JSON.parse(text); } catch (error) {}
               var problem = new Error(body && body.error ? body.error : String(response.status));
-              problem.code = body && body.code || (response.status === 404 ? "file-not-found" : response.status === 403 ? "file-access-denied" : response.status === 503 ? "file-unavailable" : "");
+              problem.code = body && body.code || fileResponseCode(response.status);
               problem.status = response.status; throw problem;
             }
             return text;

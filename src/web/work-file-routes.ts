@@ -4,8 +4,11 @@ import { BoxError } from "../box/client.ts";
 import type { BoxClient } from "../box/client.ts";
 import { apiError } from "./api-error.ts";
 
-function fileReadFailure(error: unknown): { status: number; code: "file-not-found" | "file-access-denied" | "file-unavailable" | "file-read-failed" } {
+function fileReadFailure(error: unknown): { status: number; code: "file-not-found" | "file-access-denied" | "file-unavailable" | "file-too-large" | "file-read-failed" } {
   const message = error instanceof Error ? error.message : String(error);
+  if (/over the \d+-byte limit for handing a file over/i.test(message)) {
+    return { status: 413, code: "file-too-large" };
+  }
   if (error instanceof BoxError && (error.kind === "unreachable" || error.kind === "timeout")) {
     return { status: 503, code: "file-unavailable" };
   }
