@@ -1703,6 +1703,16 @@ export class Orchestrator {
     const targetBoxId = options.boxId ?? this.registry.box.id;
     const pending = pendingOf(template, options.connected ?? [], options.bundleResolutions ?? []);
     if (this.registry.boxById(targetBoxId) === undefined) throw new Error("No such template target box.");
+    const assertRecipePathAvailable = (agentName: string, exceptAgentId?: string): void => {
+      const conflict = this.registry.agentsIn(targetBoxId).find(agent => {
+        if (agent.id === exceptAgentId) return false;
+        const box = this.boxEntryOf(agent.id);
+        return recipeDirFor(agent.profile.name, box) === recipeDirFor(agentName, box);
+      });
+      if (conflict !== undefined) {
+        throw new Error(`Template recipe path for "${agentName}" conflicts with "${conflict.profile.name}" in this box; rename one of the agents so their recipe paths differ.`);
+      }
+    };
     // Idempotency is local to the destination: another box's copy is not ours to read or update.
     const already = options.shareId !== undefined ? this.registry.agentsIn(targetBoxId).find(agent => agent.profile.importedFrom?.id === options.shareId) : undefined;
     if (already !== undefined) {
@@ -1717,6 +1727,7 @@ export class Orchestrator {
           `${already.profile.name} was imported from this template at v${have ?? "?"}; this is v${incoming}. Import again with update to have ${already.profile.name} take up the new version — nothing is overwritten without that.`
         );
       }
+      assertRecipePathAvailable(already.profile.name, already.id);
       const learned = installLearnings(template, id, boxLearningsDir(options.learningsDir ?? learningsDir(), targetBoxId), options.learningsDir ?? learningsDir());
       const settled = (async (): Promise<ReconcileResult | undefined> => {
         const box = this.boxFor(already.id);
@@ -1756,6 +1767,7 @@ export class Orchestrator {
       return { agent: already, id, pending, settled, existing: "updated" };
     }
     if (this.registry.agentsIn(targetBoxId).some(agent => agent.profile.name === name)) throw new Error(`An agent named ${name} already exists here; pass another name.`);
+    assertRecipePathAvailable(name);
     const wanted = toolsOf(template);
     const tools = wanted === undefined ? options.creatorTools : intersectTools(wanted, options.creatorTools);
     const agent = this.registry.create({
