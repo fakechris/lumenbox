@@ -422,6 +422,7 @@ function nextStart() {
   events.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     var kind = event && event.type;
+    if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
     if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
