@@ -44,6 +44,7 @@ function chatReadFinish(read, snapshot, install) {
   install(entries);
   if (!Array.isArray(snapshot)) {
     chat.live = snapshot.live ? Object.assign({}, snapshot.live) : null;
+    if (Array.isArray(snapshot.forks)) chat.forks = snapshot.forks;
     if (chat.live && typeof chat.live.doing === "object") chat.live.doing = chat.live.doing["{{@locale}}"] || chat.live.doing.en || "";
     if (chat.live && live && chat.live.executionId && chat.live.executionId === live.executionId && live.stopping) chat.live.stopping = true;
     var sendNow = chat.pendingSendNow.get(chatSync.key);
@@ -70,7 +71,7 @@ function chatReadFailed(read) {
 function chatEvent(event, cursor) {
   if (!event) return;
   if (event.type === "reset") {
-    chatSyncReset(); chat.live = null; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
+    chatSyncReset(); chat.live = null; chat.forks = []; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
     if (chat.agentId && next.view === "chat") loadThread();
     return;
   }
@@ -78,6 +79,7 @@ function chatEvent(event, cursor) {
   // Agent-wide failure/interruption notices have no conversation; the bus always follows with scoped turn_finished.
   if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
   if (event.agentId !== chat.agentId || next.view !== "chat") return;
+  if (typeof handleForkEvent === "function" && handleForkEvent(event)) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (chatSync.key !== chatTarget()) chatSyncReset();
   var position = chatCursor(cursor);
