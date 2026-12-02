@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { buildTools } from "./tools.ts";
 import { SEARCH_PROVIDERS } from "./web.ts";
 import { declaredTools, sideEffectOf, tierAsks, tierGateMode } from "./side-effects.ts";
+import { lookupPair } from "./tool-roster.ts";
 import { PolicyGate, type PolicyLimits } from "./policy.ts";
 
 /** Every tool this installation can offer, with every optional one switched on. */
@@ -15,7 +16,10 @@ function everyTool(): string[] {
   process.env[key] = "offered-for-the-guard";
   try {
     // The old door and this computer's tools are offered apart (INV-2394): both lists.
-    return [true, { legacy: false, folders: [{ path: "/folder", mode: "rw" as const }] }].flatMap(host => buildTools(true, true, undefined, host, true, true, true, false, ["github", "feishu", "dingtalk"]).map(tool => tool.name));
+    return [
+      ...[true, { legacy: false, folders: [{ path: "/folder", mode: "rw" as const }] }].flatMap(host => buildTools(true, true, undefined, host, true, true, true, false, ["github", "feishu", "dingtalk"]).map(tool => tool.name)),
+      ...lookupPair(1, []).map(tool => tool.name),
+    ];
   } finally {
     if (before === undefined) delete process.env[key];
     else process.env[key] = before;
@@ -26,7 +30,8 @@ test("every offered tool has a declared effect, and every declaration names a re
   const offered = new Set(everyTool());
   const declared = new Set(declaredTools());
   // connector_request is decided per call, by its method.
-  const undeclared = [...offered].filter(name => name !== "connector_request" && !declared.has(name));
+  // UseMcpTool is a dispatch wrapper; the inner target is checked by its own side-effect tier.
+  const undeclared = [...offered].filter(name => name !== "connector_request" && name !== "UseMcpTool" && !declared.has(name));
   assert.deepEqual(undeclared, [], "a new tool must say what it does to the world in side-effects.ts");
   // The table this replaced named a tool that did not exist (SendToChat). A declaration for
   // nothing is worse than none: it reads as coverage.
@@ -36,6 +41,7 @@ test("every offered tool has a declared effect, and every declaration names a re
 
 test("tiers follow reach and reversibility, not read versus write", () => {
   assert.equal(sideEffectOf("read_file").tier, "observe");
+  assert.equal(sideEffectOf("FindMcpTool").tier, "observe", "the catalog lookup is read-only; execution is gated separately");
   assert.equal(sideEffectOf("write_file").tier, "self", "writing in its own box is the agent's work, not a person's decision");
   assert.equal(sideEffectOf("bash").tier, "self");
   assert.equal(sideEffectOf("AskUser").tier, "self", "talking to the person who asked reaches no one else");
