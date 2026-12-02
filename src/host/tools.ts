@@ -19,6 +19,7 @@ import { isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VER
  * measurably under-triggers.
  */
 
+import { showUIRequiresPerson } from "./show-ui.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -127,6 +128,8 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  /** A live person opened this invocation and can answer a new request. */
+  personCanAnswer?: boolean;
   signal?: AbortSignal;
   audit?: import("./audit-context.ts").AuditContext; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   work?: import("../agents/work-attention.ts").WorkStamp; historyConversation?: string; /** Nobody asked for this turn (turn-standing.ts). */ unrequested?: boolean;
@@ -470,6 +473,13 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
 export const DESKTOP_TOOLS = new Set(["computer", "browser_open", "browser_snapshot", "browser_read", "browser_act", "browser_scroll", "browser_wait_for", "browser_pages", "browser_upload", "browser_fill_secret", "RunOperation", "HandOverDesktop"]);
 export const HOST_EXECUTION_UNAVAILABLE = "Host execution is not available on this box.";
 export const PERSON_FACING_TOOLS: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "Tell"]);
+export const PERSON_RESPONSE_TOOLS: ReadonlySet<string> = new Set(["AskUser", "HandOverDesktop"]);
+
+function createsPersonResponse(name: string, input: Record<string, unknown>): boolean {
+  return PERSON_RESPONSE_TOOLS.has(name) ||
+    (name === "AskSecret" && input.withdraw !== true) ||
+    (name === "ShowUI" && showUIRequiresPerson(input));
+}
 
 export function isForkConversation(conversation: string | undefined): boolean {
   return (conversation ?? "").startsWith(FORK_PREFIX);
@@ -2488,6 +2498,10 @@ export async function dispatchTool(
 ): Promise<ToolOutcome> {
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
+  }
+  const forkRefusal = isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork";
+  if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
+    return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });

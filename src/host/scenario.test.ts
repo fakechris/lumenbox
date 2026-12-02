@@ -2620,6 +2620,160 @@ test("a delegated engine that failed but exited 0 is reported failed to the agen
   }
 });
 
+test("AskUser follows current human ingress, not old transcript or silence availability", async () => {
+  const backgroundAsks: string[] = [];
+  const backgroundOffers: Record<string, string[][]> = {};
+  const backgroundRuns: { trigger: string; round: number; opened: string; offered: string[] }[] = [];
+  const backgroundAttempts = new Map<string, number>();
+  let backgroundTrigger = "";
+  const background = await runEpisode({
+    team: [{ name: "Ada", tools: ["AskUser", "NothingToSay"] }], says: [],
+    askUser: ({ question }) => { backgroundAsks.push(question); return "in the isolated test channel"; },
+    script: context => {
+      const run = { trigger: backgroundTrigger, round: context.round, opened: context.opened.slice(-240), offered: [...context.offered] };
+      backgroundRuns.push(run);
+      const key = backgroundTrigger === "durable resume wake" ? "resume"
+        : backgroundTrigger === "background timer wake" ? "timer"
+        : backgroundTrigger === "webhook wake" ? "webhook"
+        : backgroundTrigger === "listener wake" ? "listener" : undefined;
+      if (key === undefined) return { say: "I will continue with the available context." };
+      const offersForKey = backgroundOffers[key] ?? [];
+      offersForKey.push([...context.offered]);
+      backgroundOffers[key] = offersForKey;
+      const attempt = backgroundAttempts.get(key) ?? 0;
+      backgroundAttempts.set(key, attempt + 1);
+      if (attempt > 0) return { say: "I will proceed without asking." };
+      if (key === "timer") return { calls: [
+        { call: "NothingToSay", input: { reason: "No person is waiting on this scheduled run." } },
+        { call: "AskUser", input: { question: "timer question" } },
+      ] };
+      return { call: "AskUser", input: { question: `${key} question` } };
+    },
+    drive: async ({ bus, frontId }) => {
+      const send = async (text: string, options: Parameters<typeof bus.sendFromUser>[2] = {}) => {
+        backgroundTrigger = text;
+        bus.sendFromUser(frontId, text, options);
+        await bus.wake(frontId);
+        await bus.idle();
+      };
+      await send("An earlier human request establishes conversation history.");
+      await send("background timer wake", { synthetic: true, lane: "background", steerable: false, origin: "host:scheduler" });
+      await send("webhook wake", { synthetic: true, lane: "background", steerable: false, origin: "host:webhook" });
+      await send("listener wake", { synthetic: true, lane: "background", steerable: false, origin: "host:listener" });
+      await send("durable resume wake", { synthetic: true, lane: "background", steerable: false, resumeOf: { id: "interrupted-turn", attempt: 2 } });
+    },
+  });
+  try {
+    const diagnostic = () => JSON.stringify({ scriptRuns: backgroundRuns, asks: backgroundAsks, score: background.score, observations: background.observations }, null, 2);
+    assert.ok(backgroundOffers.timer?.length, `no timer model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.timer.some(tools => tools.includes("NothingToSay")), `the timer profile did not offer NothingToSay; ${diagnostic()}`);
+    assert.ok(backgroundOffers.timer.every(tools => !tools.includes("AskUser")), `a timer inherited AskUser; ${diagnostic()}`);
+    assert.ok(backgroundOffers.resume?.length, `no generic-resume model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.resume.every(tools => !tools.includes("AskUser")), `a generic resume inherited AskUser; ${diagnostic()}`);
+    assert.ok(backgroundOffers.webhook?.length, `no webhook model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.webhook.every(tools => !tools.includes("AskUser")), `a webhook inherited AskUser; ${diagnostic()}`);
+    assert.ok(backgroundOffers.listener?.length, `no listener model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.listener.every(tools => !tools.includes("AskUser")), `a listener inherited AskUser; ${diagnostic()}`);
+    assert.ok(background.observations.some(item => item.name === "NothingToSay"), `the timer did not execute its scripted silence call; ${diagnostic()}`);
+    assert.ok(background.observations.some(item => item.name === "AskUser"), `the timer did not attempt the following forged AskUser call; ${diagnostic()}`);
+    assert.deepEqual(backgroundAsks, [], diagnostic());
+    assert.equal(background.score.questions, 0, `unattended turns must not write question deliveries; ${diagnostic()}`);
+    assert.equal(background.observations.filter(item => item.name === "AskUser:delivered").length, 0, diagnostic());
+  } finally {
+    background.cleanup();
+  }
+
+  const interactiveAsks: string[] = [];
+  const interactiveOffers: Record<string, string[][]> = {};
+  const interactiveRuns: { trigger: string; round: number; opened: string; offered: string[] }[] = [];
+  let interactiveTrigger = "";
+  let resumeAttempt = 0;
+  const interactive = await runEpisode({
+    team: [{ name: "Ada", tools: ["AskUser", "NothingToSay"] }], says: [],
+    askUser: ({ question }) => { interactiveAsks.push(question); return "in the isolated test channel"; },
+    script: context => {
+      const run = { trigger: interactiveTrigger, round: context.round, opened: context.opened.slice(-240), offered: [...context.offered] };
+      interactiveRuns.push(run);
+      const key = interactiveTrigger === "durable human resume wake" ? "human-resume"
+        : interactiveTrigger === "unaddressed room message" ? "room" : undefined;
+      if (key === undefined) return { say: "I will continue with the available context." };
+      const offersForKey = interactiveOffers[key] ?? [];
+      offersForKey.push([...context.offered]);
+      interactiveOffers[key] = offersForKey;
+      if (key === "room") return { say: "I will continue with the available context." };
+      if (resumeAttempt++ > 0) return { say: "I will proceed after asking." };
+      return { call: "AskUser", input: { question: "human-resume question" } };
+    },
+    drive: async ({ bus, frontId }) => {
+      const send = async (text: string, options: Parameters<typeof bus.sendFromUser>[2] = {}) => {
+        interactiveTrigger = text;
+        bus.sendFromUser(frontId, text, options);
+        await bus.wake(frontId);
+        await bus.idle();
+      };
+      await send("durable human resume wake", { synthetic: true, lane: "background", steerable: false, resumeOf: { id: "human-interrupted-turn", attempt: 2, personCanAnswer: true } });
+      await send("unaddressed room message", { addressed: false });
+    },
+  });
+  try {
+    const diagnostic = () => JSON.stringify({ scriptRuns: interactiveRuns, asks: interactiveAsks, score: interactive.score, observations: interactive.observations }, null, 2);
+    assert.ok(interactiveOffers["human-resume"]?.some(tools => tools.includes("AskUser")), `an explicitly capable resume did not offer AskUser; ${diagnostic()}`);
+    assert.ok(interactiveOffers.room?.some(tools => tools.includes("AskUser")), `an ambient room turn did not offer AskUser; ${diagnostic()}`);
+    assert.ok(interactiveOffers.room?.some(tools => tools.includes("NothingToSay")), `the room did not offer silence alongside AskUser; ${diagnostic()}`);
+    assert.deepEqual(interactiveAsks, ["human-resume question"], diagnostic());
+    assert.equal(interactive.score.questions, 1, `explicit human work should reach delivery; ${diagnostic()}`);
+    assert.equal(interactive.observations.filter(item => item.name === "AskUser:delivered").length, 1, diagnostic());
+  } finally {
+    interactive.cleanup();
+  }
+
+  const steeringOffers: string[][] = [];
+  const steeringRuns: { round: number; opened: string; offered: string[] }[] = [];
+  const steeringAsks: string[] = [];
+  const turnOpenings: string[] = [];
+  let steeringTrigger = "";
+  let sendSteering: (() => void) | undefined;
+  let steeringSent = false;
+  let steeringQuestionAsked = false;
+  const steered = await runEpisode({
+    team: [{ name: "Ada", tools: ["AskUser"] }], says: [],
+    askUser: ({ question }) => { steeringAsks.push(question); return "in the isolated test channel"; },
+    turnOpening: async agentId => { turnOpenings.push(agentId); },
+    script: context => {
+      steeringRuns.push({ round: context.round, opened: context.opened.slice(-240), offered: [...context.offered] });
+      if (steeringTrigger !== "background run with a live steer") return { say: "I will continue with the available context." };
+      steeringOffers.push([...context.offered]);
+      if (!steeringSent) {
+        steeringSent = true;
+        sendSteering?.();
+        return { call: "AskUser", input: { question: "forged before steering" } };
+      }
+      if (context.offered.includes("AskUser") && !steeringQuestionAsked) {
+        steeringQuestionAsked = true;
+        return { call: "AskUser", input: { question: "steered question" } };
+      }
+      return { say: "I have recorded the answer." };
+    },
+    drive: async ({ bus, frontId }) => {
+      steeringTrigger = "background run with a live steer";
+      sendSteering = () => { bus.sendFromUser(frontId, "Please ask me now."); };
+      bus.sendFromUser(frontId, steeringTrigger, { synthetic: true, lane: "background", steerable: false, origin: "host:scheduler" });
+      await bus.wake(frontId);
+      await bus.idle();
+    },
+  });
+  try {
+    const diagnostic = () => JSON.stringify({ scriptRuns: steeringRuns, offers: steeringOffers, asks: steeringAsks, turnOpenings, score: steered.score, observations: steered.observations }, null, 2);
+    assert.ok(steeringOffers.length >= 2, `the steered turn did not make another model request; ${diagnostic()}`);
+    assert.ok(!steeringOffers[0]?.includes("AskUser"), `the background opening request inherited AskUser; ${diagnostic()}`);
+    assert.ok(steeringOffers.slice(1).some(tools => tools.includes("AskUser")), `the human steer did not re-offer AskUser; ${diagnostic()}`);
+    assert.equal(turnOpenings.length, 2, `the new human ingress must open its own turn after interrupting the unattended run; ${diagnostic()}`);
+    assert.deepEqual(steeringAsks, ["steered question"], diagnostic());
+  } finally {
+    steered.cleanup();
+  }
+});
+
 test("the starter coordinator sees a connected service and uses it, though its tool list was written before the service existed (INV-759)", async () => {
   const { STARTER_TEAM } = await import("./orchestrator.ts");
   const ada = STARTER_TEAM.find(profile => profile.name === "Ada")!;

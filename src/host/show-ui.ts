@@ -179,6 +179,31 @@ export function normalizeComponent(component: Record<string, unknown>): Record<s
   return unwrapped;
 }
 
+const DISPLAY_ONLY_COMPONENTS = new Set([
+  "Text", "Row", "Column", "List", "Card", "Divider", "Icon", "Table", "Tabs", "Modal",
+  "Progress", "TaskProgress", "Markdown", "Code", "Chart", "FilePreview", "Badge", "KeyValue", "Stat", "Callout", "Link",
+]);
+
+function hasShowUIAction(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasShowUIAction);
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  if ("action" in record || "onApprove" in record || "onReject" in record) return true;
+  return Object.values(record).some(hasShowUIAction);
+}
+
+export function showUIRequiresPerson(input: Record<string, unknown>): boolean {
+  if (input.close === true || input.components === undefined) return false;
+  if (!Array.isArray(input.components)) return true;
+  return input.components.some(raw => {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return true;
+    const component = normalizeComponent(raw as Record<string, unknown>);
+    const name = typeof component.component === "string" ? component.component : "";
+    if (!DISPLAY_ONLY_COMPONENTS.has(name) || hasShowUIAction(component)) return true;
+    return name === "Table" && component.selectable === true;
+  });
+}
+
 /** The boolean properties across the catalog; a provider that sends them as strings is read as meant. */
 const BOOLEAN_KEYS = new Set(["selectable", "sortable", "filterable", "enableDate", "enableTime", "close", "sendDataModel"]);
 
