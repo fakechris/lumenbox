@@ -52,7 +52,7 @@ jobs:
           fi
 
   image:
-    needs: preflight
+    needs: [preflight, mac]
     name: Image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -136,7 +136,7 @@ jobs:
         run: node scripts/release-check.mjs --image-only
 
   mac:
-    needs: image-manifest
+    needs: preflight
     runs-on: macos-14
     timeout-minutes: 150
     steps:
@@ -186,7 +186,7 @@ jobs:
           compression-level: 0
 
   release:
-    needs: mac
+    needs: [mac, image-manifest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
