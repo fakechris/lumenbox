@@ -38,6 +38,7 @@ import { choosePinnedEntries, DEFAULT_POLICY, estimateRequestTokens, type Histor
 import { contextTaskBlockers, newContext } from "./context-recovery.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { cancelForkById } from "./fork-tool.ts";
+import { JobWatch } from "./job-watch.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { goalCommand, newPursuit } from "./goal-mode.ts";
@@ -2200,6 +2201,35 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
+test("an explore fork is not offered a shell capability", async () => {
+  const root = mkdtempSync(join(tmpdir(), "inv2612-explore-scenario-"));
+  const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  let childOffered: string[] | undefined;
+  const episode = await runEpisode({
+    team: [{ name: "Front" }],
+    says: ["Inspect the repository without changing it."],
+    pendingWork,
+    script: ({ system, round, offered }) => {
+      if (/You are a fork/.test(system)) {
+        childOffered = offered;
+        return { say: 'Read-only findings ready.\nHANDOFF: {"status":"done"}' };
+      }
+      if (round === 0) {
+        return { call: "Fork", input: { mode: "explore", background: true, briefs: [{ title: "Inspect", scope: "Read repository files" }] } };
+      }
+      return { say: "I started a read-only inspection." };
+    },
+  });
+  try {
+    assert.ok(childOffered, "the explore child ran");
+    assert.equal(childOffered.includes("bash"), false);
+  } finally {
+    episode.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("cancelling an approval-waiting fork wakes its parent after the child turn terminates (INV-2616)", async () => {
   const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-scenario-"));
   const workAttention = new WorkAttention();
@@ -2215,6 +2245,7 @@ test("cancelling an approval-waiting fork wakes its parent after the child turn 
   let parentSawCancellation = false;
   let cancellationArrivedAfterTerminal = false;
   let forkCalls = 0;
+  let cancellationRuntime: { box: NonNullable<Parameters<typeof cancelForkById>[0]["box"]>; jobWatch: JobWatch } | undefined;
 
   const episode = await runEpisode({
     team: [{ name: "Mia" }],
@@ -2223,6 +2254,11 @@ test("cancelling an approval-waiting fork wakes its parent after the child turn 
     workAttention,
     pendingWork,
     policy,
+    jobWatch: ({ box }) => {
+      const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+      cancellationRuntime = { box, jobWatch };
+      return jobWatch;
+    },
     onBusEvent: event => {
       if (event.type === "turn_finished" && event.conversation === childConversation) childTurnFinished = true;
     },
@@ -2250,13 +2286,14 @@ test("cancelling an approval-waiting fork wakes its parent after the child turn 
       const approvalDeadline = Date.now() + 5_000;
       while (policy.pending().length === 0 && Date.now() < approvalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(policy.pending().length, 1, "the child is waiting on parent approval before cancellation");
-      const stopped = cancelForkById(
-        { agent: { id }, bus, pendingWork } as Parameters<typeof cancelForkById>[0],
+      assert.ok(cancellationRuntime);
+      const stopped = await cancelForkById(
+        { agent: { id }, bus, pendingWork, ...cancellationRuntime } as Parameters<typeof cancelForkById>[0],
         child.id,
         "stopped by user",
         "main"
       );
-      assert.ok(stopped.ok);
+      assert.ok(stopped.ok, stopped.ok ? "" : stopped.error);
 
       const terminalDeadline = Date.now() + 5_000;
       while (!childTurnFinished && Date.now() < terminalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
@@ -2281,7 +2318,6 @@ test("cancelling an approval-waiting fork wakes its parent after the child turn 
     rmSync(root, { recursive: true, force: true });
   }
 });
-
 // ── 2026-09-09, the tool that belongs to another product ──────────────────────────────────
 //
 // What happened: an agent found `update_state` in Grok Bot's transcripts on the shared VM,

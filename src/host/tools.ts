@@ -117,6 +117,7 @@ import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
 import { interruptedCommand, interruptedWait, unlessStopped } from "./stop.ts";
+import { stopAndConfirmJob } from "./job-watch.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
 import { fetchXPost, XResolversUnavailable, xStatusRef } from "./x-post.ts";
 
@@ -2805,7 +2806,24 @@ export async function dispatchTool(
         .then(done => (done === undefined || secrets === undefined ? done : secrets.scrub(done)));
       // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
       if (result === undefined) {
-        void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
+        if (!context.conversation?.startsWith(FORK_PREFIX)) {
+          void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id, context.agent.id)).catch(() => undefined);
+          return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+        }
+        try {
+          const late = await running;
+          if (late.still_running !== undefined) {
+            const stopped = await stopAndConfirmJob(box, late.still_running.job_id);
+            if (!stopped.confirmed) {
+              context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, stopped.reason ?? "job exit was not confirmed");
+              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "failed" };
+            }
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, `foreground command outcome is unknown: ${detail}`);
+          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "failed" };
+        }
         return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).

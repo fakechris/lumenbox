@@ -128,6 +128,7 @@ export async function handleForkCancelRoute(
     registry: AgentRegistry;
     bus: AgentBus;
     pendingWork: PendingWork | undefined;
+    orchestrator: Pick<import("../host/orchestrator.ts").Orchestrator, "boxClient" | "jobWatch">;
     mayControl: (agentId: string) => boolean;
   }
 ): Promise<{ status: number; body: unknown }> {
@@ -138,7 +139,7 @@ export async function handleForkCancelRoute(
   const agent = deps.registry.tryGet(agentId);
   if (agent === undefined) return { status: 404, body: apiError("agent-none") };
   if (!deps.mayControl(agentId)) return { status: 403, body: apiError("fork-cancel-forbidden") };
-  const result = cancelForkById({ agent, bus: deps.bus, pendingWork: deps.pendingWork }, forkId, reason);
+  const result = await cancelForkById({ agent, bus: deps.bus, pendingWork: deps.pendingWork, box: deps.orchestrator.boxClient(agentId), jobWatch: deps.orchestrator.jobWatch }, forkId, reason);
   if (!result.ok) return { status: 409, body: apiError("fork-cancel-failed", { reason: result.error }) };
-  return { status: 200, body: { ok: true, id: result.id, child: result.child } };
+  return { status: 200, body: { ok: true, id: result.id, child: result.child, worktreeStatus: result.worktreeStatus } };
 }

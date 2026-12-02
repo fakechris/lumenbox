@@ -840,4 +840,176 @@ export const STEPS = [
     ],
     needs: 0,
   },
+  {
+    name: "a worker pill stays with its spawning reply and the inspector keeps clickable completed file history and a collapsed contract after Stop",
+    act: async c => {
+      const stageWait = async (label, run) => {
+        console.log(`  worker wait: ${label}`);
+        try { return await run(); } catch (error) {
+          const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+          throw new Error(`${label}: ${detail}`);
+        }
+      };
+      const waitFor = (label, locator, options) => stageWait(label, () => locator.waitFor(options));
+      const waitUntil = (label, check, timeout, interval) => stageWait(label, () => until(c.page, check, timeout, interval));
+      await c.open();
+      await waitUntil("chat loaded", async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
+      const root = String(listing.root ?? "").replace(/\/+$/, "");
+      c.workerPath = `${root}/examples/demo/worker report with spaces.md`;
+      c.workerTitle = c.lang === "zh" ? "文件检查" : "File check";
+      await c.api("/api/file", { path: c.workerPath, base64: Buffer.from("# Synthetic workspace report\n\nFictional acceptance content.").toString("base64") });
+
+      await c.send(`${c.w.workerStart} ${c.workerPath}`);
+      await c.idle();
+      await waitUntil("worker fork running", async () => c.page.evaluate(title =>
+        (chat.forks || []).some(fork => fork.title === title && fork.status === "running"), c.workerTitle), 20000, 100);
+      c.workerId = await c.page.evaluate(title => (chat.forks || []).find(fork => fork.title === title)?.id ?? "", c.workerTitle);
+
+      const followupContext = c.lang === "zh"
+        ? [
+          "工作区中的周报和合同都是虚构测试文件。",
+          "收据和演示材料也不代表真实记录。",
+          "这些背景与并行的文件检查子任务无关。",
+          "请让该任务按原计划继续运行。",
+        ]
+        : [
+          "The reports and contracts in the workspace are fictional test files.",
+          "The receipts and demo notes are not real records either.",
+          "This background is unrelated to the parallel file-check worker.",
+          "Let that worker continue its existing plan.",
+        ];
+      const followup = `${c.w.workerFollowup}\n\n${Array.from({ length: 4 }, () => followupContext).flat().join("\n")}`;
+      await c.send(followup, followup);
+      await c.idle();
+      await waitUntil("follow-up reply visible", async () => c.page.evaluate(followup => {
+        const messages = Array.from(document.querySelectorAll(".thread .msg, .thread .msg-me"));
+        const user = messages.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
+        return !!user && messages.slice(messages.indexOf(user) + 1).some(node => !node.classList.contains("msg-me"));
+      }, c.w.workerFollowup), 15000, 100);
+      c.workerAnchor = await c.page.evaluate(({ forkId, started, followup }) => {
+        const thread = document.querySelector(".thread");
+        if (!thread) return null;
+        const chip = thread.querySelector(`.fork-chip[data-fork-id="${forkId}"]`);
+        const strip = chip?.closest(".fork-strip");
+        const bubbles = Array.from(thread.querySelectorAll(".msg, .msg-me"));
+        const spawn = bubbles.find(node => node.innerText.includes(started));
+        const userFollowup = bubbles.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
+        const followupIndex = bubbles.indexOf(userFollowup);
+        const laterReply = followupIndex >= 0 ? bubbles.slice(followupIndex + 1).find(node => !node.classList.contains("msg-me")) : null;
+        const follows = (first, second) => !!(first && second && (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING));
+        return {
+          afterSpawn: !!spawn && !!strip && spawn.nextElementSibling === strip,
+          beforeFollowup: follows(strip, userFollowup),
+          beforeFollowupReply: follows(strip, laterReply),
+        };
+      }, { forkId: c.workerId, started: c.s.workerStarted, followup: c.w.workerFollowup });
+      await stageWait("expand follow-up context", () => c.page.locator(".msg-me").last().locator(".msg-more").click());
+
+      const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
+      if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
+      const viewport = c.page.viewportSize();
+      await c.page.setViewportSize({ width: 640, height: viewport.height });
+      await c.page.locator("#view").evaluate(node => node.scrollTo({ top: 0 }));
+      const jump = c.page.locator("#chat-jump");
+      const jumpState = await c.page.evaluate(() => {
+        const view = document.querySelector("#view");
+        return {
+          scrollTop: view.scrollTop,
+          scrollHeight: view.scrollHeight,
+          clientHeight: view.clientHeight,
+          gap: view.scrollHeight - view.scrollTop - view.clientHeight,
+          barHidden: document.querySelector("#jump-bar").hidden,
+          chatView: next.view === "chat",
+          loaded: chat.loadedFor === chat.agentId,
+          findOpen: !!chat.find,
+        };
+      });
+      console.log(`  worker 640px scroll geometry: ${JSON.stringify(jumpState)}`);
+      await waitFor("Latest visible before drawer", jump, { state: "visible", timeout: 5000 });
+      c.workerJumpBeforeDrawer = await jump.isVisible();
+      await chip.click();
+      await waitFor("worker drawer visible after chip click", c.page.locator(".fork-pane"), { state: "visible", timeout: 5000 });
+      c.workerJumpCoveredByDrawer = await jump.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return !!top && !!top.closest("#screen");
+      });
+      await c.page.locator("#screen-close").click();
+      await waitUntil("drawer screen hidden after close", async () => c.page.locator("#screen").evaluate(node => node.hidden), 5000, 50);
+      await waitFor("Latest visible after drawer close", jump, { state: "visible", timeout: 5000 });
+      c.workerJumpAfterClose = await jump.isVisible();
+      await jump.click();
+      await waitUntil("chat scrolled to latest", async () => c.page.locator("#view").evaluate(node =>
+        node.scrollHeight - node.scrollTop - node.clientHeight < 80), 5000, 50);
+      c.workerJumpWorksAfterClose = await c.page.locator("#view").evaluate(node =>
+        node.scrollHeight - node.scrollTop - node.clientHeight < 80);
+      await c.page.setViewportSize(viewport);
+      await chip.click();
+      await waitUntil("worker tool fold available", async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
+      await waitUntil("completed read_file result visible", async () => c.page.evaluate(() =>
+        (forkUi.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
+          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content.")))), 20000, 100);
+      c.workerToolHistory = await c.page.evaluate(() => (forkUi.entries || []).some(entry =>
+        entry.kind === "tools" && (entry.tools || []).some(tool =>
+          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content."))));
+      await c.page.locator(".fork-pane .fork-stream .fold > summary").first().click();
+      const fileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await waitFor("completed file path link visible", fileLink, { state: "visible", timeout: 10000 });
+      c.workerFileLink = await fileLink.getAttribute("aria-label");
+      await fileLink.click();
+      await waitUntil("completed file path opens in Files", async () => c.page.evaluate(path =>
+        screen2.open && screen2.tab === "files" && screen2.preview === path && screen2.text !== null, c.workerPath), 15000, 100);
+      c.workerOpenedPath = await c.page.evaluate(() => screen2.preview);
+      c.workerPreviewHeading = await c.page.locator("#screen-body .report h1").textContent();
+
+      await chip.click();
+      await waitFor("contract summary visible after drawer reopen", c.page.locator(".fork-pane .fork-contract summary"), { state: "visible", timeout: 5000 });
+      const reopenedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
+      c.workerFoldAfterRedraw = await reopenedFold.evaluate(node => node.open);
+      const contract = c.page.locator(".fork-pane .fork-contract");
+      if (await contract.evaluate(node => node.open)) await contract.locator("summary").click();
+      await waitUntil("contract collapsed before Stop", async () => !(await contract.evaluate(node => node.open)), 5000, 50);
+      let cancelStatus = 0;
+      const onResponse = response => {
+        if (new URL(response.url()).pathname === "/api/forks/cancel") cancelStatus = response.status();
+      };
+      c.page.on("response", onResponse);
+      await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
+      await waitUntil("worker cancelled after Stop", async () => c.page.evaluate(id =>
+        (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
+      c.page.off("response", onResponse);
+      c.workerCancelStatus = cancelStatus;
+      c.workerStatus = await c.page.evaluate(id => (chat.forks || []).find(fork => fork.id === id)?.status ?? "", c.workerId);
+      c.workerContractAfterStop = await c.page.locator(".fork-pane .fork-contract").evaluate(node => node.open);
+      const stoppedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
+      c.workerFoldAfterStop = await stoppedFold.evaluate(node => node.open);
+      const stoppedFileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await waitFor("completed file path link visible after Stop", stoppedFileLink, { state: "visible", timeout: 10000 });
+      c.workerFileLinkAfterStop = await stoppedFileLink.getAttribute("aria-label");
+      await stoppedFileLink.click();
+      await waitUntil("completed file path reopens in Files after Stop", async () => c.page.evaluate(path =>
+        screen2.open && screen2.tab === "files" && screen2.preview === path, c.workerPath), 15000, 100);
+      c.workerOpenedAfterStop = await c.page.evaluate(() => screen2.preview);
+    },
+    expect: async c => [
+      ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
+      ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
+      ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
+      ...want(c.workerJumpBeforeDrawer === true, "Latest did not appear when the 640px chat was scrolled up"),
+      ...want(c.workerJumpCoveredByDrawer === true, "Latest remained above the full-screen worker drawer"),
+      ...want(c.workerJumpAfterClose === true && c.workerJumpWorksAfterClose === true, "Latest was not usable after closing the worker drawer"),
+      ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
+      ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
+      ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
+      ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the inspector redrew"),
+      ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
+      ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
+      ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop rerendered the inspector"),
+      ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop rerendered the inspector"),
+    ],
+    note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
+    needs: 0,
+  },
 ];
