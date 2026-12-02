@@ -11,6 +11,8 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
+import type { BoxClient } from "../box/client.ts";
+import type { BoxProvisioner } from "../box/provisioner.ts";
 import { ALL_TOOLS } from "./orchestrator.ts";
 import { toolAllowed } from "./scopes.ts";
 import {
@@ -110,7 +112,14 @@ test("installing a crew creates each member once, on the crew's team, with catal
   try {
     const { startWebServer } = await import("../web/server.ts");
     let base = "";
-    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "catalog-fixture", useBox: false, onLog: () => {}, onReady: url => { base = url; } });
+    const client = new Proxy({
+      health: async () => ({ ok: true, resolution: undefined, contract: undefined }),
+      listDir: async (path: string) => ({ path, entries: [] }),
+      exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      writeFile: async (path: string, content: string) => ({ path, bytes_written: content.length }),
+    }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
+    const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => client } satisfies BoxProvisioner;
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "catalog-fixture", useBox: true, boxProvisioner, onLog: () => {}, onReady: url => { base = url; } });
     const install = async (slug: string) => {
       const response = await fetch(`${base}/api/catalog/install`, {
         method: "POST",

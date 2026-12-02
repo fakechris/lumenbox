@@ -6,27 +6,53 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
+import type { BoxClient } from "../box/client.ts";
+import type { BoxProvisioner } from "../box/provisioner.ts";
+import { AgentRegistry } from "../agents/registry.ts";
+import { catalogMembers } from "../host/catalog-install.ts";
+import { recipeDirFor } from "../host/template.ts";
 
 type Reply = { created: { id: string; name: string }[]; waiting: { id: string; name: string; connectors: string[]; routines: string[] }[] };
+type RawReply = { status: number; body: Record<string, unknown> };
 
-async function served(config: Record<string, unknown>, run: (post: (path: string, body: unknown) => Promise<Reply>) => Promise<void>): Promise<void> {
+async function served(config: Record<string, unknown>, run: (post: (path: string, body: unknown) => Promise<Reply>, raw: (path: string, body: unknown) => Promise<RawReply>, files: Map<string, string>) => Promise<void>): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), "template-waiting-"));
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   writeFileSync(join(home, "config.json"), JSON.stringify(config));
+  const files = new Map<string, string>();
   let stop: (() => void) | undefined;
   try {
     let base = "";
-    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "waiting-fixture", useBox: false, onLog: () => {}, onReady: url => { base = url; } });
-    await run(async (path, body) => {
+    const client = new Proxy({
+      health: async () => ({ ok: true, resolution: undefined, contract: undefined }),
+      listDir: async (path: string) => {
+        const entries = new Map<string, string>();
+        for (const file of files.keys()) {
+          if (!file.startsWith(`${path}/`)) continue;
+          const rest = file.slice(path.length + 1);
+          entries.set(rest.split("/")[0]!, rest.includes("/") ? "directory" : "file");
+        }
+        return { path, entries: [...entries].map(([name, type]) => ({ name, type, size: 0 })) };
+      },
+      exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      writeFile: async (path: string, content: string) => { files.set(path, content); return { path, bytes_written: content.length }; },
+    }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
+    const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => client } satisfies BoxProvisioner;
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "waiting-fixture", useBox: true, boxProvisioner, onLog: () => {}, onReady: url => { base = url; } });
+    const raw = async (path: string, body: unknown): Promise<RawReply> => {
       const response = await fetch(base + path, { method: "POST", headers: { authorization: "Bearer waiting-fixture", "content-type": "application/json" }, body: JSON.stringify(body) });
+      return { status: response.status, body: await response.json() as Record<string, unknown> };
+    };
+    await run(async (path, body) => {
+      const response = await raw(path, body);
       assert.equal(response.status, 200, path);
-      return await response.json() as Reply;
-    });
+      return response.body as unknown as Reply;
+    }, raw, files);
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
@@ -46,6 +72,23 @@ test("a team template made without its connector answers which connector is miss
       assert.deepEqual(lacksNothing.waiting.map(row => [row.connectors, row.routines]), lacksNothing.created.map(() => [[], []]), "a team that needs no connector waits for none");
     });
   }
+});
+
+test("catalog install rejects a later member's unowned recipe before creating any team member", async () => {
+  await served({}, async (_post, raw, files) => {
+    const registry = new AgentRegistry(join(process.env.AGENTBOX_HOME!, "agents"));
+    const members = catalogMembers("sales-desk")!;
+    const conflictDir = recipeDirFor(members[1]!.template.profile.name, registry.defaultBox());
+    files.set(`${conflictDir}/recipe.json`, "catalog sentinel bytes");
+    const before = registry.list().map(agent => agent.id);
+    const response = await raw("/api/catalog/install", { slug: "sales-desk" });
+    assert.equal(response.status, 409);
+    assert.match(String(response.body.error), /Nothing was changed/);
+    assert.deepEqual(new AgentRegistry(join(process.env.AGENTBOX_HOME!, "agents")).list().map(agent => agent.id), before);
+    assert.deepEqual([...files], [[`${conflictDir}/recipe.json`, "catalog sentinel bytes"]]);
+    assert.equal(existsSync(join(process.env.AGENTBOX_HOME!, "template-recipe-paths.json")), false);
+    assert.equal(existsSync(join(process.env.AGENTBOX_HOME!, "learnings")), false);
+  });
 });
 
 test("with the connector's server configured, the same create says nothing is missing", async () => {
