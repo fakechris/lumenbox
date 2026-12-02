@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { JOB_WATCH_CAP_MS, JobWatch, jobEndedNote, mergedEndsNote, type JobWatchBox } from "./job-watch.ts";
+import { JOB_WATCH_CAP_MS, JobWatch, jobEndedNote, mergedEndsNote, stopAndConfirmJob, type JobWatchBox } from "./job-watch.ts";
 
 function fakeBox(script: { running: boolean; exit_code?: number; tail?: string }[]): JobWatchBox & { killed: string[]; waits: number } {
   const box = {
@@ -28,6 +28,34 @@ async function settle(reached?: () => boolean, ms = 40): Promise<void> {
   while (reached !== undefined && !reached() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
   await new Promise(resolve => setTimeout(resolve, ms));
 }
+
+test("a lost job watch uses its owning Box and leaves exit unconfirmed", async () => {
+  const owners: (string | undefined)[] = [];
+  const box: JobWatchBox = {
+    async waitForJob() { throw new Error("No job job-attached"); },
+    async killJob() {},
+  };
+  const watch = new JobWatch({
+    box: agentId => { owners.push(agentId); return agentId === "attached-agent" ? box : undefined; },
+    wake: async () => {},
+    log: () => {},
+  });
+  watch.watch({ agentId: "attached-agent", conversation: "fork/attached", jobId: "job-attached", command: "sleep 60" });
+  await settle(() => watch.openJobs("attached-agent", "fork/attached").length === 0);
+  assert.deepEqual(owners, ["attached-agent"]);
+  assert.match(watch.takeUnconfirmedStops("attached-agent", "fork/attached")[0] ?? "", /job-attached.*could not verify exit/);
+});
+
+test("a daemon-restart interrupted status does not confirm process termination", async () => {
+  let killed = 0;
+  const result = await stopAndConfirmJob({
+    killJob: async () => { killed += 1; },
+    waitForJob: async () => ({ running: false, interrupted: true, reason: "exited", log_path: "", tail: "" }),
+  }, "job-interrupted");
+  assert.equal(killed, 1);
+  assert.equal(result.confirmed, false);
+  assert.match(result.reason ?? "", /exit unknown/);
+});
 
 test("a failed job wakes the agent once in its conversation with the exit and the tail; the watch is then closed", async () => {
   const box = fakeBox([{ running: true }, { running: false, exit_code: 2, tail: "3 tests failed" }]);

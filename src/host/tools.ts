@@ -2737,7 +2737,7 @@ export async function dispatchTool(
       // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
       if (result === undefined) {
         if (!context.conversation?.startsWith(FORK_PREFIX)) {
-          void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
+          void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id, context.agent.id)).catch(() => undefined);
           return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
         }
         try {

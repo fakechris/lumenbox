@@ -198,3 +198,55 @@ test("an empty JobWatch after restart is not proof of exit; durable worktree is 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a lost attached-Box job watch cannot authorize fork worktree cleanup", async () => {
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-lost-watch-"));
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const agent = registry.create({ name: "Ada" });
+    const child = "fork/main-lost-watch";
+    const worktreePath = join(root, "worktree");
+    mkdirSync(worktreePath);
+    const file = join(worktreePath, "untracked.txt");
+    writeFileSync(file, "keep while process ownership is unknown\n");
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    ledger.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    ledger.forks.spawned({ id: "pw-lost-watch", agentId: agent.id, parent: "main", child, brief: "retain on unknown job", worktreePath });
+    const bus = new AgentBus(registry, async (_record, _inbound, signal) => {
+      await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
+    });
+    bus.sendFromUser(agent.id, "work", { conversation: child });
+    const turn = bus.runExclusive(agent.id, { conversation: child });
+    const deadline = Date.now() + 5_000;
+    while (!bus.isActive(agent.id, child) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    let boxCalls = 0;
+    const box = {
+      exec: async () => { boxCalls += 1; return { stdout: "", stderr: "", exit_code: 0 }; },
+      killJob: async () => { boxCalls += 1; },
+      waitForJob: async () => { boxCalls += 1; throw new Error("No job job-lost"); },
+    };
+    const jobWatch = new JobWatch({
+      box: agentId => { assert.equal(agentId, agent.id); return box; },
+      wake: async () => {},
+      log: () => {},
+    });
+    jobWatch.watch({ agentId: agent.id, conversation: child, jobId: "job-lost", command: "sleep 60" });
+    const watchDeadline = Date.now() + 5_000;
+    while (jobWatch.openJobs(agent.id, child).length > 0 && Date.now() < watchDeadline) await new Promise(resolve => setTimeout(resolve, 5));
+    const result = await handleForkCancelRoute({ agent: agent.id, forkId: "pw-lost-watch" }, {
+      registry,
+      bus,
+      pendingWork: ledger,
+      orchestrator: { boxClient: () => box as never, jobWatch },
+      mayControl: () => true,
+    });
+    await turn;
+    assert.equal(result.status, 409);
+    assert.match(JSON.stringify(result.body), /could not verify exit/);
+    assert.equal(ledger.forks.get("pw-lost-watch")?.status, "stuck");
+    assert.equal(readFileSync(file, "utf8"), "keep while process ownership is unknown\n");
+    assert.equal(boxCalls, 1, "only the failed watcher poll ran; cancellation did not kill or clean without an ID");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
