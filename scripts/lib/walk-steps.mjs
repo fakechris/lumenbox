@@ -722,6 +722,8 @@ export const STEPS = [
 
       await chip.click();
       await c.page.locator(".fork-pane .fork-contract summary").waitFor({ state: "visible", timeout: 5000 });
+      const reopenedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
+      c.workerFoldAfterRedraw = await reopenedFold.evaluate(node => node.open);
       const contract = c.page.locator(".fork-pane .fork-contract");
       if (await contract.evaluate(node => node.open)) await contract.locator("summary").click();
       await until(c.page, async () => !(await contract.evaluate(node => node.open)), 5000, 50);
@@ -737,6 +739,15 @@ export const STEPS = [
       c.workerCancelStatus = cancelStatus;
       c.workerStatus = await c.page.evaluate(id => (chat.forks || []).find(fork => fork.id === id)?.status ?? "", c.workerId);
       c.workerContractAfterStop = await c.page.locator(".fork-pane .fork-contract").evaluate(node => node.open);
+      const stoppedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
+      c.workerFoldAfterStop = await stoppedFold.evaluate(node => node.open);
+      const stoppedFileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await stoppedFileLink.waitFor({ state: "visible", timeout: 10000 });
+      c.workerFileLinkAfterStop = await stoppedFileLink.getAttribute("aria-label");
+      await stoppedFileLink.click();
+      await until(c.page, async () => c.page.evaluate(path =>
+        screen2.open && screen2.tab === "files" && screen2.preview === path, c.workerPath), 15000, 100);
+      c.workerOpenedAfterStop = await c.page.evaluate(() => screen2.preview);
     },
     expect: async c => [
       ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
@@ -745,8 +756,11 @@ export const STEPS = [
       ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
       ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
       ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
+      ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the inspector redrew"),
       ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
       ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
+      ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop rerendered the inspector"),
+      ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop rerendered the inspector"),
     ],
     note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
     needs: 0,

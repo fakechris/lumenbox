@@ -62,7 +62,7 @@ export const NEXT_FORK_CSS = `
 `;
 
 export const NEXT_FORK_JS = `
-var forkUi = { selectedId: "", entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {} };
+var forkUi = { selectedId: "", entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
 
 function forkDoingText(value) {
   if (!value) return "";
@@ -427,14 +427,25 @@ function forkInspectorBlock(agent) {
           };
         });
       } else if (entry.kind === "steps" && Array.isArray(entry.steps)) {
-        lines = entry.steps.map(function (step) {
-          return { head: step.tool || step.name || t("ui.next.fork.stepFallback"), text: clip(step.summary || "", 160), bad: !!step.isError };
+        lines = entry.steps.map(function (step, stepIndex) {
+          return {
+            head: step.tool || step.name || t("ui.next.fork.stepFallback"),
+            text: clip(step.summary || "", 160),
+            bad: !!step.isError,
+            key: step.toolUseId || step.id || (step.turnId || "") + ":" + (step.tool || step.name || "step") + ":" + stepIndex,
+          };
         });
       } else if (entry.kind === "tool") {
-        lines = [{ head: entry.tool || t("ui.next.fork.toolFallback"), text: clip(entry.summary || "", 160), bad: !!entry.isError }];
+        lines = [{ head: entry.tool || t("ui.next.fork.toolFallback"), text: clip(entry.summary || "", 160), bad: !!entry.isError, key: entry.toolUseId || entry.id || entry.tool || "tool" }];
       }
       if (lines.length > 0) {
         var toolFold = fold(tCount("ui.next.chat.steps", lines.length), lines);
+        var entryIndex = (forkUi.entries || []).indexOf(entry);
+        var foldKey = String(fork.id) + ":" + String(entry.id || entry.at || entryIndex) + ":" + String(entry.turnId || "") + ":" + lines.map(function (line, index) { return line.key || String(index); }).join("|");
+        toolFold.dataset.forkToolFold = foldKey;
+        toolFold.open = forkUi.toolFoldOpen[foldKey] === true;
+        toolFold.addEventListener("toggle", function () { forkUi.toolFoldOpen[foldKey] = toolFold.open; });
+        forkInlineCodePaths(toolFold, lines);
         stream.appendChild(toolFold);
         if (agent && agent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(toolFold, agent.boxId);
       } else if (typeof entry.text === "string" && forkVisibleText(entry.text)) {

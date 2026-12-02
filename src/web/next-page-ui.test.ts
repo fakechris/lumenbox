@@ -3139,6 +3139,13 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(pathCode.text, " " + spacedWorkerPath, "absolute read_file paths remain complete even when their details exceed the prose clip limit");
   assert.ok(pane.kids.some(k => k.cls === "fork-stream") && JSON.stringify(pane).includes('"cls":"fold"'), "completed tool entries use the collapsible work UI");
   assert.ok(linkedWorkspaceTargets.some(item => item.boxId === "box-ada"), "tool details are passed through the existing workspace path linkifier");
+  const firstToolFold = pane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  firstToolFold.open = true;
+  firstToolFold.listeners.toggle![0]!();
+  const refreshedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  const refreshedToolFold = refreshedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  assert.equal(refreshedToolFold.open, true, "an open tool fold survives a stream redraw");
+  assert.ok(linkedWorkspaceTargets.some(item => item.target === refreshedToolFold && item.boxId === "box-ada"), "redrawn tool folds are passed through the workspace path linkifier again");
   assert.ok(JSON.stringify(pane).includes("Maple scan in progress"));
   assert.ok(JSON.stringify(pane).includes("Reading " + spacedWorkerPath));
   assert.doesNotMatch(JSON.stringify(pane), /HANDOFF/);
@@ -3159,8 +3166,11 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(posted[0]!.url, "/api/forks/cancel");
   assert.equal(chat.forks[0]!.status, "cancelled");
   assert.equal(chat.forks[1]!.status, "waiting", "stopping one worker leaves the sibling's UI state unchanged");
-  const stoppedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  const stoppedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
   assert.equal(stoppedPane.kids.find(k => k.cls === "fork-contract")!.open, false, "status rerenders preserve the collapsed contract");
+  const stoppedToolFold = stoppedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  assert.equal(stoppedToolFold.open, true, "a completed tool fold stays open after Stop rerenders the inspector");
+  assert.ok(linkedWorkspaceTargets.some(item => item.target === stoppedToolFold && item.boxId === "box-ada"), "tool links are restored after Stop rerenders the inspector");
   const stoppedActs = stoppedPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
   assert.ok(!stoppedActs?.kids.some(k => k.dataset.forkGuide === "pw-1"), "a stopped fork has no actionable Guide control");
 
