@@ -2941,6 +2941,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     listeners: Record<string, (() => void)[]>;
     appendChild(c: Fake): Fake;
     insertBefore(c: Fake, before: Fake | null): Fake;
+    replaceChild(c: Fake, before: Fake): Fake;
     replaceChildren(...c: Fake[]): void;
     setAttribute(k: string, v: string): void;
     addEventListener(ev: string, fn: () => void): void;
@@ -2955,6 +2956,11 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
         const index = before ? node.kids.indexOf(before) : -1;
         if (index < 0) node.kids.push(c); else node.kids.splice(index, 0, c);
         return c;
+      },
+      replaceChild(c, before) {
+        const index = node.kids.indexOf(before);
+        if (index >= 0) node.kids[index] = c;
+        return before;
       },
       replaceChildren(...c) { node.kids.length = 0; node.kids.push(...c); },
       setAttribute(k, v) { node.attrs[k] = v; },
@@ -2972,6 +2978,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const posted: { url: string; body: unknown }[] = [];
   const transcriptUrls: string[] = [];
   const linkedWorkspaceTargets: { target: Fake; boxId: string }[] = [];
+  const spacedWorkerPath = "/home/box/work/maple folder/" + "weekly report with spaces ".repeat(7) + "maple report.txt";
   const fakeFold = (summary: string, lines: { head: string; text: string; bad?: boolean }[]) => {
     const box = makeEl("details", "fold"), list = makeEl("ul");
     box.appendChild(makeEl("summary", "", summary));
@@ -3024,10 +3031,10 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
       transcriptUrls.push(url);
       return Promise.resolve({
         entries: [
-          { kind: "tools", tools: [{ name: "read_file", detail: "/home/box/work/maple.txt", result: "three labels" }] },
+          { kind: "tools", tools: [{ name: "read_file", detail: spacedWorkerPath, result: "three labels" }] },
           { kind: "text", role: "assistant", text: 'Checked 4 screens cleanly.\nHANDOFF: {"status":"done","reason":"Index completed"}' },
         ],
-        live: { text: "Maple scan in progress", doing: "Reading /home/box/work/maple.txt" },
+        live: { text: "Maple scan in progress", doing: "Reading " + spacedWorkerPath },
       });
     },
     postJson: (url: string, body: unknown) => { posted.push({ url, body }); return Promise.resolve({ ok: true }); },
@@ -3125,11 +3132,15 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.ok(JSON.stringify(contract).includes("PR #15"));
   assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
   assert.ok(JSON.stringify(pane).includes("read_file"));
-  assert.ok(JSON.stringify(pane).includes("/home/box/work/maple.txt"));
+  assert.ok(JSON.stringify(pane).includes(spacedWorkerPath));
+  const toolFold = pane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  const pathCode = toolFold.kids[1]!.kids[0]!.kids[1]!;
+  assert.equal(pathCode.tag, "code");
+  assert.equal(pathCode.text, " " + spacedWorkerPath, "absolute read_file paths remain complete even when their details exceed the prose clip limit");
   assert.ok(pane.kids.some(k => k.cls === "fork-stream") && JSON.stringify(pane).includes('"cls":"fold"'), "completed tool entries use the collapsible work UI");
   assert.ok(linkedWorkspaceTargets.some(item => item.boxId === "box-ada"), "tool details are passed through the existing workspace path linkifier");
   assert.ok(JSON.stringify(pane).includes("Maple scan in progress"));
-  assert.ok(JSON.stringify(pane).includes("Reading /home/box/work/maple.txt"));
+  assert.ok(JSON.stringify(pane).includes("Reading " + spacedWorkerPath));
   assert.doesNotMatch(JSON.stringify(pane), /HANDOFF/);
   assert.ok(transcriptUrls[0]?.includes("sync=1"), "the inspector requests the live transcript snapshot");
 

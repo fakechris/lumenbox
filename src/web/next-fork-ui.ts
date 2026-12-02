@@ -311,6 +311,17 @@ function guideForkViaParent(fork, agent) {
 }
 
 /** Right split-pane read-only Worker Session Inspector with collapsible Handoff Contract header. */
+function forkInlineCodePaths(toolFold, lines) {
+  var list = toolFold.childNodes && toolFold.childNodes[1];
+  if (!list || !list.childNodes) return;
+  lines.forEach(function (line, index) {
+    if (!line.inlineCode) return;
+    var item = list.childNodes[index], content = item && item.childNodes && item.childNodes[1];
+    if (!item || !content || typeof item.replaceChild !== "function") return;
+    item.replaceChild(el("code", "", " " + line.text), content);
+  });
+}
+
 function forkInspectorBlock(agent) {
   var pane = el("div", "fork-pane");
   var forks = chat.forks || [];
@@ -404,11 +415,15 @@ function forkInspectorBlock(agent) {
     shown.forEach(function (entry) {
       var lines = [];
       if (entry.kind === "tools" && Array.isArray(entry.tools)) {
-        lines = entry.tools.map(function (tool) {
+        lines = entry.tools.map(function (tool, toolIndex) {
+          var detail = tool.detail || "";
+          var inlineCode = tool.name === "read_file" && typeof detail === "string" && detail.charAt(0) === "/";
           return {
             head: forkDoingText(tool.phrase) || tool.name || t("ui.next.fork.toolFallback"),
-            text: clip(tool.detail || "", 160),
+            text: inlineCode ? detail : clip(detail, 160),
             bad: !!tool.isError,
+            inlineCode: inlineCode,
+            key: tool.toolUseId || tool.id || (tool.turnId || "") + ":" + (tool.name || "tool") + ":" + toolIndex,
           };
         });
       } else if (entry.kind === "steps" && Array.isArray(entry.steps)) {

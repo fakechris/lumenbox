@@ -96,14 +96,14 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
-  const workerPath = /^## Assignment: (?:文件检查|File check)\n(?:读取文件|Read the file): (\/\S+)/m.exec(said)?.[1];
+  const workerPath = /^## Assignment: (?:文件检查|File check)\n(?:读取文件|Read the file): (\/[^\r\n]+)/m.exec(said)?.[1];
   if (workerPath) {
     return rounds < 1
       ? [call("read_file", { path: workerPath }, "workerRead")]
       : [text(`${s.workerDone}\nHANDOFF: ${JSON.stringify({ status: "done", reason: "The synthetic file was read." })}`, { wait: 20000 })];
   }
   if (has(w.workerStart)) {
-    const path = said.startsWith(w.workerStart) ? said.slice(w.workerStart.length).trim().split(/\s+/)[0] : "";
+    const path = said.startsWith(w.workerStart) ? said.slice(w.workerStart.length).trim() : "";
     if (!path) return [text(s.workerStarted)];
     return rounds < 1
       ? [call("Fork", { action: "spawn", background: true, briefs: [{

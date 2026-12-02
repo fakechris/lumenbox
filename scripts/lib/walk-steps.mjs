@@ -666,7 +666,7 @@ export const STEPS = [
       const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
       const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
       const root = String(listing.root ?? "").replace(/\/+$/, "");
-      c.workerPath = `${root}/examples/demo/report.md`;
+      c.workerPath = `${root}/examples/demo/worker report with spaces.md`;
       c.workerTitle = c.lang === "zh" ? "文件检查" : "File check";
       await c.api("/api/file", { path: c.workerPath, base64: Buffer.from("# Synthetic workspace report\n\nFictional acceptance content.").toString("base64") });
 
