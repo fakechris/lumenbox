@@ -55,6 +55,13 @@ export interface FreezeOptions {
 const git = (repo: string, args: readonly string[], encoding: "utf8" | "buffer" = "utf8"): string | Buffer =>
   execFileSync("git", args, { cwd: repo, encoding, maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] });
 
+const packagePins = (content: string): string => {
+  const lock = JSON.parse(content) as { version?: string; packages?: Record<string, { version?: string }> };
+  delete lock.version;
+  if (lock.packages?.[""] !== undefined) delete lock.packages[""].version;
+  return JSON.stringify(lock);
+};
+
 /** The commit a ref names, or a sentence saying it names none. */
 export function resolveRef(repo: string, ref: string): string {
   try {
@@ -75,7 +82,7 @@ export async function freezeRef(options: FreezeOptions): Promise<FrozenBuild> {
   } catch {
     throw new Error(`${named} has no package-lock.json: it is not a commit of this product`);
   }
-  if (lock !== readFileSync(join(harness, "package-lock.json"), "utf8")) {
+  if (packagePins(lock) !== packagePins(readFileSync(join(harness, "package-lock.json"), "utf8"))) {
     throw new Error(`${named} pins other packages than this checkout (package-lock.json differs), and would be run on this checkout's. Compare from a checkout that shares its lock file.`);
   }
 
