@@ -110,16 +110,18 @@ test("the page's events become a conversation's live stream and its change recor
 test("an already active runtime turn seeds a stable stream identity", t => {
   const ledger = new ChangeLedger(undefined);
   const chat = chatAccess({
-    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => true, unread: () => [], display: () => [], chatKeyFor: () => undefined,
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: (_agentId, conversation) => conversation === "main", unread: () => [], display: () => [], chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
   }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
   t.after(chat.close);
-  const first = chat.access.activeTurnId("a2", "main");
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "peer-thread" });
+  const first = chat.access.activeTurnId("a2", "peer-thread");
   assert.ok(first);
-  assert.equal(chat.access.activeTurnId("a2", "main"), first);
+  assert.equal(chat.access.activeTurnId("a2", "main"), null, "a busy main worker does not imply an active main-conversation turn");
+  assert.equal(chat.access.activeTurnId("a2", "peer-thread"), first);
   const heard: LiveEvent[] = [];
-  const unwatch = chat.access.watch("a2", "main", event => heard.push(event));
-  chat.live({ type: "text", agentId: "a2", conversation: "main", delta: "continuing" });
+  const unwatch = chat.access.watch("a2", "peer-thread", event => heard.push(event));
+  chat.live({ type: "text", agentId: "a2", conversation: "peer-thread", delta: "continuing" });
   assert.equal(heard[0]?.kind === "text" ? heard[0].turnId : undefined, first);
   unwatch();
 });

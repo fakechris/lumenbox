@@ -65,7 +65,7 @@ const WRITES = new Set(["prompt", "steered", "turn_started", "turn_finished", "t
 
 export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore">, changes: ChangeLedger, log: (line: string) => void) {
   const watchers = new Map<string, Set<(event: LiveEvent) => void>>();
-  /** Conversations of each agent with a turn open, for the events that name only the agent. */
+  /** Open turn identities, indexed by agent and actual conversation. */
   const open = new Map<string, Map<string, string>>();
   const dirty = new Set<string>(), sentIn = new Set<string>();
   const keyOf = (agentId: string, conversation: string) => `${agentId}\n${conversation}`;
@@ -154,19 +154,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     firstLine: (agentId, conversation) => registry.conversationFirstLine(agentId, conversation),
     kindOf: conversation => (conversation === MAIN_CONVERSATION ? "main" : world.chatKeyFor(conversation) !== undefined ? "chat" : "other"),
     running: (agentId, conversation) => world.active(agentId, conversation),
-    activeTurnId: (agentId, conversation) => {
-      const turns = open.get(agentId);
-      if (!world.active(agentId, conversation)) {
-        turns?.delete(conversation);
-        if (turns?.size === 0) open.delete(agentId);
-        return null;
-      }
-      const turnId = turns?.get(conversation) ?? randomUUID();
-      const active = turns ?? new Map<string, string>();
-      active.set(conversation, turnId);
-      open.set(agentId, active);
-      return turnId;
-    },
+    activeTurnId: (agentId, conversation) => open.get(agentId)?.get(conversation) ?? null,
     unread: (agentId, conversation) => world.unread(agentId, conversation).map(row => row.messageId),
     display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
     send: input => world.send(input),
