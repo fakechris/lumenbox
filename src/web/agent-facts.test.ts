@@ -30,8 +30,14 @@ test("a turn's prose counts once per conversation until the turn ends; the perso
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "main" });
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "goal-3" });
   facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "fork/main-mw8okccx-1" }); // a fork's own thread, which nobody opens
+  facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "peer-dfa44d7423a287c53170a4c3a40e8980" }); // a peer thread, hidden from the UI
+  facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "work-0123456789abcdef0123456789abcdef" });
+  facts.noteTurnEvent({ type: "text", agentId: "vic", conversation: "audit-0123456789abcdef0123456789abcdef" });
+  assert.equal(facts.state.summary("vic", "peer-dfa44d7423a287c53170a4c3a40e8980").unreadCount, 0, "hidden threads do not record unread activity");
+  // Even a legacy unread record already persisted in conversation-state.jsonl for a hidden thread is ignored.
+  facts.state.note({ kind: "agentSaid", agentId: "vic", conversation: "peer-dfa44d7423a287c53170a4c3a40e8980" });
   assert.equal(facts.forAgent("vic").unreadCount, 2);
-  assert.deepEqual(facts.forAgent("vic").unreadIn, [{ conversation: "main", count: 1 }, { conversation: "goal-3", count: 1 }], "and the row says where, so a count is never one the page cannot lead to: a fork's thread is not counted");
+  assert.deepEqual(facts.forAgent("vic").unreadIn, [{ conversation: "main", count: 1 }, { conversation: "goal-3", count: 1 }], "and the row says where, so a count is never one the page cannot lead to: hidden threads are not counted");
   assert.equal(facts.forAgent("vic").marker, "unread", "unread outranks working");
   // INV-2398: the step it is on, as the working line says it, for a page opened mid-turn; gone with the turn.
   facts.noteTurnEvent({ type: "tool_start", agentId: "vic", tool: "bash", input: { command: "python report.py" } });

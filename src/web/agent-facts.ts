@@ -20,6 +20,14 @@ import { isForkChild } from "../host/pending-work.ts";
 import type { MemberNow } from "./member-now.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 
+/** Internal conversation ids hidden by `registry.listConversations`, so nobody can open them to clear an unread count. */
+const HIDDEN_CONVERSATION = /^(work|audit|peer)-[a-f0-9]{32}$/;
+
+/** Whether a conversation is an internal thread the page never lists (forks, peer/work/audit threads). */
+export function isHiddenConversation(conversation: string): boolean {
+  return isForkChild(conversation) || HIDDEN_CONVERSATION.test(conversation);
+}
+
 export interface AgentFactsDeps {
   /** Mid-turn right now. */
   working: (agentId: string) => boolean;
@@ -112,7 +120,7 @@ export class AgentFacts {
     const key = `${event.agentId}\u0000${conversation}`;
     if (event.type === "tool_start" && event.tool !== undefined) this.doing.set(event.agentId, { conversation, phrase: activityPhrases(event.tool, event.input) });
     else if (event.type === "text") {
-      if (this.spoke.has(key)) return;
+      if (this.spoke.has(key) || isHiddenConversation(conversation)) return;
       this.spoke.add(key);
       this.state.note({ kind: "agentSaid", agentId: event.agentId, conversation });
     } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
@@ -123,17 +131,18 @@ export class AgentFacts {
 
   /** A message on its way to the agent: the person's own words are activity; the host's and a teammate's are not. */
   noteInbound(agentId: string, conversation: string, message: { fromId: string; synthetic?: boolean; origin?: string; messageId?: string }): void {
+    if (isHiddenConversation(conversation)) return;
     this.state.note({ kind: activityOfInbound(message), agentId, conversation });
   }
 
   /**
-   * The row's facts: the agent's conversations folded, and the marker. A fork's own thread is not one: nobody reads it
-   * (its report lands in the thread it was forked from), so what it said is not unread. Counted, it was a "1" on the
-   * row that opened a conversation with nothing unread in it, and stayed. `waits`: what the agents wait on the person
-   * the request is for (`agentWaits`); none given, nothing waits.
+   * The row's facts: the agent's conversations folded, and the marker. Hidden internal threads (forks, peer/work/audit
+   * threads hidden by `registry.listConversations`) are not counted: nobody can open them from the page to clear an
+   * unread badge, so counting them leaves a permanent unread count on the row. `waits`: what the agents wait on the
+   * person the request is for (`agentWaits`); none given, nothing waits.
    */
   forAgent(agentId: string, waits?: AgentWaits): AgentRowFacts {
-    const own = this.state.all().filter(facts => facts.agentId === agentId && !isForkChild(facts.conversation));
+    const own = this.state.all().filter(facts => facts.agentId === agentId && !isHiddenConversation(facts.conversation));
     const latest = (pick: (facts: ConversationFacts) => string | undefined): string | undefined =>
       own.map(pick).filter((at): at is string => at !== undefined).sort().at(-1);
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);
