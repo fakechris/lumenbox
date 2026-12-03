@@ -48,6 +48,7 @@ import { replyForMessage, silenceForMessage } from "./reply.ts";
 import { retryLastAnswer } from "./retry-recovery.ts";
 import { PendingWork } from "./pending-work.ts";
 import { runEpisode, type Script } from "./scenario.ts";
+import { triggerPrompt } from "./schedule.ts";
 import { ChatRoute } from "./chat-route.ts"; import { PersonReach } from "./reach-person.ts"; import { PushBudget } from "./push-budget.ts"; import { Principals, roleAtLeast } from "./principals.ts"; import { tr } from "../i18n/messages.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { answerGuest, GUEST_TOOL_NAMES, guestMessageOf } from "./guest-turn.ts";
@@ -1919,6 +1920,45 @@ test("after a continuation and a compaction the model still reads the person's r
     assert.ok(request.includes(ask), "the person's request is in the request verbatim");
     const pinnedHostPrompt = /"content":"You have used 400 tool rounds/.test(request);
     assert.equal(pinnedHostPrompt, false, "the host's continuation prompt is not what got pinned");
+  } finally { episode.cleanup(); }
+});
+
+// 2026-12-02, INV-2637: a main conversation whose routine fired every ten minutes. Each round's
+// prompt was read as the newest request, so after 71 summaries the record was a log of rounds
+// ("第 108–110 轮已完成") and what the person had asked for was nowhere the summariser was told to look.
+test("a conversation of routine rounds is summarised as the host's rounds, and the person's request is still the request", async () => {
+  const at = "2026-12-01T10:00:00Z";
+  const ask = "把上季度的退款按原因分类，周五前给我一个结论";
+  const fired = () => triggerPrompt("Inbox sweep", "/work/skills/inbox-sweep/SKILL.md", "every 10 minutes");
+  // As the turns recorded them: the person's turn stamped as theirs, a routine's with no stamp at all.
+  const old: HistoryEntry[] = [{ role: "user", text: ask, at, fromPerson: true } as HistoryEntry, { role: "assistant", text: "好，我先把退款单拉出来。", at }];
+  for (let i = 1; i <= 110; i++) {
+    old.push({ role: "user", text: fired(), at });
+    old.push({ role: "assistant", kind: "blocks", at, blocks: [{ type: "tool_use", id: `s${i}`, name: "shell", input: { command: `ls /work/inbox/${i}` } }] });
+    old.push({ role: "user", kind: "results", at, blocks: [{ type: "tool_result", tool_use_id: `s${i}`, content: "(empty)" }] });
+    old.push({ role: "assistant", text: `第 ${i} 轮已完成`, at });
+  }
+  let summariserRead = "", request = "";
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: [], history: old,
+    script: ({ agent, messages }) => {
+      if (agent !== "Nova") { summariserRead += JSON.stringify(messages); return { say: "## Threads\n- refunds by reason, due Friday\n## Done\n- inbox swept\n## State\n- none\n## Artifacts\n- none" }; }
+      request = JSON.stringify(messages);
+      return { say: "第 111 轮已完成" };
+    },
+    // The next round, sent the way the scheduler sends one.
+    drive: async ({ bus, frontId }) => {
+      // The harness reads a history as a request still in flight; this one was answered long ago, and only rounds followed.
+      bus.workAttention!.settle(bus.workAttention!.existing(frontId, "main", "scenario-existing-work"), "answered");
+      bus.sendFromUser(frontId, fired(), { steerable: false, lane: "background", synthetic: true });
+      await bus.runExclusive(frontId, { userDriven: true });
+    },
+  });
+  try {
+    assert.match(summariserRead, /host: \[scheduled\] This turn was started by a timer/, "the summariser is told the round prompts are the host's");
+    assert.doesNotMatch(summariserRead, /user: \[scheduled\]/, "and never that the user said them");
+    assert.ok(request.includes(ask), "the person's request reaches the model verbatim");
+    assert.equal(episode.score.said.at(-1)?.text, "第 111 轮已完成", "the round itself still runs");
   } finally { episode.cleanup(); }
 });
 
