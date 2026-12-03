@@ -249,10 +249,14 @@ export function toDisplayEntries(
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
     return rows.length === 0 ? undefined : rows.some(row => row.kind === kind && (row.text.trim() === text.trim() || row.text.includes(text.trim())));
   };
+  const saidAtIndex = new Map<string, number>();
   const saidMessageAt = (turnId: unknown, kind: SaidRow["kind"], text: string): { messageAt?: string } => {
-    const rows = typeof turnId === "string" ? saidOf(turnId) : [];
-    const row = rows.find(said => said.kind === kind && (said.text.trim() === text.trim() || said.text.includes(text.trim())));
-    return row ? { messageAt: row.at } : {};
+    if (typeof turnId !== "string") return {};
+    const rows = saidOf(turnId), key = turnId + "\0" + kind, from = saidAtIndex.get(key) ?? 0;
+    const index = rows.findIndex((said, index) => index >= from && said.kind === kind && (said.text.trim() === text.trim() || said.text.includes(text.trim())));
+    if (index < 0) return {};
+    saidAtIndex.set(key, index + 1);
+    return { messageAt: rows[index]!.at };
   };
   const display: DisplayEntry[] = [];
   const knownNames = roster.map(entry => entry.name);

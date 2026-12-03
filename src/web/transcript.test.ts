@@ -24,7 +24,7 @@ const inbound = (from: string, text: string, priority = false) => ({
   receivedAt: "2026-08-18T00:00:00.000Z",
 });
 
-test("message ages use host received and said times without changing transcript times", () => {
+test("message ages use host times, including repeated replies, without changing transcript times", () => {
   const receivedAt = "2026-12-03T10:00:00.000Z";
   const userAt = "2026-12-03T10:02:00.000Z", saidAt = "2026-12-03T10:03:00.000Z";
   const user = toDisplayEntries(
@@ -43,6 +43,16 @@ test("message ages use host received and said times without changing transcript 
   const assistantEntry = assistant?.kind === "text" ? assistant : undefined;
   assert.equal(assistantEntry?.at, userAt, "the assistant's work-fold time remains unchanged");
   assert.equal(assistantEntry?.messageAt, saidAt, "the bubble uses the host's said time");
+
+  const rows = [
+    { turnId: "t1", at: "2026-12-03T10:00:00.000Z", conversation: "main", kind: "reply" as const, text: "The check passed." },
+    { turnId: "t1", at: "2026-12-03T10:01:00.000Z", conversation: "main", kind: "reply" as const, text: "The check passed." },
+    { turnId: "t1", at: "2026-12-03T10:02:00.000Z", conversation: "main", kind: "reply" as const, text: "The check" },
+  ];
+  const entries = rows.map((row, index) => ({ role: "assistant", text: row.text, at: "2026-12-03T10:0" + (5 + index) + ":00.000Z", turnId: "t1" }));
+  const shown = toDisplayEntries(entries, [], undefined, true, undefined, () => rows);
+
+  assert.deepEqual(shown.map(entry => entry.kind === "text" ? [entry.messageAt, entry.at] : []), rows.map((row, index) => [row.at, entries[index]!.at]));
 });
 
 test("a streamed assistant aside keeps its first-text time on reload without changing fold time", () => {
