@@ -287,6 +287,8 @@ function eachField(view, visit) {
   });
 }
 function foldKey(summary) {
+  var foldKey = summary.parentNode.dataset.foldKey;
+  if (foldKey !== undefined) return "fold:" + foldKey;
   var boxId = summary.parentNode.dataset.boxId;
   return boxId === undefined ? "summary:" + summary.textContent : "box:" + boxId;
 }

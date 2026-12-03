@@ -572,9 +572,11 @@ export const STEPS = [
           const time = (await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway));
           return !!time?.open && time.exactVisible === time.exact;
         };
+        const closed = async () => !(await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway))?.open;
         await summary.focus(); await c.page.keyboard.press("Enter");
         c.exactTimeKeyboard = await until(c.page, opened, 5000, 50);
-        await summary.click(); await summary.click();
+        await summary.press("Enter"); await until(c.page, closed, 5000, 50);
+        await summary.click();
         c.exactTimePointer = await until(c.page, opened, 5000, 50);
         const beforeTurnEnds = await c.seen(), timeFor = text => beforeTurnEnds.messageTimes.find(time => time.text.includes(text));
         c.midwayTime = timeFor(c.w.midway); c.streamATime = timeFor(c.s.streamA);
@@ -635,7 +637,8 @@ export const STEPS = [
         ...want(c.midwayAcceptedAt && c.midwayTime?.datetime === c.midwayAcceptedAt, "the queued user bubble does not use the host admission timestamp"),
         ...want(c.midwayTimeAfterTurn?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed when its turn completed"),
         ...want(c.midwayTime?.label.includes(c.midwayTime?.exact || "") && !!c.midwayTime?.exact, "the user timestamp does not expose precise local time accessibly"),
-        ...want(c.exactTimeKeyboard && c.exactTimePointer, "the exact local time could not be opened by keyboard and pointer"),
+        ...want(c.exactTimeKeyboard, "the exact local time could not be opened with the keyboard"),
+        ...want(c.exactTimePointer, "the exact local time could not be opened by pointer"),
         ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerOpen + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
         ...want(userTime?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed after reload"),
         ...want(!!c.streamATime?.datetime && assistantTime?.datetime === c.streamATime.datetime, "the live assistant timestamp did not survive transcript reload"),

@@ -354,6 +354,40 @@ test("message time has a live relative label, an accessible exact local time, an
   assert.equal(timeSummary.attrs["aria-label"], `ui.next.time.minutes:5, ${refreshed.attrs.title}`);
 });
 
+test("a redraw preserves only the opened message's time disclosure", () => {
+  type Disclosure = Fake & { open: boolean; parentNode?: Disclosure };
+  type View = { querySelectorAll(selector: string): Fake[] };
+  const renderTime = pageFunction("messageTime", {
+    el: fakeEl, t: () => "5 minutes ago", nextAgo: () => ({ key: "minutes", n: 5 }),
+    document: { documentElement: { lang: "en" } },
+  }) as (at: string, entry: unknown) => Disclosure;
+  const foldKey = pageFunction("foldKey", {}) as (summary: Fake & { parentNode: Disclosure }) => string;
+  const keepEdits = pageFunction("keepEdits", { eachField: () => {}, foldKey }) as (view: View) => { open: Set<string> };
+  const restoreEdits = pageFunction("restoreEdits", { eachField: () => {}, foldKey }) as (view: View, kept: { open: Set<string> }) => void;
+  const at = "2026-12-03T10:00:00.000Z";
+  const entryA = { role: "user", causedBy: ["message-a"], at, text: "A" };
+  const entryB = { role: "user", causedBy: ["message-b"], at, text: "B" };
+  const attachSummary = (details: Disclosure[]) => details.forEach(detail => {
+    const summary = detail.kids[0] as Fake & { textContent: string; parentNode: Disclosure };
+    summary.textContent = summary.kids[0]!.text;
+    summary.parentNode = detail;
+  });
+  const view = (details: Disclosure[]): View => ({
+    querySelectorAll(selector) {
+      const selected = selector.includes("[open]") ? details.filter(detail => detail.open) : details;
+      return selected.map(detail => detail.kids[0]!);
+    },
+  });
+  const oldA = renderTime(at, entryA), oldB = renderTime(at, entryB);
+  oldA.open = true; oldB.open = false; attachSummary([oldA, oldB]);
+  assert.equal(oldA.kids[0]!.kids[0]!.text, oldB.kids[0]!.kids[0]!.text, "two messages can share a relative-age label");
+  const kept = keepEdits(view([oldA, oldB]));
+  const newA = renderTime(at, entryA), newB = renderTime(at, entryB);
+  newA.open = false; newB.open = false; attachSummary([newA, newB]);
+  restoreEdits(view([newA, newB]), kept);
+  assert.deepEqual([newA.open, newB.open], [true, false]);
+});
+
 test("relative message age refreshes immediately when a hidden document becomes visible", () => {
   const refreshed: number[] = [], refresh = (now: number) => refreshed.push(now);
   const hidden = pageFunction("refreshVisibleMessageTimes", { document: { hidden: true }, refreshMessageTimes: refresh, Date: { now: () => 123 } });

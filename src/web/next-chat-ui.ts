@@ -39,7 +39,7 @@ function agentOwes(agent) {
   });
 }
 
-function messageTime(at) {
+function messageTime(at, entry) {
   if (typeof at !== "string" || !at || !Number.isFinite(Date.parse(at))) return null;
   var date = new Date(at), age = nextAgo(date.toISOString(), Date.now());
   var relative = t("ui.next.time." + age.key, { n: age.n });
@@ -47,6 +47,11 @@ function messageTime(at) {
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short"
   }).format(date);
   var detail = el("details", "msg-time"), summary = el("summary", "msg-time-summary");
+  if (entry !== undefined) detail.dataset.foldKey = "message-time:" + JSON.stringify([
+    entry.role || "", entry.causedBy || [], entry.messageId || entry.id || "", entry.turnId || "",
+    entry.executionId || "", entry.textThrough === undefined ? "" : entry.textThrough,
+    entry.messageAt !== undefined ? entry.messageAt : entry.at || ""
+  ]);
   var node = el("time", "msg-time-relative", relative);
   node.setAttribute("datetime", date.toISOString());
   node.setAttribute("title", exact);
@@ -230,7 +235,7 @@ function clearMessageQuote(key) {
 
 function bubble(entry, bare) {
   if (entry.aside && !entry.live) {
-    var aside = el("div", "aside", entry.text), asideTime = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at);
+    var aside = el("div", "aside", entry.text), asideTime = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
     if (asideTime) aside.appendChild(asideTime);
     return aside;
   }
@@ -298,7 +303,7 @@ function bubble(entry, bare) {
   if (entry.role === "assistant" && typeof entry.text === "string" && typeof renderEntityPills === "function") {
     renderEntityPills(node, entry.text);
   }
-  var at = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at);
+  var at = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
   if (at) node.appendChild(at);
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
