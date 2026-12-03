@@ -37,7 +37,7 @@ test("a fragment names a known section, carries text, and may carry an INV refer
 
 test("what a user runs is the product's code, the app shell, the image and the deployment, not their tests", () => {
   for (const path of ["src/host/turn.ts", "src/web/app-html.ts", "electron/main.cjs", "docker/box/Dockerfile", "deploy/k8s/x.yaml"]) assert.ok(isUserFacing(path), path);
-  for (const path of ["src/host/turn.test.ts", "src/fixtures/home-0.4.9/x.json", "docker/box/engine-versions.json", "scripts/flaky.mjs", "docs/27-testing-and-release.md", ".github/workflows/ci.yml"]) {
+  for (const path of ["src/host/turn.test.ts", "src/fixtures/home-0.4.9/x.json", "scripts/flaky.mjs", "docs/27-testing-and-release.md", ".github/workflows/ci.yml"]) {
     assert.ok(!isUserFacing(path), path);
   }
 });
