@@ -7329,7 +7329,7 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
   const { mock } = await import("node:test");
   const { Scheduler, parseSchedule } = await import("./schedule.ts");
   const { ExceptionLedger, noteRoutineStall } = await import("./exceptions.ts");
-  const { routineBusy } = await import("./routine-start.ts");
+  const { routineBlocked } = await import("./routine-start.ts");
   const { explainStall } = await import("./routine-stall.ts");
   const { attentionFor } = await import("./attention.ts");
   const dir = mkdtempSync(join(tmpdir(), "agentbox-stall-"));
@@ -7359,7 +7359,9 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
           due: async () => [{ slug: "inbox-watch", name: "Inbox watch", path: "/home/box/work/skills/inbox-watch/SKILL.md", schedule: every.schedule }],
           run: async (agent, prompt) => { bus.sendFromUser(agent, prompt, { steerable: false, lane: "background", synthetic: true }); await bus.runExclusive(agent, { userDriven: true }); return { result: "done" }; },
           defaultAgent: () => frontId,
-          busy: routineBusy(bus, registry, id => tasks.get(id)?.title),
+          // The conversation this episode's runs are in is the one its person writes in, so a request left waiting there is in the
+          // routine's way. On a host a routine's runs are in a conversation of its own (INV-2641) and the same rule is read there.
+          busy: (_skill, agent) => routineBlocked(bus, registry.resolve(agent).id, "main", nameOf(agent), id => tasks.get(id)?.title),
           stalled: (stall, over) => noteRoutineStall(ledger, stall, nameOf, over),
           path: null,
         });

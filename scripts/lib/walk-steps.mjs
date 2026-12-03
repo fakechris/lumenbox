@@ -112,45 +112,34 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "a scheduled task is a quiet one-line hint that opens, closes and leaves the conversation intact",
+    // A routine's run is in the routine's own conversation (INV-2641): the thread a person reads gains nothing from it, and the
+    // run's line in its history says what it reported. (The one-line hint for a scheduled prompt, INV-2579, is still what a
+    // run recorded in this thread before that looks like; next-page-ui.test.ts holds it.)
+    name: "a scheduled task runs in a conversation of its own: the thread gains nothing and its run says what it reported",
     act: async c => {
       c.ordinary = "Synthetic ordinary note: the fictional queue has one sample.";
       await c.send(c.ordinary); await c.idle();
-      const resultBefore = await c.page.locator(".thread .msg").count();
-      const created = await c.api("/api/automations", { name: `Synthetic ${c.lang} scheduled hint ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent });
+      const before = await c.page.locator(".thread .msg, .thread .msg-me").count();
+      const created = await c.api("/api/automations", { name: `Synthetic ${c.lang} scheduled run ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent });
       await c.api("/api/schedules/resume", { slug: created.slug });
       await c.api("/api/schedules/run", { slug: created.slug });
-      await until(c.page, async () => (await c.page.locator(".msg-scheduled-hint").count()) === 1, 30000, 100);
-      const hint = c.page.locator(".msg-scheduled-hint").last();
-      await c.page.setViewportSize({ width: 320, height: 900 });
-      c.hint = await hint.evaluate(node => {
-        const rect = node.getBoundingClientRect(), button = node.querySelector(".msg-more"), body = node.querySelector(".msg-body");
-        return { width: Math.round(rect.width), height: Math.round(rect.height), viewport: { width: window.innerWidth, height: window.innerHeight },
-          label: node.querySelector(".msg-routine-summary")?.textContent?.trim() ?? "", expanded: button?.getAttribute("aria-expanded"),
-          detailsHidden: body?.hidden ?? false, userBubble: node.classList.contains("msg-me"), text: body?.textContent ?? "" };
-      });
-      await hint.locator(".msg-more").click();
-      c.opened = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, detailsHeight: node.querySelector(".msg-body")?.getBoundingClientRect().height ?? 0, text: node.querySelector(".msg-body")?.textContent ?? "" }));
-      await hint.locator(".msg-more").click();
-      c.closed = await hint.evaluate(node => ({ expanded: node.querySelector(".msg-more")?.getAttribute("aria-expanded"), detailsHidden: node.querySelector(".msg-body")?.hidden, labelVisible: !!node.querySelector(".msg-routine-summary") && !node.querySelector(".msg-routine-summary").hidden }));
-      await c.page.setViewportSize({ width: 1440, height: 900 });
-      await c.idle();
+      const runs = `/api/schedules/runs?slug=${encodeURIComponent(created.slug)}`;
+      await until(c.page, async () => { const run = (await c.get(runs)).runs?.[0]; return run !== undefined && run.outcome !== "running"; }, 30000, 150);
+      c.run = (await c.get(runs)).runs?.[0];
+      await c.page.waitForTimeout(600); await c.idle();
       await c.api("/api/schedules/pause", { slug: created.slug });
-      const seen = await c.seen();
-      c.resultText = c.lang === "zh" ? "好的。" : "OK.";
-      c.keptVisible = inc(seen.visible, c.ordinary) && inc(seen.visible, c.resultText);
-      c.resultBefore = resultBefore; c.resultAfter = await c.page.locator(".thread .msg").count();
+      c.threadGrew = (await c.page.locator(".thread .msg, .thread .msg-me").count()) - before;
+      c.hints = await c.page.locator(".msg-scheduled-hint").count();
+      c.keptVisible = inc((await c.seen()).visible, c.ordinary);
     },
-    expect: async (c, seen) => [
-      ...want(c.hint?.label === c.t("ui.next.chat.scheduledInstructions"), `the hint label is ${JSON.stringify(c.hint?.label)}`),
-      ...want(c.hint?.height <= 30 && c.hint?.width <= c.hint?.viewport.width, `the collapsed hint measures ${JSON.stringify(c.hint)} at mobile width`),
-      ...want(c.hint?.expanded === "false" && c.hint?.detailsHidden && !c.hint?.userBubble, `the collapsed hint is not quiet and closed: ${JSON.stringify(c.hint)}`),
-      ...want(c.opened?.expanded === "true" && c.opened?.detailsHidden === false && c.opened?.detailsHeight > 24 && c.opened?.text.startsWith("[scheduled]"), `the full scheduled prompt did not open: ${JSON.stringify(c.opened)}`),
-      ...want(c.closed?.expanded === "false" && c.closed?.detailsHidden && c.closed?.labelVisible, `the scheduled hint did not collapse again: ${JSON.stringify(c.closed)}`),
-      ...want(c.keptVisible && c.resultAfter >= c.resultBefore, "the ordinary user message or assistant result disappeared"),
+    expect: async c => [
+      ...want(c.run?.outcome === "done" && c.run?.own === true && String(c.run?.conversation).startsWith("routine/"), `the run is not a finished one in the routine's own conversation: ${JSON.stringify(c.run)}`),
+      ...want(c.run?.said === (c.lang === "zh" ? "好的。" : "OK."), `the run's line does not say what it reported: ${JSON.stringify(c.run?.said)}`),
+      ...want(c.threadGrew === 0 && c.hints === 0, `the run showed up in the person's thread: ${c.threadGrew} new message(s), ${c.hints} scheduled hint(s)`),
+      ...want(c.keptVisible, "the ordinary user message disappeared"),
     ],
     needs: 0,
-    note: c => `collapsed hint ${c.hint?.width}×${c.hint?.height}px in ${c.hint?.viewport.width}×${c.hint?.viewport.height}px viewport`,
+    note: c => `run ${c.run?.outcome}, reported ${JSON.stringify(c.run?.said)}, in ${c.run?.conversation}`,
   },
   {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",

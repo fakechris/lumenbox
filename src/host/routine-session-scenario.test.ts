@@ -1,7 +1,10 @@
 /**
- * A routine's own conversation, on the real stack with a scripted model (docs/43): a week of two
- * routines, and one that reports to a chat. In a file of its own because a simulated week is
- * 1,680 real turns.
+ * A routine's own conversation, on the real stack with a scripted model (docs/43): two routines
+ * firing every 10 and 15 minutes, and one that reports to a chat.
+ *
+ * `npm test` simulates one day of them (240 real turns, 40 replaced stretches): a test file has 30
+ * seconds under the loaded suite, and the week docs/117 §5 describes is 1,680 turns. Everything
+ * asserted is a bound per stretch, so a day shows it; `ROUTINE_SCENARIO_DAYS=7` runs the week.
  */
 
 import assert from "node:assert/strict";
@@ -52,7 +55,9 @@ async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; fro
   return { start, settled, pushed };
 }
 
-test("two routines every 10 and 15 minutes for a week leave the main conversation to its person, each keeps a cursor across runs and a restart, and neither is ever summarised (INV-2641)", { timeout: 120_000 }, async () => {
+const DAYS = Number(process.env.ROUTINE_SCENARIO_DAYS ?? 1);
+
+test("two routines every 10 and 15 minutes leave the main conversation to its person, each keeps a cursor across runs and a restart, and neither is ever summarised (INV-2641)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");
   const { parseSchedule } = await import("./schedule.ts");
   const { routineConversation, SESSION_RUNS, SESSION_ENTRIES } = await import("./routine-session.ts");
@@ -104,10 +109,10 @@ test("two routines every 10 and 15 minutes for a week leave the main conversatio
         await say("Here is the first-day task: draft the Q1 report outline. It is the main thing this week.");
         const main = registry.readTranscript(frontId).length;
         assert.ok(main > 0);
-        const restart = 3 * 1440 + 20;
+        const total = DAYS * 1440, restart = Math.floor((total * 3) / 7 / 60) * 60 + 20;
         await until(60, restart);
 
-        // The host restarts in the middle of the week: a new scheduler over the run list on disk, a new registry over the same files.
+        // The host restarts part of the way through: a new scheduler over the run list on disk, a new registry over the same files.
         const before = { session: registry.readTranscript(frontId, sessions[0]).length, cursor: cursors.at(-1)!, epoch: registry.contextStore(frontId, sessions[0]).current().epoch };
         scheduler = world.start(new Registry(registry.root));
         await until(restart, restart + 5);
@@ -115,25 +120,25 @@ test("two routines every 10 and 15 minutes for a week leave the main conversatio
         assert.equal(registry.contextStore(frontId, sessions[0]).current().epoch, before.epoch, "in the same conversation, not a new one");
         assert.ok(registry.readTranscript(frontId, sessions[0]).length > before.session, "which went on from where it was");
         assert.equal(scheduler.runs("inbox-watch", 1)[0]?.conversation, sessions[0], "and is the one its run list points a person to");
-        await until(restart + 5, 7 * 1440);
+        await until(restart + 5, total);
 
-        assert.equal(registry.readTranscript(frontId).length, main, "a week of runs added nothing to the main conversation");
-        assert.deepEqual([cursors.length, idle.length], [1008, 672], "every window of both routines ran");
+        assert.equal(registry.readTranscript(frontId).length, main, "all those runs added nothing to the main conversation");
+        assert.deepEqual([cursors.length, idle.length], [total / 10, total / 15], "every window of both routines ran");
         assert.deepEqual(cursors, cursors.map((_, run) => run), "each watch run read the cursor the one before it wrote: none lost at a restart or when the conversation was replaced");
         const perRun = [4, 2]; // a trigger, the checkpoint call and its result, the reply; a trigger and the reply
         for (const [i, entries] of longest.entries()) assert.ok(entries <= SESSION_RUNS * perRun[i]! && entries < SESSION_ENTRIES, `${sessions[i]} never held more than ${SESSION_RUNS} runs (${entries} entries)`);
         // Its first run is sent an empty conversation; no later one is sent more than that plus the few runs a stretch holds.
-        assert.ok(Math.max(...idle) < idle[0]! + 10_000, `a run with nothing to do is sent a request under a fixed size all week: ${idle[0]} characters at first, never over ${Math.max(...idle)}`);
+        assert.ok(Math.max(...idle) < idle[0]! + 10_000, `a run with nothing to do is sent a request under a fixed size throughout: ${idle[0]} characters at first, never over ${Math.max(...idle)}`);
         assert.equal(Math.max(...idle), Math.max(...idle.slice(0, 2 * SESSION_RUNS)), "and the largest was already reached by the second stretch: nothing accumulates after it");
-        for (const conversation of sessions) {
+        for (const [i, conversation] of sessions.entries()) {
           const kept = registry.readAllContextTranscripts(frontId, conversation) as { kind?: string }[];
           assert.equal(kept.filter(entry => entry.kind === "summary").length, 0, "no stretch of a routine's conversation was ever summarised");
-          assert.ok(registry.contextStore(frontId, conversation).current().epoch > 100, "it was replaced, many times, and every stretch is still on record");
+          assert.equal(registry.contextStore(frontId, conversation).current().epoch, Math.ceil([cursors.length, idle.length][i]! / SESSION_RUNS) - 1, `it was replaced every ${SESSION_RUNS} runs, and every stretch is still on record`);
         }
         assert.deepEqual(registry.listConversations(frontId).map(row => row.id), ["main"], "a routine's conversation is not in the list of the agent's conversations");
 
-        await say("One week on: where does the first-day task stand?");
-        assert.match(lastDay, /draft the Q1 report outline/, "on the last day the agent still has the first day's task in front of it, word for word");
+        await say("Some time on: where does the first-day task stand?");
+        assert.match(lastDay, /draft the Q1 report outline/, "at the end the agent still has the first day's task in front of it, word for word");
         assert.doesNotMatch(lastDay, /\[scheduled\]|Queue is empty|Nothing new in the inbox/, "and none of a routine's rounds");
       },
     });
