@@ -21,13 +21,14 @@ import { admitProgressMessage } from "./progress-admission.ts";
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
-import { finishRoutineRun, PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
+import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
+import { runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
-import { ownRun } from "./run-result.ts"; import { routineBusy, routineNotStarted } from "./routine-start.ts"; import { ExceptionLedger, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
-import { replyForMessage, silenceForMessage } from "./reply.ts";
+import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
 import { contextTaskBlockers, isContextCommand } from "./context-recovery.ts";
 import { isGoalCommand } from "./goal-mode.ts";
 import { GoalLoop } from "./goal-loop.ts";
@@ -258,6 +259,8 @@ export interface OrchestratorOptions {
    */
   /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>; // exempt: needs a person, never held by the push budget (INV-1576)
+  /** Records the chat a routine's own conversation reports to (INV-2641), so a Tell or a question from its run goes there. */
+  routineChat?: (conversation: string, chatKey: string) => void;
   /** Questions waiting on a person in a conversation (INV-770): a goal does not continue over one. */
   pendingQuestions?: (agentId: string, conversation: string) => number;
   /**
@@ -716,70 +719,9 @@ export class Orchestrator {
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, stall, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
-    run: async (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
-      const scope = { ...(toolScope !== undefined ? { toolScope } : {}), ...(origin !== undefined ? { origin } : {}) }; // origin: a member's reminder, the host's words and not a person's (INV-1878)
-      // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
-      const messageId = randomUUID(), own = () => ownRun(this.turns, this.usage, messageId);
-      if (deliver === undefined) {
-        await this.prompt(agent, prompt, undefined, { steerable: false, lane: "background", synthetic: true, messageId, ...scope }); // model-text: routine
-        const ran = this.registry.resolve(agent); return routineNotStarted(this.bus, ran.id, MAIN_CONVERSATION, prompt, ran.profile.name) ?? own();
-      }
-      const conversation = conversationIdFor(deliver);
-      const record = this.registry.resolve(agent);
-      const agentId = record.id;
-      const stamp = this.generations.stamp(this.registry.boxOf(agentId).id);
-      // Taken before the turn: "what it said" is everything past this point — the channel path's mark, and why a reply survives a restart.
-      const before = this.registry.readTranscript(agentId, conversation).length;
-      await this.prompt(agent, prompt, undefined, {
-        steerable: false,
-        lane: "background",
-        synthetic: true, // model-text: routine
-        conversation, messageId,
-        ...scope,
-      });
-      await this.settleIn(agentId, conversation);
-      const unstarted = origin !== undefined ? undefined : routineNotStarted(this.bus, agentId, conversation, prompt, record.profile.name); if (unstarted !== undefined) return unstarted;
-      const said = this.replySince(agentId, before, conversation).trim();
-      const ended = own(), result = ended.result;
-      // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
-      if (this.generations.stale(stamp, `routine ${slug ?? identity ?? "ad-hoc"} delivery`)) return ended;
-      // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
-      await finishRoutineRun(
-        {
-          slug: slug ?? identity ?? "ad-hoc",
-          result,
-          agentId,
-          agentName: record.profile.name,
-          deliver,
-          ...(deliverWhen !== undefined ? { deliverWhen } : {}),
-          said,
-          ...(this.silenceSince(agentId, before, conversation) ?? {}),
-        },
-        {
-          ledger: this.routineResults,
-          recentChat: (chatKey, count) => this.recentChatLines(agentId, conversationIdFor(chatKey), count),
-          // No door configured is not a delivery: the result stays retryable.
-          deliverToChat: async (chatKey, text, fromAgentId) =>
-            this.options.deliverToChat === undefined
-              ? { delivered: false, why: "no chat door is configured" }
-              : this.options.deliverToChat(chatKey, text, fromAgentId),
-          attachNext: (chatKey, text) => this.routineAttachments.add(chatKey, text),
-          mode: routineResolveMode(),
-          ask: question => this.askCheaply(record, question, "review"),
-          ...(slug !== undefined ? { reconcile: async () => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said) } : {}),
-          log: line => console.error(`[routine] ${line}`),
-        }
-      );
-      return ended;
-    },
-    // A waiting webhook: the same turn, but the caller is told what came of it — its own reply, not whatever the main chat said meanwhile (INV-2153).
-    runAndSay: async (agent, prompt, toolScope) => {
-      const agentId = this.registry.resolve(agent).id, messageId = randomUUID();
-      await this.prompt(agent, prompt, undefined, { steerable: false, lane: "background", synthetic: true, messageId, ...(toolScope !== undefined ? { toolScope } : {}) }); // model-text: routine
-      await this.settleIn(agentId);
-      const unstarted = routineNotStarted(this.bus, agentId, MAIN_CONVERSATION, prompt, this.registry.resolve(agent).profile.name); if (unstarted !== undefined) return unstarted;
-      return { said: this.replyForMessage(agentId, messageId).trim(), ...ownRun(this.turns, this.usage, messageId) };
-    },
+    // One run, in the routine's own conversation, and what it said to whoever it reports to (routine-run.ts, INV-2641).
+    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin }),
+    runAndSay: (agent, prompt, toolScope, slug) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug }),
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
       (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
@@ -2533,27 +2475,29 @@ export class Orchestrator {
     return noted;
   }
 
-  /**
-   * The agent's own prose since a transcript position — what an extractor reasons
-   * over, and what a chat channel sends back as the reply.
-   */
+  private routineHost(): RoutineRunHost {
+    return {
+      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, log: line => console.error(`[routine] ${line}`),
+      prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
+      forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
+      reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),
+      delivery: record => ({
+        ledger: this.routineResults, recentChat: (chatKey, count) => this.recentChatLines(record.id, conversationIdFor(chatKey), count),
+        // No door configured is not a delivery: the result stays retryable.
+        deliverToChat: async (chatKey, text, fromAgentId) => this.options.deliverToChat === undefined ? { delivered: false, why: "no chat door is configured" } : this.options.deliverToChat(chatKey, text, fromAgentId),
+        attachNext: (chatKey, text) => this.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => this.askCheaply(record, question, "review"), log: line => console.error(`[routine] ${line}`),
+      }),
+    };
+  }
+
+  /** The agent's own prose since a transcript position (reply.ts). */
   replySince(agentId: string, from: number, conversation: string = MAIN_CONVERSATION): string {
-    // A host-authored line (the empty-output note, INV-775) is for the record, not a reply.
-    return (this.registry.readTranscript(agentId, conversation) as { role?: string; text?: string; kind?: string; host?: true }[])
-      .slice(from)
-      .filter(entry => entry.role === "assistant" && entry.kind === undefined && entry.host !== true && entry.text)
-      .map(entry => entry.text as string)
-      .join("\n\n");
+    return replyAfter(this.registry.readTranscript(agentId, conversation), from);
   }
 
   /** Whether the turn since a transcript position ended by calling `NothingToSay` (INV-775), and why. */
   silenceSince(agentId: string, from: number, conversation: string = MAIN_CONVERSATION): { silent: { reason: string } } | undefined {
-    const entries = this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; silent?: { reason: string } }[];
-    for (let i = entries.length - 1; i >= from; i -= 1) {
-      const silent = entries[i]?.silent;
-      if (silent !== undefined) return { silent };
-    }
-    return undefined;
+    return silenceAfter(this.registry.readTranscript(agentId, conversation), from);
   }
 
   /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */

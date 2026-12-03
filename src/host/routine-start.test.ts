@@ -1,6 +1,6 @@
 /**
  * Run now and a due window start a real turn, or say why not (INV-2036). The failure this exists for:
- * a routine whose agent had an earlier request waiting in the same chat showed "Done, 0 seconds,
+ * a routine whose agent had an earlier request waiting in the same conversation showed "Done, 0 seconds,
  * 0 tokens" every minute while nothing ran, and its message sat queued for whenever the chat freed up.
  */
 
@@ -13,6 +13,7 @@ import { clearPause, writePause } from "../agents/pause.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attentionFor, isDecision } from "./attention.ts";
 import { Orchestrator } from "./orchestrator.ts";
+import { routineConversation } from "./routine-session.ts";
 import { heartbeatSlug, standingDir } from "./standing.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
@@ -44,8 +45,19 @@ test("an auto routine's Run now is a real turn; with the chat held it is refused
     assert.equal(ran?.outcome, "done");
     assert.equal(ran?.tokens, 42, "and its tokens are that turn's");
 
-    // An earlier request of the person's is waiting in that chat: nothing else is let in until it is answered.
-    const focus = host.bus.workAttention!, work = focus.begin(mia.id, "main", [person("request")])!;
+    assert.deepEqual(registry.readTranscript(mia.id), [], "which happened in the routine's own conversation: the main one holds nothing of it (INV-2641)");
+    assert.ok(registry.readTranscript(mia.id, routineConversation(slug)).length > 0);
+
+    // A request of the person's waiting in the main conversation is not in the routine's way any more: its runs are elsewhere.
+    const focus = host.bus.workAttention!, elsewhere = focus.begin(mia.id, "main", [person("asked-in-main")])!;
+    focus.settle(elsewhere, "waiting", "waiting for confirmation");
+    assert.deepEqual(await host.scheduler.runNow(slug), { ok: true });
+    assert.equal((await finished(host, slug))?.outcome, "done");
+    assert.equal(calls, 2, "it ran while the main conversation waited on its person");
+    focus.settle(elsewhere, "answered");
+
+    // What one of its own runs left waiting is: nothing else is let into that conversation until it is answered.
+    const work = focus.begin(mia.id, routineConversation(slug), [person("request")])!;
     focus.settle(work, "waiting", "waiting for confirmation");
     const refused = await host.scheduler.runNow(slug);
     assert.equal(refused.ok, false);
@@ -73,7 +85,7 @@ test("an auto routine's Run now is a real turn; with the chat held it is refused
     assert.match(!paused.ok ? paused.reason : "", /did not run: Mia is paused; resume them/, "a paused member is refused at the click, not a run that waits for a resume");
     clearPause(registry.dirFor(mia.id));
     await host.prompt(mia.id, "thanks");
-    assert.equal(calls, 2, "the person's next message is the only turn: the routine did not run late behind it");
+    assert.equal(calls, 3, "the person's next message is the only turn: the routine did not run late behind it");
     host.scheduler.stop();
   } finally {
     if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;

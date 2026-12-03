@@ -1,0 +1,5 @@
+section: Automations
+inv: INV-2641
+Each routine now works in a conversation of its own. Its runs are no longer in the agent's main conversation or in the chat it reports to, so a routine that fires every few minutes does not wear down what you and the agent were working on; the chat still gets the report, and only the report. Every run is told how the routine's last runs ended and what they reported, and what the agent checkpoints in a run is in front of it at the next one — a cursor, what it has already reported. After a few runs the routine's conversation is replaced with an empty one, never summarised; its checkpoints stay.
+A routine's history shows, for each run that ended, the first line of what it reported. A routine's conversation is not in the list of an agent's conversations and adds to no unread count.
+What a routine's run spends in the sub-sessions it starts is counted in that run's tokens. A routine that reports to no chat now also opens with what it committed to last time.
