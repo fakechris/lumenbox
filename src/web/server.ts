@@ -335,7 +335,8 @@ import { setRedactionSource, redactText } from "../host/secret-redaction.ts";
 import { OAuthGate } from "../host/oauth.ts";
 import { MemoryAdmin } from "../host/memory-admin.ts";
 import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
-import { FollowUpBudget, type FollowUpItem } from "../host/follow-up-budget.ts";
+import { FollowUpBudget } from "../host/follow-up-budget.ts";
+import { sweepTaskAging } from "../host/task-aging-sweep.ts";
 import { quietWiring } from "./quiet-wiring.ts";
 import { routineNotices } from "./routine-notices.ts";
 import { SessionEpochs } from "./session-epochs.ts";
@@ -363,7 +364,7 @@ import { provisionedBoxDriver } from "../box/kubernetes-box.ts";
 import { personalAllocationRefusal, personalBoxesOf, personalQuotaFor } from "../host/box-quota.ts";
 import { mayEnterBox, membershipOf, refusalToEnter } from "../box/membership.ts";
 import { policyFor } from "./policy-scope.ts";
-import { isDecision, listedItem, urgencyOf } from "../host/attention.ts";
+import { isDecision, listedItem, nudgeListed, urgencyOf } from "../host/attention.ts";
 import { docsReaderAt, involuteStateReader, ownerAttention, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
 import { parseLevel } from "../host/autonomy-level.ts";
 import { openTurnsOf, staleApprovals } from "../host/approval-wait.ts";
@@ -2229,59 +2230,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     }
   }, 60_000);
   questionTimer.unref();
-  // The board's ageing (INV-527) and close proposals (INV-529), hourly: overdue or idle
-  // tasks nudge their requester where the task lives, twice, then are archived; a close
-  // nobody objected to in time closes. Each event is one line where the task came from.
+  // The board's ageing (INV-527) and close proposals (INV-529), hourly: who is asked, who is told and what counts is task-aging-sweep.ts.
   const boardTimer = setInterval(() => {
     const board = orchestrator.tasks; for (const line of orchestrator.settleReviews()) log(`tasks: ${line}`); // quietly: the end of asking is not news for the room (INV-1904)
     if (board === undefined) return;
-    // One message per room per sweep, inside the room's budget for the day (INV-535).
-    // Four rails each speaking for itself is how a person ends up with twenty notices
-    // and reads none: an ask can wait, an act cannot, and both travel together.
-    const byRoom = new Map<string, FollowUpItem[]>();
-    const reasons = new Map<string, "overdue" | "idle">();
-    for (const event of [...board.age(), ...board.settleCloseProposals()]) {
-      log(`tasks: ${event.text}`);
-      broadcast({ type: "task_aging", taskId: event.task.id, title: event.task.title, kind: event.kind, text: event.text });
-      // A task carries a *conversation id*, not a chatKey — the same distinction that
-      // routed every rescue notice nowhere until the directory was consulted (above).
-      // A nudge counts only once the push lands (INV-530): a room we cannot reach has not
-      // been asked anything, and cannot be said to have not answered.
-      const conversation = event.task.conversation;
-      if (event.kind === "nudge") reasons.set(event.task.id, event.reason);
-      if (conversation === undefined || conversation === "main") {
-        if (event.kind === "nudge") board.recordNudge(event.task.id, event.reason);
-        continue;
-      }
-      const room = byRoom.get(conversation) ?? [];
-      room.push({ kind: event.kind === "nudge" ? "ask" : "act", text: event.text, ref: event.task.id });
-      byRoom.set(conversation, room);
-    }
-    for (const [conversation, items] of byRoom) {
-      const chatKey = conversations.chatKeyFor(conversation);
-      if (chatKey === undefined || chats === undefined) {
-        log(`tasks: ${items.length} notice(s) for ${conversation} have no chat to go to; not counted`);
-        continue;
-      }
-      const message = followUps.compose(chatKey, items);
-      if (message === undefined || message.text === "") {
-        if ((message?.held.length ?? 0) > 0) log(`tasks: ${message!.held.length} nudge(s) for ${chatKey} held: today's follow-ups are spent`);
-        continue;
-      }
-      const target = chats;
-      followUps.reserve(chatKey);
-      void target.tryPushToChat(chatKey, message.text, { kind: "notice", about: "follow-up sweep" }).finally(() => followUps.release(chatKey)).then(result => {
-        if (!result.delivered) {
-          log(`tasks: ${chatKey} was not told (${result.why ?? "no reason given"}); nothing counted`);
-          return;
-        }
-        followUps.record(chatKey);
-        for (const id of message.sent) {
-          const reason = reasons.get(id);
-          if (reason !== undefined) board.recordNudge(id, reason);
-        }
-      });
-    }
+    const { nameOf, chatKeyOf, active, checkPending } = decisionWorld;
+    const world = { tasks: board.list(), questions: questions.list(), nameOf, agentIds: decisionWorld.agentIds(), personIds: decisionWorld.personIds(), chatKeyOf, active, checkPending };
+    void sweepTaskAging({
+      board, followUps, log, chatKeyFor: chatKeyOf, push: chats === undefined ? undefined : (chatKey, text, purpose) => chats!.tryPushToChat(chatKey, text, purpose),
+      listed: (task, reason) => nudgeListed(task, reason, world), tellOwner: (agentId, text, why) => reach.tellOwner(agentId, text, why),
+      announce: event => { log(`tasks: ${event.text}`); broadcast({ type: "task_aging", taskId: event.task.id, title: event.task.title, kind: event.kind, text: event.text }); },
+    }).catch((error: unknown) => log(`tasks: the ageing sweep failed (${error instanceof Error ? error.message : String(error)})`));
   }, 3_600_000);
   boardTimer.unref(); setImmediate(() => { for (const line of orchestrator.settleReviews()) log(`tasks: ${line}`); }); // and once at start, for reviews older than the rule
 

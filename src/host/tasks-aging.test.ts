@@ -10,6 +10,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { attentionFor, nudgeListed } from "./attention.ts";
+import { FollowUpBudget } from "./follow-up-budget.ts";
+import { sweepTaskAging } from "./task-aging-sweep.ts";
 import { CLOSE_PROPOSAL_MS, GOAL_QUIET_FACTOR, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TaskStore, dueOf } from "./tasks.ts";
 
 const T0 = new Date("2026-09-01T09:00:00Z");
@@ -263,6 +266,52 @@ test("a goal is checked in on and never archived for silence; a close proposal o
     assert.equal(after.status, "open");
     assert.equal(after.closeProposal, undefined);
     assert.match(after.history[after.history.length - 1]!.note ?? "", /close proposal by bot expired: a goal closes only on chris's word/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("work from no chat is asked about by its row in the list: a nudge no person is listed is not counted, and chats are as before (INV-2658)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-sweep-"));
+  try {
+    const store = new TaskStore(join(dir, "tasks.jsonl"));
+    const agentIds = new Set(["bot"]);
+    // What an agent noted for itself in the app's own conversation: no person is listed it anywhere.
+    const own = store.create({ title: "tidy the notes", requester: "bot", origin: { kind: "internal" }, assigneeId: "bot", conversation: "main", due: "2026-09-05", now: T0 })!;
+    // What a person asked for there, and what one asked for in a chat that is reached and in one that is not.
+    const asked = store.create({ title: "the Q3 summary", requester: "p-chris", origin: { kind: "user" }, assigneeId: "bot", conversation: "main", due: "2026-09-05", now: T0 })!;
+    const inChat = store.create({ title: "answer Q1-Q5", requester: "p-chris", assigneeId: "bot", conversation: "feishu-oc_x", due: "2026-09-05", now: T0 })!;
+    const unreached = store.create({ title: "book the room", requester: "p-chris", assigneeId: "bot", conversation: "feishu-oc_gone", due: "2026-09-05", now: T0 })!;
+
+    const pushed: string[] = [], told: string[] = [];
+    const world = (now: Date) => ({ tasks: store.list(), questions: [], nameOf: (id: string) => id, agentIds, now });
+    const listedFor = (person: string, now: Date) => attentionFor({ ...world(now), principalId: person, identities: [] }).mine.filter(item => item.kind === "nudged").map(item => item.ref);
+    const sweep = (now: Date) => sweepTaskAging({
+      board: store, followUps: new FollowUpBudget(), log: () => {}, announce: () => {},
+      chatKeyFor: conversation => `feishu:${conversation.slice("feishu-".length)}`,
+      push: async (chatKey, text) => { if (chatKey === "feishu:oc_gone") return { delivered: false, why: "the bot was removed" }; pushed.push(text); return { delivered: true }; },
+      listed: (task, reason) => nudgeListed(task, reason, world(now)),
+      tellOwner: async (agentId, text) => { told.push(`${agentId}: ${text}`); return { delivered: true }; },
+    }, now);
+
+    // Three passes, a gap apart, and nobody moves anything.
+    await sweep(plus(6 * 86_400_000));
+    assert.deepEqual(listedFor("p-chris", plus(6 * 86_400_000)).sort(), [asked.id, inChat.id].sort(), "the person is listed what was counted, and nothing else was counted");
+    assert.equal(store.get(asked.id)?.aging?.nudges, 1, "the row under waiting-on-you is the asking");
+    assert.equal(store.get(own.id)?.aging, undefined, "a row nobody is listed is nobody asked");
+    await sweep(plus(8 * 86_400_000));
+    await sweep(plus(10 * 86_400_000));
+
+    assert.equal(store.get(own.id)?.status, "open", "not archived: nobody was asked twice, or once");
+    assert.equal(store.get(own.id)?.aging, undefined);
+    assert.equal(store.get(unreached.id)?.status, "open", "a chat that was not reached is as before: uncounted (INV-530)");
+    assert.equal(store.get(asked.id)?.status, "dropped", "listed twice and unanswered, it is archived as any asked-about work is");
+    assert.equal(store.get(inChat.id)?.status, "dropped", "a chat told twice is as before");
+    assert.equal(pushed.filter(text => text.includes(inChat.id)).length, 3, "two nudges and the archive notice reached the chat");
+    assert.equal(pushed.some(text => text.includes(own.id) || text.includes(asked.id)), false, "work from no chat is pushed to no chat");
+    // The archive of work from no chat is said to the agent's own person; nothing was archived for the other.
+    assert.equal(told.length, 1);
+    assert.match(told[0]!, new RegExp(`^bot: ${asked.id} "the Q3 summary" was archived`));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

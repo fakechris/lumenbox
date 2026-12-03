@@ -377,6 +377,17 @@ function undelivered(task: Task, work: string): string {
 }
 
 /**
+ * Whether a nudge counted now leaves a "nudged" row somebody is listed (INV-2658). For work that came from no chat
+ * that row is the asking, so the ageing sweep counts a nudge only when this says yes. It asks the list itself, as the
+ * installation sees it — everybody's rows — so who is shown a nudged task is decided above and nowhere else.
+ */
+export function nudgeListed(task: Task, reason: "overdue" | "idle", world: Omit<AttentionInput, "principalId" | "identities" | "all">): boolean {
+  const asked: Task = { ...task, aging: { nudges: (task.aging?.nudges ?? 0) + 1, lastNudgedAt: (world.now ?? new Date()).toISOString(), reason } };
+  const list = attentionFor({ ...world, principalId: "", identities: [], all: true, tasks: world.tasks.map(other => (other.id === task.id ? asked : other)) });
+  return list.mine.some(item => item.kind === "nudged" && item.ref === task.id);
+}
+
+/**
  * The items a person's list gets from outside attentionFor: what the page adds for Admins (a box that can be updated,
  * INV-1538; an agent at its spend line, INV-1615; a provider out of usage, INV-1577; an agent that reached for this
  * machine's credentials, INV-1553; something an agent wants the team to remember, INV-1581) and the two read from their
