@@ -97,3 +97,43 @@ test("a request answered in one turn leaves no card on the person's list; one st
     episode.cleanup();
   }
 });
+
+test("a routine run picked up after a restart that ends with open todos does not hold the conversation: the next run starts", async () => {
+  const { routineBlocked } = await import("./routine-start.ts");
+  const tasks = new TaskStore(null);
+  let rounds = 0;
+  const opened: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Mia", tools: ["SetTodos"] }],
+    tasks,
+    says: [],
+    script: context => {
+      const request = asked(context.messages);
+      if (request.includes("[scheduled] first")) {
+        rounds += 1;
+        if (rounds === 1) return { call: "SetTodos", input: { todos: [{ text: "Check the feed", status: "done" }, { text: "Write it up", status: "pending" }] } };
+        return { say: "Checked; nothing new." };
+      }
+      opened.push(request);
+      return { say: "Second round done." };
+    },
+    drive: async ({ bus, frontId }) => {
+      // Sent as the orchestrator sends a routine's run.
+      // As the orchestrator resumes a routine's turn the process ended under: no person, a work id of its own.
+      bus.sendFromUser(frontId, "[scheduled] first", { synthetic: true, resumeOf: { id: "turn-interrupted", attempt: 1, workId: "39b1a312-3dfa-40be-be0d-52002f256fc8" } }); // model-text: resume
+      await bus.wake(frontId);
+      await bus.idle();
+      const held = routineBlocked(bus, frontId, "main", "Mia");
+      assert.equal(held, undefined, `the routine's own leftover todo list must not refuse the next run: ${held?.text}`);
+      bus.sendFromUser(frontId, "[scheduled] second", { steerable: false, lane: "background", synthetic: true }); // model-text: routine
+      await bus.runExclusive(frontId, { userDriven: true });
+      await bus.idle();
+    },
+  });
+  try {
+    assert.ok(opened.some(text => text.includes("[scheduled] second")), "the second run reached the model");
+    assert.deepEqual(tasks.list().filter(task => task.requester === "host").map(task => task.status), ["done"], "and the card the host opened for the resumed run is closed, not left doing");
+  } finally {
+    episode.cleanup();
+  }
+});

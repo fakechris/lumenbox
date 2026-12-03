@@ -404,3 +404,27 @@ test("explicit continuation cannot acknowledge a request under another person's 
   assert.equal(f.inbox.pending().length,1);
  }finally{f.cleanup();}
 });
+
+test("a plan the host left waiting with no request behind it is released at load; a person's waiting plan is not", () => {
+	const dir = mkdtempSync(join(tmpdir(), "work-stranded-"));
+	try {
+		const path = join(dir, "tasks.jsonl");
+		const before = new TaskStore(path);
+		const root = (id: string, conversation: string, messages: string[]) => ({
+			state: { id, owner: "mia", conversation, generation: 1, epoch: 0, status: "waiting" as const, wait: "plan" as const, reason: "unfinished plan", messages, peers: [], awaiting: [] },
+		});
+		// As the record stood in the field: the host's own card, doing, its work waiting on a plan, no message in it.
+		const stranded = before.create({ title: "Host work: 39b1a312", requester: "host", assigneeId: "mia", conversation: "main", origin: { kind: "internal", workId: "39b1a312" }, durable: true, workRoot: root("39b1a312", "main", []) })!;
+		const persons = before.create({ title: "Plan the offsite", requester: "p", assigneeId: "mia", conversation: "chat-1", durable: true, workRoot: root("person-work", "chat-1", ["m1"]) })!;
+
+		const after = new TaskStore(path);
+		const focus = new WorkAttention(undefined, () => 0, after.workRoots);
+		assert.notEqual(focus.get("mia", "main")?.status, "waiting", "nothing holds the conversation the host's own plan was stranded in");
+		assert.equal(after.get(stranded.id)?.status, "done", "and its card is closed, saying why");
+		assert.match(after.get(stranded.id)?.history.at(-1)?.note ?? "", /no request was behind this plan/);
+		assert.equal(focus.get("mia", "chat-1")?.status, "waiting", "a person's unfinished plan still waits for them");
+		assert.equal(after.get(persons.id)?.status === "done", false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
