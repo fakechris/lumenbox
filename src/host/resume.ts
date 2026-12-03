@@ -52,6 +52,11 @@ export function turnLedgerPath(): string {
  */
 export const MAX_RESUMES = envNumber("AGENTBOX_MAX_RESUMES", 2);
 
+/** Whether an interrupted turn has been started again as often as it may be. A clean shutdown is not counted against it. */
+export function resumeSpent(turn: { attempt: number; cleanExit?: boolean }): boolean {
+  return turn.cleanExit !== true && turn.attempt >= MAX_RESUMES;
+}
+
 /**
  * The life of every turn, and it is not a queue either.
  *
@@ -447,8 +452,8 @@ export class TurnLedger {
    */
   /**
    * Ends every open record in one conversation, for the fork ledger's startup sweep
-   * (docs/32 §1): a fork child interrupted by a restart is never resumed, so its record must
-   * not read as an interrupted turn. Returns how many were ended.
+   * (docs/32 §1): a fork child that does not go on after a restart must not read as an
+   * interrupted turn. Returns how many were ended.
    */
   endIn(conversation: string, how: string, now = new Date()): number {
     return this.endWhere(candidate => candidate === conversation, how, now);
@@ -498,9 +503,10 @@ export class TurnLedger {
         open.delete(record.id);
       }
     }
-    // A fork child's turn is never resumed across a restart: the fork ledger (docs/32) owns
-    // that conversation and settles it `dropped` before this is read. Skipped here as well,
-    // so a ledger that could not write is not a reason to resume a child nobody is joining.
+    // A fork child's turn is not resumed with the others: the fork ledger (docs/32) owns that
+    // conversation, ends the turn of every fork it drops before this is read, and asks for the
+    // ones it keeps by name (fork-recovery.ts, INV-2644). Skipped here, so a ledger that could
+    // not write is not a reason to resume a child nobody is joining.
     return [...open.values()].filter(
       turn => options.includeForks === true || !(turn.conversation ?? "").startsWith(FORK_CONVERSATION_PREFIX)
     );

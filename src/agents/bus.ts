@@ -161,11 +161,14 @@ export class AgentBus {
   resourceAllowed: (message: InboundMessage) => boolean = () => true;
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
+  private ownFrom: number | undefined; // the first admission this process made
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
     let restored = 0;
     for (const item of pending) {
       if (this.registry.tryGet(item.agentId) === undefined) continue;
+      // What this process admitted is already in its hands — queued, or taken by a turn that has not acknowledged it yet (a note the startup sweep delivered): replayed, it would run twice.
+      if (this.ownFrom !== undefined && item.seq >= this.ownFrom) continue;
       if(!this.resourceAllowed(item.message) || this.workAttention?.cancelledMessage(item.message)){this.inbox?.drop(item.seq);continue;}
       const queue = this.pending.get(item.agentId) ?? [];
       const prepared=this.userWork?.prepare(item.agentId,item.message);
@@ -371,6 +374,7 @@ export class AgentBus {
     const retained=this.inbox?.pending().find(row=>row.agentId===agentId && row.message.id===message.id);
     message = retained?.message ?? this.admitMessage?.(agentId, message) ?? message;
     const admission = retained?.seq ?? this.inbox?.admit(agentId, message);
+    if (retained === undefined) this.ownFrom ??= admission;
     this.userWork?.committed(message,admission);
     if (this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(admission); return admission; }
     const queue = this.pending.get(agentId) ?? [];

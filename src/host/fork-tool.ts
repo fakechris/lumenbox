@@ -24,6 +24,14 @@ import {
   type SiblingForkSummary,
 } from "./worktree-isolation.ts";
 
+/**
+ * How many background forks one agent may have out at once (INV-2644). A single call was always
+ * bounded (`MAX_FORKS`); calls were not, and a background fork now outlives its turn and a restart.
+ */
+export const MAX_BACKGROUND_FORKS = 12;
+/** How long the worktree of a fork that stopped short is kept for a steer before `expireKeptWorktrees` looks at it. */
+export const KEPT_WORKTREE_MS = 7 * 24 * 60 * 60_000;
+
 /** Fork ids explicitly cancelled before completion so late callbacks do not overwrite `aborted`. */
 interface CancelledFork {
   notifyParent: boolean;
@@ -34,6 +42,8 @@ interface CancelledFork {
 const CANCELLED_FORKS = new Map<string, CancelledFork>();
 /** Recent `(forkId, normalized message)` steers for idempotent deduplication (docs/81). */
 const SEEN_STEERS = new Map<string, Set<string>>();
+/** Fork ids `reportWhenDone` is waiting on, per bus: the wait belongs to the host that runs the child. */
+const REPORTING = new WeakMap<object, Set<string>>();
 /** Managed git worktrees provisioned for fork ids, retained until cleaned or discarded. */
 const FORK_WORKTREES = new Map<string, ManagedWorktree>();
 
@@ -165,7 +175,7 @@ export async function settleChildWorktree(
   return `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})`;
 }
 
-function parentWakeMessage(
+export function parentWakeMessage(
   forkId: string | undefined,
   handoffStatus: Handoff["status"] | "failed",
   text: string,
@@ -272,6 +282,102 @@ export async function cancelForkById(
 }
 
 /**
+ * Waits for a fork that reports by message — one a steer started again, one a restart picked up
+ * (fork-recovery.ts) — and hands its findings to the parent, once: read when its conversation has
+ * gone quiet, held through a pause of its agent, and settled in the ledger only when the note is
+ * admitted. `childOpen` says a turn of the child's is still parked (on a person's approval, after a
+ * restart): it continues when they answer, and nothing is read before then.
+ */
+export function reportWhenDone(
+  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId"> & { box?: ToolContext["box"] },
+  target: { id: string; child: string; parent: string },
+  childOpen?: () => boolean
+): Promise<void> {
+  const { bus, agent } = context;
+  // One reader per fork: a steer into a fork a restart is already waiting on is read by that wait, not reported twice.
+  const waiting = REPORTING.get(bus) ?? new Set<string>();
+  if (waiting.has(target.id)) return Promise.resolve();
+  REPORTING.set(bus, waiting.add(target.id));
+  const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
+  const tell = (status: Handoff["status"] | "failed", result: string): void => {
+    const seq = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId);
+    if (seq !== undefined || bus.inboxless) context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late" }]);
+  };
+  if (context.work) bus.workAttention?.hold(context.work, target.child);
+  return bus
+    .runExclusive(agent.id, { conversation: target.child })
+    .then(async () => {
+      for (;;) {
+        if (bus.pauseOf?.(agent.id) !== undefined) await holdThroughPause(context, target.child, { cancelled });
+        if (cancelled() || childOpen?.() !== true) break;
+        await new Promise(resolve => setTimeout(resolve, 500).unref());
+        await bus.runExclusive(agent.id, { conversation: target.child });
+      }
+      if (cancelled()) return;
+      const handoff = readHandoff(readChildAssistantText(context, target.child));
+      const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
+      context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus);
+      const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
+      const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
+      tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}`);
+    })
+    .catch(async error => {
+      if (cancelled()) return;
+      const detail = error instanceof Error ? error.message : String(error);
+      const wtStatus = await settleChildWorktree(context, target.id, "failed");
+      context.pendingWork?.forks?.reported(target.id, "failed", detail.slice(0, 200), new Date(), wtStatus);
+      tell("failed", `--- fork ${target.id} FAILED ---\n${detail}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}`);
+    })
+    .finally(() => {
+      waiting.delete(target.id);
+      if (context.work) bus.workAttention?.release(context.work, target.child);
+    });
+}
+
+/** How a step says the keeping period of a fork's worktree has run out; read back so it is said once. */
+const EXPIRED = "expired";
+
+/**
+ * The end of a worktree kept for a fork that stopped short (INV-2644, docs/116 §2.5). A blocked,
+ * partial or dropped fork keeps its worktree so a steer can go on in it; nothing ever came back for
+ * the ones nobody steered. After `KEPT_WORKTREE_MS` without a word, one with nothing in it — no
+ * edits, no commits of its own — is removed with its branch and the fork is closed; one that holds
+ * work is never removed here: it stays, and the parent conversation is told once that it is theirs
+ * to merge or discard. Called where a box is at hand: before a spawn, and at startup.
+ */
+export async function expireKeptWorktrees(
+  context: Pick<ToolContext, "agent" | "bus" | "pendingWork"> & { box?: ToolContext["box"] },
+  now = Date.now()
+): Promise<{ removed: string[]; kept: string[] }> {
+  const removed: string[] = [];
+  const kept: string[] = [];
+  const forks = context.pendingWork?.forks;
+  if (forks === undefined || context.box === undefined) return { removed, kept };
+  for (const fork of forks.children(context.agent.id)) {
+    if (fork.worktreePath === undefined || (fork.status !== "stuck" && fork.status !== "dropped")) continue;
+    if (now - Date.parse(fork.lastAt) < KEPT_WORKTREE_MS || fork.steps.some(step => step.detail?.startsWith(EXPIRED) === true)) continue;
+    const status = await settleChildWorktree(context, fork.id, "failed", { keepOnUnfinished: false });
+    if (status === undefined) continue;
+    const days = Math.round(KEPT_WORKTREE_MS / 86_400_000);
+    if (/\(cleaned/.test(status)) {
+      forks.cancelled(fork.id, `${EXPIRED}: nothing was left in its worktree after ${days} days, so it was removed`);
+      forks.reported(fork.id, "cancelled", `${EXPIRED}: worktree removed`, new Date(), status);
+      removed.push(fork.id);
+      continue;
+    }
+    // Recorded before the note, so a note that fails is not sent again on every spawn.
+    forks.reported(fork.id, fork.status === "dropped" ? "failed" : (fork.reason?.split(":")[0] ?? "partial"), `${EXPIRED}: its worktree still holds work and was kept`, new Date(), status);
+    context.bus.deliverSystem(
+      context.agent.id,
+      `${forkTag(fork.id)} The worktree of a fork that stopped ${days} days ago ("${fork.title ?? fork.brief}") still holds work that is ` +
+        `nowhere else, so it was not removed: ${status}. Merge what is worth keeping or discard it; it is not cleaned up for you.`,
+      fork.parent
+    );
+    kept.push(fork.id);
+  }
+  return { removed, kept };
+}
+/**
  * What `action` may be. The schema's enum and the dispatcher below both read this list, so the
  * model is never offered an action the host refuses, nor refused one it was offered (INV-2656:
  * the dispatcher took a fourth word, `resume`, that the enum never listed; `steer` is how a
@@ -371,6 +477,22 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
 
     // Paused (`stuck`: blocked/partial) or idle child: resume the SAME conversation and worktree in-place
     // so the parent can resolve questions without losing context or bothering the person.
+    // The ledger first, as at a spawn (docs/32 §1): its record was settled when it reported, and a fork
+    // running with none is lost to a restart without a word (INV-2644).
+    const known = context.pendingWork?.forks?.get(target.id);
+    try {
+      context.pendingWork?.reopen({
+        id: target.id,
+        agentId: context.agent.id,
+        parent: target.parent,
+        child: target.child,
+        brief: known?.brief ?? message,
+        ...(context.workId !== undefined ? { workId: context.workId } : {}),
+      });
+    } catch (error) {
+      SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
+      return { text: `${target.id}: could not record the fork before resuming it (${error instanceof Error ? error.message : String(error)}), so nothing was started.`, isError: true };
+    }
     const seq = context.bus.sendFromUser(context.agent.id, message, {
       conversation: target.child,
       ...(context.work ? { work: context.work } : {}),
@@ -379,41 +501,13 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     });
     if (seq === undefined && !context.bus.inboxless) {
       SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
+      context.pendingWork?.commit([{ id: target.id, how: "failed", why: "its resume message could not be queued" }]);
       return { text: `${target.id}: could not enqueue resume message.`, isError: true };
     }
+    context.pendingWork?.admitted(target.id, seq);
     context.pendingWork?.forks?.resumed(context.agent.id, target.child, "parent-steer");
     context.pendingWork?.forks?.steered(target.id, message);
-    if (context.work) context.bus.workAttention?.hold(context.work, target.child);
-    void context.bus
-      .runExclusive(context.agent.id, { conversation: target.child })
-      .then(async () => {
-        if (context.bus.pauseOf?.(context.agent.id) !== undefined) {
-          await holdThroughPause(context, target.child, { cancelled: () => CANCELLED_FORKS.has(target.id) });
-        }
-        if (CANCELLED_FORKS.has(target.id)) return;
-        const said = readChildAssistantText(context, target.child);
-        const handoff = readHandoff(said);
-        const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
-        context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus);
-        const label =
-          handoff.status === "done"
-            ? ""
-            : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
-        const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-        const result = `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}`;
-        context.bus.deliverSystem(context.agent.id, parentWakeMessage(target.id, handoff.status, result), parent, context.work);
-      })
-      .catch(async error => {
-        if (CANCELLED_FORKS.has(target.id)) return;
-        const detail = error instanceof Error ? error.message : String(error);
-        const wtStatus = await settleChildWorktree(context, target.id, "failed");
-        context.pendingWork?.forks?.reported(target.id, "failed", detail.slice(0, 200), new Date(), wtStatus);
-        const result = `--- fork ${target.id} FAILED ---\n${detail}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}`;
-        context.bus.deliverSystem(context.agent.id, parentWakeMessage(target.id, "failed", result), parent, context.work);
-      })
-      .finally(() => {
-        if (context.work) context.bus.workAttention?.release(context.work, target.child);
-      });
+    void reportWhenDone(context, target);
     return { text: `${target.id}: resumed the same fork session in the background with your guidance.` };
   }
 
@@ -442,6 +536,22 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     };
   }
 
+  // Background forks outlive the turn and a restart (INV-2644), so how many one agent has out is bounded, not only how many one call starts.
+  const background = input.background === true;
+  if (background) {
+    const out = (context.pendingWork?.open() ?? []).filter(item => item.kind === "fork" && item.agentId === context.agent.id && item.background);
+    if (out.length + specs.length > MAX_BACKGROUND_FORKS) {
+      return {
+        text:
+          `${out.length} fork${out.length === 1 ? " is" : "s are"} already running in the background for you (${out.map(item => item.id).join(", ")}); ` +
+          `${specs.length} more would pass the ${MAX_BACKGROUND_FORKS} allowed at once, so nothing was started. Wait for one to report, ` +
+          "cancel one you no longer need, or do this piece in this conversation.",
+        isError: true,
+      };
+    }
+  }
+  await expireKeptWorktrees(context).catch(() => undefined); // best effort: a box that cannot be asked must not stop new work
+
   const defaultMode = parseMode(input.mode);
   const defaultCwd = typeof input.cwd === "string" && input.cwd.trim() !== "" ? input.cwd.trim() : undefined;
   const defaultIsolation = parseIsolation(input.isolation);
@@ -464,7 +574,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
             brief: spec.brief,
             ...(context.workId !== undefined ? { workId: context.workId } : {}),
             ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-            ...(context.taskBinding ? { data: { taskBinding: context.taskBinding } } : {}),
+            ...(context.taskBinding || background ? { data: { ...(context.taskBinding ? { taskBinding: context.taskBinding } : {}), ...(background ? { background: true } : {}) } } : {}),
           })
         );
       }
@@ -537,7 +647,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   const hows: CommitHow[] = specs.map(() => "done");
   const handoffs: Handoff["status"][] = specs.map(() => "unstated");
   const configurationNoticeCollectors = ids.map(id =>
-    id === undefined || input.background === true ? undefined : collectForkConfigurationNotices(context.agent.id, id)
+    id === undefined || background ? undefined : collectForkConfigurationNotices(context.agent.id, id)
   );
   // A pause that holds a child ends the join, as a new instruction does: the held ones report later (INV-2639).
   let heldByPause = (_pause: Pause): void => {};
@@ -647,7 +757,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     return result;
   });
 
-  if (input.background === true) {
+  if (background) {
     if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child);
     for (const [index, run] of runs.entries()) {
       void run.then(async text => {
@@ -747,6 +857,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   });
   const stillRunningNotices = stillRunning.flatMap(index => configurationNoticeCollectors[index]?.() ?? []);
   for (const index of stillRunning) {
+    // From here it reports by message, and a restart picks it up rather than dropping it (INV-2644).
+    if (ids[index] !== undefined) context.pendingWork?.detached(ids[index]!);
     void runs[index]?.then(text => {
       const forkId = ids[index];
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) return;

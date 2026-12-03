@@ -244,6 +244,40 @@ test("every fork is recorded before its message is queued, admitted with its inb
   }
 });
 
+test("background forks are bounded per agent, across calls: one more than the limit is refused and nothing is started (INV-2644)", async () => {
+  const { context, seen, releaseSlow, cleanup } = harness();
+  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cap-"));
+  try {
+    const { PendingWork } = await import("./pending-work.ts");
+    const { MAX_BACKGROUND_FORKS } = await import("./fork-tool.ts");
+    const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+    const withLedger = { ...context, pendingWork: ledger } as typeof context;
+    const some = (n: number, name: string) => Array.from({ length: n }, (_, index) => `SLOW ${name} ${index + 1}`);
+
+    // Two calls, each within what one call may start, together exactly at the limit.
+    assert.equal((await dispatchTool("Fork", { briefs: some(MAX_BACKGROUND_FORKS - 2, "first"), background: true }, withLedger)).isError, undefined);
+    assert.equal((await dispatchTool("Fork", { briefs: some(2, "second"), background: true }, withLedger)).isError, undefined);
+    await until(() => seen.length === MAX_BACKGROUND_FORKS, "every background fork to be at work");
+
+    const over = await dispatchTool("Fork", { briefs: ["one too many"], background: true }, withLedger);
+    assert.equal(over.isError, true);
+    assert.match(over.text, new RegExp(`${MAX_BACKGROUND_FORKS} forks are already running in the background`));
+    assert.match(over.text, /nothing was started/);
+    for (const fork of ledger.open()) assert.ok(over.text.includes(fork.id), "it names what is out, so one can be cancelled");
+    assert.equal(ledger.open().length, MAX_BACKGROUND_FORKS, "no record was written for the refused fork");
+    assert.equal(seen.some(entry => entry.text.includes("one too many")), false, "and no child ran");
+
+    // The limit is on what is out, not on what was ever started: once they land there is room again.
+    releaseSlow();
+    await until(() => ledger.open().length === 0, "the background forks to land");
+    assert.equal((await dispatchTool("Fork", { briefs: ["room again"], background: true }, withLedger)).isError, undefined);
+    await until(() => ledger.open().length === 0, "the last fork to land");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    cleanup();
+  }
+});
+
 test("a ledger that cannot be written stops the fork before any message is queued", async () => {
   const { context, seen, cleanup } = harness();
   const root = mkdtempSync(join(tmpdir(), "agentbox-fork-noledger-"));

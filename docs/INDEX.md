@@ -110,7 +110,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [112-one-vocabulary-both-editions](112-one-vocabulary-both-editions.md) | One vocabulary and one first screen for the personal and the organisation editions | current | 2026-11-29 |
 | [114-architecture-assessment-2026-11-29](114-architecture-assessment-2026-11-29.md) | Architecture assessment, 2026-11-29: where the code departs from seven engineering properties | current | 2026-11-29 |
 | [115-conversation-interaction-polish](115-conversation-interaction-polish.md) | Conversation interaction polish: inline decisions, queue-first composer, and focused review | current | 2026-11-30 |
-| [116-implicit-worker-sessions](116-implicit-worker-sessions.md) | Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure | current | 2026-12-02 |
+| [116-implicit-worker-sessions](116-implicit-worker-sessions.md) | Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure | current | 2026-12-03 |
 | [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
@@ -124,7 +124,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [29-bot-templates](29-bot-templates.md) | Bot templates: the bot packs itself, the new bot installs itself | current | 2026-11-05 |
 | [30-multi-box](30-multi-box.md) | Many boxes, one host: the multi-box mode | current | 2026-11-06 |
 | [31-harness-review](31-harness-review.md) | The turn engine, reviewed against the incident and three references | current | 2026-09-26 |
-| [32-coordination-protocol](32-coordination-protocol.md) | Coordination as protocol, slice one: a fork ledger that survives restarts, and fenced children | current | 2026-11-06 |
+| [32-coordination-protocol](32-coordination-protocol.md) | Coordination as protocol, slice one: a fork ledger that survives restarts, and fenced children | current | 2026-12-03 |
 | [33-mcp-face](33-mcp-face.md) | The box gets an MCP face: a per-job route on the host, never a credential in the box | current | 2026-11-06 |
 | [34-extensions](34-extensions.md) | Extensions: the edges you can edit without restarting the core (R36) | current | 2026-09-29 |
 | [35-grok-onboarding](35-grok-onboarding.md) | Onboarding a Grok Bot box: the bot prepares its own box, the person connects from the laptop | current | 2026-09-03 |

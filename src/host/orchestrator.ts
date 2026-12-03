@@ -45,6 +45,7 @@ import { Inbox, inboxPath } from "../agents/inbox.ts";
 import { Claims, claimsPath } from "./claims.ts";
 import { PendingWork, isForkChild, pendingWorkPath } from "./pending-work.ts";
 import { ForkEvents, forkEventsPath } from "./fork-events.ts";
+import { continueForks, failFork, forkRefusal } from "./fork-recovery.ts";
 import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesCarried } from "./presets.ts";
@@ -54,7 +55,7 @@ import { Orchestrations } from "./orchestrate.ts"; import { planCards } from "./
 import { FileVersions } from "./files.ts";
 import {
   giveUpNote,
-  MAX_RESUMES,
+  resumeSpent,
   resumePrompt,
   TurnLedger,
   turnLedgerPath,
@@ -1997,13 +1998,13 @@ export class Orchestrator {
    * spending their crash-suspicion budget.
    */
   noteCleanShutdown(): number {
-    const outstanding = this.turns?.interrupted() ?? [];
+    const outstanding = this.turns?.interrupted({ includeForks: true }) ?? [];
     for (const turn of outstanding) this.turns?.markClean(turn.id);
     return outstanding.length;
   }
 
-  resumeInterrupted(): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = this.turns?.interrupted() ?? [];
+  resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
+    const outstanding = (only === undefined ? this.turns?.interrupted() : this.turns?.interrupted({ includeForks: true }).filter(only)) ?? []; // a fork's turn only by name (fork-recovery.ts)
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;
@@ -2029,7 +2030,7 @@ export class Orchestrator {
         continue;
       }
 
-      if (!turn.cleanExit && turn.attempt >= MAX_RESUMES) {
+      if (resumeSpent(turn)) {
         // Repeated crashes stop; clean operator shutdowns do not consume the retry ceiling.
         this.turns?.end(turn.id, "given-up");
         this.steps?.closed(turn.id);
@@ -2535,8 +2536,9 @@ export class Orchestrator {
       console.error(`[pending-work] ledger unreadable (${unreadable}); fork admissions are still cancelled, but their parents cannot be told which`);
     }
     const dropped = await this.pendingWork.sweep({
-      dropForkAdmissions: () => this.bus.dropAdmissionsWhere(isForkChild),
-      endForkTurns: how => this.turns?.endWhere(isForkChild, how) ?? 0,
+      dropForkAdmissions: keep => this.bus.dropAdmissionsWhere(conversation => isForkChild(conversation) && !keep(conversation)),
+      endForkTurns: (how, keep) => this.turns?.endWhere(conversation => isForkChild(conversation) && !keep(conversation), how) ?? 0,
+      refusal: fork => forkRefusal(this, fork), fail: (fork, why) => failFork(this, fork, why), // a background fork goes on, or ends with what it had (INV-2644)
       lastWordsOf: (agentId, conversation) =>
         (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
@@ -2565,6 +2567,9 @@ export class Orchestrator {
     await this.reattachSessions();
     return dropped.length;
   }
+
+  /** The background forks the sweep kept go on (INV-2644). After the inbox has replayed, as `resumeInterrupted` is. */
+  resumeForks(): { continued: number; failed: number } { return continueForks(this); }
 
   /** Briefs recorded as sessions (docs/81): watched again, loaded, or settled as the box allows. */
   async reattachSessions(): Promise<void> {

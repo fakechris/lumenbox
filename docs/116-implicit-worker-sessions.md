@@ -2,7 +2,7 @@
      title: Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure
      family: decision
      status: current
-     updated: 2026-12-02
+     updated: 2026-12-03
 -->
 # Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure
 
@@ -168,7 +168,9 @@ To make concurrent repository work safe and affordable at scale:
 - **Landing verification and safe teardown:** On child completion, `src/host/worktree-state.ts`
   checks uncommitted modifications and unpushed commits and attaches that status to the handoff
   report. Clean or explicitly discarded managed worktrees are pruned once the parent work closes;
-  dirty worktrees with unmerged commits are never auto-deleted.
+  dirty worktrees with unmerged commits are never auto-deleted. (Amended 2026-12-03, INV-2644: nothing
+  pruned a kept worktree when the parent work closed. One kept for a fork that stopped short is
+  looked at after seven days instead — docs/32 §12.)
 - **Two-tier model routing (`mode: "explore" | "execute"`):**
   - `explore` strips write/edit tools (`write_file`, `edit_file`, mutating connectors) and routes
     turns to the configured lightweight sub-agent model when set (falling back cleanly to the

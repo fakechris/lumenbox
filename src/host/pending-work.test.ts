@@ -177,7 +177,64 @@ test("inbox.drop counts only what was pending, and an unreadable ledger is repor
   }
 });
 
-test("a fork child's interrupted turn is never resumed, ledger or no ledger", () => {
+test("after a restart a background fork is kept with its brief and its turn, counted, or ended as partial; a joined fork is dropped as before (INV-2644)", async () => {
+  const { root, cleanup } = home();
+  try {
+    const path = join(root, "pending-work.jsonl");
+    const ledger = new PendingWork(path);
+    const start = (child: string, background: boolean) => {
+      const id = ledger.prepare({ agentId: "a1", parent: "main", child, brief: child, ...(background ? { data: { background: true } } : {}) });
+      ledger.admitted(id, undefined);
+      return id;
+    };
+    const goesOn = start("fork/main-x-1", true);
+    const cannot = start("fork/main-x-2", true);
+    const joined = start("fork/main-x-3", false);
+    const cutShort = start("fork/main-x-4", false);
+    ledger.detached(cutShort); // its join ended without it: it reports by message now
+    assert.deepEqual(new PendingWork(path).open().map(fork => fork.background), [true, true, false, true]);
+
+    const keptFrom: string[] = [];
+    const failed: string[] = [];
+    const notes: string[] = [];
+    const deps = (told: boolean) => ({
+      dropForkAdmissions: (keep: (conversation: string) => boolean) => { keptFrom.push(...["fork/main-x-1", "fork/main-x-2", "fork/main-x-3", "fork/main-x-4"].filter(keep)); return 0; },
+      endForkTurns: () => 0,
+      lastWordsOf: () => undefined,
+      deliver: (_a: string, text: string) => { notes.push(text); return true; },
+      noteQueued: () => false,
+      agentExists: () => true,
+      jobStatus: async () => undefined,
+      refusal: (fork: { id: string }) => (fork.id === cannot ? "its brief was lost before it began" : undefined),
+      fail: (fork: { id: string }, why: string) => { failed.push(`${fork.id}: ${why}`); return told; },
+    });
+
+    // The parent could not be told the one that cannot go on has ended: it stays open, the rest are settled or kept.
+    const first = new PendingWork(path);
+    assert.deepEqual((await first.sweep(deps(false))).map(fork => fork.id), [joined], "only the joined fork is dropped");
+    assert.deepEqual(keptFrom, ["fork/main-x-1", "fork/main-x-4"], "what goes on keeps its queued brief and its turn; nothing else in fork/* does");
+    assert.deepEqual(first.resumable.map(fork => [fork.id, fork.resumes]), [[goesOn, 1], [cutShort, 1]]);
+    assert.equal(notes.length, 1, "one dropped note, for the joined fork");
+    assert.deepEqual(new PendingWork(path).open().map(fork => fork.id), [goesOn, cannot, cutShort]);
+
+    // The next start tells it, and settles it as partial; the forks that go on are counted again.
+    const second = new PendingWork(path);
+    assert.deepEqual(await second.sweep(deps(true)), []);
+    assert.deepEqual(failed, [`${cannot}: its brief was lost before it began`, `${cannot}: its brief was lost before it began`]);
+    assert.deepEqual(second.resumable.map(fork => [fork.id, fork.resumes]), [[goesOn, 2], [cutShort, 2]]);
+    const events = readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line) as { event: string; id: string; how?: string });
+    assert.deepEqual(events.filter(entry => entry.id === cannot && entry.event === "committed").map(entry => entry.how), ["partial"]);
+
+    // A fork that reported and is started again by a steer is open again under the id its parent knows, counted from nothing.
+    second.commit([{ id: goesOn, how: "late" }]);
+    second.reopen({ id: goesOn, agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "one" });
+    assert.deepEqual(new PendingWork(path).open().filter(fork => fork.id === goesOn).map(fork => [fork.background, fork.resumes]), [[true, 0]]);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a fork child's interrupted turn is not resumed with the others, ledger or no ledger: only when the fork ledger asks for it by name", () => {
   const { root, cleanup } = home();
   try {
     const turns = new TurnLedger(join(root, "turns.jsonl"));
