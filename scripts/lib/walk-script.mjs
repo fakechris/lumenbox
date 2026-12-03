@@ -142,7 +142,7 @@ export function reply(lang, said, turn) {
   const onTask = words => ["create", () => (taskOf(words) ? null : call("Tasks", { action: "create", title: words }, "create"))];
   const update = (words, input, tag = "update") => [tag, () => call("Tasks", { action: "update", id: taskOf(words), ...input }, tag)];
   // One long step: what the person sends meanwhile waits for its end, the next boundary, and is "not read yet" until then.
-  if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone)];
+  if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone, { wait: 4000 })];
   if (has(w.queued1) || has(w.queued2)) return [text(s.queuedDone)];
   if (has(w.sendNowFirst) && has(w.sendNowSecond)) return [text(s.ok)];
   if (has(w.sendNowBusy)) return rounds < 1 ? [call("read_file", { path: "/work/annual.txt" })] : [text(s.ok)];

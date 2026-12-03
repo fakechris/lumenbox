@@ -486,14 +486,28 @@ export const STEPS = [
   {
     name: "taken in: the marks go, the agent answers",
     act: async c => {
-      await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      c.failedTranscriptReads = 0; c.failTranscriptReads = true; c.recoveryPromptPosts = 0;
+      const failTranscript = async route => {
+        const request = new URL(route.request().url());
+        if (c.failTranscriptReads && c.failedTranscriptReads === 0 && request.pathname === "/api/transcript" && request.searchParams.get("agent") === c.meta.agent && request.searchParams.get("conversation") === "main" && request.searchParams.get("unread") === "1" && request.searchParams.get("sync") === "1") {
+          c.failedTranscriptReads++;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "synthetic transcript read failure" }) });
+        } else await route.continue();
+      };
+      const notePrompt = request => { const url = new URL(request.url()); if (request.method() === "POST" && url.pathname === "/api/prompt") c.recoveryPromptPosts++; };
+      await c.page.route("**/api/transcript**", failTranscript); c.page.on("request", notePrompt);
+      try {
+        await c.idle(); c.failTranscriptReads = false;
+        await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      } finally { c.failTranscriptReads = false; c.page.off("request", notePrompt); await c.page.unroute("**/api/transcript**", failTranscript); }
       // Known defect (reported with INV-2388): the two messages are recorded as one entry once taken in, and drawn as one
       // bubble. Seen, it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
       const joined = `${c.w.queued1} ${c.w.queued2}`;
       c.merged = (await c.seen()).bubbles.some(bubble => bubble.text === joined);
       if (c.merged) c.said.splice(c.said.indexOf(c.w.queued1), 2, joined);
     },
-    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`)],
+    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`),
+      ...want(c.failedTranscriptReads > 0, "the synthetic transcript read failure was not exercised"), ...want(c.recoveryPromptPosts === 0, `${c.recoveryPromptPosts} prompt(s) were resubmitted during transcript recovery`)],
     known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
     needs: 0,
   },
