@@ -1,0 +1,90 @@
+name: Linux image build check (no push)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/image-build-check.yml
+      - .github/workflows/release.yml
+      - docker/box/**
+      - package.json
+      - package-lock.json
+      - scripts/build-boxd.mjs
+      - scripts/build-hostd.mjs
+      - scripts/build-image.mjs
+      - scripts/build-vendor.mjs
+      - scripts/build-xwatchdog.mjs
+      - scripts/image-release.mjs
+      - src/boxd/**
+      - src/xwatchdog/**
+  push:
+    branches:
+      - main
+      - 'devin/**'
+    paths:
+      - .github/workflows/image-build-check.yml
+      - .github/workflows/release.yml
+      - docker/box/**
+      - package.json
+      - package-lock.json
+      - scripts/build-boxd.mjs
+      - scripts/build-hostd.mjs
+      - scripts/build-image.mjs
+      - scripts/build-vendor.mjs
+      - scripts/build-xwatchdog.mjs
+      - scripts/image-release.mjs
+      - src/boxd/**
+      - src/xwatchdog/**
+
+permissions:
+  contents: read
+
+jobs:
+  image-build:
+    name: linux/${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      AGENTBOX_IMAGE_REPO: lumenbox-image-build-check
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: src/xwatchdog/go.mod
+          cache: false
+      - run: npm ci
+      - run: npm run build:box
+      - name: Build image locally with release pins (no push)
+        env:
+          LUMENBOX_RELEASE_IMAGE: '1'
+        run: node scripts/build-image.mjs
+      - name: Verify local image platform and engine contract
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { readFileSync } from "node:fs";
+          import { ENGINE_PINS } from "./scripts/image-release.mjs";
+
+          const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+          const image = `${process.env.AGENTBOX_IMAGE_REPO}:${version}`;
+          const platform = execFileSync("docker", ["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image], { encoding: "utf8" }).trim();
+          assert.equal(platform, `linux/${process.env.ARCH}`);
+          const contract = JSON.parse(execFileSync("docker", ["run", "--rm", "--entrypoint", "cat", image, "/etc/lumenbox/contract.json"], { encoding: "utf8" }));
+          const pins = JSON.parse(readFileSync("docker/box/engine-versions.json", "utf8"));
+          for (const [engine, name] of Object.entries(ENGINE_PINS)) assert.equal(contract.engines[engine], pins[name], `${engine} in the image contract`);
+          console.log(`verified ${image}: ${platform}; all locked engine versions are in the image contract`);
+          NODE

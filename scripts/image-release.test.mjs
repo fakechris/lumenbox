@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
   const opts = { repo: "fakechris/lumenbox", platform: "linux/arm64", metadataFile: "/tmp/build.json", context: "docker/box", buildArgs: ["--build-arg", "PI_VERSION=1"] };
@@ -51,6 +52,14 @@ test("local and published builds share pins and refuse incomplete release builds
   for (const name of Object.keys(env).filter(key => key.endsWith("_VERSION"))) assert.ok(args.includes(`${name}=${env[name]}`));
   assert.throws(() => engineBuildArgs({ ...env, PI_VERSION: "" }, () => {}), /refusing.*PI_VERSION/);
   assert.deepEqual(engineBuildArgs({}, () => {}), []);
+});
+
+test("release image builds use the checked-in engine pins and reject overrides", () => {
+  const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
+  const expected = Object.entries(ENGINE_PINS).flatMap(([, name]) => ["--build-arg", `${name}=${pins[name]}`]);
+  assert.deepEqual(releaseEngineBuildArgs({}, () => {}), expected);
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
+  assert.throws(() => releaseEngineBuildArgs({ OPENCODE_VERSION: "override" }, () => {}), /conflicts with docker\/box\/engine-versions\.json/);
 });
 
 test("a release declares which engines it carries, and the build and the published image are both held to it", () => {

@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+
 export const RELEASE_PLATFORMS = ["linux/amd64", "linux/arm64"];
 
 /** Each delegated engine the image can carry, as the contract names it, with the build pin that puts it there. */
 export const ENGINE_PINS = { opencode: "OPENCODE_VERSION", claude: "CLAUDE_CODE_VERSION", pi: "PI_VERSION", mcode: "MCODE_VERSION" };
+const RELEASE_ENGINE_PIN_FILE = new URL("../docker/box/engine-versions.json", import.meta.url);
 
 /**
  * Which engines this release carries (INV-2201): `LUMENBOX_RELEASE_ENGINES`, a comma-separated
@@ -42,6 +45,26 @@ export function engineBuildArgs(env, say = console.log) {
   }
   if (declared.length < Object.keys(ENGINE_PINS).length) say(`This image carries ${declared.join(", ")} only (LUMENBOX_RELEASE_ENGINES).`);
   return args;
+}
+
+export function releaseEngineBuildArgs(env, say = console.log) {
+  const declared = releaseEngines(env);
+  const pins = JSON.parse(readFileSync(RELEASE_ENGINE_PIN_FILE, "utf8"));
+  const variables = Object.values(ENGINE_PINS);
+  const invalid = variables.filter(name => typeof pins[name] !== "string" || pins[name].trim() !== pins[name] || !pins[name]);
+  const unknown = Object.keys(pins).filter(name => !variables.includes(name));
+  if (invalid.length || unknown.length) {
+    throw new Error(`Invalid docker/box/engine-versions.json; missing or invalid: ${invalid.join(", ") || "none"}; unknown: ${unknown.join(", ") || "none"}`);
+  }
+  const pinnedEnv = { ...env };
+  for (const [engine, name] of Object.entries(ENGINE_PINS)) {
+    if (!declared.includes(engine)) continue;
+    if (env[name] && env[name] !== pins[name]) {
+      throw new Error(`${name} conflicts with docker/box/engine-versions.json; update the checked-in release pin instead`);
+    }
+    pinnedEnv[name] = pins[name];
+  }
+  return engineBuildArgs({ ...pinnedEnv, LUMENBOX_RELEASE_IMAGE: "1" }, say);
 }
 
 /**
