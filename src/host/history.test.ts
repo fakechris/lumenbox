@@ -24,7 +24,7 @@ import {
   readHistory,
   renderEntry,
   renderHistoryBlock,
-  summarisedCount,
+  outOfViewCount,
 } from "./history.ts";
 
 const said = (text: string, role: "user" | "assistant" = "user") => ({
@@ -63,7 +63,7 @@ test("the block is offered only when something was actually summarised", () => {
   assert.equal(renderHistoryBlock([said("hello"), called("bash", {})]), "");
   assert.equal(hasSummary([said("hello")]), false);
 
-  const rendered = renderHistoryBlock([summary(127), said("carry on")]);
+  const rendered = renderHistoryBlock([...Array.from({ length: 127 }, (_, n) => said(`entry ${n}`)), summary(127), said("carry on")]);
   assert.match(rendered, /127 entries replaced/);
   assert.match(rendered, /The originals were not deleted/);
   assert.match(rendered, /ReadHistory/);
@@ -72,10 +72,20 @@ test("the block is offered only when something was actually summarised", () => {
   assert.match(rendered, /repeat work you may already have/);
 });
 
-test("the count comes from the newest summary", () => {
-  // A conversation compacted twice has two summaries; the second covers the window the first left.
-  assert.equal(summarisedCount([summary(50), said("x"), summary(120)]), 120);
-  assert.equal(summarisedCount([said("x")]), 0);
+test("the count is what is out of view, not what the newest summary covered", () => {
+  // The newest summary's `covers` counts entries of the window it was written over, which after
+  // many passes is a sliver of the record: 66 named where some 6,500 were out of view (INV-2636).
+  const record = [
+    ...Array.from({ length: 50 }, (_, n) => said(`first ${n}`)),
+    summary(40), // leaves [summary, 10 entries]
+    ...Array.from({ length: 30 }, (_, n) => said(`second ${n}`)),
+    summary(25), // of [summary, 10, 30]: replaces the summary and 24 entries, leaves 16
+    said("newest"),
+  ];
+  // In view: the newest summary, 16 kept entries, and the newest message.
+  assert.equal(outOfViewCount(record), record.length - 18);
+  assert.match(renderHistoryBlock(record), new RegExp(`${record.length - 18} entries replaced`));
+  assert.equal(outOfViewCount([said("x")]), 0);
 });
 
 test("an entry reads as what happened, with its number", () => {

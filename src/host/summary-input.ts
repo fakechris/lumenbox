@@ -16,6 +16,7 @@
  */
 
 import { CHARS_PER_TOKEN, estimateTokens, policyForModel, type HistoryEntry } from "./compaction.ts";
+import { foldable } from "./summary-carry.ts";
 
 export interface SummaryInput {
   entries: readonly HistoryEntry[];
@@ -55,8 +56,12 @@ export function pathologicalSummaryTokens(triggerTokens: number): number {
   return Math.max(4 * triggerTokens, 200_000);
 }
 
-/** What a summary model is given: the whole older part, unless that is pathological, then its trigger's worth. */
-export function summaryInputFor(entries: readonly HistoryEntry[], model: string): SummaryInput {
+/**
+ * What a summary model is given: the whole older part, unless that is pathological, then its
+ * trigger's worth — and never a summary already folded to the bound, which is carried instead.
+ */
+export function summaryInputFor(all: readonly HistoryEntry[], model: string): SummaryInput {
+  const entries = foldable(all);
   const trigger = policyForModel(model).triggerTokens;
   if (estimateTokens(entries) <= pathologicalSummaryTokens(trigger)) return { entries, omitted: 0 };
   const bounded = boundSummaryInput(entries, trigger);

@@ -107,7 +107,7 @@ import {
   replacedRange,
   type SummaryEntry,
 } from "./compaction.ts";
-import { anchorOf } from "./history.ts"; import { summaryInputFor } from "./summary-input.ts";
+import { anchorOf } from "./history.ts"; import { summaryInputFor } from "./summary-input.ts"; import { carriedBy, withoutExemplars } from "./summary-carry.ts";
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { requestHistory } from "./cold-results.ts";
@@ -1188,8 +1188,7 @@ export async function compactHistory(options: {
     // trigger, or pins are shed first and a still-oversized adoption is refused in
     // favour of the fresh cut.
     if (estimateTokens([entry, ...active.slice(entry.covers)]) > policy.triggerTokens) {
-      const bare = { ...entry };
-      delete (bare as { pinned?: unknown }).pinned;
+      const bare = withoutExemplars(entry);
       if (
         entry.covers !== cut.index &&
         estimateTokens([bare, ...active.slice(entry.covers)]) > policy.triggerTokens
@@ -1200,7 +1199,7 @@ export async function compactHistory(options: {
         entry = fresh;
         entry = withSurvivors(entry, active.slice(0, entry.covers), active.slice(entry.covers));
       } else {
-        entry = bare as typeof entry;
+        entry = bare;
       }
     }
     // The last bound (INV-148 A4): whatever the summariser answered, the adopted entry
@@ -1338,15 +1337,14 @@ export function historyToMessages(
   for (const entry of window) {
     if ("kind" in entry) {
       if (entry.kind === "summary") {
-        messages.push({ role: "user", content: entry.text });
+        // Carried summaries first, word for word (summary-carry.ts).
+        for (const one of [...carriedBy(entry as SummaryEntry), entry]) messages.push({ role: "user", content: one.text });
         // The person's own words from the summarised range, verbatim (INV-1187).
         const words = (entry as SummaryEntry).personWords;
         if (words !== undefined && words.length > 0) {
           messages.push({ role: "user", content: renderPersonWords(words, (entry as SummaryEntry).personWordsOmitted ?? 0) });
         }
-        // The verbatim survivors ride between summary and tail: the pinned ask, and
-        // one successful call/result pair per tool the tail no longer demonstrates —
-        // the in-context examples a weak model imitates schemas from (docs/24 v3).
+        // Then the pinned ask and the tool exemplars (docs/24 v3).
         for (const pinned of entry.pinned ?? []) {
           const kept = sanitizePinnedEntry(pinned);
           if (!("kind" in kept)) {

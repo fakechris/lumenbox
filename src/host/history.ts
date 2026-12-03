@@ -26,6 +26,7 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { activeWindow, type HistoryEntry } from "./compaction.ts";
 
 /** One transcript entry, in the shapes turn.ts writes. */
 type Entry =
@@ -51,18 +52,14 @@ export function hasSummary(entries: readonly unknown[]): boolean {
 }
 
 /**
- * How many entries the newest summary stands in for.
+ * How many recorded entries the request no longer shows.
  *
  * Reported to the agent so "read further back" has a number attached rather than being an invitation
- * to guess.
+ * to guess. Counted against the window that is sent, not read off the newest summary: its `covers`
+ * is the size of one pass, and after many passes that is a small part of what is out of view.
  */
-export function summarisedCount(entries: readonly unknown[]): number {
-  let covers = 0;
-  for (const entry of entries) {
-    const typed = entry as { kind?: string; covers?: number };
-    if (typed?.kind === "summary" && typeof typed.covers === "number") covers = typed.covers;
-  }
-  return covers;
+export function outOfViewCount(entries: readonly unknown[]): number {
+  return entries.length - activeWindow(entries as HistoryEntry[]).length;
 }
 
 /**
@@ -327,7 +324,7 @@ export function describeHistory(result: HistoryResult, query: HistoryQuery): str
  */
 export function renderHistoryBlock(entries: readonly unknown[]): string {
   if (!hasSummary(entries)) return "";
-  const covered = summarisedCount(entries);
+  const covered = outOfViewCount(entries);
   return [
     "## Your earlier history is still there",
     "",
