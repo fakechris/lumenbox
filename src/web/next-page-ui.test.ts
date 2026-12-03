@@ -354,16 +354,18 @@ test("message time has a live relative label, an accessible exact local time, an
   assert.equal(timeSummary.attrs["aria-label"], `ui.next.time.minutes:5, ${refreshed.attrs.title}`);
 });
 
-test("a redraw preserves only the opened message's time disclosure", () => {
+test("a redraw preserves only the opened and focused message's time disclosure", () => {
   type Disclosure = Fake & { open: boolean; parentNode?: Disclosure };
-  type View = { querySelectorAll(selector: string): Fake[] };
+  type View = { querySelectorAll(selector: string): Fake[]; contains(node: Fake): boolean };
+  let active: Fake | null = null;
+  const document = { get activeElement() { return active; } };
   const renderTime = pageFunction("messageTime", {
     el: fakeEl, t: () => "5 minutes ago", nextAgo: () => ({ key: "minutes", n: 5 }),
     document: { documentElement: { lang: "en" } },
   }) as (at: string, entry: unknown) => Disclosure;
   const foldKey = pageFunction("foldKey", {}) as (summary: Fake & { parentNode: Disclosure }) => string;
-  const keepEdits = pageFunction("keepEdits", { eachField: () => {}, foldKey }) as (view: View) => { open: Set<string> };
-  const restoreEdits = pageFunction("restoreEdits", { eachField: () => {}, foldKey }) as (view: View, kept: { open: Set<string> }) => void;
+  const keepEdits = pageFunction("keepEdits", { document, eachField: () => {}, foldKey }) as (view: View) => { open: Set<string> };
+  const restoreEdits = pageFunction("restoreEdits", { document, eachField: () => {}, foldKey }) as (view: View, kept: { open: Set<string> }) => void;
   const at = "2026-12-03T10:00:00.000Z";
   const entryA = { role: "user", causedBy: ["message-a"], at, text: "A" };
   const entryB = { role: "user", causedBy: ["message-b"], at, text: "B" };
@@ -377,15 +379,22 @@ test("a redraw preserves only the opened message's time disclosure", () => {
       const selected = selector.includes("[open]") ? details.filter(detail => detail.open) : details;
       return selected.map(detail => detail.kids[0]!);
     },
+    contains(node) { return details.some(detail => detail.kids[0] === node); },
   });
   const oldA = renderTime(at, entryA), oldB = renderTime(at, entryB);
   oldA.open = true; oldB.open = false; attachSummary([oldA, oldB]);
+  const oldSummary = oldA.kids[0] as Fake & { focus: () => void };
+  Object.assign(oldSummary, { parentNode: oldA, focus: () => { active = oldSummary; } });
+  active = oldSummary;
   assert.equal(oldA.kids[0]!.kids[0]!.text, oldB.kids[0]!.kids[0]!.text, "two messages can share a relative-age label");
   const kept = keepEdits(view([oldA, oldB]));
   const newA = renderTime(at, entryA), newB = renderTime(at, entryB);
   newA.open = false; newB.open = false; attachSummary([newA, newB]);
+  const newSummary = newA.kids[0] as Fake & { focus: () => void };
+  Object.assign(newSummary, { parentNode: newA, focus: () => { active = newSummary; } });
   restoreEdits(view([newA, newB]), kept);
   assert.deepEqual([newA.open, newB.open], [true, false]);
+  assert.equal(active, newSummary, "keyboard focus follows the same message's time disclosure across a redraw");
 });
 
 test("relative message age refreshes immediately when a hidden document becomes visible", () => {

@@ -571,8 +571,13 @@ export const STEPS = [
     name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",
     act: async c => {
       // Delay the captured HTTP snapshot while SSE continues on its separate connection (INV-2550).
+      let transcriptReads = 0, transcriptReadsInFlight = 0;
       const pattern = "**/api/transcript?**", delayed = async route => {
-        const response = await route.fetch(); await c.page.waitForTimeout(250); await route.fulfill({ response });
+        transcriptReadsInFlight++;
+        try {
+          const response = await route.fetch(); transcriptReads++;
+          await c.page.waitForTimeout(250); await route.fulfill({ response });
+        } finally { transcriptReadsInFlight--; }
       };
       await c.page.route(pattern, delayed);
       try {
@@ -592,6 +597,16 @@ export const STEPS = [
         await summary.press("Enter"); await until(c.page, closed, 5000, 50);
         await summary.click();
         c.exactTimePointer = await until(c.page, opened, 5000, 50);
+        await until(c.page, async () => (await c.seen()).unread > 0, 5000, 50);
+        await until(c.page, () => transcriptReadsInFlight === 0, 5000, 50);
+        await c.page.waitForTimeout(300);
+        const readsBeforeRetry = transcriptReads, focusedSummary = await summary.elementHandle();
+        await summary.focus();
+        await until(c.page, () => transcriptReads > readsBeforeRetry, 5000, 50);
+        c.queuedSummaryReplaced = !!focusedSummary && await until(c.page, () => focusedSummary.evaluate(node => !node.isConnected), 5000, 50);
+        c.queuedFocusPreserved = await summary.evaluate(node => document.activeElement === node);
+        c.queuedDisclosureOpen = await summary.evaluate(node => node.parentElement.open);
+        if (focusedSummary) await focusedSummary.dispose();
         const beforeTurnEnds = await c.seen(), timeFor = text => beforeTurnEnds.messageTimes.find(time => time.text.includes(text));
         c.midwayTime = timeFor(c.w.midway); c.streamATime = timeFor(c.s.streamA);
         c.orders = { sent: placed(c, beforeTurnEnds) };
@@ -653,6 +668,9 @@ export const STEPS = [
         ...want(c.midwayTime?.label.includes(c.midwayTime?.exact || "") && !!c.midwayTime?.exact, "the user timestamp does not expose precise local time accessibly"),
         ...want(c.exactTimeKeyboard, "the exact local time could not be opened with the keyboard"),
         ...want(c.exactTimePointer, "the exact local time could not be opened by pointer"),
+        ...want(c.queuedSummaryReplaced, "the queued-message transcript refresh did not redraw the focused timestamp disclosure"),
+        ...want(c.queuedFocusPreserved, "the queued-message transcript refresh moved keyboard focus off its timestamp disclosure"),
+        ...want(c.queuedDisclosureOpen, "the queued-message transcript refresh closed its focused timestamp disclosure"),
         ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerOpen + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
         ...want(userTime?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed after reload"),
         ...want(!!c.streamATime?.datetime && assistantTime?.datetime === c.streamATime.datetime, "the live assistant timestamp did not survive transcript reload"),
