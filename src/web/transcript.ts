@@ -230,6 +230,8 @@ function resultText(block: Record<string, unknown>): string {
 }
 
 /** How the host's audit request opens, stamped or not (audit.ts buildAuditPrompt). */
+/** The row where the host gave a long conversation a new stretch (INV-2642): one line that opens to the handoff it wrote. */
+const ROLLOVER_LABEL = "continued from a handoff the host wrote";
 const AUDIT_DISPATCH = /^(\[from the host \(host:audit\)[^\]]*\]\s*)?Audit task t\d+:|^\[from the host \(host:audit\)/;
 
 export function toDisplayEntries(
@@ -378,8 +380,13 @@ export function toDisplayEntries(
     // A handoff that opened this context (INV-1190): host context, not the person speaking.
     // Folded like any other harness cue, so the page shows a quiet row that opens to the note.
     if (entry.kind === "summary" && typeof entry.handoff === "object" && entry.handoff !== null) {
-      const lost = (entry.handoff as { lost?: unknown }).lost === true;
-      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : "carried over from the previous context", text, ...stamp(raw) });
+      const lost = (entry.handoff as { lost?: unknown }).lost === true, stretch = (entry.handoff as { rollover?: unknown }).rollover === true;
+      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : stretch ? ROLLOVER_LABEL : "carried over from the previous context", ...(stretch ? { provenance: "host" as const } : {}), text, ...stamp(raw) });
+      continue;
+    }
+    // The same handoff, as the conversation's own record holds it when the turn's window is kept elsewhere (INV-2642).
+    if (entry.rollover === true && entry.host === true) {
+      push({ kind: "trigger", label: ROLLOVER_LABEL, provenance: "host", text, ...stamp(raw) });
       continue;
     }
 

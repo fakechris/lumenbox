@@ -62,6 +62,13 @@ test("below the check line the steward does not even ask", async () => {
   try {
     const small = new ContextSteward({ registry: h.registry, ask: async () => { throw new Error("must not ask"); }, triggerTokens: () => 1_000_000, followUps: h.followUps, push: async () => ({ delivered: true }), log: () => {} });
     assert.equal(await small.consider({ agentId: h.agent.id, conversation: CONVERSATION, chatKey: "c" }), "below-line");
+    // A small window whose summary is already a summary of a summary is worth a look all the same. The check
+    // counted the summaries in the window, which is never more than one, so it could not be reached (INV-2642).
+    h.registry.appendTranscript(h.agent.id, { role: "user", kind: "summary", covers: 7, text: "twice folded", replaced: { from: 0, to: 7, generation: 2 }, at: "2026-10-15T00:10:00.000Z" }, CONVERSATION);
+    const asked: string[] = [];
+    const folded = new ContextSteward({ registry: h.registry, ask: async (_id, request) => { asked.push(request.prompt); return { text: '{"action":"compact","reason":"still working"}', truncated: false }; }, triggerTokens: () => 1_000_000, followUps: h.followUps, push: async () => ({ delivered: true }), log: () => {} });
+    assert.equal(await folded.consider({ agentId: h.agent.id, conversation: CONVERSATION, chatKey: "c" }), "compact");
+    assert.match(asked[0]!, /^Condensed so far: 2 times\./, "and the steward is told how often it was folded, not how many summaries are in view");
   } finally { h.cleanup(); }
 });
 
