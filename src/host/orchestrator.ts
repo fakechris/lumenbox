@@ -30,6 +30,7 @@ import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
 import { contextTaskBlockers, isContextCommand } from "./context-recovery.ts";
+import { ConversationRollover } from "./conversation-rollover.ts";
 import { isGoalCommand } from "./goal-mode.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { GoalGate } from "./goal-gate.ts";
@@ -439,6 +440,8 @@ export class Orchestrator {
   readonly tasks: TaskStore | undefined;
   /** The continuation loop of goal mode (INV-770); absent without a task board. */
   readonly goalLoop: GoalLoop | undefined;
+  /** A conversation whose summary is at its bound continues from a handoff the host writes (INV-2642). */
+  private readonly rollover = new ConversationRollover({ ask: (agentId, request) => this.askBounded(agentId, request), log: line => console.error(`[context] ${line}`) });
   /** The completion gate of goal mode (INV-771); absent without a task board. */
   readonly goalGate: GoalGate | undefined;
   readonly scopes: ScopeStore | undefined;
@@ -1932,6 +1935,7 @@ export class Orchestrator {
       mcpFace: this.mcpFace, modelRelay: this.modelRelay,
       delegateSessions: this.delegateSessions,
       acpDelegates: this.acpDelegates,
+      rollover: this.rollover,
       onSummarised: (agentId, conversationId, entries) => {
         if (conversationId.startsWith("audit-") || this.registry.contextMode(agentId, conversationId) !== "normal") return;
         // What the summary replaces goes to the extractor first, minus what a batch

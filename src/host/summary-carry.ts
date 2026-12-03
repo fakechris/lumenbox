@@ -19,8 +19,9 @@
  * Carrying is bounded too (`CARRIED_SUMMARY_CHARS`), because one more summary every few passes
  * is still growth. Past it the oldest carried summary leaves the request — it stays in the
  * transcript, where ReadHistory reaches it. A conversation that gets there has outgrown
- * compaction: the answer is a fresh session with a handover written from the record
- * (docs/117 §3.2), which this file does not do.
+ * compaction, and carrying is only what holds until its next turn: the host then writes one
+ * handoff from the record and puts it where the summary at the bound stood
+ * (conversation-rollover.ts, docs/117 §3.2). Carrying goes on only if that could not be written.
  */
 
 import type { HistoryEntry, SummaryEntry } from "./compaction.ts";

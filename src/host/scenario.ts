@@ -35,6 +35,7 @@ import { settleDelivered } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import type { HistoryEntry } from "./compaction.ts";
+import { ConversationRollover } from "./conversation-rollover.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import type { GoalLoop, GoalTurnReport } from "./goal-loop.ts";
 import type { JobWatch } from "./job-watch.ts";
@@ -513,6 +514,16 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   if (options.client === undefined && options.script === undefined) throw new Error("runEpisode needs a script or a client");
   const client = options.client ?? scripted;
 
+  // The host's handoff for a conversation whose summary is at its bound (INV-2642), written by the same scripted model:
+  // a script tells the call apart by its system text, and one that says nothing leaves the conversation as it was.
+  const rollover = new ConversationRollover({
+    ask: async (_agentId, request) => {
+      const response = await client.messages.create({ model: "scenario", max_tokens: request.maxTokens, system: request.system, messages: [{ role: "user", content: request.prompt }] });
+      const text = response.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
+      return text.trim() === "" ? undefined : { text, truncated: response.stop_reason === "max_tokens" };
+    },
+    log: () => {},
+  });
   const rememberer = options.memory === true
     ? new Rememberer({
         registry,
@@ -574,6 +585,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.skills !== undefined ? { skills: typeof options.skills === "function" ? options.skills() : options.skills } : {}),
       conversation,
       syncStanding: (agentId: string) => mirror.sync(agentId),
+      rollover,
       ...(rememberer !== undefined
         ? { onSummarised: (agentId: string, conversationId: string, entries: readonly HistoryEntry[]) => { void rememberer.flush(agentId, conversationId, entries).catch(() => {}); } }
         : {}),

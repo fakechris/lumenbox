@@ -2,8 +2,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSummaryPrompt, CHARS_PER_TOKEN, estimateTokens, extractAnchors, noteContextWindow, policyForModel, type HistoryEntry } from "./compaction.ts";
-import { boundSummaryInput, pathologicalSummaryTokens, summaryInputFor } from "./summary-input.ts";
+import { buildSummaryPrompt, CHARS_PER_TOKEN, estimateTokens, extractAnchors, MAX_SUMMARY_GENERATIONS, noteContextWindow, policyForModel, summaryEntry, type HistoryEntry } from "./compaction.ts";
+import { boundSummaryInput, nothingToFold, pathologicalSummaryTokens, summaryInputFor } from "./summary-input.ts";
 
 const MODEL = "fixture-summary-input-model";
 noteContextWindow(MODEL, 200_000); // trigger 130k tokens, as a real 200k-window model has
@@ -39,4 +39,22 @@ test("a previous summary at the front is always kept, and updated rather than dr
   assert.equal(bounded.entries[0], previous);
   assert.ok(bounded.omitted > 0);
   assert.match(buildSummaryPrompt(bounded.entries), /^[\s\S]*PREVIOUS SUMMARY — update it[\s\S]*left out[\s\S]*entry 99 /);
+});
+
+test("a summariser working past a carried summary is told one exists, and is not asked to summarise nothing (INV-2642)", () => {
+  const carried = summaryEntry("CARRIED text", 40, new Date(at), { from: 0, to: 40, generation: MAX_SUMMARY_GENERATIONS }) as HistoryEntry;
+  const older = [carried, said(1, 10), said(2, 10)];
+  const given = summaryInputFor(older, MODEL);
+  const prompt = buildSummaryPrompt(given.entries);
+  assert.doesNotMatch(prompt, /CARRIED text|PREVIOUS SUMMARY/, "the carried summary is still not handed over to be folded");
+  assert.match(prompt, /--- history ---\nhost: \[An earlier summary of what came before this history is kept word for word and is sent ahead of yours\./, "but the summariser is told it is there, as the host's words and before the history");
+  assert.equal(nothingToFold(given, older, older.length), undefined, "with something to fold, the model is asked");
+
+  // The range was the carried summary and nothing else: a model given an empty history writes one of its own.
+  const empty = summaryInputFor([carried], MODEL);
+  assert.deepEqual(empty.entries, [], "nothing is left to give a model");
+  const written = nothingToFold(empty, [carried], 1);
+  assert.match(written?.text ?? "", /Nothing has happened since the summary carried above\./, "so the host writes the entry itself");
+  assert.deepEqual([written?.covers, written?.replaced?.generation], [1, 1], "over the same range, as a first summary of what follows the carried one");
+  assert.doesNotMatch(buildSummaryPrompt(summaryInputFor([said(1, 10)], MODEL).entries), /An earlier summary/, "a pass with nothing carried is told nothing of the kind");
 });

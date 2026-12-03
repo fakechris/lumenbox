@@ -471,11 +471,17 @@ test("a handoff that opened the context is shown as a quiet host row, never as t
   const display = toDisplayEntries([
     { role: "user", kind: "summary", covers: 0, handoff: { fromEpoch: 0 }, text: "[Handoff from the previous context …]\n\n## Goals\n- ship", at: "2026-10-15T00:00:00.000Z" },
     { role: "user", kind: "summary", covers: 0, handoff: { lost: true }, text: "[Handoff … was lost]", at: "2026-10-15T00:00:00.000Z" },
+    // A long conversation the host gave a new stretch (INV-2642): as its window holds it, and as its own record does when the window is kept elsewhere.
+    { role: "user", kind: "summary", covers: 1, handoff: { rollover: true }, text: "[The host started a new stretch …]\n\n## Goals\n- ship", at: "2026-12-03T00:00:00.000Z" },
+    { role: "user", host: true, rollover: true, text: "[The host started a new stretch …]\n\n## Goals\n- ship", at: "2026-12-03T00:00:00.000Z" },
   ], []);
   assert.deepEqual(display.map(entry => [entry.kind, (entry as { label?: string }).label]), [
     ["trigger", "carried over from the previous context"],
     ["trigger", "handoff lost in the switch"],
+    ["trigger", "continued from a handoff the host wrote"],
+    ["trigger", "continued from a handoff the host wrote"],
   ]);
+  assert.match((display[3] as { text: string }).text, /## Goals/, "the row opens to the handoff itself");
   assert.ok(!display.some(entry => entry.kind === "text"), "not a user bubble");
 });
 

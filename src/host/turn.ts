@@ -107,7 +107,7 @@ import {
   replacedRange,
   type SummaryEntry,
 } from "./compaction.ts";
-import { anchorOf } from "./history.ts"; import { summaryInputFor } from "./summary-input.ts"; import { carriedBy, withoutExemplars } from "./summary-carry.ts";
+import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor } from "./summary-input.ts"; import { carriedBy, withoutExemplars } from "./summary-carry.ts";
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { requestHistory } from "./cold-results.ts";
@@ -628,6 +628,8 @@ export interface TurnDeps {
   acpDelegates?: AcpDelegates;
   /** Told what a compaction summary is about to replace, so memory can keep what matters. */
   onSummarised?: (agentId: string, conversation: string, entries: readonly TranscriptEntry[]) => void;
+  /** Opens a new stretch when the conversation's summary is at its bound (INV-2642). */
+  rollover?: import("./conversation-rollover.ts").ConversationRollover;
   /** What kind of box the agent lives in; a host box (INV-438) has no desktop and its writes are reviewed. */
   boxKind?: "docker" | "attached" | "host";
   /** The box's work directory: with the kind, where a delegated engine's files go (box-paths.ts). */
@@ -944,7 +946,8 @@ async function summarise(
   summaryProvider: ProviderProfile,
   meter?: Meter
 ): Promise<SummaryEntry | undefined> {
-  const bounded = summaryInputFor(entries, summaryProvider.model); const ask = async (extra?: string): Promise<string> => { // within the summary model's budget (INV-1570)
+  const bounded = summaryInputFor(entries, summaryProvider.model); const none = nothingToFold(bounded, entries, covers); if (none) return none;
+  const ask = async (extra?: string): Promise<string> => { // within the summary model's budget (INV-1570)
     const response = await client.messages.create({
       model: summaryProvider.model,
       // Enough for a dense summary and no more; a summary that runs to pages defeats the purpose.
@@ -1731,6 +1734,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // starting", and clearing the first threw away the second. The Stop button did nothing, silently.
   deps.policy?.resume(agent.id);
 
+  if (!audit && await deps.rollover?.open({ registry: deps.registry, view: registry, agentId: agent.id, conversation, history: historyConversation, signal, principal: inbound[0]?.principalId }))
+    pendingSummaries.delete(`${agent.id}/${historyConversation}`); // prepared against the old summary
   let history = registry.readTranscript(agent.id, conversation) as TranscriptEntry[];
 
   // A resumed turn re-executes the safe half of an interrupted tool batch instead of guessing at it. The
