@@ -29,6 +29,7 @@ import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./ta
 import type { Draft } from "./outbox-drafts.ts";
 import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { receiptOf } from "./person-word.ts";
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
+import { type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
 
 export interface AttentionItem {
   kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update" | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox";
@@ -55,6 +56,8 @@ export interface AttentionItem {
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt">;
+  /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
+  stall?: StallFacts;
 }
 
 export interface Attention {
@@ -95,6 +98,8 @@ export interface AttentionInput {
   exceptionsHanded?: readonly { id: string; kind: string; subject: string; reason: string; attempt: number; task?: string; handedBy?: string; agent?: string }[];
   /** Routines the host stopped (INV-1665): failing K times in a row is one reason. Everyone's, since a person must turn it back on. */
   routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[];
+  /** Routines whose windows keep being skipped (INV-2646): the exception list's open entries of that sort, one each however many windows. */
+  routinesStalled?: readonly { id: string; subject: string; agent?: string; skip: StallFacts }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -192,8 +197,22 @@ export function attentionFor(input: AttentionInput): Attention {
 
   // A routine the host stopped: nothing runs again until a person resumes it, which is one click.
   for (const held of input.routinesHeld ?? []) {
-    mine.push({ kind: "routine-paused", ref: held.slug, title: `Routine ${held.name} is paused: ${held.reason}`, detail: `Paused ${held.at.slice(0, 16).replace("T", " ")}Z; fix the cause, then resume it — its failure count starts again.`,
-      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}) });
+    const when = `Paused ${held.at.slice(0, 16).replace("T", " ")}Z`, who = held.agentId !== undefined ? input.nameOf(held.agentId) : "its agent";
+    mine.push({
+      kind: "routine-paused", ref: held.slug, title: `Routine ${held.name} is paused: ${held.reason}`,
+      // What ends it is the cause's own (INV-2646): nobody writing is not a failure to fix, and its count is not a failure count.
+      detail: held.code === "consecutive_failures" ? `${when}; fix the cause, then resume it — its failure count starts again.` : `${when}. ${wayOut({ ...held, held: true }, who)}`,
+      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}),
+    });
+  }
+
+  // A routine whose windows keep being skipped (INV-2646): one item however many windows, saying what is in the way and
+  // what ends it. One the host paused for the same cause is the item above, which has the button that resumes it.
+  const heldSlugs = new Set((input.routinesHeld ?? []).map(held => held.slug));
+  for (const entry of input.routinesStalled ?? []) {
+    if (heldSlugs.has(entry.subject)) continue;
+    const who = entry.agent !== undefined ? input.nameOf(entry.agent) : "its agent";
+    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}) });
   }
 
   // A failure handed to a person (INV-1741): one decision each, retried or dismissed from where it is listed.

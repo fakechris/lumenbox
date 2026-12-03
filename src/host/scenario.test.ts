@@ -7317,4 +7317,109 @@ test("a group's question is answered when its own turn ends, while a routine is 
     assert.equal(routineRunningAtAnswer, true, "the routine was still mid-turn when the group was answered");
     assert.deepEqual(result.score.said.map(row => row.text), ["The March export is in the ops folder.", "Reconciliation finished."]);
   } finally { result.cleanup(); }
+
+// ── 2026-12-03, INV-2646: a routine stopped running twice in one day and nobody was told ──
+//
+// A test installation, one agent, routines every few minutes. 04:00–07:50: the agent was paused at its daily spend
+// line and 32 windows were skipped with member_paused; one pause notice went to the admins and nothing else. From
+// 11:54: every window skipped with member_busy behind a card waiting in the routine's chat. Each skip was a line in the
+// run ledger and the log. The person learned by reading the ledger on the server; the agent, asked from inside its
+// box, could not find the reason at all. The mechanism had no backstop, and nobody knew what had happened.
+test("a routine behind a paused agent, then behind a waiting card, is one entry and one message each time, names the way out, clears itself and tells its next run (INV-2646)", async () => {
+  const { mock } = await import("node:test");
+  const { Scheduler, parseSchedule } = await import("./schedule.ts");
+  const { ExceptionLedger, noteRoutineStall } = await import("./exceptions.ts");
+  const { routineBusy } = await import("./routine-start.ts");
+  const { explainStall } = await import("./routine-stall.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-stall-"));
+  let clock = Date.parse("2026-12-03T03:50:00Z");
+  mock.timers.enable({ apis: ["Date"], now: clock });
+  const tasks = new TaskStore(null), ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+  const told: { zh: string; en: string }[] = [], routineTurns: string[] = [];
+  let planned = false;
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Ada", tools: ["SetTodos"] }], tasks, says: [],
+      script: context => {
+        // What this turn was started on: the newest thing said to the agent, whoever said it.
+        const last = context.messages.filter(message => message.role === "user").at(-1)?.content;
+        const heard = typeof last === "string" ? last : (last ?? []).flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
+        if (heard.includes("[scheduled]")) { routineTurns.push(heard); return { say: "Inbox checked: nothing new." }; }
+        if (heard.includes("Plan the offsite") && !planned) { planned = true; return { call: "SetTodos", input: { todos: [{ text: "Book the venue", status: "pending" }] } }; }
+        return { say: "Noted." };
+      },
+      drive: async ({ bus, registry, frontId, say }) => {
+        const every = parseSchedule("@every 10m");
+        assert.ok("schedule" in every);
+        const nameOf = (id: string) => registry.tryGet(id)?.profile.name ?? id;
+        let telling: Promise<void> = Promise.resolve();
+        const scheduler = new Scheduler({
+          due: async () => [{ slug: "inbox-watch", name: "Inbox watch", path: "/home/box/work/skills/inbox-watch/SKILL.md", schedule: every.schedule }],
+          run: async (agent, prompt) => { bus.sendFromUser(agent, prompt, { steerable: false, lane: "background", synthetic: true }); await bus.runExclusive(agent, { userDriven: true }); return { result: "done" }; },
+          defaultAgent: () => frontId,
+          busy: routineBusy(bus, registry, id => tasks.get(id)?.title),
+          stalled: (stall, over) => noteRoutineStall(ledger, stall, nameOf, over),
+          path: null,
+        });
+        scheduler.stallExplain = stall => {
+          telling = explainStall({ toChat: async () => ({ delivered: false, why: "this routine reports to no chat" }), toPeople: async (_agent, text) => { told.push({ zh: text("zh"), en: text("en") }); return { delivered: true }; },
+            localeOf: () => "en", nameOf, log: () => {} }, stall);
+        };
+        const windows = async (n: number) => { for (let i = 0; i < n; i++) { clock += 600_000; mock.timers.setTime(clock); await scheduler.tick(); await bus.idle(); await telling; } return routineTurns.splice(0); };
+        const open = () => ledger.list().filter(entry => entry.resolvedAt === undefined);
+        const needsYou = () => attentionFor({ principalId: "", identities: [], all: true, tasks: tasks.list(), questions: [], nameOf, routinesStalled: open().flatMap(entry => (entry.skip !== undefined ? [{ ...entry, skip: entry.skip }] : [])) })
+          .mine.filter(item => item.stall !== undefined);
+
+        await say("Morning. Keep an eye on the inbox.");
+        assert.equal((await windows(1)).length, 1, "04:00: the routine runs");
+
+        // 04:10–07:50. The agent is paused at its spend line.
+        writePause(registry.dirFor(frontId), { by: "LumenBox (spend limit)", at: new Date().toISOString(), reason: "reached its daily spend line" });
+        assert.deepEqual(await windows(23), [], "nothing runs while it is paused");
+        assert.equal(open().length, 1, "23 skipped windows are one entry");
+        assert.deepEqual([open()[0]!.attempt, open()[0]!.skip?.since], [23, "2026-12-03T04:10:00.000Z"], "with how many and since when");
+        assert.equal(needsYou().length, 1, "and one thing under Needs you");
+        assert.match(needsYou()[0]!.detail, /Ada is paused by LumenBox \(spend limit\)\. Resume Ada and it runs at its next window\./, "which says who paused it and that resuming is the way out");
+        assert.equal(told.length, 1, "one message in four hours, not one per window");
+        assert.match(told[0]!.en, /Routine Inbox watch is not running: Ada is paused by LumenBox \(spend limit\)\. Every window since 2026-12-03 04:10Z has been skipped\. Resume Ada/);
+        assert.match(told[0]!.zh, /例行任务「Inbox watch」没有在运行：Ada 被暂停了（由 LumenBox \(spend limit\) 暂停）。.*恢复 Ada 后/);
+
+        // 08:00. Somebody resumes it: the entry clears itself and the run is told what it missed.
+        clearPause(registry.dirFor(frontId));
+        const [resumed] = await windows(1);
+        assert.match(resumed ?? "", /\[host\] Since this routine last ran, 23 windows of it were skipped, the first at 2026-12-03 04:10Z: 23 because you were paused by LumenBox \(spend limit\)\. Nothing ran in that time\./, "the agent is told in the host's words; it could not find this out from its box");
+        assert.deepEqual([open(), needsYou()], [[], []], "the entry closed by itself");
+        assert.match(ledger.list()[0]!.reason, /did not run for 3 h 50 min: 23 windows skipped since 2026-12-03 04:10Z \(Ada was paused by LumenBox \(spend limit\)\)\. It is running again\./);
+        assert.doesNotMatch((await windows(1))[0] ?? "", /skipped/, "and the run after that is told nothing");
+
+        // 11:54. A request in the routine's chat is left waiting on its plan: every window after is skipped behind it.
+        clock = Date.parse("2026-12-03T11:44:00Z");
+        mock.timers.setTime(clock);
+        await say("Plan the offsite and book the venue.");
+        const card = tasks.list().find(task => task.title.startsWith("Plan the offsite"))!;
+        assert.notEqual(card.status, "done", "the request is still open");
+        assert.deepEqual(await windows(9), []);
+        assert.equal(open().length, 1, "again one entry");
+        assert.deepEqual([open()[0]!.attempt, open()[0]!.skip?.code, open()[0]!.skip?.card?.id], [9, "member_busy", card.id]);
+        assert.match(needsYou()[0]!.detail, new RegExp(`Ada is waiting on ${card.id} "Plan the offsite and book the venue\\." in the routine's chat\\. Answer it or stop it`), "it names the card that is in the way and what ends it");
+        assert.equal(told.length, 2, "and one more message, for the new stall");
+        assert.match(told[1]!.en, new RegExp(`Ada is waiting on ${card.id} "Plan the offsite and book the venue\\."`));
+        assert.match(told[1]!.zh, new RegExp(`Ada 在这个任务的对话里还在等 ${card.id} "Plan the offsite and book the venue\\."。.*回答它或者停止它`));
+
+        // Stopped there, as the entry says: the next window runs.
+        tasks.update(card.id, { status: "dropped", note: "stopped by the person" }, "chris");
+        bus.workAttention?.settle(bus.workAttention.get(frontId, "main")!, "answered");
+        const [after] = await windows(1);
+        assert.match(after ?? "", new RegExp(`9 windows of it were skipped, the first at 2026-12-03 11:54Z: 9 because this chat was waiting on an earlier request \\(${card.id} "Plan the offsite and book the venue\\."\\)`));
+        assert.deepEqual([open(), needsYou(), told.length], [[], [], 2]);
+      },
+    });
+    assert.deepEqual(result.score.refusals, []);
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

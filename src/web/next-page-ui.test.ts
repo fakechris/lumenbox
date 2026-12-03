@@ -2,6 +2,7 @@
  * The rebuilt page (INV-1825): that it is a page at all in both languages, that its script names no
  * element the markup lacks, and that the few decisions it makes for itself are the ones docs/99 §4 lists.
  */
+import { UI_NEXT_STALL } from "../i18n/ui-next-stall.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -1530,6 +1531,30 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   placed({ kind: "routine-paused", ref: "t12", title: "x" }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
   placed({ kind: "spend-limit", ref: "mia", title: "x" }).kids[0]!.press!();
   assert.deepEqual(opened, ["settings boxes", "settings boxes", "auto", "chat mia"]);
+
+  // A routine whose windows keep being skipped (INV-2646): the row says it in the page's language and goes to what is in the way.
+  const said = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const stallWay = pageFunction("stallWay", { t: said }) as (stall: unknown, who?: string) => string;
+  const stallTitle = pageFunction("stallTitle", { t: said, agoText: () => "3 h ago" }) as (stall: unknown) => string;
+  const busy = { name: "Inbox watch", code: "member_busy", count: 9, since: "2026-12-03T11:54:00.000Z", reason: "raw", card: { id: "t12", title: "Host work" } };
+  const pausedStall = { name: "Inbox watch", code: "member_paused", count: 23, since: "2026-12-03T04:10:00.000Z", reason: "raw", by: "LumenBox (spend limit)" };
+  assert.equal(stallTitle(busy), "ui.next.stall.title(Inbox watch|9|3 h ago)", "which routine, how many windows, since when");
+  assert.equal(stallWay(busy, "Mia"), "ui.next.stall.member_busy(Mia||t12 “Host work”|raw)", "the card in the way, by id and title");
+  assert.equal(stallWay(pausedStall, "Mia"), "ui.next.stall.member_paused(Mia|ui.next.stall.by(LumenBox (spend limit))|ui.next.stall.earlier|raw)", "who paused the agent");
+  assert.match(stallWay({ ...busy, code: "missing_credentials", held: true }), /^ui\.next\.stall\.held\(/, "a cause the page has no sentence for says the host's reason");
+  for (const code of ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner", "held", "other", "title", "by", "earlier", "itsAgent"])
+    assert.ok(UI_NEXT_STALL[`ui.next.stall.${code}`]?.every(words => words.trim() !== ""), `both languages have ui.next.stall.${code}`);
+  const stalled = pageFunction("inboxRow", {
+    el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
+    inboxPlace: pageFunction("inboxPlace", { INBOX_PLACES: {}, INBOX_AGENT_KINDS: [], next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
+      openPanel: (id: string) => opened.push("panel " + id), openChat: (id: string) => opened.push("chat " + id) }),
+  }) as (item: unknown) => Fake;
+  const behindCard = stalled({ kind: "exception", ref: "x1", title: "the server's English", detail: "", agentId: "mia", with: "Mia", stall: busy });
+  assert.deepEqual(behindCard.kids[0]!.kids[1]!.kids.map(kid => kid.text), ["ui.next.stall.title(Inbox watch|9|3 h ago)", "ui.next.stall.member_busy(Mia||t12 “Host work”|raw)"], "the page's words, not the server's");
+  opened.length = 0;
+  behindCard.kids[0]!.press!();
+  stalled({ kind: "exception", ref: "x2", title: "x", detail: "", agentId: "mia", with: "Mia", stall: pausedStall }).kids[0]!.press!();
+  assert.deepEqual(opened, ["panel t12", "chat mia"], "behind a card it opens the card; behind a paused agent, the agent");
 
   const questionRoute: string[] = [];
   const questionRow = pageFunction("inboxRow", {

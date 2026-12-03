@@ -13,6 +13,7 @@ export function walkEnv(home, lang, root) {
   return {
     PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir(), TZ: "UTC", LANG: "C.UTF-8", LC_ALL: "C.UTF-8",
     AGENTBOX_HOME: join(home, "installation"), AGENTBOX_TEST: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "1", WALK_LANG: lang, WALK_ROOT: root,
+    AGENTBOX_SCHEDULER_TICK_MS: "1000", // a routine that comes due is seen within a second, so a step about one does not wait half a minute
   };
 }
 

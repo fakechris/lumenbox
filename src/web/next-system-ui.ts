@@ -35,8 +35,10 @@ function fact(label, value) {
 
 function exceptionRow(entry) {
   var row = el("div", "row"), body = el("span", "body"), acts = el("span", "acts");
-  body.appendChild(el("div", "title", entry.subject));
-  body.appendChild(el("div", "why", entry.reason + (entry.attempt > 1 ? " ×" + entry.attempt : "") + (entry.handedAt ? " · " + t("ui.next.system.handed", { name: entry.handedBy || "" }) : "")));
+  // A routine's skipped windows say how many in their own sentence (INV-2646); a failure says its reason and how many times.
+  var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : entry.reason + (entry.attempt > 1 ? " ×" + entry.attempt : "");
+  body.appendChild(el("div", "title", entry.skip ? stallTitle(entry.skip) : entry.subject));
+  body.appendChild(el("div", "why", why + (entry.handedAt ? " · " + t("ui.next.system.handed", { name: entry.handedBy || "" }) : "")));
   row.appendChild(el("span", "who", initial(agentName(entry.agent))));
   row.appendChild(body);
   // Taking it on yourself is offered once: an entry somebody already took says who.

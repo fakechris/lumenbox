@@ -216,7 +216,7 @@ function renderSideNeeds() {
     next.mine.slice(0, 3).forEach(function (item) {
       var btn = el("button", "side-need-item");
       btn.type = "button";
-      btn.appendChild(el("span", "", item.title || owedText(item)));
+      btn.appendChild(el("span", "", item.stall ? stallTitle(item.stall) : item.title || owedText(item)));
       btn.addEventListener("click", function () {
         var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
         var targetAgent = (row && row.assigneeId) || (item.answer && item.answer.agentId) || item.agentId;

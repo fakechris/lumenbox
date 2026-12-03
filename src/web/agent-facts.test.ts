@@ -1,5 +1,6 @@
 /** A row's four facts, folded per agent, and the marker order blocked > unread > working (INV-1625); what waits is the person's own list (INV-2350). */
 
+import type { ExceptionEntry } from "../host/exceptions.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ConversationState } from "../host/conversation-state.ts";
@@ -58,11 +59,11 @@ test("a turn's prose counts once per conversation until the turn ends; the perso
 test("waiting on the person is their own list: an outbox draft, a close proposal and a held routine wait on the row as in the inbox, and one person's item is not another's (INV-2350)", async () => {
   const { facts, state } = harness();
   const drafts: Draft[] = [], tasks: Task[] = [], held: { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[] = [];
-  const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [];
+  const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [], stalled: ExceptionEntry[] = [];
   const dir = mkdtempSync(join(tmpdir(), "agentbox-agent-facts-"));
   const roster = new Principals(join(dir, "principals.json"));
   roster.save([{ id: "ann", name: "Ann", role: "driver", identities: ["feishu:ou_ann"] }, { id: "bea", name: "Bea", role: "driver", identities: [] }]);
-  const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => [], routinesHeld: async () => held,
+  const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => stalled, routinesHeld: async () => held,
     undeliverable: () => [], unanswered: () => [], nameOf: decisionNames(() => undefined, roster), personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
     chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as unknown as DecisionWorld;
   const sees = { agent: () => true, box: () => true, task: () => true };
@@ -96,6 +97,18 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   waits = await agree(bea);
   assert.equal(facts.forAgent("ada", waits).awaiting?.kind, "routine-paused", "a routine the host held waits until somebody resumes it");
   held.length = 0;
+
+  // A routine whose windows keep being skipped is one decision, in the inbox and on its agent's row, with nobody handing it over (INV-2646).
+  const skipped = (code: string): ExceptionEntry => ({ id: `x-${code}`, kind: "routine", subject: `watch-${code}`, agent: "ada", reason: "", attempt: 4, firstAt: "2026-12-03T04:00:00.000Z", at: "2026-12-03T04:30:00.000Z",
+    skip: { name: "Watch", code, count: 4, since: "2026-12-03T04:00:00.000Z", reason: "Ada is paused" } });
+  stalled.push(skipped("host_down"));
+  assert.equal(facts.forAgent("ada", await agree(bea)).awaiting, undefined, "windows the host was down for are on the exception list and ask nobody for anything");
+  stalled.push(skipped("member_paused"));
+  assert.equal(facts.forAgent("ada", await agree(bea)).awaiting?.kind, "exception", "an agent paused under its routine waits on a person");
+  assert.deepEqual((await decisionsFor(world, bea)).mine.map(item => [item.ref, item.stall?.count]), [["x-member_paused", 4]]);
+  held.push({ slug: "watch-member_paused", name: "Watch", at: "2026-12-03T04:00:00.000Z", by: "host", code: "missing_credentials", reason: "its key is not in the vault", agentId: "ada" });
+  assert.deepEqual((await decisionsFor(world, bea)).mine.map(item => item.kind), ["routine-paused"], "one the host also paused is the paused item alone");
+  held.length = 0; stalled.length = 0;
 
   // A question put to Ann, asked in her chat: hers on the row as in the inbox; for Bea, the agent waits on somebody else.
   questions.push({ id: "q1", agentId: "ada", agentName: "Ada", conversation: "feishu-1", question: "Which account?", askedAt: 0, expiresAt: Date.now() + 60_000, forPerson: "ann" } as WatchedQuestion);

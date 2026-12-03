@@ -4,7 +4,7 @@
  * the person afterwards, which "Needs you" must say; `reload` reloads the page after the step and checks it all again.
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
-import { until } from "./walk-page.mjs";
+import { needsCount, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 
@@ -151,6 +151,59 @@ export const STEPS = [
     ],
     needs: 0,
     note: c => `collapsed hint ${c.hint?.width}×${c.hint?.height}px in ${c.hint?.viewport.width}×${c.hint?.viewport.height}px viewport`,
+  },
+  {
+    // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
+    // Walked here, while nothing else waits in the conversation: later steps leave requests waiting, and a routine behind one of those stays stalled for that.
+    name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",
+    act: async c => {
+      await c.api("/api/agents/pause", { id: c.meta.agent, reason: c.lang === "zh" ? "演练暂停" : "paused for the walk" });
+      const made = await c.api("/api/automations", { name: `Synthetic ${c.lang} watch ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "* * * * *", timezone: "UTC", agent: c.meta.agent });
+      await c.api("/api/schedules/resume", { slug: made.slug });
+      c.stalled = made;
+      const waiting = async () => ((await c.get("/api/attention")).mine ?? []).find(item => item.stall !== undefined);
+      await until(c.page, async () => (await waiting()) !== undefined, 20000, 250);
+      c.stallItem = await waiting();
+      await until(c.page, async () => needsCount(await c.seen()) === 1, 10000, 250);
+      await c.page.locator("#needs").click();
+      await until(c.page, async () => (await c.page.locator(".row .why").count()) > 0, 5000, 100);
+      c.stallRow = (await c.page.locator(".row .body").allInnerTexts()).join("\n");
+      await c.open();
+    },
+    expect: async c => {
+      const [title] = c.t("ui.next.stall.title", { name: "|", n: "|", since: "|" }).split("|"), [, , way] = c.t("ui.next.stall.member_paused", { agent: "Ada", by: "|" }).split("|");
+      return [
+        ...want(c.stallItem?.stall?.code === "member_paused" && c.stallItem?.stall?.count >= 1 && c.stallItem?.decision === true, `the routine's skipped windows are not one decision that waits: ${JSON.stringify(c.stallItem)}`),
+        ...want(inc(c.stallRow, title) && inc(c.stallRow, way), `the inbox row does not say "${title}…" and "…${way}": ${JSON.stringify(c.stallRow)}`),
+      ];
+    },
+    needs: 1,
+  },
+  {
+    name: "resumed, and the routine run: the entry leaves Needs you by itself and the run is told what it missed",
+    act: async c => {
+      await c.api("/api/agents/resume", { id: c.meta.agent });
+      await c.idle();
+      // Known defect (INV-2677): the host's note to a resumed agent is drawn as the person's own bubble, markup and all. Seen,
+      // it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
+      const note = async () => (await c.seen()).bubbles.map(bubble => bubble.text).find(text => text.includes("<host_notification"));
+      await until(c.page, async () => (await note()) !== undefined, 4000, 100);
+      c.resumeNote = await note();
+      if (c.resumeNote) c.said.push(c.resumeNote);
+      c.runRefused = await c.api("/api/schedules/run", { slug: c.stalled.slug }).then(() => "", error => String(error.message)); // "already running": its own window had just started it
+      await until(c.page, async () => !((await c.get("/api/attention")).mine ?? []).some(item => item.stall !== undefined), 20000, 250);
+      await c.idle();
+      await c.api("/api/schedules/pause", { slug: c.stalled.slug });
+      c.stallClosed = ((await c.get("/api/exceptions")).groups ?? []).flatMap(group => group.entries).find(entry => entry.skip !== undefined);
+      c.toldRun = (await c.fetchTurns()).some(turn => /\[host\] Since this routine last ran, \d+ windows? of it (was|were) skipped/.test(JSON.stringify(turn)));
+      await until(c.page, async () => needsCount(await c.seen()) === 0, 10000, 250);
+    },
+    expect: async c => [
+      ...want(c.stallClosed?.resolution === "succeeded" && /It is running again\./.test(c.stallClosed?.reason ?? ""), `the entry did not close saying it runs again: ${JSON.stringify(c.stallClosed)}`),
+      ...want(c.toldRun === true, `the routine's run was not told how many windows were skipped before it${c.runRefused ? ` (Run now said: ${c.runRefused})` : ""}`),
+    ],
+    known: c => (c.resumeNote ? "the host's note to the resumed agent is drawn as the person's bubble, with its <host_notification> markup (INV-2677)" : undefined),
+    needs: 0,
   },
   {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",
