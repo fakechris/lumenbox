@@ -12,6 +12,8 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { resolveProvider, resolveSummaryProvider, summaryRuntimeFor } from "./provider.ts";
 import { buildTurnPrompt } from "./prompt.ts";
+import { listenerPrompt, triggerPrompt } from "./schedule.ts";
+import { webhookPrompt } from "./webhooks.ts";
 import {
 DEFAULT_POLICY,
   activeWindow,
@@ -756,6 +758,37 @@ test("the pinned ask is what the person said, never what the host said to the mo
   assert.doesNotMatch(prompt, /^user: You have used/m);
   const anchors = extractAnchors([ask, continuation]);
   assert.equal(anchors.some(line => line.includes("tool rounds")), false, "no user anchor from the host's words");
+});
+
+// INV-2637: a main conversation whose routines fire every ten minutes always has a trigger prompt
+// in its tail. Each read as the newest ask, so the person's request was never pinned, and the
+// summariser was shown "user: [scheduled] …" and wrote a log of routine rounds as what the user wanted.
+test("a routine's trigger prompt is the host's: never the pinned ask, and the summariser is told so", () => {
+  const at = "2026-12-01T10:00:00Z";
+  const ask: HistoryEntry = { role: "user", text: "把上季度的退款按原因分类，周五前给我一个结论", at };
+  // The prompts as the scheduler writes them today, and as the turn records them: no stamp of any kind.
+  const triggers: Record<string, { role: "user"; text: string; at: string }> = {
+    timer: { role: "user", at, text: triggerPrompt("Inbox sweep", "/work/skills/inbox-sweep/SKILL.md", "every 10 minutes") },
+    "timer with a chat": { role: "user", at, text: triggerPrompt("Morning brief", "/work/skills/brief/SKILL.md", "daily at 08:00", "feishu:oc_1") },
+    listener: { role: "user", at, text: listenerPrompt("Triage", "/work/skills/triage/SKILL.md", { text: "the build is red", sender: "Lin", chatKey: "feishu:oc_1" }) },
+    webhook: { role: "user", at, text: webhookPrompt({ skillName: "Deploy note", path: "/work/skills/deploy/SKILL.md", body: "{\"ref\":\"main\"}" }) },
+  };
+  for (const [kind, trigger] of Object.entries(triggers)) {
+    assert.equal(isHostAuthored(trigger), true, `${kind}: the host wrote it`);
+    assert.deepEqual(choosePinnedEntries([ask], [trigger]).map(entry => (entry as { text: string }).text), [ask.text], `${kind}: the person's request is still the ask`);
+    const line = buildSummaryPrompt([ask, trigger]).split("\n").find(row => row.includes(trigger.text.split("\n")[0]!))!;
+    assert.match(line, /^host: \[/, `${kind}: named as the host's for the summariser`);
+  }
+
+  // Several rounds on, with the request long out of the tail: it is what gets pinned, not the last round's prompt.
+  const round = (index: number): HistoryEntry[] => [triggers.timer!, { role: "assistant", text: `第 ${index} 轮已完成`, at }];
+  const pinned = choosePinnedEntries([ask, ...round(108), ...round(109)], round(110));
+  assert.deepEqual(pinned.map(entry => (entry as { text: string }).text), [ask.text]);
+
+  // The wording is the host's own, so the words alone do not make a person's message the host's:
+  // a turn a person opened is theirs, and so is a message that merely mentions a schedule.
+  assert.equal(isHostAuthored({ ...triggers.timer!, fromPerson: true }), false);
+  assert.equal(isHostAuthored({ role: "user", text: "[scheduled] 这个标签是什么意思？", at }), false);
 });
 
 test("tool exemplars do not pin the research monologue beside a successful call", () => {

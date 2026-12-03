@@ -24,10 +24,13 @@ import type { InboundMessage } from "../agents/bus.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { buildTurnPrompt, firstRunCue } from "./prompt.ts";
 import { reviewInputFor } from "./turn.ts";
+import { triggerPrompt } from "./schedule.ts";
 import { fakeModel, type ModelCapture } from "./testing/fake-model.ts";
 
 const person = { fromId: "user", fromName: "user", text: "please tidy the report", id: "p", priority: false, receivedAt: "" } as InboundMessage;
 const audit = { ...person, id: "a", text: 'Audit task t1290: "fix the import", which Bob claims is done.', synthetic: true, origin: "host:audit" } as InboundMessage;
+
+const routineBrief = triggerPrompt("Inbox sweep", "/work/skills/inbox-sweep/SKILL.md", "every 10 minutes");
 
 test("the classifier trusts the person's words only: a host prompt and a host entry in the record are untrusted", () => {
   const review = reviewInputFor({
@@ -39,13 +42,15 @@ test("the classifier trusts the person's words only: a host prompt and a host en
       // Marked by their own opening, with no host stamp: the pause note and the first-run cue (INV-1579).
       { role: "user", text: '<host_notification source="pause">Chris resumed you after about 40 minutes.</host_notification>', at: "" },
       { role: "user", text: "[first run] You were just created and nobody has said anything yet.", at: "" },
+      // A routine's brief: compaction reads it as the host's wording (INV-2637), and it is still what authorises the run.
+      { role: "user", text: routineBrief, at: "" },
     ],
     messages: [],
     tool: "bash",
     input: {},
     why: "",
   });
-  assert.deepEqual(review.trusted, ["what the person said yesterday", "please tidy the report"]);
+  assert.deepEqual(review.trusted, ["what the person said yesterday", routineBrief, "please tidy the report"]);
   assert.deepEqual(review.untrusted, [
     "Audit task t1110: an earlier audit",
     '<host_notification source="pause">Chris resumed you after about 40 minutes.</host_notification>',
