@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutboundPurpose } from "../host/outbound.ts";
 import { PUSHES_PER_DAY, PushBudget } from "../host/push-budget.ts";
+import type { NamedEnd } from "../host/routine-end.ts";
 import type { NamedStall } from "../host/routine-stall.ts";
 import { routineNotices, type RoutineNoticeDeps } from "./routine-notices.ts";
 
@@ -17,7 +18,7 @@ const stall = (more: Partial<NamedStall>): NamedStall => ({
 function wired(owner?: string) {
   const pushed: { chatKey: string; text: string; purpose: OutboundPurpose }[] = [], told: { to: string; text: string; why: { about: string; from?: string; exempt?: boolean } }[] = [], logged: string[] = [], shown: string[] = [];
   const pushBudget = new PushBudget();
-  const scheduler: Parameters<typeof routineNotices>[0] = { idleExplain: undefined, stallExplain: undefined };
+  const scheduler: Parameters<typeof routineNotices>[0] = { idleExplain: undefined, stallExplain: undefined, endExplain: undefined };
   const deps = {
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} },
     pushBudget,
@@ -31,7 +32,8 @@ function wired(owner?: string) {
   } as unknown as RoutineNoticeDeps;
   routineNotices(scheduler, deps);
   const explain = async (which: NamedStall) => { scheduler.stallExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
-  return { pushed, told, logged, shown, pushBudget, explain };
+  const ended = async (which: NamedEnd) => { scheduler.endExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
+  return { pushed, told, logged, shown, pushBudget, explain, ended };
 }
 
 test("a stalled routine that reports to a chat tells that chat, in its language, as what needs a person: counted, never held for the digest (INV-2646)", async () => {
@@ -61,4 +63,18 @@ test("one that reports to no chat tells its agent's own person; an agent that is
   assert.match(shared.told[0]!.text, /Routine Inbox watch is paused: its key is not in the vault\. Fix the cause, then turn it on again in Automations\./, "one the host paused says paused, and where it is turned on");
   assert.match(shared.told[1]!.text, /例行任务「Inbox watch」已被暂停：its key is not in the vault。处理好原因后，在“自动化”里重新开启它。/);
   assert.deepEqual(shared.logged, [], "somebody was reached");
+});
+
+test("a routine that ended is said in the chat it reports to, or to its agent's person: an ordinary notice, not something that needs anybody (INV-2654)", async () => {
+  const end: NamedEnd = { slug: "nightly", name: "Nightly inbox", agent: "ada", code: "until", value: "2026-12-16", reason: "it was to run until 2026-12-16" };
+  const chat = wired("chris");
+  await chat.ended({ ...end, deliver: "feishu:oc_ops" });
+  assert.deepEqual(chat.pushed.map(row => row.purpose), [{ kind: "notice", about: "routine ended: nightly", from: "ada" }], "not urgent, and not counted as what needs a person");
+  assert.match(chat.pushed[0]!.text, /例行任务「Nightly inbox」已结束：已过它的截止时间 2026-12-16。它不会再运行/, "in the language of the door: that it ended, why, and that it runs no more");
+  assert.deepEqual([chat.told, chat.shown, chat.pushBudget.counts("ada").exempt], [[], [], 0], "nobody else is told, and nothing is put under Needs you");
+
+  const mine = wired("chris");
+  await mine.ended({ ...end, code: "for", value: "t12", reason: "the task it was for, t12, is done" });
+  assert.deepEqual(mine.told.map(row => [row.to, row.why]), [["chris", { about: "routine ended: nightly", from: "ada" }]]);
+  assert.match(mine.told[0]!.text, /^Routine Nightly inbox has ended: the task it was for, t12, is closed\. It will not run again; to keep it going, change the end in its file\.$/);
 });

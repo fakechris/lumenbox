@@ -97,7 +97,7 @@ import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
@@ -107,7 +107,6 @@ import {
   describeTemplate,
   manifestOf,
   packTemplate,
-  stampTemplateWrite,
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
 import { describeDeferred } from "./tool-roster.ts";
@@ -2276,17 +2275,6 @@ export const boxOf = (context: ToolContext): BoxPlace => ({ kind: context.boxKin
 export const toolsInBox = (tools: Anthropic.Tool[], box: BoxPlace): Anthropic.Tool[] => (workDir(box) === DOCKER_WORK ? tools : tools.map(tool => JSON.parse(inBox(JSON.stringify(tool), box)) as Anthropic.Tool));
 const skillsOf = (context: ToolContext): string => skillsDir(boxOf(context)); // every skill path a tool sees is judged against the agent's box's (INV-1719)
 /**
- * What a setup turn's write into a skill file becomes: stamped with the template it came from,
- * and — for a routine — paused. Outside a setup turn, or outside the skills directory, the
- * content is untouched.
- */
-function templateStamp(context: ToolContext, path: string, content: string): string {
-  if (context.templateSetup === undefined) return content;
-  if (skillSlugOf(path, skillsOf(context)) === undefined || !path.endsWith(`/${SKILL_FILENAME}`)) return content;
-  return stampTemplateWrite(content, context.templateSetup);
-}
-
-/**
  * What a thrown box error means for the tool's verdict, or undefined when it is not a
  * box error at all and should propagate as the bug it is.
  *
@@ -2703,12 +2691,8 @@ export async function dispatchTool(
 
     case "bash": {
       // Attributed before it runs: a write attempt into a skill is the fact that matters, whether or not the command then succeeded.
-      context.skillProvenance?.noteCommand({
-        command: String(input.command ?? ""),
-        agentId: context.agent.id,
-        agentName: context.agent.profile.name, skills: skillsOf(context),
-      });
       const command = String(input.command ?? "");
+      const wrote = context.skillProvenance?.noteCommand({ command, agentId: context.agent.id, agentName: context.agent.profile.name, skills: skillsOf(context) }) ?? [];
       // Before the box is even required: a shell that drives the browser or the screen
       // directly reaches the same outcome as the tools while passing none of the checks
       // attached to them, and that is true whether or not a box is up.
@@ -2743,7 +2727,7 @@ export async function dispatchTool(
             `whether or not you wait.` + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
         };
       }
-      const foregroundMs = foregroundWindowMs();
+      const foregroundMs = foregroundWindowMs(), routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : []);
       const running = box.exec(command, {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
@@ -2789,7 +2773,7 @@ export async function dispatchTool(
       if (result.still_running !== undefined) context.jobWatch?.watch({ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: result.still_running.job_id, command, onEnd: context.work && !ending.waitOnly && parseOnEnd(input.on_end) === undefined ? "wake" : ending.onEnd, ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}) });
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
-      return { text: said, outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      return { text: said + await routinesWritten(), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {
@@ -3413,7 +3397,7 @@ export async function dispatchTool(
         };
       }
 
-      const updated = templateStamp(context, path, existing.content.replace(oldText, newText));
+      const { content: updated, note: asWritten } = await skillFileAsWritten({ path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3442,7 +3426,7 @@ export async function dispatchTool(
       return {
         text:
           `Edited ${path}` +
-          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`),
+          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten,
       };
     }
 
@@ -3512,7 +3496,7 @@ export async function dispatchTool(
           isError: true,
         };
       }
-      const written = templateStamp(context, path, content);
+      const { content: written, note: asWritten } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
       const writeContract = await skillWriteRefusal(box, path, written, skillsOf(context)); // INV-1375: the skill's skill.yaml, if any
@@ -3528,7 +3512,7 @@ export async function dispatchTool(
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
       context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context) });
-      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.` };
+      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}` };
     }
 
     case "list_dir": {

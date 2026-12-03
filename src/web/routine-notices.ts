@@ -17,6 +17,7 @@ import type { FollowUpBudget } from "../host/follow-up-budget.ts";
 import type { Principals } from "../host/principals.ts";
 import type { PushBudget } from "../host/push-budget.ts";
 import type { PersonReach } from "../host/reach-person.ts";
+import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
@@ -35,8 +36,23 @@ export interface RoutineNoticeDeps {
   log: (line: string) => void;
 }
 
-export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stallExplain">, deps: RoutineNoticeDeps): void {
+export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stallExplain" | "endExplain">, deps: RoutineNoticeDeps): void {
   const { followUps, channels, log } = deps;
+  /** The agent's own person, or the admins, each in their own language: where a notice goes when its routine reports to no chat. */
+  const toPeople = (about: string, exempt: boolean) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
+    const owner = agentId !== undefined ? deps.reach.ownerOf(agentId) : undefined;
+    const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
+    const sent = await Promise.all(people.map(id => deps.reach.tell(id, text(deps.localeOfPerson(id)), { about, ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
+    return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
+  };
+  // A routine that reached its declared end (INV-2654): the host saying what it did, once, like the pause for nobody writing.
+  scheduler.endExplain = ended => {
+    const about = `routine ended: ${ended.slug}`;
+    void explainEnd({
+      toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+      toPeople: toPeople(about, false), localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }), log,
+    }, ended);
+  };
   scheduler.idleExplain = (routines, days) => void explainIdlePause({ followUps, push: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "routines paused: nobody is writing" }), log }, routines, days);
   scheduler.stallExplain = stall => {
     const about = `routine not running: ${stall.slug}`;
@@ -45,12 +61,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stall
         deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
         return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
       },
-      toPeople: async (agentId, text) => {
-        const owner = agentId !== undefined ? deps.reach.ownerOf(agentId) : undefined;
-        const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
-        const sent = await Promise.all(people.map(id => deps.reach.tell(id, text(deps.localeOfPerson(id)), { about, exempt: true, ...(agentId !== undefined ? { from: agentId } : {}) })));
-        return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
-      },
+      toPeople: toPeople(about, true),
       localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }),
       onPage: text => deps.broadcast({ type: "error", message: text(resolveLocale({})), boxId: deps.registry.box.id, ...(stall.agent !== undefined ? { agentId: stall.agent } : {}) }),
       nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId,

@@ -156,7 +156,7 @@ function renderAuto(view) {
   routines.forEach(function (routine) {
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
-    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused ? "" : t("ui.next.auto.event");
+    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));

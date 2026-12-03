@@ -25,7 +25,9 @@ import { PendingAttachments, RoutineResultLedger, routineResolveMode, type Deliv
 import { runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
+import { closedAs } from "./routine-end.ts";
+import { routinesOf } from "./routine-kinds.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteJobEnd, noteRoutineEnd, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -659,62 +661,12 @@ export class Orchestrator {
     allowed: skill => !this.governance.revoked(routineResource(skill)),
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
     idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)) }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)
-    due: async () => {
-      const everywhere = await this.skillsEverywhere();
-      return [...this.heartbeats(), ...everywhere.flatMap(({ boxId, skills }) => skills
-        .filter(skill => skill.schedule !== undefined)
-        .map(skill => ({
-          boxId,
-          slug: skill.slug,
-          name: skill.name,
-          path: skill.path,
-          schedule: skill.schedule!,
-          ...(skill.runAs !== undefined ? { runAs: skill.runAs } : {}),
-          ...(skill.timezone !== undefined ? { timezone: skill.timezone } : {}),
-          ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
-          ...(skill.deliverWhen !== undefined ? { deliverWhen: skill.deliverWhen } : {}),
-          ...(skill.authoredBy !== undefined ? { authoredBy: skill.authoredBy } : {}),
-          ...(skill.because !== undefined ? { because: skill.because } : {}),
-          ...(skill.paused === true ? { paused: true } : {}), ...(skill.whenIdle !== undefined ? { whenIdle: skill.whenIdle } : {}),
-          ...(skill.mode !== undefined ? { mode: skill.mode } : {}),
-          ...(skill.allowedTools !== undefined ? { allowedTools: skill.allowedTools } : {}),
-        })))];
-    },
-    hooked: async () => {
-      const everywhere = await this.skillsEverywhere();
-      return everywhere.flatMap(({ boxId, skills }) => skills
-        .filter(skill => skill.webhook === true)
-        .map(skill => ({
-          boxId,
-          slug: skill.slug,
-          name: skill.name,
-          path: skill.path,
-          ...(skill.runAs !== undefined ? { runAs: skill.runAs } : {}),
-          ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
-          ...(skill.deliverWhen !== undefined ? { deliverWhen: skill.deliverWhen } : {}),
-          ...(skill.authoredBy !== undefined ? { authoredBy: skill.authoredBy } : {}),
-          ...(skill.because !== undefined ? { because: skill.because } : {}),
-          ...(skill.paused === true ? { paused: true } : {}),
-          ...(skill.mode !== undefined ? { mode: skill.mode } : {}),
-          ...(skill.allowedTools !== undefined ? { allowedTools: skill.allowedTools } : {}),
-        })));
-    },
-    listeners: async () => {
-      const everywhere = await this.skillsEverywhere();
-      return everywhere.flatMap(({ boxId, skills }) => skills
-        .filter(skill => skill.listener !== undefined)
-        .map(skill => ({
-          boxId,
-          slug: skill.slug,
-          name: skill.name,
-          path: skill.path,
-          match: skill.listener!.match, ...(skill.listener!.chat !== undefined ? { chat: skill.listener!.chat } : {}),
-          ...(skill.runAs !== undefined ? { runAs: skill.runAs } : {}),
-          ...(skill.paused === true ? { paused: true } : {}),
-          ...(skill.mode !== undefined ? { mode: skill.mode } : {}),
-          ...(skill.allowedTools !== undefined ? { allowedTools: skill.allowedTools } : {}),
-        })));
-    },
+    due: async () => [...this.heartbeats(), ...(await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).scheduled)],
+    hooked: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).hooked),
+    listeners: async () => (await this.skillsEverywhere()).flatMap(({ boxId, skills }) => routinesOf(boxId, skills).listening),
+    // A routine reached the end its file declares (routine-end.ts, INV-2654).
+    ended: ended => noteRoutineEnded(this.exceptions, ended),
+    taskOver: id => closedAs(this.tasks?.get(id)),
     observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason) => noteRoutineEnd(this.exceptions, skill.slug, agent, result, reason), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
     busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, stall, id => this.registry.tryGet(id)?.profile.name ?? id, over),

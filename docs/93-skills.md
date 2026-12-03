@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-11-28
+     updated: 2026-12-03
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -146,6 +146,9 @@ refused, because the description is the only thing read when choosing a skill.
 | `paused` | `true`: off until a person turns it on. | Not paused. Only the exact word `true` pauses. | — |
 | `when_idle` | `run`: the routine keeps its schedule when nobody has written to the box for days (a weekly report). `pause`: it stops with the rest and resumes when a person writes (docs/04 §14, INV-741). | `pause`. | Any other word. |
 | `mode` | `off`, `observe` or `auto`: how a routine may act (§4). | `auto`. | Any other word — "observe" misspelt must not mean "run". |
+| `until` | The last day a scheduled routine runs (`2026-12-16`, read in its `timezone`), or an instant (`2026-12-16T18:00+08:00`). After it the routine is ended (§4). | It never ends by date. | Not a day or an instant; set without a `schedule`. |
+| `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
+| `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
 | `authored_by` | Who wrote it, when an agent did. Provenance, not a permission; turns on the authoring hints. | — | — |
 | `because` | Why it exists, in the author's words. Shown wherever the routine is listed. | — | — |
 | `allowed-tools` | The tools the skill needs, comma- or space-separated, optionally in `[…]`. Claude Code names map through `engine-tools.ts`; `mcp__server__tool` is our `server__tool`. When the skill runs unattended, the turn is offered only tools the agent already had **and** the skill named — a narrowing, never a grant. A turn a person drives is not narrowed. | No narrowing. | — (an unknown name is reported in a note and contributes nothing). |
@@ -257,9 +260,21 @@ Two switches, for two different reasons:
 - **`mode`** is how far a routine is trusted to act (INV-1458). `off` is never evaluated.
   `observe` records "would have run as …" at every trigger — schedule, listener match, webhook
   call — on the run history and `policy.jsonl`, and runs nothing and tells no chat. `auto`
-  runs. Agents write `mode: observe` on every routine they create, so it can be watched for a
-  few days before `auto`; the Automations row switches it (`POST /api/schedules/mode`). "Run
-  now" is a person's explicit act and runs in any mode.
+  runs. A routine an agent creates starts in `observe`, and the host is what holds that
+  (`routine-written.ts`, INV-2654): when an agent's tool call writes a file that becomes a
+  routine — it was not there, or had no schedule and no trigger — and says no `mode:`, the host
+  writes `mode: observe` into the file. A routine that was already there keeps the mode it had
+  through an agent's rewrite, including none, so absent still means `auto` for every file on
+  disk and nothing changes at an upgrade. The Automations row switches it
+  (`POST /api/schedules/mode`). "Run now" is a person's explicit act and runs in any mode.
+- **`until`, `max_runs`, `for`** are when a scheduled routine is over (`routine-end.ts`,
+  INV-2654). The tick reads them against the clock, the run ledger's count of timed runs and the
+  board, and does not run a routine that has reached one. The first time, it writes one `ended`
+  line to the run ledger, closes any stall, leaves one closed entry on the exception list and
+  tells the chat the routine reports to — else its agent's person, else the Admins — once. An
+  ended routine is not held and not paused: changing the line in its file has it back at its
+  next window. "Run now" refuses it. A recurring routine an agent creates with none of the three
+  is reminded once in the write's result, and not refused.
 
 What a webhook URL is and how its secret is kept is docs/44; the secret is never in the skill
 file, because skill files travel. What may and may not travel with a routine in a template —

@@ -266,7 +266,7 @@ import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { parseSkillFile } from "./skills.ts";
 
-test("during a template setup turn a routine the bot writes starts paused and says where it came from; outside one nothing is touched", async () => {
+test("during a template setup turn a routine the bot writes starts paused and says where it came from; outside one it carries no template's mark and starts in observe", async () => {
   const files = new Map<string, string>();
   const box = {
     readFile: async () => {
@@ -293,8 +293,12 @@ test("during a template setup turn a routine the bot writes starts paused and sa
   assert.equal(files.get("/home/box/work/notes.md"), routine);
 
   const ordinary = base as unknown as Parameters<typeof dispatchTool>[2];
-  await dispatchTool("write_file", { path: "/home/box/work/skills/digest/SKILL.md", content: routine }, ordinary);
-  assert.equal(files.get("/home/box/work/skills/digest/SKILL.md"), routine, "an ordinary turn writes what it wrote");
+  const said = await dispatchTool("write_file", { path: "/home/box/work/skills/digest/SKILL.md", content: routine }, ordinary);
+  const own = parseSkillFile(files.get("/home/box/work/skills/digest/SKILL.md")!).meta;
+  assert.deepEqual([own.paused, own.authored_by, own.mode], [undefined, undefined, "observe"], "an ordinary turn's new routine is nobody's template and is not paused: it is observed (INV-2654)");
+  assert.match(said.text, /^Wrote \d+ bytes to .*SKILL\.md\.\n\nThis routine starts in `mode: observe`/, "and the write's own result tells the agent so");
+  await dispatchTool("write_file", { path: "/home/box/work/skills/plain/SKILL.md", content: "---\nname: p\ndescription: d\n---\nbody\n" }, ordinary);
+  assert.equal(files.get("/home/box/work/skills/plain/SKILL.md"), "---\nname: p\ndescription: d\n---\nbody\n", "a skill that is no routine is written as it was written");
 });
 
 test("a memory kept during a template setup turn is sourced to the template and is about nobody", async () => {

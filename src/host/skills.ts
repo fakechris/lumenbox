@@ -5,6 +5,7 @@ import { envNumber } from "../config.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
 import { parseDeliverWhen } from "./routine-resolve.ts";
+import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
@@ -132,6 +133,8 @@ export interface Skill {
   whenIdle?: "run";
   /** How the routine may act (INV-1458); absent means auto. */
   mode?: "off" | "observe" | "auto";
+  /** When a scheduled routine is over: `until:`, `max_runs:`, `for:` (routine-end.ts, INV-2654). */
+  end?: RoutineEnd;
   /**
    * The tools this skill says it needs (`allowed-tools:`), in this installation's names (INV-691).
    *
@@ -286,6 +289,9 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "chat",
   "paused",
   "when_idle",
+  "until",
+  "max_runs",
+  "for",
   "allowed-tools",
   "connectors",
   "secrets",
@@ -511,8 +517,9 @@ export function skillFrom(
     return { problem: `${slug}: when_idle must be "run" or "pause", not "${whenIdle}".` };
   }
 
-  const setup = skillSetupFrom(slug, parsed.meta);
+  const setup = skillSetupFrom(slug, parsed.meta), ending = routineEndFrom(slug, parsed.meta, schedule !== undefined);
   if ("problem" in setup) return { problem: setup.problem };
+  if ("problem" in ending) return { problem: ending.problem };
 
   return {
     skill: {
@@ -535,6 +542,7 @@ export function skillFrom(
       ...(parsed.meta.paused?.trim() === "true" ? { paused: true } : {}),
       ...(whenIdle === "run" ? { whenIdle: "run" as const } : {}),
       ...(mode !== undefined ? { mode } : {}),
+      ...(ending.end !== undefined ? { end: ending.end } : {}),
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),
@@ -659,9 +667,9 @@ export function renderSkills(skills: readonly Skill[]): string {
     "deliver_when: always to deliver every run — without it a run whose result is the same as",
     "last time's, or that had nothing to say, is kept on the results ledger and not delivered;",
     "authored_by is you when it was your idea. No inline # comments in frontmatter.",
-    "`mode: observe` makes a routine record what it would have run instead of running it, so a",
-    "new routine can be watched for a few days on the automations page before `mode: auto` lets",
-    "it act; `mode: off` switches it off. Write mode: observe on every routine you create.",
+    "A routine you create starts in `mode: observe`: it records what it would have run, on the",
+    "automations page, until `mode: auto` lets it act; `mode: off` switches it off.",
+    "`until: 2026-12-13`, `max_runs: 10` or `for: <task id>` ends it by itself.",
     "`paused: true` keeps a routine off until a person turns it on from the automations list;",
     "a routine you were handed by a template starts that way, and you do not remove the line",
     "yourself — ask, and let them switch it on.",
@@ -672,8 +680,8 @@ export function renderSkills(skills: readonly Skill[]): string {
     "once per matching message from a person and replies where it was said.",
     "",
     "Two things to hold onto when you do. A routine is a *standing* commitment — it costs its run",
-    "every time, forever, whether or not anyone reads it — so give it a real reason and delete it when",
-    "the reason stops being true. And you are spending inside an allowance, not out of nobody's",
+    "every time, forever, whether or not anyone reads it — so give it a real reason, and an end",
+    "when it has one. And you are spending inside an allowance, not out of nobody's",
     "pocket: if a routine of yours is what is exhausting it, that is the one to stop.",
   ].join("\n");
 }
