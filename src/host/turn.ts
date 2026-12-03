@@ -749,6 +749,7 @@ export type TranscriptEntry =
       kind: "blocks";
       blocks: Anthropic.ContentBlockParam[];
       at: string;
+      messageAt?: string;
       turnId?: string;
       executionId?: string;
       attempt?: number;
@@ -1483,6 +1484,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // rounds belong to the turn that began them, not to a second attempt beside it.
   const continuing = deps.resumeOf?.continues === true;
   const turnId = continuing ? deps.resumeOf!.id : randomUUID();
+  let textAt: string | undefined;
+  const say = (text: string, kind: "reply" | "opening", at = textAt ?? new Date().toISOString()) =>
+    bus.heard?.said(agent.id, conversation, turnId, text, kind, work?.id, undefined, undefined, at);
   /** Every tool this turn has called so far. The Tasks tool reads it: a reviewer that has
    *  looked at nothing may not accept (Argus's harness makes the same check). */
   const toolsUsedThisTurn = new Set<string>();
@@ -2265,9 +2269,10 @@ ${outcome.text}`;
     }
     const openWrite = writePaths.incomplete(writePathKey(agent.id, conversation));
     if (openWrite !== undefined) {
-      registry.appendTranscript(agent.id, { role: "assistant", text: openWrite, at: new Date().toISOString(), turnId } satisfies TranscriptEntry, conversation);
-      bus.heard?.said(agent.id, conversation, turnId, openWrite, "reply", work?.id);
-      emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite });
+      const openingAt = new Date().toISOString();
+      registry.appendTranscript(agent.id, { role: "assistant", text: openWrite, at: openingAt, turnId } satisfies TranscriptEntry, conversation);
+      say(openWrite, "reply", openingAt);
+      emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: openWrite, at: openingAt });
     } // INV-1379
     finish(stoppedBy === undefined ? "done" : "incomplete", stoppedBy);
   } catch (error) {
@@ -2552,6 +2557,7 @@ ${outcome.text}`;
     const modelSignal = AbortSignal.any([signal, stepSignal]);
     const deadline = watchModelStream(attemptControl, modelSignal);
     let response: Anthropic.Message;
+    textAt = undefined;
     try {
     const stream = client.messages.stream(
       {
@@ -2576,8 +2582,8 @@ ${outcome.text}`;
     const sawProgress = () => { outputProduced = true; deadline.progress(); };
     stream.on("streamEvent", event => { deadline.event(event); outputProduced ||= deadline.produced; });
     stream.on("text", delta => {
-      if (delta !== "") sawProgress();
-      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta });
+      if (delta) { sawProgress(); textAt ??= new Date().toISOString(); }
+      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
     });
 
       response = await stream.finalMessage();
@@ -3111,7 +3117,10 @@ ${outcome.text}`;
       }
 
       if (finalText.trim()) {
-        const answer = answerAfterSendBack(sentBack, finalText); lastFinalText = answer; sentBack = undefined; if (!quietGoal) bus.heard?.said(agent.id, conversation, turnId, answer, "reply", work?.id);
+        const answer = answerAfterSendBack(sentBack, finalText);
+        const writtenAt = new Date().toISOString();
+        lastFinalText = answer; sentBack = undefined;
+        if (!quietGoal) say(answer, "reply");
         // A continuation's closing words are the record's, not the person's reply: filed as
         // blocks, which `replySince` never delivers, so a goal working in the background does
         // not talk into the chat (docs/74 §3.7). The finish-only report is sent by the loop.
@@ -3120,14 +3129,14 @@ ${outcome.text}`;
             role: "assistant",
             kind: "blocks",
             blocks: [{ type: "text", text: finalText }],
-            at: new Date().toISOString(),
+            at: writtenAt,
             turnId, executionId, attempt, textThrough,
             silent: { reason: "goal continuation: kept on the record, not delivered" },
           } satisfies TranscriptEntry, conversation);
         } else registry.appendTranscript(agent.id, {
           role: "assistant",
           text: answer,
-          at: new Date().toISOString(),
+          at: writtenAt,
           turnId, executionId, attempt, textThrough,
         } satisfies TranscriptEntry, conversation);
         // A Stop hook may send the model back once: its reason becomes the next user message,
@@ -3209,13 +3218,15 @@ ${outcome.text}`;
     const filedAnswer =
       roundText.trim().length >= FILED_ANSWER_FLOOR &&
       toolUses.every(use => BOOKKEEPING_TOOLS.has(use.name));
-    if (filedAnswer) { if (!quietGoal) bus.heard?.said(agent.id, conversation, turnId, roundText, "reply", work?.id);
+    if (filedAnswer) {
+      const writtenAt = new Date().toISOString();
+      if (!quietGoal) say(roundText, "reply");
       registry.appendTranscript(agent.id, quietGoal
-        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: new Date().toISOString(), turnId, silent: { reason: "goal continuation: kept on the record, not delivered" } }
+        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, silent: { reason: "goal continuation: kept on the record, not delivered" } }
         // Stamped with the turn (INV-1264): the channel reply is selected by turn id, and an
         // unstamped answer was the one entry it skipped — a 15K analysis filed here was never
         // delivered, and the person saw only the closing line.
-        : { role: "assistant", text: roundText, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        : { role: "assistant", text: roundText, at: writtenAt, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
     }
 
     // The opening line reaches the person while the tools run (docs/31 layer 1a). Grok Bot needs a SendToUser
@@ -3224,8 +3235,8 @@ ${outcome.text}`;
     // Measured on Bob's thread: the line "你说得对，我先查一下" had been filed as blocks and shown to nobody.
     const told = personOpened && !interimDelivered && toolUses.length > 0 && !filedAnswer && roundText.trim() !== "";
     if (told) {
-      interimDelivered = true; bus.heard?.said(agent.id, conversation, turnId, roundText.trim(), "opening", work?.id);
-      emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: roundText.trim() });
+      interimDelivered = true; const openAt = textAt ?? new Date().toISOString(); say(roundText.trim(), "opening", openAt);
+      emit({ type: "interim", agentId: agent.id, agentName: agent.profile.name, text: roundText.trim(), at: openAt });
       console.error(`[conduct] ${agent.profile.name}: interim line delivered (${roundText.trim().length} chars)`);
     }
 
@@ -3252,7 +3263,7 @@ ${outcome.text}`;
         (block): block is Anthropic.TextBlock | Anthropic.ToolUseBlock =>
           (block.type === "text" && !filedAnswer) || block.type === "tool_use"
       ),
-      at: requestedAt,
+      at: requestedAt, messageAt: textAt,
       turnId, executionId, attempt, textThrough, ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
     const results: Anthropic.ToolResultBlockParam[] = [];

@@ -369,7 +369,7 @@ export class AgentBus {
   }
 
   /** Queues an inbound message and interrupts the recipient if it is priority. */
-  private enqueue(agentId: string, message: InboundMessage, onQueued?: (id: string) => void): number | undefined {
+  private enqueue(agentId: string, message: InboundMessage, onQueued?: (id: string, receivedAt: string) => void): number | undefined {
     // Recorded before it is queued, and before the sender is told anything. The other order would
     // acknowledge work that is not yet written down, which is the whole failure being fixed.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
@@ -391,7 +391,7 @@ export class AgentBus {
       }
     }
 
-    if (onQueued) { onQueued(message.id); return admission; }
+    if (onQueued) { onQueued(message.id, message.receivedAt); return admission; }
     if (!message.priority && !personMessage(message)) return admission;
     if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return admission;
 
@@ -479,7 +479,7 @@ export class AgentBus {
       goal?: GoalMarker;
       taskBinding?: TaskBinding;
       principalId?: string;
-      onQueued?: (id: string) => void;
+      onQueued?: (id: string, receivedAt: string) => void;
       resumeOf?: ResumeMarker;
       work?: WorkStamp; workRelation?: "new" | "continue";
       audit?: import("../host/audit-context.ts").AuditContext;
@@ -592,6 +592,7 @@ export class AgentBus {
     if (taken.length === 0) return [];
     const work = this.workAttention?.begin(agentId, conversation, taken);
     if (work) for (const message of taken) message.work = work;
+    this.heard?.note(agentId, conversation, taken, id => this.registry.has(id));
     record?.(taken);
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);

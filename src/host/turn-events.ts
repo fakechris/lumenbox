@@ -1,6 +1,6 @@
 import type { TaskBinding } from "./execution-binding.ts";
 /** Events sent to task observers and the live conversation. Optional identity reads older producers. */
-export type TurnEvent = TurnEventBody & { conversation?: string; turnId?: string; executionId?: string; turnAttempt?: number; workId?: string; taskId?: string; taskBinding?: TaskBinding; textStart?: number; textEnd?: number };
+export type TurnEvent = TurnEventBody & { conversation?: string; turnId?: string; executionId?: string; turnAttempt?: number; workId?: string; taskId?: string; taskBinding?: TaskBinding; textStart?: number; textEnd?: number; at?: string };
 
 export type TurnEventBody =
   | { type: "text"; agentId: string; agentName: string; delta: string }

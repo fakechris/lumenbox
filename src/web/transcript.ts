@@ -101,10 +101,11 @@ function heardAt(raw: unknown): { at?: string } {
   return at ? { at } : {};
 }
 
-function stamp(raw: unknown): { at?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
-  const entry = raw as { at?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
+function stamp(raw: unknown): { at?: string; messageAt?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
+  const entry = raw as { at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
   return { ...(Array.isArray(entry.causedBy) ? { causedBy: entry.causedBy.filter((id): id is string => typeof id === "string") } : {}),
     ...(typeof entry.at === "string" && entry.at ? { at: entry.at } : {}),
+    ...(entry.messageAt !== undefined ? { messageAt: typeof entry.messageAt === "string" ? entry.messageAt : "" } : {}),
     ...(typeof entry.turnId === "string" ? { turnId: entry.turnId } : {}),
     ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}),
     ...(typeof entry.textThrough === "number" ? { textThrough: entry.textThrough } : {}) };
@@ -161,6 +162,8 @@ export type DisplayEntry = (
 ) & {
   /** Part of a turn that no person's request opened: an audit the host dispatched, and what followed from it. */
   background?: true;
+  /** The host time this message was received or said; distinct from the transcript time used by the work fold. */
+  messageAt?: string;
 };
 
 /** Who answered a consent, as a reader is told: a name (or "you") and the door it came through; the host has neither. */
@@ -246,6 +249,11 @@ export function toDisplayEntries(
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
     return rows.length === 0 ? undefined : rows.some(row => row.kind === kind && (row.text.trim() === text.trim() || row.text.includes(text.trim())));
   };
+  const saidMessageAt = (turnId: unknown, kind: SaidRow["kind"], text: string): { messageAt?: string } => {
+    const rows = typeof turnId === "string" ? saidOf(turnId) : [];
+    const row = rows.find(said => said.kind === kind && (said.text.trim() === text.trim() || said.text.includes(text.trim())));
+    return row ? { messageAt: row.at } : {};
+  };
   const display: DisplayEntry[] = [];
   const knownNames = roster.map(entry => entry.name);
   /** The ids of the calls in the entry just pushed, so results can be matched to it. */
@@ -293,7 +301,12 @@ export function toDisplayEntries(
       if (text && told) owedOpening = false;
       if (text) {
         const decisions = told ? askCheckpoints(text) : [];
-        push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
+        push({
+          kind: "text", role: "assistant", text,
+          ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }),
+          ...(decisions.length > 0 ? { decisions } : {}),
+          ...saidMessageAt(entry.turnId, told ? "opening" : "reply", text), ...stamp(raw),
+        });
       }
 
       const tools: DisplayTool[] = calls.map(block => {
@@ -345,7 +358,11 @@ export function toDisplayEntries(
         const files = row !== undefined ? row.files ?? [] : named;
         toldSoFar.set(turn, nth + 1);
         const toldText = row?.text ?? String(input.text ?? ""), toldDecisions = askCheckpoints(toldText);
-        push({ kind: "text", role: "assistant", text: toldText, told: true, ...(files.length > 0 ? { files } : {}), ...(toldDecisions.length > 0 ? { decisions: toldDecisions } : {}), ...stamp(raw) });
+        push({
+          kind: "text", role: "assistant", text: toldText, told: true,
+          ...(files.length > 0 ? { files } : {}), ...(toldDecisions.length > 0 ? { decisions: toldDecisions } : {}),
+          ...stamp(raw), ...(row !== undefined ? { messageAt: row.at } : {}),
+        });
       }
       awaiting = undefined;
       continue;
@@ -385,7 +402,8 @@ export function toDisplayEntries(
       if (by("person")) {
         owedOpening = true; background = false; asked.clear();
         const door = /^(feishu|dingtalk|telegram)/.exec(heard[0]!.conversation)?.[1] as "feishu" | "dingtalk" | "telegram" | undefined;
-        push({ kind: "text", role: "user", text, ...(door !== undefined ? { source: door } : {}), ...stamp(raw) });
+        const receivedAt = heard.find(row => row.speaker.by === "person")?.at;
+        push({ kind: "text", role: "user", text, ...(door !== undefined ? { source: door } : {}), ...stamp(raw), ...(receivedAt !== undefined ? { messageAt: receivedAt } : {}) });
       } else if (by("teammate")) {
         background = !heard.some(row => row.asked);
         const messages = parseWakePrompt(text, knownNames) ?? heard.flatMap(row => row.speaker.by === "teammate" ? [{ from: row.speaker.from, priority: false, text }] : []);
@@ -433,7 +451,7 @@ export function toDisplayEntries(
     // Where the host recorded what was said in this turn, text it did not record as a reply was not said to anyone.
     const reply = saidHere(entry.turnId, "reply", text);
     const decisions = reply === false ? [] : askCheckpoints(text);
-    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
+    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...saidMessageAt(entry.turnId, "reply", text), ...stamp(raw) });
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).

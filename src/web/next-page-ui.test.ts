@@ -326,6 +326,44 @@ test("progress is shown only where something was counted, and never from a stale
   assert.deepEqual(nextLogic.nextAgo(new Date(Date.now() - 5 * 60_000).toISOString(), Date.now()), { key: "minutes", n: 5 });
 });
 
+test("message time has a live relative label, an accessible exact local time, and no invented legacy value", () => {
+  const translate = (key: string, vars?: { n?: number }) => `${key}:${vars?.n ?? ""}`;
+  const renderTime = pageFunction("messageTime", { el: fakeEl, t: translate, nextAgo: nextLogic.nextAgo, document: { documentElement: { lang: "en" } } });
+  const at = new Date(Date.now() - 5 * 60_000).toISOString();
+  const rendered = renderTime(at) as Fake;
+  const summary = rendered.kids[0]!, relative = summary.kids[0]!, exact = rendered.kids[1]!;
+  assert.match(relative.text, /^ui\.next\.time\./);
+  assert.equal(relative.attrs.datetime, at);
+  assert.ok(relative.attrs.title, "precise local date and time is available on the time element");
+  assert.equal(summary.attrs["aria-label"], `${relative.text}, ${relative.attrs.title}`);
+  assert.equal(exact.text, relative.attrs.title, "the details disclosure exposes the exact local time when opened");
+  assert.equal(renderTime(undefined), null);
+  assert.equal(renderTime("not-a-date"), null);
+
+  const refreshed = fakeEl("time", "msg-time-relative"), timeSummary = fakeEl("summary", "msg-time-summary");
+  const fixedAt = "2026-12-03T10:00:00.000Z";
+  refreshed.setAttribute("datetime", fixedAt);
+  refreshed.setAttribute("title", "Dec 3, 2026, 10:00:00 AM UTC");
+  refreshed.title = refreshed.attrs.title;
+  timeSummary.appendChild(refreshed);
+  const refresh = pageFunction("refreshMessageTimes", {
+    document: { querySelectorAll: () => [refreshed] }, next: { view: "chat" }, t: translate, nextAgo: nextLogic.nextAgo,
+  });
+  refresh(Date.parse("2026-12-03T10:05:00.000Z"));
+  assert.equal((refreshed as Fake & { textContent: string }).textContent, "ui.next.time.minutes:5");
+  assert.equal(timeSummary.attrs["aria-label"], `ui.next.time.minutes:5, ${refreshed.attrs.title}`);
+});
+
+test("relative message age refreshes immediately when a hidden document becomes visible", () => {
+  const refreshed: number[] = [], refresh = (now: number) => refreshed.push(now);
+  const hidden = pageFunction("refreshVisibleMessageTimes", { document: { hidden: true }, refreshMessageTimes: refresh, Date: { now: () => 123 } });
+  hidden();
+  assert.deepEqual(refreshed, [], "a hidden page does not refresh on its visibility event");
+  const visible = pageFunction("refreshVisibleMessageTimes", { document: { hidden: false }, refreshMessageTimes: refresh, Date: { now: () => 456 } });
+  visible();
+  assert.deepEqual(refreshed, [456], "returning to the page refreshes relative age immediately");
+});
+
 test("with no choice the page is the rebuilt one; the page somebody switched to is the one they come back to", async () => {
   const { pageChoice, APP_PAGE } = await import("./page-locale.ts");
   const ask = (path: string, cookie?: string) => pageChoice({ headers: cookie ? { cookie } : {} } as never, new URL(path, "http://127.0.0.1"));
@@ -345,14 +383,14 @@ test("with no choice the page is the rebuilt one; the page somebody switched to 
 /** A stand-in for a page element: what was put in it, what it was told, and what a press on it runs. */
 interface Fake {
   cls: string; text: string; kids: Fake[]; childNodes: Fake[]; dataset: Record<string, string>; attrs: Record<string, string>; value: string; placeholder?: string; href?: string; press?: () => void; swapped?: Fake;
-  title?: string; more?: Fake; // a button's title (what pressing it does); a card's folded part (next-dock-ui.ts cardMore)
-  appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; setAttribute(name: string, value: string): void; replaceWith(other: Fake): void;
+  title?: string; more?: Fake; parentElement?: Fake; // a button's title (what pressing it does); a card's folded part (next-dock-ui.ts cardMore)
+  appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; setAttribute(name: string, value: string): void; getAttribute(name: string): string | null; replaceWith(other: Fake): void;
 }
 const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
   const kids: Fake[] = [];
   const node: Fake = {
     cls, text, kids, childNodes: kids, dataset: {}, attrs: {}, value: "",
-    appendChild(kid) { kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, setAttribute(name, value) { node.attrs[name] = value; }, replaceWith(other) { node.swapped = other; },
+    appendChild(kid) { kids.push(kid); kid.parentElement = node; }, addEventListener(_name, run) { node.press = run; }, setAttribute(name, value) { node.attrs[name] = value; }, getAttribute(name) { return node.attrs[name] ?? null; }, replaceWith(other) { node.swapped = other; },
   };
   return node;
 };
@@ -738,7 +776,7 @@ test("a message the agent has not taken in says so until the queue lets it go, e
     return node;
   };
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
-  const bubble = pageFunction("bubble", { el, t, markdown: null }) as (entry: unknown, bare?: boolean) => Node;
+  const bubble = pageFunction("bubble", { el, t, markdown: null, messageTime: () => null }) as (entry: unknown, bare?: boolean) => Node;
   const drawn = (unread: unknown[], running: boolean) => {
     const thread = el("div", "thread");
     (pageFunction("unreadBubbles", { chat: { unread }, t, el, bubble: (entry: unknown) => bubble(entry, true) }) as (thread: unknown, agent: unknown) => void)(thread, { name: "Ada", running });
@@ -2703,8 +2741,11 @@ test("a person's words are their bubble as typed, and words said on a card quote
       querySelectorAll: () => [], appendChild: (kid: Node) => { node.kids.push(kid); }, insertBefore: (kid: Node) => { node.kids.unshift(kid); }, addEventListener: () => {} };
     return node;
   };
-  const draw = pageFunction("bubble", { el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), clip: (text: string) => text,
-    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => el("div", "msg-tools"), doorMark: () => null }) as (entry: unknown, bare?: boolean) => Node;
+  const draw = pageFunction("bubble", {
+    el, messageTime: () => null,
+    t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), clip: (text: string) => text,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => el("div", "msg-tools"), doorMark: () => null,
+  }) as (entry: unknown, bare?: boolean) => Node;
   const typed = draw({ kind: "text", role: "user", text: "**not bold**" }, true);
   assert.deepEqual([typed.cls, typed.text, typed.html], ["msg-me", "**not bold**", undefined], "as typed, never rendered");
   const answered = draw({ kind: "text", role: "user", text: "模板在 templates/ops.md", answers: { task: "t1", title: "你可以创建agent吗", what: "answered" } }, true);
@@ -3058,7 +3099,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
     return node;
   };
   const drawBubble = pageFunction("bubble", {
-    el: makeEl, t, chat: chatState, clip: (text: string) => text,
+    el: makeEl, t, chat: chatState, clip: (text: string) => text, messageTime: () => null,
     markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: (source: string) => source === "routine" ? makeEl("div", "routine-source") : null,
   }) as (entry: unknown, bare?: boolean) => Fake;
   const longText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}: handoff context`).join("\n");

@@ -124,7 +124,8 @@ export interface TellAttachments {
 
 /** `queued`: taken, and waiting under this name for the conversation to be quiet. */
 export type TellOutcome =
-  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; queued?: string }
+  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; queued: string; at?: never }
+  | { delivered: true; where: string; text: string; files: TellFile[]; unsent: string[]; at: string; queued?: never }
   | { delivered: false; why: string };
 
 /** One thing a member told the person, as it is delivered and filed. */
@@ -136,12 +137,13 @@ export interface Told {
   turnId?: string;
   text: string;
   files: TellFile[];
+  at?: string;
   work?: ToolContext["work"];
 }
 
 /** Said, and filed as said: the conversation is drawn from this record, and the work it belongs to keeps the line. */
 export function fileTold(bus: Pick<ToolContext["bus"], "heard" | "workAttention">, told: Told): void {
-  if (told.turnId !== undefined) bus.heard?.said(told.agentId, told.conversation, told.turnId, told.text, "told", told.work?.id, told.files, told.callId);
+  if (told.turnId !== undefined) bus.heard?.said(told.agentId, told.conversation, told.turnId, told.text, "told", told.work?.id, told.files, told.callId, told.at);
   if (told.work !== undefined) bus.workAttention?.told(told.work, told.agentId, told.text);
 }
 
@@ -184,7 +186,7 @@ export class Teller {
       const staged = await attached?.stage().then(() => true, () => false);
       const carried = await this.carry(told, staged === true ? { ...attached!, stage: async () => {} } : undefined, `tell ${detail.callId ?? message.id}`);
       if (typeof carried === "string") this.deps.log?.(`tell: ${message.id} waited for ${message.conversation} and then did not arrive (${carried})`);
-      else this.deps.filed?.(told);
+      else this.deps.filed?.({ ...told, at: carried.at });
     });
   }
 
@@ -228,11 +230,11 @@ export class Teller {
     if (typeof carried === "string") return back(carried);
     // Counted only once it reached somebody: a push that failed is not attention anybody spent (INV-530).
     spend();
-    return { delivered: true, where: carried.where, text: told.text, files: told.files, unsent: carried.unsent };
+    return { delivered: true, where: carried.where, text: told.text, files: told.files, unsent: carried.unsent, at: carried.at };
   }
 
   /** To the chat the conversation came from, its files staged first so the same push carries them, then to the page. A string is why the chat did not take it. */
-  private async carry(told: Told, attached: TellAttachments | undefined, about: string): Promise<{ where: string; unsent: string[] } | string> {
+  private async carry(told: Told, attached: TellAttachments | undefined, about: string): Promise<{ where: string; unsent: string[]; at: string } | string> {
     const chatKey = this.deps.chatOf(told.conversation);
     let where = "in the app";
     if (chatKey !== undefined) {
@@ -247,9 +249,10 @@ export class Teller {
       where = `in the ${chatKey.split(":")[0]} chat`;
     }
     const unsent = chatKey === undefined || attached === undefined ? [] : await attached.left();
-    const event = { type: "told" as const, agentId: told.agentId, agentName: told.agentName, conversation: told.conversation, text: told.text };
+    const at = new Date().toISOString();
+    const event = { type: "told" as const, agentId: told.agentId, agentName: told.agentName, conversation: told.conversation, text: told.text, at };
     this.deps.toPage({ ...event, ...(told.files.length > 0 ? { files: told.files } : {}), ...(told.turnId !== undefined ? { turnId: told.turnId } : {}) });
-    return { where, unsent };
+    return { where, unsent, at };
   }
 
   /**
@@ -409,6 +412,7 @@ export async function tellTool(context: ToolContext, input: Record<string, unkno
   }
   fileTold(context.bus, {
     agentId: context.agent.id, agentName: context.agent.profile.name, conversation, text: outcome.text, files: outcome.files,
+    at: outcome.at,
     ...(context.toolUseId !== undefined ? { callId: context.toolUseId } : {}),
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.work !== undefined ? { work: context.work } : {}),
   });
