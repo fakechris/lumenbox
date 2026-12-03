@@ -117,13 +117,12 @@ The public workflow has no macOS signing or notarization credential inputs. Inte
 Developer ID build guidance is documented separately under step 3 below; it is not an option
 for public GitHub releases.
 
-In the same Actions settings, use **Variables → New repository variable** for the exact npm
-versions going into the release image: `OPENCODE_VERSION` (`opencode-ai`),
-`CLAUDE_CODE_VERSION` (`@anthropic-ai/claude-code`), `PI_VERSION`
-(`@earendil-works/pi-coding-agent`), and `MCODE_VERSION` (`@minimax-ai/code`). Update the pins
-before dispatch. No GitHub token needs to be added: GitHub provides one, with write access
-limited to preflight (to see drafts) and the final release job. Reduced-engine images for
-separate tags or repositories still use the fallback procedure.
+The four full-release engine versions live in the checked-in
+`docker/box/engine-versions.json`; the release workflow and no-push architecture check read
+that same lock. No Actions variables are needed for engine versions. Update the lock in a
+reviewed change before dispatch. No GitHub token needs to be added: GitHub provides one, with
+write access limited to preflight (to see drafts) and the final release job. Reduced-engine
+images for separate tags or repositories still use the fallback procedure.
 
 ### Release order and local fallback
 
@@ -144,9 +143,9 @@ installers with three packages in node_modules and every new user's first launch
    notes while one remains, or while a fragment is left over (`RELEASE_CHECK_SKIP_FRAGMENTS=1`, which
    CI sets, since fragments accumulate on `main` by design). An accumulating `v<next>.md` from before
    fragments is tolerated by `--check` and folded in by `--assemble`.
-1. **Build and push the image first**: export all four engine `*_VERSION` pins and set
-   `LUMENBOX_RELEASE_IMAGE=1`, then `npm run push:image` (needs Go, Docker Buildx and
-   `docker login`). It builds both watchdog binaries and publishes `fakechris/lumenbox:<version>`
+1. **Build and push the image first**: set `LUMENBOX_RELEASE_IMAGE=1`, then
+   `npm run push:image` (needs Go, Docker Buildx and `docker login`). The build reads all four
+   pins from `docker/box/engine-versions.json`. It builds both watchdog binaries and publishes `fakechris/lumenbox:<version>`
    and `:latest` as linux/amd64 + linux/arm64 manifests using the `lumenbox-release`
    docker-container builder. Cross-platform builds need binfmt/QEMU or native builder nodes.
    `npm run build:image` remains a single-platform local developer build, not a release push.
