@@ -24,7 +24,7 @@ const inbound = (from: string, text: string, priority = false) => ({
   receivedAt: "2026-08-18T00:00:00.000Z",
 });
 
-test("message ages use host times, including repeated replies, without changing transcript times", () => {
+test("message ages distinguish repeated replies from tool narration", () => {
   const receivedAt = "2026-12-03T10:00:00.000Z";
   const userAt = "2026-12-03T10:02:00.000Z", saidAt = "2026-12-03T10:03:00.000Z";
   const user = toDisplayEntries(
@@ -43,6 +43,19 @@ test("message ages use host times, including repeated replies, without changing 
   const assistantEntry = assistant?.kind === "text" ? assistant : undefined;
   assert.equal(assistantEntry?.at, userAt, "the assistant's work-fold time remains unchanged");
   assert.equal(assistantEntry?.messageAt, saidAt, "the bubble uses the host's said time");
+
+  const reply = { turnId: "t2", at: "2026-12-03T10:00:00.000Z", conversation: "main", kind: "reply" as const, text: "The final answer." };
+  const narrationAt = "2026-12-03T09:59:00.000Z", narrationWrittenAt = "2026-12-03T10:04:00.000Z";
+  const narration = [
+    { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: reply.text }, { type: "tool_use", id: "call-1", name: "bash", input: { command: "check" } }], at: narrationWrittenAt, messageAt: narrationAt, turnId: "t2" },
+    { role: "assistant", text: reply.text, at: "2026-12-03T10:05:00.000Z", turnId: "t2" },
+  ];
+  const narrated = toDisplayEntries(narration, [], undefined, true, undefined, () => [reply])
+    .filter(entry => entry.kind === "text" && entry.role === "assistant");
+  assert.deepEqual(narrated.map(entry => entry.kind === "text" ? [entry.messageAt, entry.at, entry.aside === true] : []), [
+    [narrationAt, narrationWrittenAt, true],
+    [reply.at, narration[1]!.at, false],
+  ]);
 
   const rows = [
     { turnId: "t1", at: "2026-12-03T10:00:00.000Z", conversation: "main", kind: "reply" as const, text: "The check passed." },

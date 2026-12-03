@@ -309,7 +309,7 @@ export function toDisplayEntries(
           kind: "text", role: "assistant", text,
           ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }),
           ...(decisions.length > 0 ? { decisions } : {}),
-          ...saidMessageAt(entry.turnId, told ? "opening" : "reply", text), ...stamp(raw),
+          ...(told ? saidMessageAt(entry.turnId, "opening", text) : {}), ...stamp(raw),
         });
       }
 
@@ -455,7 +455,7 @@ export function toDisplayEntries(
     // Where the host recorded what was said in this turn, text it did not record as a reply was not said to anyone.
     const reply = saidHere(entry.turnId, "reply", text);
     const decisions = reply === false ? [] : askCheckpoints(text);
-    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...saidMessageAt(entry.turnId, "reply", text), ...stamp(raw) });
+    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...(reply === true ? saidMessageAt(entry.turnId, "reply", text) : {}), ...stamp(raw) });
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).
