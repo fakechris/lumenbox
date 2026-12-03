@@ -100,7 +100,7 @@ import { skillWriteRefusal } from "./skill-contract.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
-import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
+import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
 import { taskVisibilityNote } from "./task-audience.ts";
 import {
   type BotTemplate,
@@ -1691,10 +1691,10 @@ evidence: {
               "status/note/assignee; list the board; read current details of your assigned task.",
           },
           id: { type: "string", description: "The task id, e.g. \"t12\". For read, take, update and propose_close." },
-          due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
+          due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date wakes its assignee and nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
           goal_area: { type: "string", description: "For create: this task is a goal the person stated, in this area (health, fitness, career, learning, money…). One open goal per area: if one exists you are told its id — follow it up instead of starting again. Set due to the next check-in." },
           commitment: { type: "string", description: "For create with goal_area: what the person committed to, in their words (\"run 3 times a week\")." },
-          waiting_on: { type: "string", description: "For update: who or what this is waiting for outside the box (a supplier, a deploy window, somebody on leave). It is still asked about, but never archived for not moving — waiting is not abandonment. Empty string clears it." },
+          waiting_on: { type: "string", description: "For update: who or what this is waiting for outside the box (a supplier, a deploy window, somebody on leave). Needs `due`: when you look again, and are woken. Never archived for not moving. Empty string clears it." },
           blocked_by: { type: "array", items: { type: "string" }, description: "For create or update: the ids of the tasks this one cannot start before (\"t12\"). The whole set: update replaces it, [] clears it. A task with an unfinished blocker is listed as blocked by it, cannot be taken, and its assignee is woken when the last one closes. A cycle is refused." },
           parent: { type: "string", description: "For create: the task this one is a part of, which then waits on it. Defaults to the task you are doing in this conversation, so splitting your task into pieces for teammates makes it wait for them; \"none\" for work that is not part of it." },
           sign_off: { type: "boolean", description: "For update: true when the person asked to see the result before it counts as done (\"show me first\"). Otherwise a delivered result ends without asking them." },
@@ -4734,6 +4734,7 @@ export async function dispatchTool(
           status === "done" && target !== undefined && target.reviewerId === context.agent.id
             ? (context.callsThisTurn ?? []).filter(line => !line.startsWith("Tasks")).slice(-12)
             : [];
+        const unwatched = waitingNeedsReview(target, { waitingOn: input.waiting_on, due: input.due, snoozeUntil: input.snooze_until }); if (unwatched !== undefined) return { text: unwatched, isError: true }; // INV-2652
         const blockedBy = parseBlockers(input.blocked_by); let updated: ReturnType<typeof board.update>; try { updated = board.update(
           String(input.id ?? ""),
           {

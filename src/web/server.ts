@@ -337,6 +337,7 @@ import { MemoryAdmin } from "../host/memory-admin.ts";
 import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
 import { FollowUpBudget } from "../host/follow-up-budget.ts";
 import { sweepTaskAging } from "../host/task-aging-sweep.ts";
+import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
 import { routineNotices } from "./routine-notices.ts";
 import { SessionEpochs } from "./session-epochs.ts";
@@ -2572,7 +2573,13 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   const plans = orchestrator.recoverOrchestrations();
   if (plans.resumed + plans.closed > 0) log(`plans after restart: ${plans.resumed} continued, ${plans.closed} closed`);
   // Reminders an extension set are delivered when due; a minute is fine-grained enough for a note.
+  const taskWakeMarks = new TaskWakeMarks(join(agentboxHome(), "task-wakes.json"));
   const reminderTimer = setInterval(() => {
+    // A task's date wakes its assignee (INV-2652): written down as a note due now, which the line below delivers.
+    const board = orchestrator.tasks, ledger = orchestrator.pendingWork;
+    if (board !== undefined && ledger !== undefined) {
+      sweepTaskWakes({ tasks: board.list(), ledger, marks: taskWakeMarks, isAgent: id => registry.has(id), workOf: task => liveWorkOf(orchestrator.bus.workAttention, task, board), log });
+    }
     orchestrator.effects?.deliverDue();
   }, 60_000);
   reminderTimer.unref();

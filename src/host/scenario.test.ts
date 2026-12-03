@@ -7425,3 +7425,176 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── 2026-12-03, INV-2652: "周五我再看一下这个 PR", and nothing that would ever start that turn ──
+//
+// A member could promise a later turn — on a date, when a build finishes, when somebody replies — and
+// end its turn with no reminder, no routine, no dated task and no running job behind the sentence. The
+// reminder tool existed and the prompt steered away from it; the guard read "I'll check" and not "on
+// Friday"; a task's date told a person and never the member. On the real stack, with the ledger on a
+// file, the clock moved by hand and the effects that deliver what is due.
+test("a promise of a later turn with no wake source is pointed out once inside the turn; set a reminder and the turn ends quietly and the member is woken on the day; a held promise is never flagged; one repeated unheld goes out once and is on record (INV-2652)", async () => {
+  const { mock } = await import("node:test");
+  const { Effects } = await import("./effects.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { PolicyGate } = await import("./policy.ts");
+  const { pendingReminders } = await import("./reminders.ts");
+  const { listenerPrompt } = await import("./routine-prompt.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-wake-promise-")), start = Date.now();
+  mock.timers.enable({ apis: ["Date"], now: start });
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
+  /** Each model call: the newest message it was shown. */
+  const seen: string[] = [], unheld: string[] = [];
+  const steps: ({ say: string } | { call: string; input: Record<string, unknown> })[] = [];
+  const remind = (message: string, due: string) => ({ call: "UseMcpTool", input: { tool: "Reminder", arguments: { action: "set", message, due } } });
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Nova" }], says: [], pendingWork,
+      unheldPromise: (_agent, _conversation, said) => { unheld.push(said); },
+      script: context => {
+        seen.push(JSON.stringify(context.messages.at(-1)).replaceAll("\\", ""));
+        return steps.shift() ?? { say: "Noted." };
+      },
+      drive: async ({ bus, registry, frontId, say }) => {
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const replies = () => (registry.readTranscript(frontId) as { role?: string; kind?: string; text?: string }[]).filter(entry => entry.role === "assistant" && entry.kind === undefined).map(entry => entry.text);
+
+        // The promise, with nothing behind it: the host says so in the same turn, naming the sentence and the tool.
+        steps.push({ say: "周五我再看一下这个 PR。" }, remind("再看一下 PR 412：CI 是否通过、评审是否有新意见。", "3d"), { say: "周五我再看一下这个 PR。" });
+        await say("PR 412 现在还在跑 CI，先放一放吧。");
+        assert.equal(seen.length, 3, "the reply, the reminder, the reply again: one send-back and no more");
+        assert.match(seen[1]!, /\[harness\] 你说了“周五我再看一下这个 PR。”，但没有任何已登记的东西会在那时叫醒你/, "pointed out inside the turn, in the turn's language, naming what was said");
+        assert.match(seen[1]!, /UseMcpTool \(tool: "Reminder"/, "and the tool that would hold it, where this turn can reach it");
+        assert.match(seen[2]!, /Reminder pw-[0-9a-f-]+ set for /);
+        assert.deepEqual(replies(), ["周五我再看一下这个 PR。"], "the person reads the promise once: the first attempt is on record but is not a reply");
+        assert.equal(pendingReminders(pendingWork, frontId).length, 1);
+        assert.deepEqual(unheld, []);
+
+        // Friday: the reminder opens the turn the member said it would have.
+        mock.timers.setTime(start + 3 * 86_400_000 + 60_000);
+        steps.push({ say: "PR 412 的 CI 已通过，没有新的评审意见。" });
+        assert.equal(effects.deliverDue(), 1);
+        await bus.wake(frontId); await bus.idle();
+        assert.match(seen.at(-1)!, /Reminder you set: 再看一下 PR 412/, "woken with its own note");
+        assert.equal(pendingReminders(pendingWork, frontId).length, 0);
+
+        // Held before it is said: nothing is pointed out.
+        let before = seen.length;
+        steps.push(remind("Check whether the supplier answered about the March invoice.", "1d"), { say: "I'll look again tomorrow and tell you what they said." });
+        await say("Ask the supplier about the March invoice and tell me what they say.");
+        assert.equal(seen.length - before, 2, "the reminder, then the reply: no send-back");
+        assert.equal(seen.slice(before).some(text => text.includes("[harness]")), false);
+
+        // An earlier reminder about the same thing holds a later sentence about it; it does not hold one about something else.
+        before = seen.length;
+        steps.push({ say: "I'll check on the supplier and the March invoice again tomorrow." });
+        await say("Any word from the supplier?");
+        assert.equal(seen.length - before, 1, "the reminder set a turn ago is about this");
+        before = seen.length;
+        steps.push({ say: "I'll tell you when the nightly build finishes." }, { say: "The nightly build is still running; I am not watching it, so ask me again in the morning." });
+        await say("How is the nightly build?");
+        assert.equal(seen.length - before, 2);
+        assert.match(seen.at(-1)!, /\[harness\] You said "I'll tell you when the nightly build finishes\.", and nothing registered will wake you for it/, "a reminder about the supplier is not a watch on the build");
+        assert.match(replies().at(-1)!, /I am not watching it/, "taking the promise back is an answer too");
+        assert.deepEqual(unheld, []);
+
+        // Said again with nothing registered: it goes out, once, and is on record for a person. No loop.
+        before = seen.length;
+        steps.push({ say: "I'll tell you when the nightly build finishes." }, { say: "I'll tell you when the nightly build finishes." });
+        await say("Fine, but do tell me.");
+        assert.equal(seen.length - before, 2, "sent back once, never twice");
+        assert.equal(replies().at(-1), "I'll tell you when the nightly build finishes.");
+        assert.deepEqual(unheld, ["I'll tell you when the nightly build finishes."]);
+
+        // A turn no person opened — a listener's — is held to the same thing.
+        before = seen.length;
+        steps.push({ say: "Logged the outage report. I'll follow up with the on-call next week." }, remind("Follow up with the on-call about the outage report.", "1w"), { say: "Logged the outage report. I'll follow up with the on-call next week." });
+        bus.sendFromUser(frontId, listenerPrompt("outage-intake", "/home/box/skills/outage-intake/SKILL.md", { text: "db-3 was down for ten minutes", sender: "Lin", chatKey: "feishu:oc_ops" }), { steerable: false, lane: "background", synthetic: true }); // model-text: routine
+        await bus.wake(frontId); await bus.idle();
+        assert.equal(seen.length - before, 3);
+        assert.match(seen[before + 1]!, /\[harness\] You said "I'll follow up with the on-call next week\."/);
+        assert.equal(pendingReminders(pendingWork, frontId).some(reminder => /on-call/.test(reminder.text)), true);
+      },
+    });
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a task waiting on something outside must say when to look again; when its date comes the member it is assigned to is woken once — after it is resumed, if it was paused (INV-2652)", async () => {
+  const { mock } = await import("node:test");
+  const { Effects } = await import("./effects.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { PolicyGate } = await import("./policy.ts");
+  const { liveWorkOf, sweepTaskWakes, TaskWakeMarks } = await import("./task-wakes.ts");
+  const { clearPause, writePause } = await import("../agents/pause.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-wake-task-")), start = Date.now(), DAY = 86_400_000;
+  mock.timers.enable({ apis: ["Date"], now: start });
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl")), tasks = new TaskStore(null);
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
+  const seen: string[] = [];
+  const steps: ({ say: string } | { call: string; input: Record<string, unknown> })[] = [];
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Nova" }], says: [], pendingWork, tasks,
+      script: context => {
+        seen.push(JSON.stringify(context.messages.at(-1)).replaceAll("\\", ""));
+        return steps.shift() ?? { say: "Noted." };
+      },
+      drive: async ({ bus, registry, frontId, say }) => {
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const marks = () => new TaskWakeMarks(join(dir, "task-wakes.json"));
+        /** One pass of the host's minute: dates that came are written down, what is due is delivered, the bus runs. */
+        const minute = async (paused = false) => {
+          const woke = sweepTaskWakes({ tasks: tasks.list(), ledger: pendingWork, marks: marks(), isAgent: id => registry.has(id), workOf: due => liveWorkOf(bus.workAttention, due, tasks) });
+          effects.deliverDue();
+          await bus.wake(frontId);
+          // A paused member's queue is never idle: what waits for it is exactly what is being held.
+          if (paused) await new Promise(resolve => setTimeout(resolve, 20)); else await bus.idle();
+          return woke;
+        };
+
+        steps.push({ call: "Tasks", input: { action: "create", title: "Renew the supplier contract", assignee: "Nova" } });
+        await say("Take on renewing the supplier contract.");
+        const task = tasks.list().find(candidate => candidate.title === "Renew the supplier contract")!;
+
+        // Waiting, with nobody due to look: refused, and the refusal says what to add.
+        steps.push({ call: "Tasks", input: { action: "update", id: task.id, waiting_on: "the supplier's legal team" } }, { call: "Tasks", input: { action: "update", id: task.id, waiting_on: "the supplier's legal team", due: new Date(start + 2 * DAY).toISOString() } }, { say: "Their legal team has the draft." });
+        await say("Where does it stand?");
+        const refusal = seen.find(text => text.includes("needs a time to look again"))!;
+        assert.match(refusal, /Not recorded: a task waiting on "the supplier's legal team" needs a time to look again.*Send the same update with `due`/);
+        assert.equal(tasks.get(task.id)!.waitingOn, "the supplier's legal team", "recorded once it named a date");
+        assert.equal(await minute(), 0, "nothing is due yet");
+
+        // The date comes while the member is paused: the note waits in its inbox and no turn runs.
+        writePause(registry.dirFor(frontId), { by: "Lin", at: new Date().toISOString(), reason: "maintenance" });
+        mock.timers.setTime(start + 2 * DAY + 60_000);
+        let before = seen.length;
+        assert.equal(await minute(true), 1);
+        assert.equal(seen.length, before, "paused: not woken");
+        assert.equal(await minute(true), 0, "and not written down a second time while it waits");
+        assert.equal(bus.pendingCount(frontId), 1, "one note waits for it");
+
+        // Resumed: woken once, told which task and what it was waiting on.
+        clearPause(registry.dirFor(frontId));
+        steps.push({ say: "Checked: legal has not answered." });
+        await bus.wake(frontId); await bus.idle();
+        assert.equal(seen.length, before + 1, "one turn, after the resume");
+        assert.match(seen.at(-1)!, new RegExp(`Task ${task.id} "Renew the supplier contract" is due now`));
+        assert.match(seen.at(-1)!, /It is waiting on the supplier's legal team: look at how that stands now/);
+        before = seen.length;
+        assert.equal(await minute(), 0, "a new process over the same files does not wake it again for the same date");
+        assert.equal(seen.length, before);
+      },
+    });
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -15,13 +15,20 @@ import type { WorkStamp, StopResource } from "../agents/work-attention.ts";
  * record the next turn opens with. Ends that do wake are held for a short window and merged,
  * so ten jobs finishing together open one turn, not ten.
  *
- * In memory only. A host restart forgets the watch; the job itself is on the box's own list,
- * and the agent can still ask after it with `Jobs`.
+ * The watch itself is in memory, but the wake it owes is not (INV-2652): a job whose end may wake
+ * is written to the pending-work ledger as the watch begins and settled once the agent has been
+ * told, so a host that restarts in between watches the job again (`recover`) — the job is on the
+ * box's own list and outlived the host. Before this the restart forgot it, and "I'll tell you when
+ * the build finishes" depended on nothing going wrong for half an hour. An end that only goes on
+ * the record for the next turn is still in memory: nobody was promised a wake for it.
  */
 
 import { type JobEnd, type OnEnd, wakesFor } from "./job-end.ts";
+import type { PendingWork } from "./pending-work.ts";
 
 export const JOB_WATCH_CAP_MS = 30 * 60_000;
+/** The ledger kind of a wake owed for a job's end (INV-2652). */
+export const JOB_WAKE = "job-wake";
 /** How long one wait on the box lasts before it is asked again. */
 const POLL_MS = 60_000;
 /** How long an end that wakes is held so others finishing close behind join the same turn. */
@@ -84,6 +91,8 @@ export interface JobWatchDeps {
   log: (line: string) => void;
   /** Every end, woken for or not (INV-1741): the exception list counts a failed one and resolves on a success. */
   ended?: (job: WatchedJob, end: JobEnd) => void;
+  /** Where an owed wake is written down (INV-2652); read at each use, because the ledger is opened after the watch is built. Absent: in memory only. */
+  ledger?: () => Pick<PendingWork, "open" | "prepare" | "commit" | "dropped"> | undefined;
   now?: () => number;
   capMs?: number;
   pollMs?: number;
@@ -121,6 +130,16 @@ export function jobEndedNote(job: WatchedJob, ended: Ended, killed: boolean): st
   );
 }
 
+/** The message for a job the last process was watching, when the box can no longer say what became of it. */
+export function lostJobNote(job: WatchedJob, detail: string): string {
+  return (
+    `[A command you started earlier was being watched when the host restarted, and its end could not be read: ${job.jobId}]\n` +
+    `Command: ${job.command.slice(0, 200)}\n` +
+    `Why: ${detail.slice(0, 200)}\n\n` +
+    `Whether it finished is not known. Check what it was meant to produce before relying on it; if the person is waiting on this, tell them where it stands.`
+  );
+}
+
 /** Several ends that woke within one window, as one message. */
 export function mergedEndsNote(notes: readonly string[]): string {
   if (notes.length === 1) return notes[0]!;
@@ -136,17 +155,73 @@ export class JobWatch {
 
   constructor(private readonly deps: JobWatchDeps) {}
 
-  /** Starts watching; a job already watched is left alone. */
-  watch(job: Omit<WatchedJob, "startedAt">): void {
+  /** Starts watching; a job already watched is left alone. `recovered` is a watch taken up again after a restart, from its ledger record. */
+  watch(job: Omit<WatchedJob, "startedAt"> & { startedAt?: number }, recovered = false): void {
     if (this.open.has(job.jobId)) return;
-    const watched: WatchedJob = { ...job, startedAt: (this.deps.now ?? Date.now)(), ...(this.deps.generation !== undefined ? { generation: this.deps.generation(job.agentId) } : {}) };
+    const watched: WatchedJob = { ...job, startedAt: job.startedAt ?? (this.deps.now ?? Date.now)(), ...(this.deps.generation !== undefined ? { generation: this.deps.generation(job.agentId) } : {}) };
     this.open.set(job.jobId, watched);
+    if (!recovered) this.owe(watched);
     if (watched.work && watched.onEnd === "wake") this.deps.started?.(watched);
-    void this.follow(watched).catch(error => {
+    void this.follow(watched).catch(async error => {
       const detail = error instanceof Error ? error.message : String(error);
       this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
       this.deps.log(`job watch ${job.jobId}: ${detail}`);
+      // The box cannot say what became of a job the last process was watching: the wake is still owed, as the fact that nobody knows.
+      if (recovered) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail), job.work).then(() => this.paid(watched, "told"), () => undefined);
     }).finally(() => { this.open.delete(job.jobId); this.deps.released?.(watched); });
+  }
+
+  /** Writes down the wake a job's end may owe, before the turn moves on. A job whose end only goes on the record owes none. */
+  private owe(job: WatchedJob): void {
+    const ledger = this.deps.ledger?.();
+    if (ledger === undefined || job.onEnd === "record") return;
+    try {
+      ledger.prepare({
+        kind: JOB_WAKE, agentId: job.agentId, parent: job.conversation, child: `wake:${job.jobId}`, brief: job.command, ...(job.work ? { workId: job.work.id } : {}),
+        data: {
+          jobId: job.jobId, command: job.command.slice(0, 2_000), startedAt: job.startedAt, onEnd: job.onEnd ?? "wake_on_failure",
+          ...(job.wakeWhen !== undefined ? { wakeWhen: job.wakeWhen } : {}), ...(job.capped === false ? { capped: false } : {}), ...(job.work ? { work: job.work } : {}),
+        },
+      });
+    } catch (error) {
+      this.deps.log(`job watch ${job.jobId}: the wake it owes could not be written down (${error instanceof Error ? error.message : String(error)}); a restart will forget it`);
+    }
+  }
+
+  /** The owed wake is settled: the agent was told, the end went on the record, or the job no longer has anyone to tell. */
+  private paid(job: WatchedJob, how: "told" | "gone"): void {
+    try {
+      const ledger = this.deps.ledger?.();
+      for (const row of ledger?.open() ?? []) {
+        if (row.kind !== JOB_WAKE || row.data?.jobId !== job.jobId || row.agentId !== job.agentId) continue;
+        if (how === "told") ledger!.commit([{ id: row.id, how: "done" }]);
+        else ledger!.dropped(row.id, "cancelled");
+      }
+    } catch (error) {
+      this.deps.log(`job watch ${job.jobId}: its owed wake could not be settled (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+
+  /**
+   * After a restart (INV-2652): every job whose end-wake was written down and never settled is watched
+   * again, from when it started, under the policy it was started with. Returns how many. A job whose
+   * box is not connected stays written down for the next start.
+   */
+  recover(): number {
+    let count = 0;
+    for (const row of this.deps.ledger?.()?.open() ?? []) {
+      const data = row.data ?? {};
+      if (row.kind !== JOB_WAKE || typeof data.jobId !== "string" || this.open.has(data.jobId)) continue;
+      const onEnd = data.onEnd === "wake" || data.onEnd === "wake_on_failure" ? data.onEnd : undefined;
+      this.watch({
+        agentId: row.agentId, conversation: row.parent, jobId: data.jobId, command: String(data.command ?? row.brief),
+        startedAt: typeof data.startedAt === "number" ? data.startedAt : Date.parse(row.at),
+        ...(onEnd !== undefined ? { onEnd } : {}), ...(typeof data.wakeWhen === "string" ? { wakeWhen: data.wakeWhen } : {}),
+        ...(data.capped === false ? { capped: false } : {}), ...(data.work !== undefined ? { work: data.work as WorkStamp } : {}),
+      }, true);
+      count += 1;
+    }
+    return count;
   }
 
   /** How many of this agent's jobs are being watched, across its conversations (INV-1559 diagnostics). */
@@ -200,6 +275,7 @@ export class JobWatch {
   private staleNow(job: WatchedJob): boolean {
     if (job.generation === undefined || this.deps.generation === undefined || this.deps.generation(job.agentId) === job.generation) return false;
     this.deps.log(`stale-generation: job watch ${job.jobId} began at box generation ${job.generation}, now ${this.deps.generation(job.agentId)}; the wake is dropped`);
+    this.paid(job, "gone");
     return true;
   }
 
@@ -207,7 +283,7 @@ export class JobWatch {
   private async settle(job: WatchedJob, ended: Ended, killed: boolean): Promise<void> {
     const observation: JobEnd = {exit_code:ended.exit_code,interrupted:ended.interrupted,killed,tail:ended.tail};
     this.deps.observed?.(job,observation);
-    if (job.work && this.deps.isCancelled?.(job.work.id)) return;
+    if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(job, "gone"); return; }
     const policy = job.onEnd ?? "wake_on_failure";
     const end: JobEnd = { exit_code: ended.exit_code, interrupted: ended.interrupted, killed, tail: ended.tail };
     const how = killed ? "killed at the cap" : ended.interrupted === true ? "interrupted" : `exit ${ended.exit_code}`;
@@ -218,6 +294,7 @@ export class JobWatch {
       list.push({ ...(job.work ? {workId: job.work.id} : {}), jobId: job.jobId, command: job.command, exit_code: ended.exit_code, interrupted: ended.interrupted, killed, log_path: ended.log_path, at: (this.deps.now ?? Date.now)() });
       this.recorded.set(key, list.slice(-RECORD_CAP));
       this.deps.log(`job watch ${job.jobId}: ended (${how}); recorded for ${job.agentId}'s next turn (on_end ${policy})`);
+      this.paid(job, "told");
       return;
     }
     this.deps.log(`job watch ${job.jobId}: ended (${how}); waking ${job.agentId}`);
@@ -237,10 +314,12 @@ export class JobWatch {
         if (batch === undefined) { resolve(); return; }
         for (const done of batch.jobs) this.deps.released?.(done);
         if (!this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
+          // Settled only once the agent has the message: a wake that could not be sent is still owed after a restart.
           void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(batch.notes), job.work)
+            .then(() => { for (const done of batch.jobs) this.paid(done, "told"); })
             .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error instanceof Error ? error.message : String(error)}`))
             .finally(resolve);
-        } else resolve();
+        } else { for (const done of batch.jobs) this.paid(done, "gone"); resolve(); }
       }, window);
       timer.unref?.();
       this.held.set(key, { notes: [note], jobs: [job], timer });

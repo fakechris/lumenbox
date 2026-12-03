@@ -55,6 +55,14 @@ export function receiptOf(task: Pick<Task, "history" | "assigneeId" | "title">, 
   return settlement(task, isAgent)?.receipt;
 }
 
+/**
+ * Whether the work is in front of a person with no answer yet: the member moved it to blocked or to review, and nobody
+ * has settled that since. The next move is theirs, so a date coming is theirs to hear, not the member's (INV-2652).
+ */
+export function awaitsPerson(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean = () => false): boolean {
+  return askedAt(task) >= 0 && settlement(task, isAgent) === undefined;
+}
+
 /** The receipt and which change it was read from. */
 function settlement(task: Pick<Task, "history" | "assigneeId" | "title">, isAgent: (id: string) => boolean): { receipt: Receipt; index: number } | undefined {
   const from = askedAt(task);

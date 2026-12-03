@@ -118,15 +118,7 @@ import type { BoxClass } from "../box/access.ts";
 import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt,
   chatFilesRoot, turnReminderFor,
 } from "./prompt.ts";
-import {
-  closingNudge,
-  guardFor,
-  guardsEnabled,
-  MAX_GUARD_NUDGES,
-  nudgeFor,
-  readsAsChinese,
-  type GuardReason,
-} from "./guards.ts";
+import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts"; import { TurnGuards } from "./turn-guards.ts";
 import { malformedNudge, malformedOutput, sanitizeHistoryText } from "./output-integrity.ts";
 import { type GoalTurnReport, isWorkingTool } from "./goal-loop.ts";
 import type { BudgetSlice } from "./long-request.ts";
@@ -622,6 +614,8 @@ export interface TurnDeps {
   turnBudget?: TurnBudgetConfig; resultChecks?: ResultChecks;
   /** The fork ledger (docs/32): forks are recorded before they start and committed here. */
   pendingWork?: PendingWork;
+  /** A turn ended still promising a later turn that nothing registered will open (INV-2652). */
+  unheldPromise?: (agentId: string, conversation: string, said: string) => void;
   /** Acts on the effects a tool result asks for (INV-861). Absent means results are text only. */
   effects?: Effects;
   /** Runs fan-out plans (INV-862). */
@@ -2191,9 +2185,13 @@ ${outcome.text}`;
   let toolCallsInTurn = 0;
   // Their names, for the claim guard (INV-779): "已发送" with no reach-tier call this turn.
   const toolNamesInTurn: string[] = [];
-  // Guard bookkeeping: bounded send-backs, a pending compliance check, and a one-time closing nudge.
-  let guardNudges = 0;
-  let guardPending: GuardReason | undefined;
+  // The guards and what stood registered to wake this agent as the turn began (turn-guards.ts, INV-2652); and a one-time closing nudge.
+  const guards = new TurnGuards(agent.profile.name, () => ({
+    agentId: agent.id, agentName: agent.profile.name, conversation, now: Date.now(),
+    ledger: deps.pendingWork?.open(), tasks: deps.tasks?.list(), routines: deps.skills, jobs: deps.jobWatch?.openJobs(agent.id, conversation),
+    ...(confirmationPending ? { asked: questionDelivered ? "question" as const : "approval" as const } : {}),
+    ...(goal !== undefined ? { goal: "the goal this conversation is pursuing" } : {}),
+  }), said => deps.unheldPromise?.(agent.id, conversation, said));
   let closingNudged = false;
   // The delivery gate (INV-692) sends the model back at most this many times per turn.
   let deliverableNudges = 0;
@@ -2926,12 +2924,7 @@ ${outcome.text}`;
       );
     }
 
-    if (guardPending !== undefined) {
-      console.error(
-        `[conduct] ${agent.profile.name}: guard ${guardPending} ${toolUses.length > 0 ? "complied (tool calls followed)" : "ignored (answered again without a tool)"}`
-      );
-      guardPending = undefined;
-    }
+    guards.answered(toolUses.length);
 
     // Deliberate silence (INV-775): the model looked and decided there is nothing to do. The turn ends here —
     // nothing is delivered, no nudge asks it to say more, and the reason is on the record beside the call.
@@ -2976,24 +2969,8 @@ ${outcome.text}`;
         .map(block => block.text)
         .join("");
 
-      // The guards (docs/31 layer 1e): a person-opened turn may not end on a verdict reached with no tool, an
-      // offer to check instead of a check, or a promise with no call. Bounded — twice per turn at most —
-      // logged, and the send-back kept out of the durable record: the model's text is filed as blocks so the
-      // record has it, but it is not a reply (`replySince` would have delivered the wrong verdict beside the
-      // corrected one).
-      const reason =
-        // Every guard answers with a demand for a tool call, so none may fire where no tool
-        // was offered (INV-761): asking a toolless context to act is how a model ends up
-        // writing the call as text.
-        personOpened && guardsEnabled() && tools.length > 0 && guardNudges < MAX_GUARD_NUDGES && finalText.trim() !== ""
-          ? guardFor(finalText, toolCallsInTurn, toolNamesInTurn)
-          : undefined;
-      if (reason !== undefined) {
-        guardNudges += 1;
-        guardPending = reason;
-        console.error(
-          `[conduct] ${agent.profile.name}: guard ${reason} fired (${guardNudges}/${MAX_GUARD_NUDGES}, ${toolCallsInTurn} tool calls so far): "${finalText.trim().slice(0, 80)}"`
-        );
+      const sendBack = guards.check(finalText, { personOpened, offered: tools, toolCalls: toolCallsInTurn, toolNames: toolNamesInTurn, chinese });
+      if (sendBack !== undefined) {
         registry.appendTranscript(agent.id, {
           role: "assistant",
           kind: "blocks",
@@ -3001,12 +2978,8 @@ ${outcome.text}`;
           at: new Date().toISOString(),
           turnId, executionId, attempt, textThrough,
         } satisfies TranscriptEntry, conversation);
-        messages.push({ role: "user", content: nudgeFor(reason, chinese, finalText) });
-        // A verdict or an offer is answered with a demand for a tool call, which is what the
-        // wires can now carry; a trailing intent is left to the model, which already named
-        // the action; a claim without a call is left to it too — the honest answer may be
-        // "not yet", which is text.
-        if (reason !== "trailing-intent" && reason !== "claim-without-call") forceTools = { type: "any" };
+        messages.push({ role: "user", content: sendBack.nudge });
+        if (sendBack.forceTools) forceTools = { type: "any" };
         finishing = false;
         continue;
       }
@@ -3456,6 +3429,7 @@ ${outcome.text}`;
       const routed = work && outcome.unavailable ? (bus.workAttention?.capability(work, agent.id, outcome.unavailable, false), missing.route(outcome.unavailable, outcome.text)) : undefined;
       if (routed) outcome = { ...outcome, text: routed }; else if (work && outcome.unavailable) blockedCapability = outcome.unavailable; // an eval run goes on (host/missing-tools.ts)
       if (work && requiredComputerTool && !outcome.isError) bus.workAttention?.capability(work, agent.id, calledTool, true);
+      if (!outcome.isError) guards.called(calledTool, toolUse.name === "UseMcpTool" ? (toolUse.input as { arguments?: unknown }).arguments : toolUse.input);
       if (!outcome.isError && ["AskUser", "AskSecret", "HandOverDesktop"].includes(toolUse.name)) { confirmationPending = true; questionDelivered ||= toolUse.name === "AskUser"; }
       if (outcome.approval !== undefined) {
         confirmationPending = true;

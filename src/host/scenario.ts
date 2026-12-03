@@ -359,6 +359,8 @@ export interface EpisodeOptions {
   mcp?: McpManager;
   /** The fork ledger (docs/32): what Delegate records and the Jobs tool settles (INV-908). */
   pendingWork?: PendingWork;
+  /** Told of a promise that went out with nothing registered to wake the agent for it (INV-2652), as the orchestrator's exception list is. */
+  unheldPromise?: (agentId: string, conversation: string, said: string) => void;
   /** A task board for the turns (INV-769): the Tasks and Goal tools need one to act on. */
   tasks?: TaskStore; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   /** Where an Outbox draft waits for the person (INV-1739). */
@@ -557,7 +559,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
-      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}),
+      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}), ...(options.unheldPromise !== undefined ? { unheldPromise: options.unheldPromise } : {}),
       ...(acpDelegates !== undefined ? { acpDelegates } : {}),
       ...(options.spendLimits !== undefined ? { spendLimits: options.spendLimits } : {}),
       ...(jobWatch !== undefined ? { jobWatch } : {}),

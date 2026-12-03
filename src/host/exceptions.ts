@@ -284,6 +284,19 @@ export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversati
   }
 }
 
+/**
+ * A turn ended still promising a later turn, after the host had pointed out that nothing registered will open it
+ * (INV-2652, turn-guards.ts). Its own entry, named by the sentence, so the next finished turn in the conversation
+ * does not resolve it: a person dismisses it, having seen what was promised to them with nothing behind it.
+ */
+export function noteUnheldPromise(ledger: ExceptionLedger, agentId: string, conversation: string, said: string): void {
+  try {
+    ledger.failed({ kind: "turn", agent: agentId, conversation, subject: `promise: ${said.slice(0, 160)}`, reason: "said it would come back to this, and nothing registered will wake it: no reminder, routine, task date or job" });
+  } catch (failure) {
+    console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never fails a turn
+  }
+}
+
 /** A routine run ended (schedule.ts): failed counts, done or partial resolves. */
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined): void {
   if (result === "failed") ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run failed" });
