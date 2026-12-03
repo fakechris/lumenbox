@@ -80,6 +80,23 @@ test("a query token is turned into a cookie, because an iframe cannot send a hea
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /SameSite=Lax/);
   assert.match(cookie, /Path=\//);
+
+  // Reopening with ?token= while an older valid cookie is still present must reissue Set-Cookie
+  // so Max-Age slides forward instead of expiring 30 days after the first launch.
+  const refreshed = authorize(
+    { token: TOKEN, host: "127.0.0.1" },
+    { cookie: `${COOKIE_NAME}=${TOKEN}`, query: TOKEN }
+  );
+  assert.equal(refreshed.allow, true);
+  assert.match("setCookie" in refreshed ? refreshed.setCookie ?? "" : "", new RegExp(`^${COOKIE_NAME}=`));
+
+  // A valid cookie still admits the request if an unrelated/wrong query token is present.
+  const fallback = authorize(
+    { token: TOKEN, host: "127.0.0.1" },
+    { cookie: `${COOKIE_NAME}=${TOKEN}`, query: "wrong" }
+  );
+  assert.equal(fallback.allow, true);
+  assert.equal("setCookie" in fallback ? fallback.setCookie : undefined, undefined);
 });
 
 test("cookies are parsed the way a browser sends them", () => {
