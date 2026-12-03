@@ -28,6 +28,7 @@ import { AGENT_WAKE_CUE } from "../agents/bus.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isHostAuthored } from "./legacy-host-prompts.ts";
 import { entryChannel } from "./model-text.ts";
+import { atGenerationBound, carriedSummaries, MAX_SUMMARY_GENERATIONS, shedToFit } from "./summary-carry.ts";
 
 /**
  * Characters per token, and the per-message overhead the API adds.
@@ -194,15 +195,7 @@ export interface SummaryEntry {
   at: string;
 }
 
-/**
- * How many times a stretch of history may be re-summarised before it is left alone.
- *
- * Past this, a prior summary is carried through verbatim instead of being folded again.
- * Four was chosen as the point where the text is further from the events than it is from
- * the last paraphrase of them; it is a judgement, not a measurement, and it is written down
- * so it can be argued with.
- */
-export const MAX_SUMMARY_GENERATIONS = 4;
+export { MAX_SUMMARY_GENERATIONS }; // the bound and what carrying means live in summary-carry.ts
 
 export type HistoryEntry =
   | { role: "user" | "assistant"; text: string; at: string; host?: true; fromPerson?: true }
@@ -473,18 +466,9 @@ export function choosePinnedEntries(
   const pinned: HistoryEntry[] = [];
   const budget = options.budgetTokens ?? PINNED_TOKEN_CAP;
 
-  // A summary that has already been folded MAX_SUMMARY_GENERATIONS times is carried
-  // through as it is rather than paraphrased again.
-  //
-  // Repeat compaction summarises the previous summary, and nobody bounds the compounding —
-  // not Anthropic's on-demand compaction, which says outright that it re-summarises, and
-  // not any paper in the survey (docs/71 §1). Each pass moves the text one step further
-  // from the events and one step closer to being a paraphrase of a paraphrase. Past the
-  // limit the honest move is to stop paraphrasing, not to paraphrase more carefully.
-  for (const entry of older) {
-    const generation = (entry as SummaryEntry).replaced?.generation;
-    if (typeof generation === "number" && generation >= MAX_SUMMARY_GENERATIONS) pinned.push(entry);
-  }
+  // A summary folded MAX_SUMMARY_GENERATIONS times is carried as it is, not paraphrased again,
+  // and outside the exemplars' budget: the cap below never takes it (summary-carry.ts).
+  const carried = carriedSummaries(older);
 
   // The ask is what a person (or a teammate) said, never what the host said to the model.
   // A continuation prompt, a last-round notice and a Stop-hook note are all plain user
@@ -573,7 +557,7 @@ export function choosePinnedEntries(
     pinned.splice(firstPair, 2);
   }
 
-  return pinned;
+  return [...carried, ...pinned];
 }
 
 function resultText(block: unknown): string {
@@ -936,8 +920,8 @@ export function buildSummaryPrompt(entries: readonly HistoryEntry[]): string {
 export function clampSummaryToBudget(entry: SummaryEntry, tail: readonly HistoryEntry[], policy: CompactionPolicy): SummaryEntry {
   const room = policy.triggerTokens - estimateTokens(tail);
   if (estimateTokens([entry]) <= room) return entry;
-  const bounded = { ...entry };
-  delete bounded.pinned; // tool exemplars yield before the person's own words
+  // Tool exemplars yield first, carried summaries only when they alone would not fit; never the person's words.
+  const bounded = shedToFit(entry, candidate => estimateTokens([{ ...candidate, text: "" }]) <= room);
   const overhead = estimateTokens([{ ...bounded, text: "" }]);
   const budgetChars = Math.max(0, Math.floor((room - overhead) * CHARS_PER_TOKEN));
   if (bounded.text.length <= budgetChars) return bounded;
@@ -1011,7 +995,7 @@ export function replacedRange(entries: readonly HistoryEntry[], from: number): N
     const id = (entry as { turnId?: string }).turnId;
     if (typeof id === "string" && id !== "" && !turnIds.includes(id)) turnIds.push(id);
     const prior = (entry as SummaryEntry).replaced?.generation;
-    if (typeof prior === "number" && prior > generation) generation = prior;
+    if (typeof prior === "number" && prior > generation && !atGenerationBound(entry)) generation = prior; // carried, not folded
   }
   return {
     from,
