@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -84,19 +84,52 @@ test("a rotated secret keeps working through the overlap, then stops; a leak can
   }
 });
 
-test("the store survives a restart, and forgets routines that are gone", () => {
+test("the store survives a restart, reloads same-time secret changes, and forgets gone routines", () => {
   const home = mkdtempSync(join(tmpdir(), "agentbox-webhooks-"));
   try {
-    const first = new Webhooks(webhooksPath(home));
+    const path = webhooksPath(home);
+    const first = new Webhooks(path);
     const made = first.ensure("box-1", "file-it");
     first.ensure("box-1", "old-one");
 
-    const reopened = new Webhooks(webhooksPath(home));
+    const id = "fake-webhook-id";
+    const original = {
+      id,
+      boxId: "fake-box-id",
+      slug: "file-it",
+      secret: "fake-old-webhook-secret",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const fixedMtime = new Date("2026-01-01T00:00:00.000Z");
+    const temporary = `${path}.tmp`;
+    const initialRows = [...first.list(), original];
+    writeFileSync(temporary, JSON.stringify({ hooks: initialRows }), { mode: 0o600 });
+    utimesSync(temporary, fixedMtime, fixedMtime);
+    renameSync(temporary, path);
+    const originalStat = statSync(path, { bigint: true });
+    const server = new Webhooks(path);
+    const reopened = new Webhooks(path);
     assert.equal(reopened.byId(made.id)?.secret, made.secret);
+    assert.equal(server.byId(id)?.secret, original.secret);
+
+    const updated = { ...original, secret: "fake-new-webhook-secret" };
+    const updatedRows = initialRows.map((record) => record.id === id ? updated : record);
+    writeFileSync(temporary, JSON.stringify({ hooks: updatedRows }), { mode: 0o600 });
+    utimesSync(temporary, fixedMtime, fixedMtime);
+    renameSync(temporary, path);
+    const updatedStat = statSync(path, { bigint: true });
+    assert.equal(updatedStat.mtimeNs, originalStat.mtimeNs);
+    assert.notEqual(updatedStat.ino, originalStat.ino);
+
+    const latest = server.byId(id)!;
+    assert.equal(latest.secret, updated.secret);
+    assert.deepEqual(liveSecrets(latest), [updated.secret]);
+    assert.equal(secretMatches(original.secret, latest.secret), false);
+    assert.equal(reopened.byId(id)?.secret, updated.secret);
 
     reopened.prune([{ boxId: "box-1", slug: "file-it" }]);
     assert.equal(reopened.list().length, 1);
-    assert.equal(new Webhooks(webhooksPath(home)).list().length, 1, "the pruning was written down");
+    assert.equal(new Webhooks(path).list().length, 1, "the pruning was written down");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

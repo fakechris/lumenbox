@@ -22,6 +22,7 @@
 import { randomBytes, timingSafeEqual, createHash, createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileRevision } from "./file-revision.ts";
 
 export interface WebhookRecord {
   /** In the URL, so it is public. Random rather than the slug: a slug names the work. */
@@ -59,7 +60,7 @@ export function webhooksPath(home: string): string {
  */
 export class Webhooks {
   private rows: WebhookRecord[] = [];
-  private loadedAt = -1;
+  private loadedAt = "";
 
   constructor(private readonly path: string) {
     this.reload();
@@ -74,20 +75,20 @@ export class Webhooks {
    * rows.
    */
   private reload(): void {
-    let mtime = -1;
+    let revision: string;
     try {
-      mtime = statSync(this.path).mtimeMs;
+      revision = fileRevision(statSync(this.path, { bigint: true }));
     } catch {
       // No file is the normal state until the first webhook routine exists.
       this.rows = [];
-      this.loadedAt = -1;
+      this.loadedAt = "";
       return;
     }
-    if (mtime === this.loadedAt) return;
+    if (revision === this.loadedAt) return;
     try {
       const parsed = JSON.parse(readFileSync(this.path, "utf8")) as { hooks?: WebhookRecord[] };
       this.rows = Array.isArray(parsed.hooks) ? parsed.hooks : [];
-      this.loadedAt = mtime;
+      this.loadedAt = revision;
     } catch {
       // A half-written or hand-edited file: keep what is in memory rather than losing the URLs.
     }
@@ -182,9 +183,9 @@ export class Webhooks {
     renameSync(temporary, this.path);
     // Our own write must not look like somebody else's, or the next read reloads for nothing.
     try {
-      this.loadedAt = statSync(this.path).mtimeMs;
+      this.loadedAt = fileRevision(statSync(this.path, { bigint: true }));
     } catch {
-      this.loadedAt = -1;
+      this.loadedAt = "";
     }
   }
 }
