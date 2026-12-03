@@ -62,7 +62,8 @@ test("release image builds use the checked-in engine pins and reject overrides",
   const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
   const expected = Object.entries(ENGINE_PINS).flatMap(([, name]) => ["--build-arg", `${name}=${pins[name]}`]);
   assert.deepEqual(releaseEngineBuildArgs({}, () => {}), expected);
-  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
+  assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi", PI_VERSION: "3" }, () => {}), ["--build-arg", "PI_VERSION=3"]);
+  assert.throws(() => releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), /refusing an unpinned release image; missing PI_VERSION/);
   assert.throws(() => releaseEngineBuildArgs({ OPENCODE_VERSION: "override" }, () => {}), /conflicts with docker\/box\/engine-versions\.json/);
 });
 

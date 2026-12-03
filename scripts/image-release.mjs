@@ -49,6 +49,9 @@ export function engineBuildArgs(env, say = console.log) {
 
 export function releaseEngineBuildArgs(env, say = console.log) {
   const declared = releaseEngines(env);
+  if (declared.length < Object.keys(ENGINE_PINS).length) {
+    return engineBuildArgs({ ...env, LUMENBOX_RELEASE_IMAGE: "1" }, say);
+  }
   const pins = JSON.parse(readFileSync(RELEASE_ENGINE_PIN_FILE, "utf8"));
   const variables = Object.values(ENGINE_PINS);
   const invalid = variables.filter(name => typeof pins[name] !== "string" || pins[name].trim() !== pins[name] || !pins[name]);
