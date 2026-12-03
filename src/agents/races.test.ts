@@ -572,7 +572,9 @@ test("interruptAgents stops a real turn in flight for the named agents only, and
     assert.deepEqual(bus.interruptAgents([ada.id], "box_down"), [ada.id]);
     await until(() => aborted.length === 1, "ada's turn saw the abort");
     assert.deepEqual(aborted, [ada.id], "bob's turn was not touched");
-    assert.ok(events.some(e => e.type === "turn_interrupted" && e.agentId === ada.id && e.conversation === "main" && e.reason === "box_down"));
+    const interrupted = events.find((e): e is Extract<BusEvent, { type: "turn_interrupted" }> => e.type === "turn_interrupted" && e.agentId === ada.id && e.conversation === "main" && e.reason === "box_down");
+    const started = events.find(e => e.type === "turn_started" && e.agentId === ada.id && e.conversation === "main");
+    assert.equal(interrupted?.turnId, started?.type === "turn_started" ? started.turnId : undefined);
     await done;
   } finally {
     cleanup();

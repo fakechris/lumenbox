@@ -10,9 +10,9 @@
  *   once with no backlog of messages: a client fetches it whole. Never the words.
  */
 
-import { randomUUID } from "node:crypto";
 import type { AgentRegistry } from "../../agents/registry.ts";
 import { MAIN_CONVERSATION, conversationIdFor } from "../../agents/registry.ts";
+import type { CurrentTurn } from "../../agents/active-turn.ts";
 import { mayEnterBox } from "../../box/membership.ts";
 import type { BoxEntry } from "../../box/boxes.ts";
 import type { BoxClient } from "../../box/client.ts";
@@ -32,6 +32,7 @@ export interface ChatWorld {
   sendNow(agentId: string, conversation: string, messageId: string, personId: string): boolean;
   /** Whether the agent is in a turn in this conversation now. */
   active(agentId: string, conversation: string): boolean;
+  currentTurn(agentId: string, conversation: string): CurrentTurn | null;
   /** What a person sent that the agent has not taken in yet (agents/not-read-yet.ts). */
   unread(agentId: string, conversation: string): readonly { messageId: string }[];
   /** What the page draws of a conversation (transcript.ts `toDisplayEntries`, as `GET /api/transcript` reads it). */
@@ -57,7 +58,7 @@ export function recordSent(messages: Pick<Messages, "admitted">, entry: SentReco
 }
 
 /** The page's events this reads; any other is passed by. */
-type PageEvent = { type: string; agentId?: string; conversation?: string; delta?: unknown; tool?: unknown; input?: unknown; toolUseId?: unknown; isError?: unknown; messageId?: unknown };
+type PageEvent = { type: string; agentId?: string; conversation?: string; turnId?: unknown; delta?: unknown; tool?: unknown; input?: unknown; toolUseId?: unknown; isError?: unknown; messageId?: unknown };
 
 const NOTE_MS = 2_000;
 /** Events after which a conversation's record may have grown. */
@@ -65,8 +66,6 @@ const WRITES = new Set(["prompt", "steered", "turn_started", "turn_finished", "t
 
 export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "listConversations" | "conversationFirstLine" | "contextStore">, changes: ChangeLedger, log: (line: string) => void) {
   const watchers = new Map<string, Set<(event: LiveEvent) => void>>();
-  /** Open turn identities, indexed by agent and actual conversation. */
-  const open = new Map<string, Map<string, string>>();
   const dirty = new Set<string>(), sentIn = new Set<string>();
   const keyOf = (agentId: string, conversation: string) => `${agentId}\n${conversation}`;
   const uploads = new Map<string, UploadRecord>();
@@ -82,24 +81,12 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
   function live(event: PageEvent): void {
     const agentId = event.agentId;
     if (typeof agentId !== "string") return;
-    // Interruptions name their conversation; a failure still closes the agent's open turns.
-    if (event.type === "turn_interrupted") {
+    if (event.type === "turn_interrupted" || event.type === "turn_failed") {
       const conversation = typeof event.conversation === "string" && event.conversation !== "" ? event.conversation : undefined;
-      if (conversation === undefined) return;
-      const turns = open.get(agentId);
-      const turnId = turns?.get(conversation);
-      if (turnId !== undefined) tell(agentId, conversation, { kind: "turn", state: "stopped", turnId });
-      turns?.delete(conversation);
-      if (turns?.size === 0) open.delete(agentId);
+      const turnId = typeof event.turnId === "string" ? event.turnId : undefined;
+      if (conversation === undefined || turnId === undefined) return;
+      tell(agentId, conversation, { kind: "turn", state: event.type === "turn_interrupted" ? "stopped" : "failed", turnId });
       dirty.add(keyOf(agentId, conversation));
-      return;
-    }
-    if (event.type === "turn_failed") {
-      for (const [conversation, turnId] of open.get(agentId) ?? []) {
-        tell(agentId, conversation, { kind: "turn", state: "failed", turnId });
-        dirty.add(keyOf(agentId, conversation));
-      }
-      open.delete(agentId);
       return;
     }
     const conversation = typeof event.conversation === "string" && event.conversation !== "" ? event.conversation : MAIN_CONVERSATION;
@@ -109,27 +96,20 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
       if (!last.has(conversationIdOf(agentId, conversation))) noteOne(key, false);
       dirty.add(key);
     }
-    const turns = open.get(agentId) ?? new Map<string, string>();
+    const turnId = typeof event.turnId === "string" ? event.turnId : world.currentTurn(agentId, conversation)?.turnId;
     if (event.type === "turn_started") {
-      const turnId = randomUUID();
-      turns.set(conversation, turnId);
-      open.set(agentId, turns);
-      tell(agentId, conversation, { kind: "turn", state: "started", turnId });
+      tell(agentId, conversation, { kind: "turn", state: "started", ...(turnId ? { turnId } : {}) });
     }
     else if (event.type === "turn_finished" || event.type === "aborted") {
-      const turnId = turns.get(conversation);
-      turns.delete(conversation);
-      if (turns.size === 0) open.delete(agentId);
       tell(agentId, conversation, { kind: "turn", state: event.type === "aborted" ? "stopped" : "ended", ...(turnId ? { turnId } : {}) });
     }
     else if (event.type === "text" && typeof event.delta === "string") {
-      const turnId = turns.get(conversation);
       tell(agentId, conversation, { kind: "text", delta: event.delta, ...(turnId ? { turnId } : {}) });
     }
     else if (event.type === "tool_start" || event.type === "tool_end") {
       tell(agentId, conversation, {
         kind: "step", tool: String(event.tool ?? "tool"), state: event.type === "tool_start" ? "started" : "ended", ...(typeof event.toolUseId === "string" ? { id: event.toolUseId } : {}),
-        ...(turns.get(conversation) ? { turnId: turns.get(conversation) } : {}),
+        ...(turnId ? { turnId } : {}),
         ...(event.type === "tool_start" ? { input: event.input } : { ok: event.isError !== true }),
       });
     } else if (event.type === "prompt" && typeof event.messageId === "string") {
@@ -165,7 +145,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     firstLine: (agentId, conversation) => registry.conversationFirstLine(agentId, conversation),
     kindOf: conversation => (conversation === MAIN_CONVERSATION ? "main" : world.chatKeyFor(conversation) !== undefined ? "chat" : "other"),
     running: (agentId, conversation) => world.active(agentId, conversation),
-    activeTurnId: (agentId, conversation) => open.get(agentId)?.get(conversation) ?? null,
+    activeTurnId: (agentId, conversation) => world.currentTurn(agentId, conversation)?.turnId ?? null,
     unread: (agentId, conversation) => world.unread(agentId, conversation).map(row => row.messageId),
     display: (agentId, conversation) => ({ epoch: registry.contextStore(agentId, conversation).current().epoch, entries: world.display(agentId, conversation) }),
     send: input => world.send(input),

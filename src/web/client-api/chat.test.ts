@@ -66,8 +66,11 @@ test("the page's events become a conversation's live stream and its change recor
   const entries: DisplayEntry[] = [{ kind: "text", role: "user", text: "Old words." }];
   const ledger = new ChangeLedger(undefined);
   let runtimeActive = false;
+  let ownerTurn: { turnId: string; state: "running" } | null = null;
   const chat = chatAccess({
-    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => runtimeActive, unread: () => [], display: () => entries, chatKeyFor: () => undefined,
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => runtimeActive,
+    currentTurn: (_agentId, conversation) => conversation === "main" ? ownerTurn : null,
+    unread: () => [], display: () => entries, chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
   }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
   t.after(chat.close);
@@ -76,15 +79,20 @@ test("the page's events become a conversation's live stream and its change recor
   // A message taken: the conversation is named at once, as it was before the message's own entries.
   chat.live({ type: "prompt", agentId: "a2", messageId: "m-1", conversation: "main" });
   runtimeActive = true;
-  chat.live({ type: "turn_started", agentId: "a2", conversation: "main" });
-  const firstTurnId = chat.access.activeTurnId("a2", "main");
-  assert.ok(firstTurnId);
+  const firstTurnId = "turn-main-first";
+  ownerTurn = { turnId: firstTurnId, state: "running" };
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "main", turnId: firstTurnId });
+  assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId);
   chat.live({ type: "text", agentId: "a2", conversation: "main", delta: "Do" });
   chat.live({ type: "tool_start", agentId: "a2", conversation: "main", tool: "bash", input: { command: "ls -la /secret" }, toolUseId: "tu-1" });
   assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId, "intermediate stream and durable activity keeps the same turn id");
+  chat.live({ type: "turn_failed", agentId: "a2" });
+  assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId, "a desktop tool error without owner identity is not a terminal turn event");
+  assert.equal(heard.some(event => event.kind === "turn" && event.state === "failed"), false);
   entries.push({ kind: "text", role: "user", text: "New words." }, { kind: "text", role: "assistant", text: "Done." });
   runtimeActive = false;
-  chat.live({ type: "turn_failed", agentId: "a2" });
+  ownerTurn = null;
+  chat.live({ type: "turn_finished", agentId: "a2", conversation: "main", turnId: firstTurnId });
   chat.access.note();
   const id = conversationIdOf("a2", "main");
   const lines = ledger.after(0);
@@ -94,29 +102,32 @@ test("the page's events become a conversation's live stream and its change recor
   ], "named, then the two new messages, then the conversation again");
   assert.ok(!JSON.stringify(lines.lines).includes("words"), "never the words");
   assert.deepEqual(heard.map(event => event.kind === "step" ? [event.kind, event.state, event.tool] : event.kind === "turn" ? [event.kind, event.state] : [event.kind]), [
-    ["sent"], ["turn", "started"], ["text"], ["step", "started", "bash"], ["turn", "failed"],
-  ], "a failed turn, which names only its agent, ends the turn its conversation had open");
+    ["sent"], ["turn", "started"], ["text"], ["step", "started", "bash"], ["turn", "ended"],
+  ], "an unowned desktop error does not end the stream, and the owner terminal event does");
   assert.equal(heard.find((event): event is Extract<LiveEvent, { kind: "text" }> => event.kind === "text")?.turnId, firstTurnId);
   assert.equal(heard.find((event): event is Extract<LiveEvent, { kind: "step" }> => event.kind === "step")?.turnId, firstTurnId);
   assert.equal(chat.access.activeTurnId("a2", "main"), null, "the authoritative runtime says the old turn is no longer active");
   chat.access.note();
   assert.equal(ledger.latest, 4, "nothing new: nothing written");
   runtimeActive = true;
-  chat.live({ type: "turn_started", agentId: "a2", conversation: "main" });
-  assert.notEqual(chat.access.activeTurnId("a2", "main"), firstTurnId, "a new turn gets a new identity");
+  ownerTurn = { turnId: "turn-main-second", state: "running" };
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "main", turnId: ownerTurn.turnId });
+  assert.notEqual(chat.access.activeTurnId("a2", "main"), firstTurnId, "a new owner turn gets a new identity");
   unwatch();
 });
 
 test("an already active runtime turn seeds a stable stream identity", t => {
   const ledger = new ChangeLedger(undefined);
+  const activeTurn = { turnId: "turn-peer-existing", state: "running" as const };
   const chat = chatAccess({
-    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: (_agentId, conversation) => conversation === "main", unread: () => [], display: () => [], chatKeyFor: () => undefined,
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: (_agentId, conversation) => conversation === "main",
+    currentTurn: (_agentId, conversation) => conversation === "peer-thread" ? activeTurn : null,
+    unread: () => [], display: () => [], chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
   }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
   t.after(chat.close);
-  chat.live({ type: "turn_started", agentId: "a2", conversation: "peer-thread" });
   const first = chat.access.activeTurnId("a2", "peer-thread");
-  assert.ok(first);
+  assert.equal(first, activeTurn.turnId, "the owner answers even though its start event predates this subscriber");
   assert.equal(chat.access.activeTurnId("a2", "main"), null, "a busy main worker does not imply an active main-conversation turn");
   assert.equal(chat.access.activeTurnId("a2", "peer-thread"), first);
   const heard: LiveEvent[] = [];
@@ -126,15 +137,21 @@ test("an already active runtime turn seeds a stable stream identity", t => {
   unwatch();
 });
 
-test("an interruption ends only its conversation turn identity", t => {
+test("a failure or interruption ends only its owner conversation turn identity", t => {
   const ledger = new ChangeLedger(undefined);
+  const activeTurns = new Map([
+    ["main", { turnId: "turn-main", state: "running" as const }],
+    ["peer-thread", { turnId: "turn-peer", state: "running" as const }],
+  ]);
   const chat = chatAccess({
-    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => true, unread: () => [], display: () => [], chatKeyFor: () => undefined,
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => true,
+    currentTurn: (_agentId, conversation) => activeTurns.get(conversation) ?? null,
+    unread: () => [], display: () => [], chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
   }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
   t.after(chat.close);
-  chat.live({ type: "turn_started", agentId: "a2", conversation: "main" });
-  chat.live({ type: "turn_started", agentId: "a2", conversation: "peer-thread" });
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "main", turnId: "turn-main" });
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "peer-thread", turnId: "turn-peer" });
   const mainTurnId = chat.access.activeTurnId("a2", "main");
   const peerTurnId = chat.access.activeTurnId("a2", "peer-thread");
   assert.ok(mainTurnId && peerTurnId);
@@ -142,11 +159,18 @@ test("an interruption ends only its conversation turn identity", t => {
   const unwatchMain = chat.access.watch("a2", "main", event => mainEvents.push(event));
   const unwatchPeer = chat.access.watch("a2", "peer-thread", event => peerEvents.push(event));
 
-  chat.live({ type: "turn_interrupted", agentId: "a2", conversation: "peer-thread" });
+  activeTurns.delete("main");
+  chat.live({ type: "turn_failed", agentId: "a2", conversation: "main", turnId: mainTurnId });
+  assert.equal(chat.access.activeTurnId("a2", "main"), null);
+  assert.equal(chat.access.activeTurnId("a2", "peer-thread"), peerTurnId);
+  assert.deepEqual(mainEvents, [{ kind: "turn", state: "failed", turnId: mainTurnId }]);
 
-  assert.equal(chat.access.activeTurnId("a2", "main"), mainTurnId);
+  activeTurns.delete("peer-thread");
+  chat.live({ type: "turn_interrupted", agentId: "a2", conversation: "peer-thread", turnId: peerTurnId });
+
+  assert.equal(chat.access.activeTurnId("a2", "main"), null);
   assert.equal(chat.access.activeTurnId("a2", "peer-thread"), null);
-  assert.deepEqual(mainEvents, []);
+  assert.deepEqual(mainEvents, [{ kind: "turn", state: "failed", turnId: mainTurnId }]);
   assert.deepEqual(peerEvents, [{ kind: "turn", state: "stopped", turnId: peerTurnId }]);
   unwatchMain();
   unwatchPeer();

@@ -110,6 +110,7 @@ test("when the person speaks, side work in flight is interrupted, the person goe
     const precedingTurn = w.events.slice(0, interruptionIndex).filter(event => event.type === "turn_started").at(-1);
     assert.ok(interruption?.type === "turn_interrupted");
     assert.equal(interruption.conversation, precedingTurn?.type === "turn_started" ? precedingTurn.conversation : undefined);
+    assert.equal(interruption.turnId, precedingTurn?.type === "turn_started" ? precedingTurn.turnId : undefined);
     assert.equal(w.events.some(event => event.type === "turn_failed"), false, "an interruption for the person is not a failure, and the sender is not told it was");
   } finally { w.cleanup(); }
 });
