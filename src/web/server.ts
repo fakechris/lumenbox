@@ -368,7 +368,7 @@ import { policyFor } from "./policy-scope.ts";
 import { isDecision, listedItem, nudgeListed, urgencyOf } from "../host/attention.ts";
 import { docsReaderAt, involuteStateReader, ownerAttention, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
 import { parseLevel } from "../host/autonomy-level.ts";
-import { openTurnsOf, staleApprovals } from "../host/approval-wait.ts";
+import { staleApprovals } from "../host/approval-wait.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
 import {workRootSummary} from "../host/work-root-store.ts";
 import { stageWorldOf, taskStage } from "../host/task-stage.ts";
@@ -2193,7 +2193,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   // Expired questions, once a minute: answered means the person spoke in that
   // conversation after the ask (the transcript says); otherwise the agent is woken with
   // the default or the skip, the chat hears one line, and the ledger keeps the verdict.
-  const questionTimer = setInterval(() => { for (const stale of staleApprovals(openTurnsOf(orchestrator.turns, orchestrator.steps), orchestrator.policy.pending(), Date.now())) if (expireApproval(orchestrator.policy, stale.id, stale.reason)) log(`approval ${stale.id.slice(0, 8)} (${stale.agentName}) expired: ${stale.reason}`); // nothing waits on it, or it waited a day (INV-1622)
+  const questionTimer = setInterval(() => { for (const stale of staleApprovals(orchestrator.policy.pending(), Date.now())) if (expireApproval(orchestrator.policy, stale.id, stale.reason)) log(`approval ${stale.id.slice(0, 8)} (${stale.agentName}) expired: ${stale.reason}`); // it waited a day (INV-1622)
     // Not consulted for a question a door put to somebody: that person's reply settles it as
     // the door reports it (INV-533). A page question put to the person whose turn asked is
     // settled by their words alone, one put to nobody by anyone's (spokeSince, INV-2340).
