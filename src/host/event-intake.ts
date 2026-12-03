@@ -1,0 +1,432 @@
+/**
+ * One intake for what happens (INV-2643, docs/117 §3.3).
+ *
+ * A question in a group, a call to a routine's URL, a message a listener matched, what a routine found
+ * or that it stopped running: each is something that happened, from a source, about something, with
+ * somewhere an answer goes and an urgency. Each used to have its own pipe and its own rules. Here they
+ * are one thing — an event — taken by one function (`take`), written to one ledger, and handled one
+ * of three ways:
+ *
+ *   1. **Answered now**, in the conversation it belongs to. Nothing here stands in its way; the door
+ *      waits on that conversation alone (agents/conversation-idle.ts).
+ *   2. **Taken to the background.** The turn that answers hands the work to a fork and ends; what it
+ *      says is the acknowledgement, and if it says nothing the host says it. The host — not the model
+ *      — remembers where the event came from: when the fork's findings reach the agent, what the agent
+ *      says of them is delivered to that same chat or thread. The memory is this ledger, so a restart
+ *      keeps it; a fork the restart dropped is said to the asker as lost.
+ *   3. **Raised.** An urgent event takes the agent's attention (`raise`): its background work is cut
+ *      off until the event's own work is over, the person is told at once past the quiet window and the
+ *      daily allowance, and it is listed first under "Needs you".
+ *
+ * Which of the three is decided by what is declared and by what the answering turn does, never by a
+ * second model call: urgency is the source's own word (`urgency:` in a routine's file — the one place
+ * it is read is `urgencyOf`, event-urgency.ts), and "taken to the background" is the agent forking with `background`.
+ *
+ * What an urgent event may cut off, and what it never does (`mayCutOff`, and the bus's own guard):
+ *
+ *   - a routine's run in its own conversation, and a fork whose parent turn is over (background work);
+ *   - never a turn a person opened (the bus refuses, as it does for a priority message) — that person
+ *     is told instead; never a fork whose parent turn is still running, which is part of that turn;
+ *     never a conversation waiting on a person's approval or answer; never the event's own conversation.
+ *
+ * A fork that was cut off goes on when the urgent work ends (urgent-hold.ts); a routine's run that was
+ * cut off is written down as having made way (`SUPERSEDED`), is not counted as the routine failing, and
+ * runs at its next window. docs/118 is the long form.
+ */
+
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Locale } from "../i18n/locale.ts";
+import { tr } from "../i18n/messages.ts";
+import type { Urgency } from "./event-urgency.ts";
+import { readHandoff } from "./fork-handoff.ts";
+import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { forkTag, isForkChild } from "./pending-work.ts";
+import { isRoutineConversation } from "./routine-session.ts";
+
+export { SUPERSEDED, type Urgency, urgencyOf } from "./event-urgency.ts";
+
+export type EventSource = "channel" | "webhook" | "listener" | "routine";
+
+/**
+ * How an event was handled. `accepted` and `raised` are on the way; the rest close it.
+ * `answered` in its own conversation; `silent` when that turn chose to say nothing; `accepted` to the background;
+ * `delivered` when the background result reached where it was asked; `lost` when a restart dropped that work and the
+ * asker was told; `raised` when it took attention; `refused` when the agent could not take it; `reported` when a
+ * routine's own report carried it; `failed` when its turn or run failed.
+ */
+export type Disposition = "answered" | "silent" | "accepted" | "delivered" | "lost" | "raised" | "refused" | "reported" | "failed";
+const CLOSING: readonly Disposition[] = ["answered", "silent", "delivered", "lost", "refused", "reported", "failed"];
+
+export interface EventInput {
+  source: EventSource;
+  agentId: string;
+  /** What it is about, in the source's words: the message, the call's body, the finding. Kept short. */
+  subject: string;
+  /** The conversation the agent's work on it happens in. */
+  conversation: string;
+  /** Where an answer goes: a chat or a thread key. Absent: the agent's own person, or the admins. */
+  replyTo?: string;
+  urgency?: Urgency;
+  /** The message that carries it to the agent, when it has one: how its own turn is told from later ones. */
+  messageId?: string;
+  /** The routine it belongs to. */
+  routine?: { slug: string; name: string };
+  /** Why the agent could not take it, when it could not. */
+  refused?: string;
+  /** Its words already go to `replyTo` by the source's own path (a routine's report, a stall's notice): raising it does not say them twice. */
+  carried?: true;
+  /** It is under "Needs you" by an entry of its own (a stall): raising it does not list it twice. */
+  listed?: true;
+}
+
+export interface IntakeEvent extends Omit<EventInput, "refused" | "carried" | "listed"> {
+  id: string;
+  at: string;
+  urgency: Urgency;
+}
+
+/** One thing done about an event. `closes`: nothing more is owed for it. */
+export interface EventStep { how: Disposition; at: string; detail?: string; forks?: string[]; closes?: true }
+
+/** An event as the ledger has it: what arrived, every step of how it was handled, and whether it is still open. */
+export interface EventRecord extends IntakeEvent {
+  steps: EventStep[];
+  /** Forks started while it was being answered, and whether each still owes its result to `replyTo`. */
+  forks: Record<string, "pending" | "settled">;
+  open: boolean;
+}
+
+type Line = ({ e: "received" } & IntakeEvent) | ({ e: "step"; id: string } & EventStep) | { e: "fork"; id: string; fork: string; state: "pending" | "settled"; at: string };
+
+/** The newest events are kept whole and the oldest closed ones fall off; an open event is never dropped. */
+export const LEDGER_KIND: LedgerKind = "feed";
+const KEEP_CLOSED = 300;
+const COMPACT_AT = 3000;
+const SUBJECT_CHARS = 300;
+
+type Sent = { delivered: boolean; why?: string };
+
+/** A fork as the intake needs to see it: where it runs, whose turn started it, and how it stands. */
+export interface ForkSeen { id: string; agentId: string; parent: string; child: string; status: string }
+
+export interface EventIntakeDeps {
+  /** Where the ledger is kept. Absent: in memory, which is what a unit test wants. */
+  path?: string;
+  bus: {
+    /** Stops this agent's turns the caller selects, never one a person opened; they stay cut off until `until` settles. */
+    supersede(agentId: string, select: (conversation: string) => boolean, until: Promise<unknown>): string[];
+    isActive(agentId: string, conversation: string): boolean;
+    /** The conversations where a person's own turn is in flight. */
+    personTurnsOf(agentId: string): string[];
+  };
+  /** Every fork an agent started (fork-events.ts). */
+  forks: (agentId: string) => readonly ForkSeen[];
+  /** Resolves once nothing runs or is ready in that conversation. */
+  settleIn: (agentId: string, conversation: string) => Promise<void>;
+  readTranscript: (agentId: string, conversation: string) => readonly unknown[];
+  /** What the agent said in the turns one message opened (reply.ts). */
+  replyFor: (agentId: string, messageId: string, conversation: string) => string;
+  /** Whether the agent itself told the chat something (Tell) in the turns one message opened: the host does not say it a second time. */
+  toldIn?: (agentId: string, messageId: string, conversation: string) => boolean;
+  /** A conversation waiting on a person — an approval, a question: never cut off. */
+  parked: (agentId: string, conversation: string) => boolean;
+  /**
+   * Into a chat. `owed`: somebody asked and is waiting — not counted, never held. `urgent`: past the quiet window and
+   * the daily allowance, counted as what needs a person.
+   */
+  toChat: (chatKey: string, text: string, how: { agentId: string; owed?: true; urgent?: true; about: string }) => Promise<Sent>;
+  /** The agent's own person, or the admins, each in their own language, as what needs a person. */
+  toPeople: (agentId: string, text: (locale: Locale) => string, about: string) => Promise<Sent>;
+  /** Lists an urgent event under "Needs you". */
+  needsPerson?: (event: IntakeEvent, text: string) => void;
+  /** The open page: the same sentence, so what waits is drawn again. */
+  onPage?: (event: IntakeEvent, text: string) => void;
+  localeOf: (chatKey: string) => Locale;
+  nameOf: (agentId: string) => string;
+  now?: () => Date;
+  log?: (line: string) => void;
+}
+
+const cut = (text: string, n = SUBJECT_CHARS): string => { const flat = text.replace(/\s+/g, " ").trim(); return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat; };
+
+export class EventIntake {
+  private readonly events = new Map<string, EventRecord>();
+  /** Channel events whose own turn is still being answered: their forks are not judged until it is over. */
+  private readonly answering = new Set<string>();
+  /** One settle at a time per event, so a result is delivered once. */
+  private readonly settling = new Map<string, Promise<void>>();
+  private lines = 0;
+
+  constructor(private readonly deps: EventIntakeDeps) {
+    if (deps.path !== undefined && existsSync(deps.path)) {
+      for (const text of readFileSync(deps.path, "utf8").split("\n")) {
+        if (text.trim() === "") continue;
+        this.lines += 1;
+        try { this.apply(JSON.parse(text) as Line); } catch { /* a torn line: one step lost, the event stays */ }
+      }
+    }
+  }
+
+  private now(): string { return (this.deps.now?.() ?? new Date()).toISOString(); }
+
+  /**
+   * The one way in. Writes the event down; an urgent one is raised. `work` is the agent's own work on it, when the
+   * source started some — a routine's run — and is what "until the urgent work is over" means.
+   */
+  take(input: EventInput, work?: Promise<unknown>): IntakeEvent {
+    const { refused, carried, listed, ...rest } = input;
+    const event: IntakeEvent = { ...rest, id: `ev-${randomUUID().slice(0, 12)}`, at: this.now(), subject: cut(input.subject), urgency: input.urgency ?? "normal" };
+    this.write({ e: "received", ...event });
+    if (event.urgency === "urgent") {
+      void this.raise(event, { ...(work !== undefined ? { work } : {}), ...(refused !== undefined ? { refused } : {}), ...(carried === true ? { carried } : {}), ...(listed === true ? { listed } : {}) })
+        .catch(error => this.deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    if (refused !== undefined) this.step(event.id, "refused", { detail: refused });
+    else if (carried === true) this.step(event.id, "reported");
+    else if (work !== undefined) void work.then(() => this.step(event.id, "answered"), error => this.step(event.id, "failed", { detail: error instanceof Error ? error.message : String(error) }));
+    // What a routine found and reports to no chat is on its own run list, as it was: recorded here, said to nobody.
+    else if (event.source !== "channel" && event.urgency !== "urgent") this.step(event.id, "reported", { detail: "on the routine's run list; it reports to no chat" });
+    return event;
+  }
+
+  /**
+   * A message somebody sent the agent, around the turn that answers it. What the turn says goes back by the door as
+   * before. If it left work in the background, the event stays open and the host owes its result to the same place;
+   * a turn that started such work and said nothing is given the host's own acknowledgement to send.
+   */
+  async answer<Reply extends string | object>(input: Omit<EventInput, "source">, turn: () => Promise<Reply>): Promise<Reply | string> {
+    const event = this.take({ ...input, source: "channel" });
+    this.answering.add(event.id);
+    let reply: Reply;
+    try {
+      reply = await turn();
+    } catch (error) {
+      this.answering.delete(event.id);
+      this.step(event.id, "failed", { detail: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    this.answering.delete(event.id);
+    const record = this.events.get(event.id)!;
+    const running = this.judge(record), pending = Object.keys(record.forks).filter(id => record.forks[id] === "pending");
+    if (pending.length === 0) {
+      this.step(event.id, typeof reply === "string" ? "answered" : "silent");
+      return reply;
+    }
+    this.step(event.id, "accepted", { forks: pending });
+    // After the door has taken the acknowledgement: a fork that already landed must not overtake it.
+    if (pending.length > running.length) setImmediate(() => void this.settle(event.id));
+    if (typeof reply === "string" && reply.trim() !== "") return reply;
+    return input.replyTo !== undefined ? tr("event.accepted", this.deps.localeOf(input.replyTo), { agent: this.deps.nameOf(event.agentId) }) : reply;
+  }
+
+  /** A fork's life, as fork-events.ts tells it: one started in an open event's conversation is that event's, and one that ended owes its result. */
+  forkEvent(step: { event: string; id: string }, fork: ForkSeen): void {
+    if (step.event === "fork.spawned") {
+      const event = [...this.events.values()].findLast(row => row.open && row.source === "channel" && row.agentId === fork.agentId && row.conversation === fork.parent);
+      if (event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
+      return;
+    }
+    if (step.event !== "fork.merged" && step.event !== "fork.dropped" && step.event !== "fork.cancelled") return;
+    const event = [...this.events.values()].find(row => row.open && row.forks[fork.id] === "pending");
+    if (event !== undefined && !this.answering.has(event.id)) void this.settle(event.id);
+  }
+
+  /**
+   * After a restart: every open event is looked at again. A fork the restart dropped is said to the asker as lost, a
+   * result that landed while nobody was delivering is delivered, and an event whose own turn was cut off by the
+   * restart is closed — its reply is the door's to recover (deliveries.ts), not a second answer from here.
+   */
+  async recover(): Promise<void> {
+    for (const event of [...this.events.values()].filter(row => row.open)) {
+      if (event.source !== "channel") { this.step(event.id, "failed", { detail: "the host restarted before it was over" }); continue; }
+      if (event.steps.every(step => step.how !== "accepted")) {
+        this.judge(event);
+        if (Object.values(event.forks).every(state => state === "settled")) { this.step(event.id, "answered", { detail: "its turn ended with a restart" }); continue; }
+        this.step(event.id, "accepted", { forks: Object.keys(event.forks).filter(id => event.forks[id] === "pending") });
+      }
+      await this.settle(event.id).catch(error => this.deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`));
+    }
+  }
+
+  /** The ledger: every event still known and how it was handled, newest last. */
+  list(): EventRecord[] { return [...this.events.values()]; }
+  get(id: string): EventRecord | undefined { return this.events.get(id); }
+
+  /** The chat an agent's conversation answers to, as the last message taken from it said. */
+  chatOf(agentId: string, conversation: string): string | undefined {
+    return [...this.events.values()].findLast(row => row.source === "channel" && row.agentId === agentId && row.conversation === conversation)?.replyTo;
+  }
+
+  /** Whether an urgent event may cut off the turn in flight in this conversation. The bus adds its own rule: never a turn a person opened. */
+  mayCutOff(event: Pick<IntakeEvent, "agentId" | "conversation">, conversation: string): boolean {
+    if (conversation === event.conversation || this.deps.parked(event.agentId, conversation)) return false;
+    if (isRoutineConversation(conversation)) return true;
+    if (!isForkChild(conversation)) return false;
+    // A fork is background work once the turn that started it is over; while that turn runs, the fork is part of it.
+    const fork = this.deps.forks(event.agentId).find(row => row.child === conversation);
+    return fork !== undefined && !this.deps.bus.isActive(event.agentId, fork.parent);
+  }
+
+  /**
+   * The third way: the event takes the agent's attention, and the person's. Background work makes way for the work the
+   * event started; the person is told now, past the quiet window and the daily allowance, and it is listed under "Needs
+   * you" — unless the source says it and lists it itself (`carried`, `listed`). A person the agent is answering
+   * elsewhere keeps their turn and is told why the agent is also busy.
+   */
+  private async raise(event: IntakeEvent, with_: { work?: Promise<unknown>; refused?: string; carried?: true; listed?: true }): Promise<void> {
+    const { deps } = this, who = deps.nameOf(event.agentId), what = event.routine?.name ?? who;
+    // Nothing is cut off for an event the agent starts no work on: there is nothing to make way for.
+    const stopped = with_.work === undefined ? [] : deps.bus.supersede(event.agentId, conversation => this.mayCutOff(event, conversation), with_.work.catch(() => {}));
+    const answering = with_.work === undefined ? [] : deps.bus.personTurnsOf(event.agentId).filter(conversation => conversation !== event.conversation);
+    const detail = [stopped.length > 0 ? `cut off: ${stopped.join(", ")}` : "", answering.length > 0 ? `left running for a person: ${answering.join(", ")}` : ""].filter(Boolean).join("; ");
+    // An event nothing else will close — nothing started, refused or reported for it — is over once it is said.
+    this.step(event.id, "raised", { detail }, with_.work === undefined && with_.refused === undefined && with_.carried !== true);
+    const key = with_.refused !== undefined ? "event.urgent.refused" : with_.work !== undefined ? "event.urgent" : "event.urgent.said";
+    const text = (locale: Locale): string => tr(key, locale, { what, agent: who, subject: event.subject, reason: with_.refused ?? "" });
+    const about = `urgent event: ${event.routine?.slug ?? event.source}`;
+    if (with_.listed !== true) {
+      try { deps.needsPerson?.(event, text("en")); deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    if (with_.carried !== true) {
+      const sent = await (event.replyTo !== undefined ? deps.toChat(event.replyTo, text(deps.localeOf(event.replyTo)), { agentId: event.agentId, urgent: true, about }) : deps.toPeople(event.agentId, text, about))
+        .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
+      if (!sent.delivered) deps.log?.(`event ${event.id}: urgent, and nobody was told (${sent.why ?? "no reason given"})`);
+    }
+    for (const chat of new Set(answering.map(conversation => this.chatOf(event.agentId, conversation)))) {
+      if (chat === undefined || chat === event.replyTo) continue;
+      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { what, agent: who, subject: event.subject });
+      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about }).catch(() => undefined);
+    }
+  }
+
+  /** Which of an event's forks are still at work. One that ended inside the answering turn — joined, its findings in the reply — owes nothing. */
+  private judge(event: EventRecord): string[] {
+    const forks = this.deps.forks(event.agentId), running: string[] = [];
+    for (const id of Object.keys(event.forks)) {
+      if (event.forks[id] !== "pending") continue;
+      const fork = forks.find(row => row.id === id);
+      if (fork !== undefined && (fork.status === "running" || fork.status === "waiting")) { running.push(id); continue; }
+      if (fork === undefined || (fork.status !== "dropped" && this.wakeTurns(event, id).length === 0)) this.write({ e: "fork", id: event.id, fork: id, state: "settled", at: this.now() });
+    }
+    return running;
+  }
+
+  /** The messages that told the agent about a fork after the turn that started it: its findings arriving late, or word that it was dropped. */
+  private wakeTurns(event: EventRecord, forkId: string): string[] {
+    const tag = forkTag(forkId);
+    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; text?: string; causedBy?: readonly string[] }[])
+      .filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes(tag) && !(event.messageId !== undefined && entry.causedBy?.includes(event.messageId)))
+      .flatMap(entry => entry.causedBy ?? []);
+  }
+
+  /** Delivers what an event's finished forks came to, each once, to where the event came from. */
+  private settle(id: string): Promise<void> {
+    const run = (this.settling.get(id) ?? Promise.resolve()).then(() => this.settleNow(id)).catch(error => this.deps.log?.(`event ${id}: ${error instanceof Error ? error.message : String(error)}`));
+    this.settling.set(id, run);
+    return run;
+  }
+
+  private async settleNow(id: string): Promise<void> {
+    const event = this.events.get(id), { deps } = this;
+    if (event === undefined || !event.open) return;
+    const who = deps.nameOf(event.agentId);
+    const send = (text: string, about: string): Promise<Sent> =>
+      (event.replyTo !== undefined ? deps.toChat(event.replyTo, text, { agentId: event.agentId, owed: true, about }) : deps.toPeople(event.agentId, () => text, about))
+        .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
+    const locale = event.replyTo !== undefined ? deps.localeOf(event.replyTo) : "en";
+    for (const forkId of Object.keys(event.forks)) {
+      if (event.forks[forkId] !== "pending") continue;
+      const fork = deps.forks(event.agentId).find(row => row.id === forkId);
+      if (fork !== undefined && (fork.status === "running" || fork.status === "waiting")) continue;
+      const dropped = fork === undefined || fork.status === "dropped";
+      // Said before the agent's own turn on it: the fact is the host's, whatever the agent then makes of it.
+      if (dropped && !event.steps.some(step => step.how === "lost" && step.forks?.includes(forkId))) {
+        const sent = await send(tr("event.lost", locale, { agent: who, subject: event.subject }), `lost work: ${event.id}`);
+        if (!sent.delivered) { deps.log?.(`event ${id}: its work was lost and the asker could not be told (${sent.why ?? "no reason given"}); kept for the next start`); continue; }
+        this.step(id, "lost", { forks: [forkId] }, false);
+      }
+      // What the agent says of the findings is the result: wait for the turn they opened.
+      await deps.settleIn(event.agentId, event.conversation);
+      const wake = this.wakeTurns(event, forkId);
+      // The agent carried the result to the chat by its own hand in that turn: delivered, and not said twice.
+      if (wake.some(messageId => deps.toldIn?.(event.agentId, messageId, event.conversation) === true)) {
+        this.step(id, "delivered", { forks: [forkId], detail: "the agent told the chat itself" }, false);
+        this.write({ e: "fork", id, fork: forkId, state: "settled", at: this.now() });
+        continue;
+      }
+      const said = wake.map(messageId => deps.replyFor(event.agentId, messageId, event.conversation).trim()).filter(Boolean).join("\n\n");
+      const fallback = (): string => {
+        if (dropped || fork === undefined || fork.status === "cancelled") return "";
+        const said = deps.readTranscript(event.agentId, fork.child) as { role?: string; kind?: string; text?: string }[];
+        return readHandoff(said.findLast(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")?.text ?? "").body.trim();
+      };
+      const result = said !== "" ? said : fallback();
+      if (result !== "") {
+        const sent = await send(result, `result: ${event.id}`);
+        if (!sent.delivered) { deps.log?.(`event ${id}: its result did not reach ${event.replyTo ?? "anybody"} (${sent.why ?? "no reason given"}); kept for the next start`); continue; }
+        this.step(id, "delivered", { forks: [forkId] }, false);
+      }
+      this.write({ e: "fork", id, fork: forkId, state: "settled", at: this.now() });
+    }
+    // Work the agent started while reading those findings is this event's too, and keeps it open.
+    if (Object.values(event.forks).every(state => state === "settled")) {
+      const last = event.steps.findLast(step => step.how === "delivered" || step.how === "lost");
+      this.step(id, last?.how ?? "answered", { detail: last === undefined ? "its background work ended with nothing to deliver" : "all of its background work is accounted for" }, true);
+    }
+  }
+
+  private step(id: string, how: Disposition, more: { detail?: string; forks?: string[] } = {}, closes = CLOSING.includes(how)): void {
+    const event = this.events.get(id);
+    if (event === undefined || !event.open) return;
+    const detail = more.detail !== undefined && more.detail !== "" ? { detail: cut(more.detail) } : {};
+    this.write({ e: "step", id, how, at: this.now(), ...detail, ...(more.forks !== undefined ? { forks: more.forks } : {}), ...(closes ? { closes: true as const } : {}) });
+  }
+
+  private apply(line: Line): void {
+    if (line.e === "received") { const { e: _e, ...event } = line; this.events.set(event.id, { ...event, steps: [], forks: {}, open: true }); return; }
+    const event = this.events.get(line.id);
+    if (event === undefined) return;
+    if (line.e === "fork") { event.forks[line.fork] = line.state; return; }
+    const { e: _e, id: _id, ...step } = line;
+    event.steps.push(step);
+    if (step.closes === true) event.open = false;
+  }
+
+  private write(line: Line): void {
+    this.apply(line);
+    if (this.deps.path === undefined) return;
+    try {
+      mkdirSync(dirname(this.deps.path), { recursive: true });
+      appendLine(this.deps.path, JSON.stringify(line));
+      this.lines += 1;
+      if (this.lines > COMPACT_AT) this.compact();
+    } catch (error) {
+      this.deps.log?.(`events: cannot write ${this.deps.path} (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+
+  /** Keeps every open event and the newest closed ones, each whole: a step without its event would be unreadable. */
+  private compact(): void {
+    const all = [...this.events.values()], closed = all.filter(event => !event.open).slice(-KEEP_CLOSED);
+    const kept = all.filter(event => event.open || closed.includes(event));
+    this.events.clear();
+    const lines: string[] = [];
+    for (const { steps, forks, open, ...event } of kept) {
+      this.events.set(event.id, { ...event, steps, forks, open });
+      lines.push(JSON.stringify({ e: "received", ...event }));
+      for (const [fork, state] of Object.entries(forks)) lines.push(JSON.stringify({ e: "fork", id: event.id, fork, state, at: event.at }));
+      for (const step of steps) lines.push(JSON.stringify({ e: "step", id: event.id, ...step }));
+    }
+    const temp = `${this.deps.path!}.${process.pid}.tmp`;
+    writeFileSync(temp, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");
+    renameSync(temp, this.deps.path!);
+    this.lines = lines.length;
+  }
+}
+
+/** A channel message through the intake when the host has one, and straight to its turn when it has none (a test, a host with no doors yet). */
+export function answerEvent<Reply extends string | object>(intake: Pick<EventIntake, "answer"> | undefined, input: Omit<EventInput, "source">, turn: () => Promise<Reply>): Promise<Reply | string> {
+  return intake === undefined ? turn() : intake.answer(input, turn);
+}

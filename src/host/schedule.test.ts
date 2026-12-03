@@ -7,6 +7,7 @@
  */
 
 import { test } from "node:test";
+import { SUPERSEDED } from "./event-urgency.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1137,6 +1138,45 @@ test("windows that passed while the host was not running are written down once a
     assert.deepEqual(await tick(scheduler), []);
     assert.deepEqual(await tick(make()), []);
     assert.equal(missed("watch").length + missed("daily").length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// INV-2643. A second alert to a routine that was still handling the first was refused as "already running", and a
+// routine an urgent event stopped was written down as having failed: three alerts and the monitor was paused.
+test("an urgent call to a routine that is still running takes its place instead of being refused; an ordinary one is refused as before; a run that made way is not a failure", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "webhook-urgent-"));
+  try {
+    const alert = { slug: "disk-alert", name: "Disk alert", path: "/p", webhook: true, urgency: "urgent" }, plain = { slug: "intake", name: "Intake", path: "/p", webhook: true };
+    const stops = new Map<string, () => void>(), events: { source: string; slug: string; subject: string; refused?: string; work: boolean }[] = [], ended: string[] = [];
+    let runs = 0;
+    const scheduler = new Scheduler({
+      due: async () => [], hooked: async () => [alert, plain], defaultAgent: () => "ada", path: join(dir, "schedules.jsonl"), log: () => {},
+      // A run goes on until it is stopped; one stopped for an urgent event says so, as a routine's run does (routine-run.ts).
+      run: (_agent, _prompt, _deliver, slug) => new Promise(resolve => {
+        runs += 1;
+        stops.set(slug!, () => resolve({ result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" }));
+      }),
+      finished: skill => { ended.push(skill.slug); },
+    });
+    scheduler.intake = (event, work) => { events.push({ source: event.source, slug: event.skill.slug, subject: event.subject, ...(event.refused !== undefined ? { refused: event.refused } : {}), work: work !== undefined }); };
+    scheduler.makeWay = (_agent, slug) => { stops.get(slug)?.(); };
+
+    assert.deepEqual(await scheduler.fireWebhook("intake", "first"), { ok: true });
+    const second = await scheduler.fireWebhook("intake", "second");
+    assert.match(!second.ok ? second.reason : "", /Intake is already running/, "an ordinary routine does not make way for itself");
+
+    for (let call = 0; call < 4; call++) assert.deepEqual(await scheduler.fireWebhook("disk-alert", `db-1 at 9${call}%`), { ok: true }, "each alert is taken");
+    assert.equal(runs, 5, "one run of the ordinary routine, and one for every alert");
+    const made = scheduler.runs("disk-alert").filter(run => run.outcome !== "running");
+    assert.deepEqual(made.map(run => run.code), [SUPERSEDED, SUPERSEDED, SUPERSEDED], "the three runs that made way say so");
+    assert.equal(scheduler.holds.holdOf("disk-alert"), undefined, "three in a row do not pause the routine");
+    assert.deepEqual(ended, [], "and none is an entry on the exception list");
+    assert.deepEqual(events.map(event => [event.source, event.slug, event.subject, event.work]), [
+      ["webhook", "intake", "first", true],
+      ...[0, 1, 2, 3].map(call => ["webhook", "disk-alert", `db-1 at 9${call}%`, true]),
+    ], "every call that started work went through the one intake; the refused second press did not start any");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

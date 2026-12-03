@@ -1,0 +1,112 @@
+<!-- doc: 118-event-intake
+     title: The event intake as built: three ways an event is handled, and what an urgent one may cut off
+     family: decision
+     status: current
+     updated: 2026-12-04
+-->
+
+# The event intake as built: three ways an event is handled, and what an urgent one may cut off
+
+2026-12-04 (INV-2643). [docs/117](117-unattended-work.md) §3.3 decided that a question in a chat,
+a call to a routine's URL, a message a listener matches and what a routine finds are one thing —
+an event — handled one of three ways. This records what was built for it, the choices §3.3 left
+open, and what was left out. The code is `src/host/event-intake.ts`; its header is the short form
+of this page.
+
+## 1. One function, one ledger
+
+Every source calls `EventIntake.take`. An event has a source, a subject, the conversation the
+agent's work on it happens in, where an answer goes (a chat or a thread key; absent, the agent's
+own person, else the admins) and an urgency. Each is a line in `events.jsonl`, and so is every
+step of how it was handled: `answered`, `silent`, `accepted`, `delivered`, `lost`, `raised`,
+`refused`, `reported`, `failed`. The file keeps every open event and the newest closed ones.
+
+| Source | Where it is taken | Urgency |
+| --- | --- | --- |
+| A message to the agent in a chat | the chat door's `ask` (`answerEvent`) | normal |
+| A call to a routine's URL | `Scheduler.fireWebhook` | the routine's |
+| A message a listener matched | `Scheduler.heard` | the routine's |
+| What a scheduled run reported | after the run, from what its report carried | the routine's |
+| A routine that stopped running | the stall notice (`routine-notices.ts`) | urgent only when the routine's is |
+
+A new source is another caller of `take`. Reading a chat's un-addressed lines with a cursor the
+host keeps (§3.3's fourth adapter) is not built.
+
+## 2. Which of the three is not a judgment call
+
+§3.3 says "decided by a rule where one exists and by a cheap judgment where none does". No second
+model call was built, because none was needed to get the three outcomes:
+
+- **Urgent is declared.** `urgency: urgent` in the routine's file, read in one place
+  (`urgencyOf`, `event-urgency.ts`). A message from a person is never urgent in this sense: it
+  already opens a turn that waits for nothing.
+- **Answered now or taken to the background is what the answering turn does.** The agent answers,
+  or forks with `background` and ends its turn. The host observes which (the fork record's events)
+  and writes the disposition; it does not predict it.
+
+Rules an administrator writes about which events are urgent (`rules.ts`), and urgency a caller
+states per call, are not built.
+
+**Only a person makes a routine urgent.** Urgency lifts two host-enforced limits — the daily
+allowance of unprompted messages and the quiet window ([docs/101](101-speaking-unprompted.md)) —
+and stops other work. An agent's write that adds the line loses it (`routine-written.ts`).
+
+## 3. Taken to the background: the host delivers
+
+A fork started while a chat's event is being answered is that event's. When the answering turn
+ends with such a fork still at work the event is `accepted`: what the turn said is the
+acknowledgement, and a turn that said nothing is given the host's own sentence to send. When the
+fork's findings reach the agent, what the agent says of them in that turn is the result, and the
+host sends it to the event's chat or thread as something owed: not counted against any allowance,
+not kept waiting for a quiet conversation. A turn that says nothing falls back to the fork's own
+findings.
+
+Where to deliver is in the ledger, so a restart keeps it. A new process looks at every open event
+(`recover`): a result that landed while nobody was delivering is delivered; a fork the restart
+dropped (docs/32 §1) is said to the asker as lost, by the host, before the agent's own turn on the
+dropped fork — whose reply is delivered too. A fork still running across a restart does not exist:
+the sweep drops it, and that is the lost case.
+
+## 4. Raised: what makes way, and what never does
+
+An urgent event that starts work — a run of its routine — takes the agent's attention until that
+work ends. The rules are `EventIntake.mayCutOff` and `AgentBus.supersede`:
+
+**Cut off**
+
+- a routine's run in its own conversation. It ends at its next round, is written down with
+  `superseded_by_urgent`, is not counted toward the failure streak or the exception list, and runs
+  at its next window;
+- a fork whose parent turn is over (background work). It is held, not read (`urgent-hold.ts`): its
+  record says it is waiting on the urgent event, and when the urgent work ends it is told what
+  happened and goes on in the same conversation, reporting once;
+- the same routine's own run in flight, when a second urgent event for that routine arrives: the
+  run in flight makes way instead of the event being refused as "already running".
+
+**Never cut off**
+
+- a turn a person opened, in any conversation. The bus refuses whatever was selected — the rule a
+  priority message already keeps. A person being answered in a chat is told that the agent is also
+  handling something urgent;
+- a fork whose parent turn is still running: it is part of that turn;
+- a conversation waiting on a person's approval or answer. The policy gate does not say which turn
+  an approval belongs to, so while any approval of the agent's is unanswered nothing of that
+  agent's is cut off;
+- the event's own conversation; a main conversation; a chat's conversation.
+
+An event that starts no work — a refused call, a stall — cuts nothing off.
+
+The person is told when the event arrives, not when the agent has finished: in the routine's chat,
+else to the agent's own person, else the admins; counted as what needs a person and never held. The
+routine's own report is exempt the same way. The event is one entry under "Needs you", first in the
+list, open until a person dismisses it; a second event of the same routine updates that entry.
+An agent that could not take the event (paused, or the routine's own conversation is waiting on a
+person) leaves it refused, and the person is told that.
+
+## 5. Left out
+
+- A model's judgment of urgency, administrators' rules, and urgency stated per call.
+- A switch for urgency on the Automations page: it is a line in the file.
+- Holding back routine windows that come due while urgent work is in progress: they start beside it.
+- The week-long scenario of docs/117 §5 as one episode. Its three intake assertions are each a
+  scenario in `event-intake-scenario.test.ts`.

@@ -692,6 +692,27 @@ export class AgentBus {
     return this.resourcePause(agentId) ?? (this.registry.has(agentId) ? readPause(this.registry.dirFor(agentId)) : undefined);
   }
 
+  /** Conversations an urgent event cut off, by workerKey, each until that event's own work is over (host/event-intake.ts, INV-2643). */
+  private readonly cutOff = new Map<string, Promise<unknown>>();
+  /** An urgent event takes this agent's attention: the turns in flight the caller selects are stopped, and stay cut off until `until` settles. Never a turn a person opened. */
+  supersede(agentId: string, select: (conversation: string) => boolean, until: Promise<unknown>): string[] {
+    const stopped: string[] = [];
+    for (const [key, running] of this.active) {
+      const conversation = running.conversation ?? key.slice(key.indexOf("\0") + 1);
+      if (agentOfKey(key) !== agentId || running.userDriven || !select(conversation)) continue;
+      this.cutOff.set(key, until);
+      void until.then(() => { if (this.cutOff.get(key) === until) this.cutOff.delete(key); });
+      this.onEvent({ type: "turn_interrupted", agentId, conversation, ...(running.turnId ? { turnId: running.turnId } : {}), reason: "urgent_event" });
+      running.controller.abort();
+      stopped.push(conversation);
+    }
+    return stopped;
+  }
+  /** What a conversation an urgent event cut off waits on before it goes on; undefined when none did. */
+  cutOffUntil(agentId: string, conversation: string): Promise<unknown> | undefined { return this.cutOff.get(workerKey(agentId, conversation)); }
+  /** The conversations where a person's own turn is in flight: what an urgent event leaves alone. */
+  personTurnsOf(agentId: string): string[] { return this.activeConversationsOf(agentId).filter(conversation => this.active.get(workerKey(agentId, conversation))?.userDriven === true); }
+
   /** How many turns are in flight across every agent (INV-1538). */
   activeCount(): number {
     return this.active.size;

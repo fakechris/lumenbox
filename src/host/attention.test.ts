@@ -198,6 +198,22 @@ test("an approval item carries the task's level and the agent's labelled case; a
   assert.match(out.mine.find(item => item.kind === "question")!.detail, /· Ada leans to: the work account$/);
 });
 
+test("an urgent event leads what needs a person, ahead of a question with a deadline, and so does the stall of an urgent routine (INV-2643)", () => {
+  const skip = { name: "Disk watch", code: "member_paused", count: 2, since: "2026-12-03T04:00:00.000Z", reason: "Ada is paused" };
+  const { mine } = attentionFor({
+    principalId: "", identities: [], all: true, tasks: [], nameOf: id => (id === "ada" ? "Ada" : id),
+    questions: [{ id: "q1", agentId: "ada", agentName: "Ada", conversation: "main", question: "Which account?", askedAt: "2026-12-03T04:00:00.000Z", expiresAt: "2026-12-03T05:00:00.000Z" }] as never,
+    routinesStalled: [{ id: "x1", subject: "queue-check", agent: "ada", skip: { ...skip, name: "Queue check" } }, { id: "x2", subject: "disk-watch", agent: "ada", skip, urgent: true }],
+    urgentEvents: [{ id: "x3", reason: "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.", attempt: 2, agent: "ada" }],
+  });
+  assert.deepEqual(mine.map(item => [item.ref, item.urgent]).slice(0, 2).sort(), [["x2", true], ["x3", true]], "both urgent items come before everything else");
+  assert.deepEqual(mine.slice(2).map(item => item.urgent), mine.slice(2).map(() => undefined), "and nothing else is marked");
+  const event = mine.find(item => item.ref === "x3")!;
+  assert.equal(event.title, "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.");
+  assert.match(event.detail, /^2 such events since this was last dismissed; this is the latest\. Dismiss it once you have seen it\.$/);
+  assert.deepEqual([event.kind, event.agentId, event.with], ["exception", "ada", "Ada"], "it is dismissed where a handed failure is");
+});
+
 test("a routine the host paused says what ends it by its cause, and its skipped window is not a second item (INV-2646)", () => {
   const held = (code: string, reason: string) => ({ slug: `r-${code}`, name: code, at: "2026-12-03T04:00:00.000Z", by: "host", code, reason, agentId: "ada" });
   const { mine } = attentionFor({

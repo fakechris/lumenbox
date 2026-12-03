@@ -13,6 +13,7 @@ import { stopAndConfirmJob } from "./job-watch.ts";
 import { formatForkPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
 import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
+import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import {
@@ -598,6 +599,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         });
       }
       await context.bus.runExclusive(context.agent.id, { conversation });
+      // Asked before awaiting, as the pause is below: with neither, the read follows the turn with nothing in between.
+      if (context.bus.cutOffUntil?.(context.agent.id, conversation) !== undefined) await holdThroughUrgent(context, conversation, () => forkId !== undefined && CANCELLED_FORKS.has(forkId));
       if (context.bus.pauseOf?.(context.agent.id) !== undefined) {
         await holdThroughPause(context, conversation, {
           cancelled: () => forkId !== undefined && CANCELLED_FORKS.has(forkId),

@@ -27,6 +27,7 @@
 
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
+import type { Urgency } from "./event-urgency.ts";
 import { IDLE_OWNER } from "./routine-idle.ts";
 import type { RunRecord } from "./routine-runs.ts";
 import { nextFire, type Schedule } from "./schedule-time.ts";
@@ -65,7 +66,7 @@ export interface RoutineStall {
 }
 
 /** A stall with what its routine is called, where it reports, and whether the host paused the routine for it: what a list and a message need. */
-export type NamedStall = RoutineStall & { name: string; deliver?: string; boxId?: string; held?: true };
+export type NamedStall = RoutineStall & { name: string; deliver?: string; boxId?: string; held?: true; urgency?: Urgency };
 /** The part of a stall an entry keeps, whole, so a page can say it in its own language. */
 export type StallFacts = Pick<NamedStall, "name" | "code" | "count" | "since" | "reason" | "card" | "by" | "held">;
 
@@ -227,7 +228,8 @@ export function skippedNote(stall: RoutineStall | undefined): string {
  * Tells a person, once, that a routine has stopped running and what ends it. To the chat the
  * routine reports to; with none, to the agent's own person, else the admins — as something that
  * needs a person (docs/101 §2), so it is counted against the agent's day and never held back.
- * Not retried when it does not land: the entry under "Needs you" is still there.
+ * Not retried when it does not land: the entry under "Needs you" is still there. The stall of a routine
+ * whose file says `urgency: urgent` goes to both, and leads "Needs you" (exceptions.ts).
  */
 export async function explainStall(
   deps: {
@@ -235,6 +237,8 @@ export async function explainStall(
     toChat: (chatKey: string, text: string, agentId?: string) => Promise<{ delivered: boolean; why?: string }>;
     /** The agent's person, or the admins, each in their own language; who was reached. */
     toPeople: (agentId: string | undefined, text: (locale: Locale) => string) => Promise<{ delivered: boolean; why?: string }>;
+    /** An urgent routine's stall was said (INV-2643): the sentence, for the record of events. */
+    raised?: (text: string) => void;
     localeOf: (chatKey: string) => Locale;
     /** The open page, which draws what waits again when the host says something: the same sentence, in its own language. */
     onPage?: (text: (locale: Locale) => string) => void;
@@ -256,4 +260,9 @@ export async function explainStall(
   const sent = await (stall.deliver !== undefined ? deps.toChat(stall.deliver, text(deps.localeOf(stall.deliver)), stall.agent) : deps.toPeople(stall.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${stall.name}: not running (${stall.code}), and nobody was told (${sent.why ?? "no reason given"})`);
+  // A routine that calls its own events urgent (`urgency: urgent`, INV-2643) stopping is one: its agent's person is told as
+  // well as its chat — a monitor that went quiet is theirs to know, whoever reads the room — and it is raised, not just said.
+  if (stall.urgency !== "urgent") return;
+  if (stall.deliver !== undefined) await deps.toPeople(stall.agent, text).catch(() => undefined);
+  deps.raised?.(text("en"));
 }

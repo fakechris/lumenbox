@@ -86,7 +86,9 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     approvals: world.approvals().filter(item => agentOk(item.agentId)),
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
-    exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    // An urgent event waits on a person from the moment it arrives (INV-2643), and leads the list.
+    urgentEvents: world.exceptions().filter(entry => entry.urgent === true && entry.skip === undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A routine's skipped windows wait on a person without anybody handing them over (INV-2646); the host having been down asks for nothing.
     routinesStalled: world.exceptions().flatMap(entry => (entry.skip !== undefined && entry.skip.code !== HOST_DOWN && entry.resolvedAt === undefined && agentOk(entry.agent) ? [{ ...entry, skip: entry.skip }] : [])),
     routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId()))

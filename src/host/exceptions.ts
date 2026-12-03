@@ -71,6 +71,8 @@ export interface ExceptionEntry {
   retriedBy?: string;
   /** A routine's skipped windows as the scheduler counted them (INV-2646), whole, so a page can word it: `attempt` is then how many windows, not how many failures. */
   skip?: StallFacts;
+  /** An urgent event, or the stall of a routine that says its events are urgent (event-intake.ts, INV-2643): first under "Needs you". */
+  urgent?: true;
 }
 
 export interface Failure {
@@ -83,6 +85,8 @@ export interface Failure {
   skip?: StallFacts;
   /** A routine reached its declared end (INV-2654): an entry of its own, never counted on a failure's. */
   ended?: true;
+  /** An urgent event (INV-2643): an entry of its own, which only a person closes; on a stall, the routine's own urgency. */
+  urgent?: true;
 }
 
 type Line =
@@ -95,7 +99,7 @@ const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0,
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
-  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : classifyFailure(failure.reason);
+  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : classifyFailure(failure.reason);
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
 
@@ -143,6 +147,8 @@ export class ExceptionLedger {
    */
   succeeded(match: { kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
     const open = this.list().filter(entry =>
+      // An urgent event is a person's to close: the routine running well afterwards does not take it off the list.
+      (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
     );
@@ -209,6 +215,7 @@ export class ExceptionLedger {
         if (open !== undefined && open.resolvedAt === undefined) {
           Object.assign(open, { attempt: open.attempt + 1, at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
+          if (line.urgent === true) open.urgent = true; else delete open.urgent;
           continue;
         }
         const entry: ExceptionEntry = {
@@ -217,6 +224,7 @@ export class ExceptionLedger {
           ...(line.conversation !== undefined ? { conversation: line.conversation } : {}),
           ...(line.task !== undefined ? { task: line.task } : {}),
           ...(line.skip !== undefined ? { attempt: line.skip.count, skip: line.skip } : {}),
+          ...(line.urgent === true ? { urgent: true as const } : {}),
         };
         episodes.push(entry);
         current.set(line.key, entry);
@@ -248,7 +256,7 @@ export class ExceptionLedger {
       const key = keyOf.get(entry.id)!;
       const failure = { kind: entry.kind, subject: entry.subject, reason: entry.reason, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(entry.conversation !== undefined ? { conversation: entry.conversation } : {}), ...(entry.task !== undefined ? { task: entry.task } : {}) };
       // The count survives as that many failed lines; the first keeps the episode's id. Skipped windows carry their own count: two lines, the first and the latest.
-      const skip = entry.skip !== undefined ? { skip: entry.skip } : {};
+      const skip = { ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}) };
       kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure, ...skip }));
       for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
@@ -325,7 +333,8 @@ export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nam
     }
     const { name, code, count, since, reason, card, by, held } = stall;
     const skip: StallFacts = { name, code, count, since, reason, ...(card !== undefined ? { card } : {}), ...(by !== undefined ? { by } : {}), ...(held === true ? { held } : {}) };
-    ledger.failed({ kind: "routine", subject: stall.slug, ...(stall.agent !== undefined ? { agent: stall.agent } : {}), reason: `${words.title}. ${words.detail}`, skip });
+    const urgent = stall.urgency === "urgent" ? { urgent: true as const } : {};
+    ledger.failed({ kind: "routine", subject: stall.slug, ...(stall.agent !== undefined ? { agent: stall.agent } : {}), reason: `${words.title}. ${words.detail}`, skip, ...urgent });
   } catch (failure) {
     console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops a routine
   }
@@ -418,6 +427,18 @@ export function groupExceptions(entries: readonly ExceptionEntry[], titleOf: (ta
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) => b.open - a.open || Number(b.task !== undefined) - Number(a.task !== undefined));
+}
+
+/**
+ * An urgent event (event-intake.ts, INV-2643): one entry for the routine it came for, carrying the latest one's words and
+ * how many there were, open until a person dismisses it. A stall of an urgent routine is the stall's own entry instead.
+ */
+export function noteUrgentEvent(ledger: ExceptionLedger, event: { agentId: string; source: string; routine?: { slug: string } }, text: string): void {
+  try {
+    ledger.failed({ kind: "routine", subject: event.routine?.slug ?? event.source, agent: event.agentId, reason: text, urgent: true });
+  } catch (failure) {
+    console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops an event
+  }
 }
 
 /**

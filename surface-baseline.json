@@ -1816,6 +1816,7 @@
   "skill/frontmatter/timezone": "key",
   "skill/frontmatter/trigger": "key",
   "skill/frontmatter/until": "key",
+  "skill/frontmatter/urgency": "key",
   "skill/frontmatter/when_idle": "key",
   "template/format/lumenbox-template/1": "imports",
   "webhook/secret/authorization": "header",

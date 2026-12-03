@@ -70,3 +70,24 @@ test("a routine written through the shell is read back after the command and hel
   assert.equal(note.match(/starts in `mode: observe`/g)?.length, 1, "and the command's result says so once");
   assert.equal(await (await shellSkillWrites(box, SKILLS, [])).call(undefined), "", "a command that wrote no skill is told nothing");
 });
+
+test("an agent's write does not make a routine urgent: the line it added is taken out and it is told; a line a person put there is kept (INV-2643)", async () => {
+  const urgencyOf = (content: string) => { const read = skillFrom("price-watch", parseSkillFile(content)); assert.ok("skill" in read, JSON.stringify(read)); return read.skill.urgency; };
+  const born = routineAsWritten(undefined, file("trigger: webhook\nurgency: urgent"));
+  assert.equal(urgencyOf(born.content), undefined, "a new routine cannot arrive urgent by its author's word");
+  assert.equal(modeOf(born.content), "observe", "and it still starts observed");
+  assert.match(born.note ?? "", /took `urgency: urgent` out of the file.*a person sets it/s);
+  assert.match(born.note ?? "", /starts in `mode: observe`/, "both things the host did are said");
+
+  const standing = file("trigger: webhook\nmode: auto");
+  const raised = routineAsWritten(standing, file("trigger: webhook\nmode: auto\nurgency: urgent"));
+  assert.equal(urgencyOf(raised.content), undefined, "nor can a standing one be raised by a rewrite");
+  assert.equal(modeOf(raised.content), "auto");
+
+  const persons = file("trigger: webhook\nmode: auto\nurgency: urgent"), rewritten = file("trigger: webhook\nmode: auto\nurgency: urgent", "Look twice.");
+  assert.deepEqual(routineAsWritten(persons, rewritten), { content: rewritten }, "one a person made urgent stays urgent when the agent rewrites the file");
+
+  const kept = await skillFileAsWritten({ path: `${SKILLS}/price-watch/SKILL.md`, content: file("trigger: webhook\nmode: auto\nurgency: urgent"), skills: SKILLS }, async () => standing);
+  assert.equal(urgencyOf(kept.content), undefined, "through the file tool as well, though the write names its own mode");
+  assert.match(kept.note, /a person sets it/);
+});

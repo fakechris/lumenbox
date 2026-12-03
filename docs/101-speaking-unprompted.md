@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: unprompted-speech
-     updated: 2026-12-03
+     updated: 2026-12-04
 -->
 # 101. Speaking unprompted: what a member says to a person nobody asked it to say
 
@@ -42,6 +42,17 @@ or its chat is waiting on an earlier request — is one of those: it is said onc
 once per skipped window, counted on the agent's day and never held (`routine-stall.ts`, INV-2646).
 It is also what §4.5 calls work that is stuck on the person, so it does not wait for a quiet
 conversation.
+
+An urgent event is another (`event-intake.ts`, INV-2643, [docs/118](118-event-intake.md)): what
+the host says when a routine whose file declares `urgency: urgent` is fired, and that routine's own
+report. Both are counted on the agent's day as what needs a person and never held, and neither
+waits for a quiet conversation. Urgency is declared in the routine's file by a person; an agent's
+write cannot add it (`routine-written.ts`), so the allowance is not something a member can lift
+for itself.
+
+The result of work a person asked for in a chat and the agent took to the background is not
+unprompted at all (§1): it is owed, delivered by the host to the chat that asked, and counted
+nowhere.
 
 ## 3. Whether anybody is there
 
