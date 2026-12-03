@@ -13,6 +13,7 @@ import type { DisplayEntry } from "../transcript.ts";
 import { ChangeLedger } from "./change-ledger.ts";
 import { chatAccess } from "./chat-access.ts";
 import { type ChatAccess, type LiveEvent, conversationIdOf } from "./conversations.ts";
+import { observeExecution } from "../../host/execution-observer.ts";
 import { clientApi } from "./frame.ts";
 import type { DecisionAccess } from "./inbox.ts";
 
@@ -83,8 +84,11 @@ test("the page's events become a conversation's live stream and its change recor
   ownerTurn = { turnId: firstTurnId, state: "running" };
   chat.live({ type: "turn_started", agentId: "a2", conversation: "main", turnId: firstTurnId });
   assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId);
-  chat.live({ type: "text", agentId: "a2", conversation: "main", delta: "Do" });
-  chat.live({ type: "tool_start", agentId: "a2", conversation: "main", tool: "bash", input: { command: "ls -la /secret" }, toolUseId: "tu-1" });
+  const execution = { turnId: "execution-observer-turn", executionId: "execution-1", attempt: 1, workId: "work-1", agentId: "a2", boxId: "b", conversation: "main", contextEpoch: 0 };
+  const observedText = observeExecution({ type: "text", agentId: "a2", agentName: "Writer", delta: "Do" }, execution);
+  assert.equal(observedText.turnId, execution.turnId);
+  chat.live(observedText);
+  chat.live(observeExecution({ type: "tool_start", agentId: "a2", agentName: "Writer", tool: "bash", input: { command: "ls -la /secret" }, toolUseId: "tu-1" }, execution));
   assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId, "intermediate stream and durable activity keeps the same turn id");
   chat.live({ type: "turn_failed", agentId: "a2" });
   assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId, "a desktop tool error without owner identity is not a terminal turn event");

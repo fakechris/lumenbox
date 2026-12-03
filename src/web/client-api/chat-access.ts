@@ -96,7 +96,10 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
       if (!last.has(conversationIdOf(agentId, conversation))) noteOne(key, false);
       dirty.add(key);
     }
-    const turnId = typeof event.turnId === "string" ? event.turnId : world.currentTurn(agentId, conversation)?.turnId;
+    const ownerTurnId = world.currentTurn(agentId, conversation)?.turnId;
+    const turnId = event.type === "text" || event.type === "tool_start" || event.type === "tool_end"
+      ? ownerTurnId
+      : typeof event.turnId === "string" ? event.turnId : ownerTurnId;
     if (event.type === "turn_started") {
       tell(agentId, conversation, { kind: "turn", state: "started", ...(turnId ? { turnId } : {}) });
     }
