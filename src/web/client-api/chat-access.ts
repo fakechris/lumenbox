@@ -58,7 +58,7 @@ export function recordSent(messages: Pick<Messages, "admitted">, entry: SentReco
 }
 
 /** The page's events this reads; any other is passed by. */
-type PageEvent = { type: string; agentId?: string; conversation?: string; turnId?: unknown; delta?: unknown; tool?: unknown; input?: unknown; toolUseId?: unknown; isError?: unknown; messageId?: unknown };
+type PageEvent = { type: string; agentId?: string; conversation?: string; turnId?: unknown; outcome?: unknown; delta?: unknown; tool?: unknown; input?: unknown; toolUseId?: unknown; isError?: unknown; messageId?: unknown };
 
 const NOTE_MS = 2_000;
 /** Events after which a conversation's record may have grown. */
@@ -103,7 +103,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     if (event.type === "turn_started") {
       tell(agentId, conversation, { kind: "turn", state: "started", ...(turnId ? { turnId } : {}) });
     }
-    else if (event.type === "turn_finished" || event.type === "aborted") {
+    else if ((event.type === "turn_finished" && event.outcome !== "failed") || event.type === "aborted") {
       tell(agentId, conversation, { kind: "turn", state: event.type === "aborted" ? "stopped" : "ended", ...(turnId ? { turnId } : {}) });
     }
     else if (event.type === "text" && typeof event.delta === "string") {

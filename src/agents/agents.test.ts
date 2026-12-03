@@ -835,6 +835,9 @@ test("two conversations of one agent run concurrently, not one after the other",
     const failure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_failed" }> => event.type === "turn_failed");
     assert.ok(failure?.turnId, "the failed turn carries its owner ID");
     assert.equal(failure.conversation, "main", "the failure names its actual conversation");
+    const finishedFailure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
+    assert.equal(finishedFailure?.turnId, failure.turnId);
+    assert.equal(finishedFailure?.outcome, "failed", "finish still frees the worker while identifying its terminal outcome");
     assert.equal(failingBus.currentTurn(ada.id, "main"), null);
     const stillRunning = failingBus.currentTurn(ada.id, "telegram-1");
     assert.ok(stillRunning?.turnId);

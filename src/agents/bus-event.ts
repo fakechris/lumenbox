@@ -21,7 +21,7 @@ export type BusEvent =
       text: string;
     }
   | { type: "turn_started"; agentId: string; conversation: string; turnId: string; inboundCount: number }
-  | { type: "turn_finished"; agentId: string; conversation?: string; turnId?: string }
+  | { type: "turn_finished"; agentId: string; conversation?: string; turnId?: string; outcome?: "failed" }
   | { type: "steered"; agentId: string; conversation: string; messageIds: string[] }
   | {
       type: "turn_failed";

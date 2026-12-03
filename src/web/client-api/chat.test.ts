@@ -164,6 +164,8 @@ test("a failure or interruption ends only its owner conversation turn identity",
   const unwatchPeer = chat.access.watch("a2", "peer-thread", event => peerEvents.push(event));
 
   activeTurns.delete("main");
+  chat.live({ type: "turn_finished", agentId: "a2", conversation: "main", turnId: mainTurnId, outcome: "failed" });
+  assert.deepEqual(mainEvents, [], "a failed finish preserves Bus cleanup without publishing a successful terminal event");
   chat.live({ type: "turn_failed", agentId: "a2", conversation: "main", turnId: mainTurnId });
   assert.equal(chat.access.activeTurnId("a2", "main"), null);
   assert.equal(chat.access.activeTurnId("a2", "peer-thread"), peerTurnId);

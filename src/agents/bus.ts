@@ -833,7 +833,7 @@ export class AgentBus {
       let inbound: InboundMessage[] = [];
       let executionConversation = conversation;
       let turnId: string | undefined;
-      let started = false;
+      let started = false, failed = false;
       try {
         // Drain inside the exclusive section, so messages that arrived while we
         // were queued are picked up by this turn instead of spawning another —
@@ -878,6 +878,7 @@ export class AgentBus {
           if (spent.length > 0) this.notifySenders(agent, spent, error); // only what will not be tried again
           return;
         }
+        failed = true;
         const activeTurn = this.active.get(key);
         options.onFailure?.({ conversation: executionConversation, ...(activeTurn?.turnId ? { turnId: activeTurn.turnId } : {}) });
         // The senders are told. Their acknowledgement said the message would be delivered, and it
@@ -891,7 +892,7 @@ export class AgentBus {
         }
         // After the active flag is cleared, not before (INV-770): "finished" is read by the goal
         // loop as "this conversation is free", and it used to fire while the turn still held it.
-        if (started && turnId !== undefined) this.onEvent({ type: "turn_finished", agentId, conversation: executionConversation, turnId });
+        if (started && turnId !== undefined) this.onEvent({ type: "turn_finished", agentId, conversation: executionConversation, turnId, ...(failed ? { outcome: "failed" } : {}) });
       }
     })();
 
