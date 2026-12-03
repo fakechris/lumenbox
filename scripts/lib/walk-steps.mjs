@@ -1469,6 +1469,120 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2676: on 2026-12-03 a record the host had opened itself held a conversation and every routine in it, and the
+    // page had no place it could be opened from: such records were a count on the System page.
+    name: "a record the host opened waits in a conversation: All work leaves it out, System work lists it, and its row opens the panel",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      const held = c.meta.hostWork, progress = () => c.get(`/api/progress?agent=${c.meta.agent}&conversation=${held.conversation}`);
+      c.heldBefore = (await progress()).attention;
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.locator("#work-system").waitFor({ state: "visible", timeout: 5000 });
+      c.heldInDefault = await c.page.locator("#view .row .title", { hasText: held.title }).count();
+      await c.page.locator("#work-system").click();
+      const row = c.page.locator("#view .row", { hasText: held.title });
+      await row.waitFor({ state: "visible", timeout: 10000 });
+      c.heldHint = await c.page.locator("#view-hint").innerText();
+      await row.locator("button.open").click();
+      await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
+      c.heldPanel = await c.page.locator("#panel-inner h3").innerText();
+      c.heldStop = await c.page.locator("#panel-inner .foot button.act-danger").innerText();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.heldBefore?.status === "waiting" && c.heldBefore?.taskId === c.meta.hostWork.id, `the record does not hold its conversation to begin with: ${JSON.stringify(c.heldBefore)}`),
+      ...want(c.heldInDefault === 0, "All work lists the host's own record beside what people asked for"),
+      ...want(inc(c.heldHint, c.t("ui.next.work.systemHint")), `the list does not say what System work is: "${c.heldHint}"`),
+      ...want(c.heldPanel === c.meta.hostWork.title, `its row did not open its panel: "${c.heldPanel}"`),
+      ...want(c.heldStop === c.t("ui.next.act.stop"), `the panel offers no "${c.t("ui.next.act.stop")}": "${c.heldStop}"`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "stopped from its panel in two steps: the record has ended, its conversation is no longer held, and System work no longer lists it",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      const held = c.meta.hostWork, foot = c.page.locator("#panel-inner .foot");
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.locator("#work-system").click();
+      await c.page.locator("#view .row", { hasText: held.title }).locator("button.open").click();
+      await foot.locator("button.act-danger").click();
+      const confirm = foot.locator("button.act-danger", { hasText: c.t("ui.next.act.stopConfirm") });
+      await confirm.waitFor({ state: "visible", timeout: 10000 });
+      c.heldAfterFirst = (await c.get(`/api/tasks/item?task=${held.id}`)).task?.status; // the first press only says what stops
+      c.heldNote = await foot.innerText();
+      await confirm.click();
+      const ended = async () => ["dropped", "done"].includes((await c.get(`/api/tasks/item?task=${held.id}`)).task?.status);
+      await until(c.page, ended, 15000, 200);
+      c.heldEnded = (await c.get(`/api/tasks/item?task=${held.id}`)).task;
+      c.heldAfter = (await c.get(`/api/progress?agent=${c.meta.agent}&conversation=${held.conversation}`)).attention;
+      await c.page.locator("#panel-close").click();
+      await until(c.page, async () => (await c.page.locator("#view .row", { hasText: held.title }).count()) === 0, 10000, 200);
+      c.heldListed = await c.page.locator("#view .row", { hasText: held.title }).count();
+      c.heldEmpty = await c.page.locator("#view").innerText();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.heldAfterFirst !== "dropped" && inc(c.heldNote, c.t("ui.next.panel.stopNote")), `the first press did not stop short and say what stopping means: ${c.heldAfterFirst}, "${c.heldNote}"`),
+      ...want(c.heldEnded?.status === "dropped", `the record did not end: ${JSON.stringify({ status: c.heldEnded?.status, work: c.heldEnded?.work })}`),
+      ...want(c.heldAfter?.status !== "waiting", `its conversation is still held: ${JSON.stringify(c.heldAfter)}`),
+      ...want(c.heldListed === 0 && inc(c.heldEmpty, c.t("ui.next.work.systemEmpty")), `System work still lists what was stopped: "${c.heldEmpty.slice(0, 200)}"`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-2676: a background run was reachable only from the conversation that sent it; from the work it was sent out for,
+    // nobody could see which runs it had.
+    name: "work that sent out two background runs lists both on its panel; one opens the inspector, which names the work and leads back to it",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const path = `${String((await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`)).root ?? "").replace(/\/+$/, "")}/examples/demo/pair.md`;
+      await c.api("/api/file", { path, base64: Buffer.from("# Synthetic pair report\n").toString("base64") });
+      await c.send(`${c.w.workerPair} ${path}`);
+      await c.idle();
+      // The work the runs were sent out for is the one this conversation was on: the request itself, or what it continued.
+      const sent = () => c.page.evaluate(() => (chat.forks || []).filter(fork => / [AB]$/.test(fork.title)).map(fork => fork.taskId || ""));
+      await until(c.page, async () => (await sent()).filter(Boolean).length === 2, 20000, 200);
+      c.pairWork = (await c.get(`/api/tasks/item?task=${(await sent())[0]}`)).task;
+      // As a person finds it: All work, by its words.
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.fill("#work-find", c.pairWork?.title ?? "");
+      const row = c.page.locator("#view .row", { hasText: c.pairWork?.title ?? "" });
+      await row.first().waitFor({ state: "visible", timeout: 10000 });
+      await row.first().locator("button.open").click();
+      const chips = c.page.locator("#panel-inner .fork-chip");
+      await chips.first().waitFor({ state: "visible", timeout: 10000 });
+      c.pairChips = await chips.evaluateAll(nodes => nodes.filter(node => / [AB]$/.test(node.querySelector(".fork-chip-title")?.textContent ?? "")).map(node => ({ title: node.querySelector(".fork-chip-title")?.textContent ?? "", did: node.querySelector(".fork-chip-sub")?.textContent ?? "", state: node.querySelector(".fork-chip-badge")?.textContent ?? "" })));
+      c.pairListed = await chips.count();
+      c.pairHeading = await c.page.locator("#panel-inner h2", { hasText: c.t("ui.next.panel.forks", { n: c.pairListed }) }).count();
+      await chips.filter({ has: c.page.locator(".fork-chip-title", { hasText: / A$/ }) }).first().click();
+      await c.page.locator(".fork-pane h3").waitFor({ state: "visible", timeout: 10000 });
+      c.pairPanelClosed = await c.page.locator("#panel").isHidden();
+      c.pairInspector = await c.page.locator(".fork-pane h3").innerText();
+      const back = c.page.locator(".fork-pane [data-fork-work]");
+      c.pairBack = await back.innerText();
+      await until(c.page, async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
+      c.pairStream = await c.page.locator(".fork-pane .fork-stream .fold").count();
+      await back.click();
+      await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
+      c.pairReturned = await c.page.locator("#panel-inner h3").innerText();
+      await c.page.locator("#panel-close").click();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.pairChips?.length === 2 && c.pairHeading === 1, `the panel does not list the two runs under "${c.t("ui.next.panel.forks", { n: c.pairListed })}": ${JSON.stringify(c.pairChips)}`),
+      ...want((c.pairChips ?? []).every(chip => chip.title && chip.did && chip.state), `a run's row lacks its state, its title or what it did last: ${JSON.stringify(c.pairChips)}`),
+      ...want(c.pairPanelClosed === true && c.pairInspector === c.pairChips?.[0]?.title, `the run did not open in the inspector: "${c.pairInspector}"`),
+      ...want(c.pairStream > 0, "the inspector opened from the panel did not read the run's steps"),
+      ...want(inc(c.pairBack, c.t("ui.next.fork.ofWork", { work: c.pairWork?.title })), `the inspector does not say which work the run belongs to: "${c.pairBack}"`),
+      ...want(c.pairReturned === c.pairWork?.title, `the way back did not open the work: "${c.pairReturned}"`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
     // Last, so no step after it moves in time.
     name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",

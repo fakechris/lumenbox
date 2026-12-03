@@ -253,7 +253,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), processBlock(task),
+  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
 }
 

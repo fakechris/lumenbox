@@ -517,6 +517,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_
     </div>
     <div class="tools" id="work-tools" hidden>
       <input id="work-find" placeholder="{{ui.next.work.find}}" aria-label="{{ui.next.work.find}}">
+      <button class="seg" id="work-system" aria-pressed="false">{{ui.next.work.system}}</button>
       <button class="seg" data-layout="list" aria-pressed="true">{{ui.next.view.list}}</button>
       <button class="seg" data-layout="board" aria-pressed="false">{{ui.next.view.board}}</button>
     </div>

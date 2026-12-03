@@ -55,6 +55,18 @@ if (existsSync(join(root, "src/host/this-computer.ts"))) {
   folder = true;
 }
 
+// A record the host opened itself, waiting in a conversation nobody writes in (INV-2676): made the way the host makes one
+// (work-root-store.ts `save`, "Host work: <id>") and read back at start as work that was interrupted. Nobody asked for
+// it, so it is on no list a person reads first; the walk finds it under "System work" and stops it there.
+let hostWork: { id: string; title: string; conversation: string } | undefined;
+if (existsSync(join(root, "src/i18n/ui-next-system-work.ts"))) {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const store = new TaskStore(), conversation = "walk-held";
+  store.workRoots.save([{ id: "walk-held-work", owner: ada.id, conversation, generation: 1, epoch: 0, status: "waiting", reason: "execution interrupted", wait: "interrupted", messages: [], peers: [], awaiting: [] }], []);
+  const made = store.list().find((task: { requester: string }) => task.requester === "host");
+  if (made) hostWork = { id: made.id, title: made.title, conversation };
+}
+
 type Block = Record<string, unknown>;
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map(b => (b as Block).type === "text" ? String((b as Block).text) : "").join("") : "";
@@ -208,5 +220,5 @@ const stop = await startWebServer({
 personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

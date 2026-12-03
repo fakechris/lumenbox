@@ -7409,9 +7409,11 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
         assert.match(told[1]!.en, new RegExp(`Ada is waiting on ${card.id} "Plan the offsite and book the venue\\."`));
         assert.match(told[1]!.zh, new RegExp(`Ada 在这个任务的对话里还在等 ${card.id} "Plan the offsite and book the venue\\."。.*回答它或者停止它`));
 
-        // Stopped there, as the entry says: the next window runs.
-        tasks.update(card.id, { status: "dropped", note: "stopped by the person" }, "chris");
-        bus.workAttention?.settle(bus.workAttention.get(frontId, "main")!, "answered");
+        // Stopped there, as the entry says: the next window runs. Stopping the card is what lets go of the chat (INV-2676):
+        // a card set to dropped used to keep it held, and "Run now" stayed refused behind work that was over.
+        assert.equal(bus.workAttention?.get(frontId, "main")?.status, "waiting", "the card holds the routine's chat");
+        assert.equal(tasks.update(card.id, { status: "dropped", note: "stopped by the person" }, card.requester)?.task.status, "dropped");
+        assert.notEqual(bus.workAttention?.get(frontId, "main")?.status, "waiting", "stopped, it holds the chat no longer");
         const [after] = await windows(1);
         assert.match(after ?? "", new RegExp(`9 windows of it were skipped, the first at 2026-12-03 11:54Z: 9 because this chat was waiting on an earlier request \\(${card.id} "Plan the offsite and book the venue\\."\\)`));
         assert.deepEqual([open(), needsYou(), told.length], [[], [], 2]);

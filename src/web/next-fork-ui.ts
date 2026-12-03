@@ -65,7 +65,7 @@ export const NEXT_FORK_CSS = `
 `;
 
 export const NEXT_FORK_JS = `
-var forkUi = { selectedId: "", entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
+var forkUi = { selectedId: "", wanted: "", workTitles: {}, entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
 
 function forkDoingText(value) {
   if (!value) return "";
@@ -144,7 +144,7 @@ function handleForkEvent(event) {
   return true;
 }
 
-function renderForkChip(fork) {
+function renderForkChip(fork, open) {
   var btn = el("button", "fork-chip");
   btn.type = "button";
   btn.dataset.forkId = fork.id;
@@ -162,7 +162,7 @@ function renderForkChip(fork) {
   if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
   btn.appendChild(main);
   btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(fork.status)));
-  btn.addEventListener("click", function () { openForkInspector(fork.id); });
+  btn.addEventListener("click", function () { if (open) open(); else openForkInspector(fork.id); });
   return btn;
 }
 
@@ -274,12 +274,26 @@ function loadForkStream(fork) {
 function openForkInspector(forkId) {
   var fork = (chat.forks || []).find(function (item) { return item.id === forkId || item.child === forkId; }) || (chat.forks || [])[0];
   forkUi.selectedId = fork ? fork.id : "";
+  forkUi.wanted = "";
   forkUi.entries = [];
   forkUi.live = null;
   screen2.open = true;
   screen2.tab = "worker";
   if (fork) loadForkStream(fork);
   renderScreen();
+}
+
+/**
+ * A run opened from its work's panel (INV-2676): the conversation that sent it is shown with the inspector on that run.
+ * The conversation's own read brings its runs; the inspector takes this one up when it arrives.
+ */
+function openTaskFork(fork, task) {
+  var parent = fork.parent || "main";
+  if (fork.agentId !== chat.agentId || parent !== chat.conversation) chat.forks = [];
+  forkUi.workTitles[task.id] = task.title;
+  forkUi.selectedId = fork.id; forkUi.wanted = fork.id; forkUi.entries = []; forkUi.live = null;
+  screen2.open = true; screen2.tab = "worker";
+  showConversation(fork.agentId, parent);
 }
 
 function stopForkFromInspector(fork) {
@@ -334,6 +348,7 @@ function forkInspectorBlock(agent) {
     return pane;
   }
   if (forkUi.selectedId !== fork.id) { forkUi.selectedId = fork.id; loadForkStream(fork); }
+  else if (forkUi.wanted === fork.id) { forkUi.wanted = ""; loadForkStream(fork); }
   var agentName = (agent && agent.name) || "";
   var head = el("div", "fork-pane-head");
   var top = el("div", "fork-pane-top");
@@ -353,6 +368,15 @@ function forkInspectorBlock(agent) {
     metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.branch", { branch: fork.worktreeBranch })));
   }
   if (metaRow.childNodes.length) head.appendChild(metaRow);
+  if (fork.taskId) {
+    // Which work it was sent out for, and the way back to it (INV-2676): a run is read here, the work on its panel.
+    var ofWork = next.rows.filter(function (row) { return row.id === fork.taskId; })[0];
+    var back = el("button", "elsewhere", t("ui.next.fork.ofWork", { work: (ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId }));
+    back.type = "button";
+    back.dataset.forkWork = fork.taskId;
+    back.addEventListener("click", function () { openPanel(fork.taskId); });
+    head.appendChild(back);
+  }
   var acts = el("div", "fork-pane-acts");
   if (forkActive(fork) && !watchOnly()) {
     var stopBtn = el("button", "act", t("ui.next.fork.stop"));

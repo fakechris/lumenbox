@@ -41,6 +41,13 @@ function exceptionRow(entry) {
   body.appendChild(el("div", "why", why + (entry.handedAt ? " · " + t("ui.next.system.handed", { name: entry.handedBy || "" }) : "")));
   row.appendChild(el("span", "who", initial(agentName(entry.agent))));
   row.appendChild(body);
+  // The card a routine waits behind opens from the entry that names it (INV-2676): it is stopped on its panel.
+  var card = entry.skip && entry.skip.card && isTask(entry.skip.card.id) ? entry.skip.card.id : "";
+  if (card) {
+    var open = el("button", "act-primary", t("ui.next.inbox.go", { place: card }));
+    open.addEventListener("click", function () { openPanel(card); });
+    acts.appendChild(open);
+  }
   // Taking it on yourself is offered once: an entry somebody already took says who.
   [["retry", t("ui.next.system.retry")]].concat(entry.handedAt ? [] : [["hand", t("ui.next.system.hand")]]).concat([["dismiss", t("ui.next.card.dismiss")]]).forEach(function (pair) {
     var button = el("button", "act", pair[1]);
@@ -94,6 +101,10 @@ function renderSystem(view) {
   var kept = el("section", "setting"), total = (system.history && system.history.total) || 0;
   kept.appendChild(el("h2", "group", t("ui.next.system.history")));
   kept.appendChild(el("p", "", system.history === null ? t("ui.next.system.unreadable") : t("ui.next.system.historyNote", { n: total })));
+  // The ones not finished can be opened and stopped: they are a filter of "All work" (INV-2676).
+  var unfinished = el("button", "act", t("ui.next.work.system"));
+  unfinished.addEventListener("click", function () { showSystemWork(true); });
+  kept.appendChild(unfinished);
   var ended = (system.archive && system.archive.ended) || 0;
   if (ended > 0 || system.archived) kept.appendChild(archiveActs(ended));
   view.appendChild(kept);

@@ -1562,6 +1562,16 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   behindCard.kids[0]!.press!();
   stalled({ kind: "exception", ref: "x2", title: "x", detail: "", agentId: "mia", with: "Mia", stall: pausedStall }).kids[0]!.press!();
   assert.deepEqual(opened, ["panel t12", "chat mia"], "behind a card it opens the card; behind a paused agent, the agent");
+  // The same entry in the list of what went wrong (INV-2676): the card it names opens from there too, where it is stopped.
+  const wrongRow = pageFunction("exceptionRow", {
+    el, t: said, stallWay, stallTitle, agentName: () => "Mia", initial: () => "M", agoText: () => "3 h ago", isTask: (ref: string) => /^t\d+$/.test(ref),
+    openPanel: (id: string) => opened.push("panel " + id), postJson: () => Promise.resolve({}), loadSystem: () => {}, failed: () => {},
+  }) as (entry: unknown) => Fake;
+  const goes = (entry: unknown) => wrongRow(entry).kids[2]!.kids.filter(kid => kid.text.startsWith("ui.next.inbox.go"));
+  opened.length = 0;
+  goes({ id: "x1", agent: "mia", at: "", skip: busy })[0]!.press!();
+  assert.deepEqual(opened, ["panel t12"], "the entry that names a card opens it");
+  assert.equal(goes({ id: "x2", agent: "mia", at: "", skip: pausedStall }).length, 0, "an entry that names no card offers none");
 
   const questionRoute: string[] = [];
   const questionRow = pageFunction("inboxRow", {
@@ -3756,4 +3766,40 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done" },
   });
   assert.equal(bgBar.hidden, true);
+
+  // 5. From the work (INV-2676): its panel lists the runs sent out for it; one opens the inspector on the conversation that
+  // sent it, and the inspector says which work the run is part of and opens that work again.
+  const { NEXT_PANEL_MORE_JS } = await import("./next-panel-more-ui.ts");
+  const went: string[] = [];
+  Object.assign(sandbox, {
+    section: (title: string) => makeEl("section", "", title), agoText: () => "2 min ago", MSG: { "ui.next.fork.step.reported": "said" },
+    showConversation: (agent: string, conversation: string) => went.push(`chat ${agent}/${conversation}`), openPanel: (id: string) => went.push("panel " + id),
+  });
+  (sandbox.next as { rows?: unknown[] }).rows = [];
+  runInNewContext(NEXT_PANEL_MORE_JS, sandbox);
+  const forksBlock = sandbox.forksBlock as (task: unknown) => Fake | null;
+  const sentOut = { id: "pw-9", agentId: "mia", parent: "topic-3", child: "fork/topic-3-1", brief: "Run it", title: "Simulator run", status: "done", lastAt: "2026-12-03T10:00:00Z" };
+  const work = { id: "t7", title: "Ship iOS parity", forks: [
+    { ...sentOut, reason: "All flows pass", steps: [{ event: "fork.reported", at: sentOut.lastAt }] },
+    { ...chat.forks[0]!, agentId: "ada", status: "running", lastAt: sentOut.lastAt, steps: [{ event: "fork.spawned", at: sentOut.lastAt }, { event: "fork.reported", at: sentOut.lastAt }] },
+  ] };
+  assert.equal(forksBlock({ id: "t8", title: "No runs" }), null, "work that sent out no run has no heading over nothing");
+  const listed = forksBlock(work)!;
+  assert.equal(listed.text, "ui.next.panel.forks(2)");
+  assert.deepEqual(listed.kids[0]!.kids.map(row => [row.kids[1]!.kids[0]!.text, row.kids[1]!.kids[1]!.text, row.kids[2]!.text]), [
+    ["Simulator run", "All flows pass · 2 min ago", "ui.next.fork.done"],
+    ["iOS flows", "ui.next.fork.step.reported · 2 min ago", "ui.next.fork.running"],
+  ], "each run: what it is called, what it did last and when, how it stands");
+  listed.kids[0]!.kids[0]!.listeners.click![0]!();
+  assert.deepEqual([went, screen2.tab, chat.forks.length], [["chat mia/topic-3"], "worker", 0], "the run opens beside the conversation that sent it, not over another conversation's runs");
+  const asked = transcriptUrls.length;
+  (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "mia", name: "Mia" });
+  assert.equal(transcriptUrls.length, asked, "nothing is read before that conversation's runs arrive");
+  chat.forks = [{ ...sentOut, taskId: "t7" }];
+  const fromWork = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "mia", name: "Mia" });
+  assert.ok(transcriptUrls.length === asked + 1 && transcriptUrls.at(-1)!.includes(encodeURIComponent("fork/topic-3-1")), "the run's steps are read once it is there");
+  const back = fromWork.kids[0]!.kids.find(kid => kid.dataset.forkWork === "t7")!;
+  assert.equal(back.text, "ui.next.fork.ofWork(Ship iOS parity)", "the inspector says which work the run belongs to");
+  back.listeners.click![0]!();
+  assert.equal(went.at(-1), "panel t7", "and leads back to it");
 });
