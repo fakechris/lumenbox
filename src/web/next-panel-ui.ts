@@ -213,7 +213,8 @@ function stopBlock(task) {
       var confirm = el("button", "act-danger", t("ui.next.act.stopConfirm")), note = el("span", "why", t("ui.next.panel.stopNote"));
       confirm.addEventListener("click", function () {
         var stopped = function () { toast(t("ui.next.done.stopped")); loadPanel(); refreshSoon(); };
-        if (preview.token) postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token }).then(stopped, failed);
+        // The host's own record has no requester who could drop it: the admin's stop ends it either way (INV-2679).
+        if (preview.token || task.requester === "host") postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(stopped, failed);
         else updateTask({ status: "dropped" }, t("ui.next.done.stopped"));
       });
       acts.replaceChildren(note, confirm);

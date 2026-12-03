@@ -23,6 +23,7 @@ function owedText(item) {
   }
   if (item.kind === "nudged") return t("ui.next.inbox.nudged");
   if (item.stall) return stallWay(item.stall, item.with);
+  if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
   return item.detail || "";
@@ -38,6 +39,24 @@ function stallWay(stall, who) {
   var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
   return t("ui.next.stall." + (known ? stall.code : stall.held ? "held" : "other"), {
     agent: who || t("ui.next.stall.itsAgent"), by: stall.by ? t("ui.next.stall.by", { by: stall.by }) : "", card: card, reason: stall.reason,
+  });
+}
+
+/**
+ * The records nobody asked for that hold a conversation with this agent (INV-2676), one line each on its page. The entry
+ * above the box shows a person's own waiting work; a record the host opened is not theirs and was shown nowhere, while
+ * nothing else was let into the conversation behind it. They are the ones "Needs you" lists (attention.ts, holds), so the
+ * two cannot differ; pressing one opens its panel, where it is stopped.
+ */
+function heldLines() {
+  return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId; }).map(function (item) {
+    var pin = el("button", "pin"), body = el("span", "body");
+    pin.dataset.holds = item.ref;
+    body.appendChild(el("div", "title", item.title));
+    body.appendChild(el("div", "why", owedText(item)));
+    pin.appendChild(chip({ tone: "need", key: "waiting" })); pin.appendChild(body);
+    pin.addEventListener("click", function () { openPanel(item.ref); });
+    return pin;
   });
 }
 
@@ -163,6 +182,8 @@ function inboxPlace(item) {
   // A stalled routine goes to what is in its way: the card it waits behind, else the agent that has to be resumed.
   var card = item.stall && item.stall.card && isTask(item.stall.card.id) ? item.stall.card.id : "";
   if (card) return { go: function () { openPanel(card); }, label: t("ui.next.inbox.go", { place: card }) };
+  // A record nobody asked for that holds a conversation (INV-2676) goes to its own panel, where it is stopped.
+  if (item.holds) return { go: function () { openPanel(item.ref); }, label: t("ui.next.inbox.go", { place: item.ref }) };
   if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
   var place = INBOX_PLACES[item.kind];
   if (place) {

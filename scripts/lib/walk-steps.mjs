@@ -1471,11 +1471,27 @@ export const STEPS = [
   {
     // INV-2676: on 2026-12-03 a record the host had opened itself held a conversation and every routine in it, and the
     // page had no place it could be opened from: such records were a count on the System page.
-    name: "a record the host opened waits in a conversation: All work leaves it out, System work lists it, and its row opens the panel",
+    name: "a record the host opened waits in a conversation: Needs you lists it, its agent's page names it and opens its panel, All work leaves it out, System work lists it",
     when: c => c.meta.hostWork !== undefined,
     act: async c => {
       const held = c.meta.hostWork, progress = () => c.get(`/api/progress?agent=${c.meta.agent}&conversation=${held.conversation}`);
       c.heldBefore = (await progress()).attention;
+      // Put off by the fixture until here, so the steps before count only their own; looked at again now, it waits on somebody.
+      await c.api("/api/tasks/update", { id: held.id, snoozeUntil: "" });
+      const listed = async () => ((await c.get("/api/attention")).mine ?? []).find(item => item.holds !== undefined);
+      await until(c.page, async () => (await listed()) !== undefined, 10000, 200);
+      c.heldItem = await listed();
+      await c.open();
+      await until(c.page, async () => needsCount(await c.seen()) === 1, 10000, 250);
+      await c.page.locator("#needs").click();
+      await c.page.locator("#view .row", { hasText: held.title }).first().waitFor({ state: "visible", timeout: 10000 });
+      c.heldRow = await c.page.locator("#view .row", { hasText: held.title }).first().innerText();
+      // On its agent's page: one line naming it, and pressing it opens its panel.
+      await c.open();
+      const line = c.page.locator(`.thread .pin[data-holds="${held.id}"]`);
+      c.heldLineShown = await line.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.heldLine = c.heldLineShown ? await line.innerText() : "";
+      if (c.heldLineShown) { await line.click(); await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 }); c.heldLinePanel = await c.page.locator("#panel-inner h3").innerText(); await c.page.locator("#panel-close").click(); }
       await c.page.locator('[data-nav="work"]').click();
       await c.page.locator("#work-system").waitFor({ state: "visible", timeout: 5000 });
       c.heldInDefault = await c.page.locator("#view .row .title", { hasText: held.title }).count();
@@ -1491,15 +1507,18 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(c.heldBefore?.status === "waiting" && c.heldBefore?.taskId === c.meta.hostWork.id, `the record does not hold its conversation to begin with: ${JSON.stringify(c.heldBefore)}`),
+      ...want(c.heldItem?.ref === c.meta.hostWork.id && inc(c.heldRow, c.t("ui.next.inbox.holds", { agent: "Ada" })), `Needs you does not list the record that holds a conversation, in the page's words: ${JSON.stringify(c.heldItem)} / "${c.heldRow}"`),
+      ...want(c.heldLineShown && inc(c.heldLine, c.meta.hostWork.title) && inc(c.heldLine, c.t("ui.next.inbox.holds", { agent: "Ada" })), `its agent's page does not name it: "${c.heldLine}"`),
+      ...want(c.heldLinePanel === c.meta.hostWork.title, `the line on its agent's page did not open the record's panel: "${c.heldLinePanel}"`),
       ...want(c.heldInDefault === 0, "All work lists the host's own record beside what people asked for"),
       ...want(inc(c.heldHint, c.t("ui.next.work.systemHint")), `the list does not say what System work is: "${c.heldHint}"`),
       ...want(c.heldPanel === c.meta.hostWork.title, `its row did not open its panel: "${c.heldPanel}"`),
       ...want(c.heldStop === c.t("ui.next.act.stop"), `the panel offers no "${c.t("ui.next.act.stop")}": "${c.heldStop}"`),
     ],
-    needs: 0,
+    needs: 1,
   },
   {
-    name: "stopped from its panel in two steps: the record has ended, its conversation is no longer held, and System work no longer lists it",
+    name: "stopped from its panel in two steps: the record has ended, its conversation is no longer held, and it has left System work, Needs you and its agent's page",
     when: c => c.meta.hostWork !== undefined,
     act: async c => {
       const held = c.meta.hostWork, foot = c.page.locator("#panel-inner .foot");
@@ -1520,13 +1539,16 @@ export const STEPS = [
       await until(c.page, async () => (await c.page.locator("#view .row", { hasText: held.title }).count()) === 0, 10000, 200);
       c.heldListed = await c.page.locator("#view .row", { hasText: held.title }).count();
       c.heldEmpty = await c.page.locator("#view").innerText();
+      c.heldStillListed = ((await c.get("/api/attention")).mine ?? []).some(item => item.holds !== undefined);
       await c.open();
+      c.heldLineLeft = await c.page.locator(".thread .pin[data-holds]").count();
     },
     expect: async c => [
       ...want(c.heldAfterFirst !== "dropped" && inc(c.heldNote, c.t("ui.next.panel.stopNote")), `the first press did not stop short and say what stopping means: ${c.heldAfterFirst}, "${c.heldNote}"`),
       ...want(c.heldEnded?.status === "dropped", `the record did not end: ${JSON.stringify({ status: c.heldEnded?.status, work: c.heldEnded?.work })}`),
       ...want(c.heldAfter?.status !== "waiting", `its conversation is still held: ${JSON.stringify(c.heldAfter)}`),
       ...want(c.heldListed === 0 && inc(c.heldEmpty, c.t("ui.next.work.systemEmpty")), `System work still lists what was stopped: "${c.heldEmpty.slice(0, 200)}"`),
+      ...want(c.heldStillListed === false && c.heldLineLeft === 0, `what was stopped is still under Needs you (${c.heldStillListed}) or named in its conversation (${c.heldLineLeft})`),
     ],
     needs: 0,
   },

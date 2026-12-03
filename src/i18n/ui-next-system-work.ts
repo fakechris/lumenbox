@@ -8,6 +8,7 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.work.systemEmpty": ["系统自己开的记录里，没有还没结束的。", "Nothing the system opened is unfinished."],
   "ui.next.work.systemEnded": ["也列出已结束的", "Show finished ones too"],
   "ui.next.work.systemOpenOnly": ["只列未结束的", "Unfinished only"],
+  "ui.next.inbox.holds": ["和{agent}的一个对话在等这条记录，它不是谁交代的；那里的例行任务都被跳过。打开它，可以停止。", "A conversation with {agent} is waiting behind this record, which nobody asked for; routines there are skipped. Open it to stop it."],
   "ui.next.panel.forks": ["后台子任务（{n}）", "Background runs ({n})"],
   "ui.next.fork.ofWork": ["属于工作「{work}」，去看", "Part of “{work}” — open it"],
   "ui.next.fork.step.spawned": ["已派出", "Sent out"],

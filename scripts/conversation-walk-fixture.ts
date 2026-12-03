@@ -64,6 +64,8 @@ if (existsSync(join(root, "src/i18n/ui-next-system-work.ts"))) {
   const store = new TaskStore(), conversation = "walk-held";
   store.workRoots.save([{ id: "walk-held-work", owner: ada.id, conversation, generation: 1, epoch: 0, status: "waiting", reason: "execution interrupted", wait: "interrupted", messages: [], peers: [], awaiting: [] }], []);
   const made = store.list().find((task: { requester: string }) => task.requester === "host");
+  // Put off until the walk reaches it: a record that holds a conversation is under "Needs you", and every step before counts what waits.
+  if (made) store.update(made.id, { snoozeUntil: "2099-01-01T00:00:00.000Z" }, "host");
   if (made) hostWork = { id: made.id, title: made.title, conversation };
 }
 

@@ -47,6 +47,12 @@ export async function workControlRoute(route: string, url: URL, control: WorkCon
     if([...preview.participants.map(row=>row.id),...preview.resources.flatMap(row=>row.agentId?[row.agentId]:[])].some(id=>!deps.mayReadAgent(id)))return {status:403,body:{error:"Box access required for every participant"}};
     if(preview.resources.some(row=>row.kind==="task" && !deps.mayReadTask(row.id)))return {status:403,body:{error:"Task access required for every linked task"}};
     if(route.startsWith('GET ')) return {status:200,body:preview};
+    // A record the host opened has no person who may drop it, so with no root to cancel nobody could end it (INV-2679).
+    // Here the person is an admin, the one who may stop work: the host drops it on their word, and its hold goes with it.
+    if(task?.requester==="host" && !preview.token && !preview.cancelled) {
+      const dropped=deps.host.tasks!.withdraw(task.id,deps.by(),String(input.reason??"Stopped by the user").slice(0,500));
+      return {status:200,body:{dropped:dropped?.status==="dropped",externalEffectsNeedVerification:true}};
+    }
     const cancelled=await control.cancel(target,String(input.token??""),deps.by(),String(input.reason??"Cancelled by the user").slice(0,500));
     return {status:200,body:{cancelled,externalEffectsNeedVerification:true}};
   } catch(error) { return {status:409,body:{error:error instanceof Error?error.message:String(error)}}; }
