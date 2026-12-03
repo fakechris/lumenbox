@@ -20,11 +20,14 @@ export function withTold(display: DisplayEntry[], raw: readonly unknown[], saidO
     let previous = -1;
     for (const [nth, row] of rows.entries()) {
       const decisions = askCheckpoints(row.text);
-      const entry: DisplayEntry = { kind: "text", role: "assistant", told: true, turnId: turn, text: row.text, at: legacyRows[nth]?.at ?? row.at, messageAt: row.at,
+      const legacyAt = legacyRows[nth]?.at;
+      const chronological = Number.isFinite(Date.parse(row.at)) && (legacyAt === undefined || Number.isFinite(Date.parse(legacyAt)));
+      const atValue = chronological ? row.at : legacyAt ?? row.at;
+      const entry: DisplayEntry = { kind: "text", role: "assistant", told: true, turnId: turn, text: row.text, at: atValue, messageAt: row.at,
         ...(decisions.length ? { decisions } : {}), ...(row.files?.length ? { files: row.files } : {}), ...(background ? { background: true } : {}) };
-      const at = display.findIndex(item => "at" in item && typeof item.at === "string" && item.at >= row.at);
+      const at = chronological ? display.findIndex(item => "at" in item && typeof item.at === "string" && item.at >= atValue) : -1;
       const anchor = row.callId ? display.findIndex(item => item.kind === "tools" && item.tools.some(tool => tool.turnId === turn && tool.toolUseId === row.callId)) : -1;
-      const position = !row.callId && legacy[nth] !== undefined ? legacy[nth]! : Math.max(at < 0 ? display.length : at, anchor + 1, previous + 1);
+      const position = !chronological && !row.callId && legacy[nth] !== undefined ? legacy[nth]! : Math.max(at < 0 ? display.length : at, anchor + 1, previous + 1);
       display.splice(position, 0, entry); previous = position;
     }
   }
