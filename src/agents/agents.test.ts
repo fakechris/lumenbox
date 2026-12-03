@@ -812,6 +812,48 @@ test("two conversations of one agent run concurrently, not one after the other",
     // Each conversation's start precedes its own end (single writer within a thread).
     assert.ok(order.indexOf("main:start") < order.indexOf("main:end"));
     assert.ok(order.indexOf("telegram-1:start") < order.indexOf("telegram-1:end"));
+
+    const failureEvents: BusEvent[] = [];
+    let releasePeer!: () => void;
+    let observeFailure!: () => void;
+    let observePeerStart!: () => void;
+    const peerGate = new Promise<void>(resolve => { releasePeer = resolve; });
+    const failureObserved = new Promise<void>(resolve => { observeFailure = resolve; });
+    const peerStarted = new Promise<void>(resolve => { observePeerStart = resolve; });
+    const failingBus = new AgentBus(registry, async (_agent, _inbound, _signal, conversation) => {
+      if (conversation === "main") throw new Error("main turn failed");
+      await peerGate;
+    }, event => {
+      failureEvents.push(event);
+      if (event.type === "turn_failed" && event.conversation === "main") observeFailure();
+      if (event.type === "turn_started" && event.conversation === "telegram-1") observePeerStart();
+    });
+    failingBus.sendFromUser(ada.id, "room failure", { conversation: "main" });
+    failingBus.sendFromUser(ada.id, "telegram failure", { conversation: "telegram-1" });
+    const failedRun = failingBus.wake(ada.id);
+    await Promise.all([failureObserved, peerStarted]);
+    const failure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_failed" }> => event.type === "turn_failed");
+    assert.ok(failure?.turnId, "the failed turn carries its owner ID");
+    assert.equal(failure.conversation, "main", "the failure names its actual conversation");
+    const finishedFailure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
+    assert.equal(finishedFailure?.turnId, failure.turnId);
+    assert.equal(finishedFailure?.outcome, "failed", "finish still frees the worker while identifying its terminal outcome");
+    assert.equal(failingBus.currentTurn(ada.id, "main"), null);
+    const stillRunning = failingBus.currentTurn(ada.id, "telegram-1");
+    assert.ok(stillRunning?.turnId);
+    assert.equal(stillRunning.state, "running");
+    assert.notEqual(stillRunning.turnId, failure.turnId);
+    assert.ok(failureEvents.some(event => event.type === "turn_started" && event.conversation === "main" && event.turnId === failure.turnId));
+    releasePeer();
+    await failedRun;
+
+    const diagnosticsBeforeDirectFailure = failureEvents.filter(event => event.type === "turn_failed").length;
+    failingBus.sendFromUser(ada.id, "direct failure", { conversation: "main" });
+    await assert.rejects(failingBus.runExclusive(ada.id, { conversation: "main" }), /main turn failed/);
+    const directFinishedFailure = [...failureEvents].reverse().find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
+    assert.ok(directFinishedFailure?.turnId);
+    assert.equal(directFinishedFailure?.outcome, "failed", "a direct caller receives a terminal failure without wake");
+    assert.equal(failureEvents.filter(event => event.type === "turn_failed").length, diagnosticsBeforeDirectFailure);
   } finally {
     cleanup();
   }

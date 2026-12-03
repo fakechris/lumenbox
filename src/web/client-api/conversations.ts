@@ -23,9 +23,10 @@ import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
 /** One live event of a conversation, as the stream sends it (chat.ts maps the page's events to these). */
 export type LiveEvent =
-  | { kind: "text"; delta: string }
-  | { kind: "step"; id?: string; tool: string; input?: unknown; state: "started" | "ended"; ok?: boolean }
-  | { kind: "turn"; state: "started" | "ended" | "failed" | "stopped" }
+  | { kind: "text"; delta: string; turnId?: string }
+  | { kind: "step"; id?: string; turnId?: string; tool: string; input?: unknown; state: "started" | "ended"; ok?: boolean }
+  | { kind: "turn"; state: "started" | "ended" | "failed" | "stopped"; turnId?: string }
+  | { kind: "turn_snapshot"; activeTurnId?: string }
   | { kind: "sent"; id: string };
 
 /** An upload waiting to be sent with a message: what was put where, for whom. */
@@ -40,6 +41,7 @@ export interface ChatAccess {
   firstLine(agentId: string, conversation: string): string | undefined;
   kindOf(conversation: string): "main" | "chat" | "other";
   running(agentId: string, conversation: string): boolean;
+  activeTurnId(agentId: string, conversation: string): string | null;
   /** The `messageId`s of what a person sent here that the agent has not taken in yet (agents/not-read-yet.ts, INV-2386). */
   unread(agentId: string, conversation: string): readonly string[];
   /** The current context's number and what the page draws of it. */

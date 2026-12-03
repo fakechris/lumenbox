@@ -16,48 +16,23 @@
  */
 
 import { ERRORS, type ApiErrorCode } from "./errors.ts";
-import { type Schema, flag, known, list, ref, text, time } from "./schema-types.ts";
+import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, type ClientTokenKind, type CredentialKind, type Schema, type Scope, flag, known, list, ref, text, time } from "./schema-types.ts";
 
-export type { Schema } from "./schema-types.ts";
+export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
+export type { ClientTokenKind, CredentialKind, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 10;
+export const API_REVISION = 11;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
-/** An object: `fields` in order, `required` the ones always present. Every other field may be absent. */
+/** An object schema whose required field names are explicit. */
 const object = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({
   type: "object", description, properties: fields, required: [...required],
 });
+
 /** A request body: an object that takes no field it does not declare. Never an answer, which stays open for new fields. */
 const request = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({ ...object(description, fields, required), additionalProperties: false });
-
-// --- scopes and credentials (docs/106 §4.3) ----------------------------------------------------
-
-/** What a credential may be used for. A token never raises anything: a call needs the person's role, the scope and the person's reach. */
-export const SCOPES = {
-  "agents:read": "Read the agents the person may reach.",
-  "work:read": "Read work, its history and the board.",
-  "work:decide": "Answer what waits on the person: count work as done, put it off, stop it, approve or deny.",
-  "chat:read": "Read conversations the person may read.",
-  "chat:write": "Send messages and card actions in conversations the person may drive.",
-  "files:read": "Read deliverables.",
-  "devices:manage": "List and remove the person's own devices.",
-  "desktop:view": "Watch an agent's desktop.",
-  "desktop:clipboard": "Read, write, and paste an agent's desktop clipboard.",
-  "desktop:control": "Drive an agent's desktop.",
-} as const;
-export type Scope = keyof typeof SCOPES;
-export const SCOPE_NAMES = Object.keys(SCOPES) as Scope[];
-/** A service token reads; anything that acts is for a person's own credential. */
-export const SERVICE_SCOPES: readonly Scope[] = ["agents:read", "work:read", "chat:read", "files:read"];
-
-export const CREDENTIAL_KINDS = ["personal", "service", "device"] as const;
-export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
-/** The kinds a token store mints; a device credential arrives with sign-in from a phone (INV-2214). */
-export type ClientTokenKind = Exclude<CredentialKind, "device">;
-/** What a device credential carries: everything a person's own client does, except driving a desktop, which v1 leaves to the page (docs/110 §4). */
-export const DEVICE_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(scope => scope !== "desktop:control");
 /** A service token's view, as `SCHEMAS.ServiceView` documents it. */
 export interface ServiceView {
   allAgents: boolean;
@@ -83,7 +58,7 @@ export const CONVERSATION_KINDS = ["main", "chat", "other"] as const;
 export const MESSAGE_KINDS = ["person", "agent", "teammate", "notice", "status", "card", "question", "steps"] as const;
 export const UPLOAD_KINDS = ["image", "voice", "file"] as const;
 /** What a conversation's live stream says: words as they come, a step, a turn's start and end, a message sent, a message kept. */
-export const STREAM_EVENT_KINDS = ["text", "step", "turn", "sent", "message"] as const;
+export const STREAM_EVENT_KINDS = ["text", "step", "turn", "turn_snapshot", "sent", "message"] as const;
 export const TURN_STATES = ["started", "ended", "failed", "stopped"] as const;
 /**
  * What waits on a person (`InboxItem.kind`): the page's own kinds (host/attention.ts), and a secret an agent asked for.
@@ -530,20 +505,30 @@ export const SCHEMAS = {
     expiresAt: time("When `id` stops naming it; the file stays in the sandbox."),
   }, ["id", "conversationId", "name", "mimeType", "kind", "sizeBytes", "expiresAt"]),
   ConversationEvent: object("One event of a conversation's live stream: `kind` and its payload in the field of that name. A kind a client does not know is skipped.", {
-    kind: known("`text`: the agent's words as they come. `step`: a step starting or ending. `turn`: a turn starting or ending. `sent`: a person's message taken. `message`: a message kept.", STREAM_EVENT_KINDS),
+    kind: known([
+      "`text`: the agent's words as they come.",
+      "`step`: a step starting or ending.",
+      "`turn`: a turn starting or ending.",
+      "`turn_snapshot`: the active turn when the stream opens.",
+      "`sent`: a person's message taken.",
+      "`message`: a message kept.",
+    ].join(" "), STREAM_EVENT_KINDS),
     text: ref("StreamText"),
     step: ref("StreamStep"),
     turn: ref("StreamTurn"),
+    turnSnapshot: ref("StreamTurnSnapshot"),
     sent: ref("StreamMessage"),
     message: ref("StreamMessage"),
   }, ["kind"]),
-  StreamText: object("Words the agent is writing now; the message that keeps them follows as `message`.", { delta: text("The next words.") }, ["delta"]),
+  StreamText: object("Words the agent is writing now; the message that keeps them follows as `message`.", { delta: text("The next words."), turnId: text("The stable id of the turn writing these words.") }, ["delta"]),
   StreamStep: object("A step the agent takes.", {
     phrase: text("What it is doing, in the request's language."),
     state: known("`started` or `ended`.", ["started", "ended"]),
+    turnId: text("The stable id of the turn taking this step."),
     ok: flag("For `ended`: whether it worked."),
   }, ["phrase", "state"]),
-  StreamTurn: object("A turn in this conversation.", { state: known("`started`, `ended`, `failed`, or `stopped`.", TURN_STATES) }, ["state"]),
+  StreamTurn: object("A turn in this conversation.", { state: known("`started`, `ended`, `failed`, or `stopped`.", TURN_STATES), turnId: text("The stable id of this turn.") }, ["state"]),
+  StreamTurnSnapshot: object("The active turn when a conversation stream opens. An absent `activeTurnId` means no turn is running.", { activeTurnId: text("The stable id of the currently active turn, absent when idle.") }, []),
   StreamMessage: object("A message: for `sent`, the `messageId` a send answered; for `message`, a `Message.id` to read with `after`.", { id: text("The id.") }, ["id"]),
   DeliverableRef: object("A file the agent handed over for a piece of work: copied when it was handed over, so it is what was delivered whatever the sandbox does next.", {
     id: text("What `GET /deliverables/{id}` names. Opaque."),
@@ -932,7 +917,8 @@ export const OPERATIONS = [
     pathParams: [conversationParam], errors: ["api-not-found"],
     summary: "A conversation as it happens (server-sent events)",
     description: [
-      "`text/event-stream` while a conversation is on screen: each event's name is its `kind` and its data a `ConversationEvent`. Nothing is replayed — what is",
+      "`text/event-stream` while a conversation is on screen: its first event is `turn_snapshot`,",
+      "carrying the active turn id or no id when idle; each event's name is its `kind` and its data a `ConversationEvent`. Turn ids remain stable through intermediate messages. Nothing else is replayed — what is",
       "kept is read from `/messages` — and `Last-Event-ID` is not read. A `: ping` comment comes every 20 seconds. The stream ends when the credential stops",
       "being valid or the person can no longer reach the agent.",
     ].join(" "),

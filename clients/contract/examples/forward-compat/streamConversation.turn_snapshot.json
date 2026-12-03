@@ -1,0 +1,11 @@
+{
+  "kind": "added-later",
+  "turnSnapshot": {
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}
