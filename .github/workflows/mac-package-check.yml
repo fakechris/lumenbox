@@ -61,6 +61,7 @@ jobs:
       - name: Build and ad-hoc sign Apple Silicon installers
         env:
           LUMENBOX_MAC_SIGNING: adhoc
+          CSC_FOR_PULL_REQUEST: 'true'
         run: npm run dist:mac -- --publish never
       - name: Check the packaged app and signatures
         env:

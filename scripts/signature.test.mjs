@@ -284,6 +284,7 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
   assert.match(checkWorkflow, /permissions:\n  contents: read/);
   assert.match(checkWorkflow, /runs-on: macos-15/);
   assert.match(checkWorkflow, /LUMENBOX_MAC_SIGNING: adhoc/);
+  assert.match(checkWorkflow, /- name: Build and ad-hoc sign Apple Silicon installers\n        env:\n          LUMENBOX_MAC_SIGNING: adhoc\n          CSC_FOR_PULL_REQUEST: 'true'/);
   assert.match(checkWorkflow, /node scripts\/release-check\.mjs/);
   assert.match(checkWorkflow, /shasum -a 256 -c SHA256SUMS/);
   assert.match(checkWorkflow, /test ! -e "dist-app\/LumenBox-\$version\.dmg"/);
