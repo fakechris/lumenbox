@@ -47,7 +47,11 @@ function messageTime(at, entry) {
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short"
   }).format(date);
   var detail = el("details", "msg-time"), summary = el("summary", "msg-time-summary");
-  if (entry !== undefined) detail.dataset.foldKey = "message-time:" + JSON.stringify([
+  // A person's message is drawn from the page's own copy while it is sent, from the queue while it waits unread and from
+  // the record once a turn took it in. It is one message throughout, so its fold is named by its id and the time shown,
+  // which those three share: named by what only one of them carries, an opened time closed and lost focus at each change (INV-2681).
+  var own = entry !== undefined && entry.role === "user" && entry.causedBy && entry.causedBy.length > 0;
+  if (entry !== undefined) detail.dataset.foldKey = "message-time:" + JSON.stringify(own ? ["user", entry.causedBy, date.toISOString()] : [
     entry.role || "", entry.causedBy || [], entry.messageId || entry.id || "", entry.turnId || "",
     entry.executionId || "", entry.textThrough === undefined ? "" : entry.textThrough,
     entry.messageAt !== undefined ? entry.messageAt : entry.at || ""
@@ -647,7 +651,9 @@ function withSent(entries, sent, agentId, conversation, busy) {
   var here = left.filter(function (row) { return row.agentId === agentId && row.conversation === conversation && !unread[row.messageId]; });
   // Queued once, now neither queued nor in the record, and no turn running that could be writing it: the bus let it go.
   return { entries: entries.concat(here.map(function (row) {
-    return Object.assign({ kind: "text", role: "user", text: row.text, at: row.at, sending: true }, row.handed ? { handed: row.handed } : {}, row.queued && !busy ? { lost: true } : {});
+    // Still the message it was a moment ago: its id and the time the host took it at go with it (INV-2681).
+    return Object.assign({ kind: "text", role: "user", text: row.text, at: row.at, sending: true, causedBy: [row.messageId] },
+      row.messageAt ? { messageAt: row.messageAt } : {}, row.handed ? { handed: row.handed } : {}, row.queued && !busy ? { lost: true } : {});
   })), sent: left };
 }
 

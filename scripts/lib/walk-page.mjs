@@ -41,7 +41,7 @@ export function read(page) {
         return {
           text: own(node.closest(".msg, .msg-me, .aside, .msg-scheduled-hint")), relative: textOf(time),
           datetime: time?.getAttribute("datetime") || "", exact: time?.getAttribute("title") || "",
-          label: summary?.getAttribute("aria-label") || "", open: node.open === true,
+          label: summary?.getAttribute("aria-label") || "", open: node.open === true, focused: !!summary && document.activeElement === summary,
           exactVisible: shown(exact) ? textOf(exact) : "",
         };
       }),

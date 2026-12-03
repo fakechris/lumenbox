@@ -604,13 +604,19 @@ export const STEPS = [
         await summary.focus();
         await until(c.page, () => transcriptReads > readsBeforeRetry, 5000, 50);
         c.queuedSummaryReplaced = !!focusedSummary && await until(c.page, () => focusedSummary.evaluate(node => !node.isConnected), 5000, 50);
-        c.queuedFocusPreserved = await summary.evaluate(node => document.activeElement === node);
-        c.queuedDisclosureOpen = await summary.evaluate(node => node.parentElement.open);
+        // Read in one pass with the bubble found there and then: redraws come in bursts, and a node found in one call and
+        // asked in the next may be the one a redraw just replaced, which never has focus (INV-2681).
+        const refreshed = (await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway));
+        c.queuedFocusPreserved = !!refreshed?.focused; c.queuedDisclosureOpen = !!refreshed?.open;
         if (focusedSummary) await focusedSummary.dispose();
         const beforeTurnEnds = await c.seen(), timeFor = text => beforeTurnEnds.messageTimes.find(time => time.text.includes(text));
         c.midwayTime = timeFor(c.w.midway); c.streamATime = timeFor(c.s.streamA);
         c.orders = { sent: placed(c, beforeTurnEnds) };
-        await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
+        // Taken in, the message is drawn from the record and no longer from the queue: the same message, its time as the person left it (INV-2681).
+        let takenIn;
+        await until(c.page, async () => { takenIn = await c.seen(); return takenIn.unread === 0; }, 20000, 50); c.orders["taken in"] = placed(c, takenIn);
+        const takenInTime = takenIn.messageTimes.find(item => item.text.includes(c.w.midway));
+        c.takenInFocusPreserved = !!takenInTime?.focused; c.takenInDisclosureOpen = !!takenInTime?.open;
         await c.idle();
         const afterTurn = await c.seen();
         c.orders["turn ended"] = placed(c, afterTurn);
@@ -671,6 +677,8 @@ export const STEPS = [
         ...want(c.queuedSummaryReplaced, "the queued-message transcript refresh did not redraw the focused timestamp disclosure"),
         ...want(c.queuedFocusPreserved, "the queued-message transcript refresh moved keyboard focus off its timestamp disclosure"),
         ...want(c.queuedDisclosureOpen, "the queued-message transcript refresh closed its focused timestamp disclosure"),
+        ...want(c.takenInFocusPreserved, "keyboard focus left the message's timestamp disclosure when the turn took the message in"),
+        ...want(c.takenInDisclosureOpen, "the message's opened timestamp disclosure closed when the turn took the message in"),
         ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerOpen + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
         ...want(userTime?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed after reload"),
         ...want(!!c.streamATime?.datetime && assistantTime?.datetime === c.streamATime.datetime, "the live assistant timestamp did not survive transcript reload"),

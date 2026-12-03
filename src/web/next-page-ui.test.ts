@@ -368,7 +368,11 @@ test("a redraw preserves only the opened and focused message's time disclosure",
   const keepEdits = pageFunction("keepEdits", { document, eachField: () => {}, foldKey }) as (view: View) => { open: Set<string> };
   const restoreEdits = pageFunction("restoreEdits", { document, eachField: () => {}, foldKey }) as (view: View, kept: { open: Set<string> }) => void;
   const at = "2026-12-03T10:00:00.000Z";
-  const entryA = { role: "user", causedBy: ["message-a"], at, text: "A" };
+  // INV-2681: one message is drawn from three sources in turn — the page's own copy while it is sent, the queue's entry
+  // while it waits unread, the record's once a turn took it in — and its fold is the same fold in all of them.
+  const entryA = { role: "user", sending: true, causedBy: ["message-a"], messageId: "message-a", messageAt: at, at: "2026-12-03T09:59:59.900Z", text: "A" };
+  const queuedA = { role: "user", unread: true, causedBy: ["message-a"], messageAt: at, text: "A" };
+  const recordedA = { role: "user", causedBy: ["message-a"], turnId: "turn-1", executionId: "run-1", textThrough: 124, messageAt: at, at: "2026-12-03T10:00:04.000Z", text: "A" };
   const entryB = { role: "user", causedBy: ["message-b"], at, text: "B" };
   const attachSummary = (details: Disclosure[]) => details.forEach(detail => {
     const summary = detail.kids[0] as Fake & { textContent: string; parentNode: Disclosure };
@@ -389,13 +393,16 @@ test("a redraw preserves only the opened and focused message's time disclosure",
   active = oldSummary;
   assert.equal(oldA.kids[0]!.kids[0]!.text, oldB.kids[0]!.kids[0]!.text, "two messages can share a relative-age label");
   const kept = keepEdits(view([oldA, oldB]));
-  const newA = renderTime(at, entryA), newB = renderTime(at, entryB);
+  assert.equal(renderTime(at, queuedA).dataset.foldKey, oldA.dataset.foldKey, "waiting unread, it is the fold it was while it was sent");
+  const newA = renderTime(at, recordedA), newB = renderTime(at, entryB);
   newA.open = false; newB.open = false; attachSummary([newA, newB]);
   const newSummary = newA.kids[0] as Fake & { focus: () => void };
   Object.assign(newSummary, { parentNode: newA, focus: () => { active = newSummary; } });
   restoreEdits(view([newA, newB]), kept);
   assert.deepEqual([newA.open, newB.open], [true, false]);
-  assert.equal(active, newSummary, "keyboard focus follows the same message's time disclosure across a redraw");
+  assert.equal(active, newSummary, "keyboard focus follows the same message's time disclosure across a redraw, taken in since");
+  const reply = { role: "assistant", causedBy: ["message-a"], turnId: "turn-1", executionId: "run-1", messageAt: at };
+  assert.notEqual(renderTime(at, { ...reply, textThrough: 10 }).dataset.foldKey, renderTime(at, { ...reply, textThrough: 20 }).dataset.foldKey, "two things the agent said in one turn stay two folds");
 });
 
 test("relative message age refreshes immediately when a hidden document becomes visible", () => {
@@ -776,7 +783,7 @@ test("a sent message shows until the record holds it, by id, only in its own con
     { agentId: "rex", conversation: "main", messageId: "m3", text: "to Rex", at: "2026-11-29T10:26:31Z" },
   ];
   const before = withSent(older, sent, "ada", "main");
-  assert.deepEqual(plain(before.entries.slice(2)), [{ kind: "text", role: "user", text: "测试一下", at: "2026-11-29T10:26:31Z", sending: true }], "before the turn writes it, the message is still on screen, after what the record holds");
+  assert.deepEqual(plain(before.entries.slice(2)), [{ kind: "text", role: "user", text: "测试一下", at: "2026-11-29T10:26:31Z", sending: true, causedBy: ["m1"] }], "before the turn writes it, the message is still on screen, after what the record holds");
   assert.equal(before.sent.length, 3, "nothing is forgotten before its record arrives; another conversation's or agent's is kept for when it is opened");
   const recorded = older.concat([{ kind: "text", role: "user", text: "测试一下", causedBy: ["m1"] } as never]);
   const after = withSent(recorded, before.sent, "ada", "main");
