@@ -7,7 +7,7 @@
  * two reads the classic page makes, shown without the rest.
  */
 export const NEXT_VIEWS_JS = `
-var next = { view: "chat", layout: "list", agents: {}, mine: [], rows: [], loading: false, refreshAgain: false };
+var next = { view: "chat", layout: "list", agents: {}, mine: [], rows: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
 function initial(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
@@ -23,6 +23,7 @@ function owedText(item) {
   }
   if (item.kind === "nudged") return t("ui.next.inbox.nudged");
   if (item.stall) return stallWay(item.stall, item.with);
+  if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
   return item.detail || "";
@@ -38,6 +39,24 @@ function stallWay(stall, who) {
   var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
   return t("ui.next.stall." + (known ? stall.code : stall.held ? "held" : "other"), {
     agent: who || t("ui.next.stall.itsAgent"), by: stall.by ? t("ui.next.stall.by", { by: stall.by }) : "", card: card, reason: stall.reason,
+  });
+}
+
+/**
+ * The records nobody asked for that hold a conversation with this agent (INV-2676), one line each on its page. The entry
+ * above the box shows a person's own waiting work; a record the host opened is not theirs and was shown nowhere, while
+ * nothing else was let into the conversation behind it. They are the ones "Needs you" lists (attention.ts, holds), so the
+ * two cannot differ; pressing one opens its panel, where it is stopped.
+ */
+function heldLines() {
+  return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId; }).map(function (item) {
+    var pin = el("button", "pin"), body = el("span", "body");
+    pin.dataset.holds = item.ref;
+    body.appendChild(el("div", "title", item.title));
+    body.appendChild(el("div", "why", owedText(item)));
+    pin.appendChild(chip({ tone: "need", key: "waiting" })); pin.appendChild(body);
+    pin.addEventListener("click", function () { openPanel(item.ref); });
+    return pin;
   });
 }
 
@@ -91,7 +110,36 @@ function findWork(text) {
   }, 250);
 }
 
+/**
+ * What LumenBox and the agents opened themselves (INV-2676). Nobody asked for these, so they are not on the list a person
+ * reads first; but one of them waiting can hold a conversation and every routine in it, and what can do that has to be
+ * somewhere it can be opened and stopped. The unfinished ones, unless the finished are asked for too.
+ */
+function loadSystemWork() {
+  var ended = next.systemEnded;
+  getJson("/api/tasks/list?records=internal&limit=100" + (ended ? "" : "&open=1")).then(function (got) {
+    if (next.systemEnded !== ended) return;
+    next.system = got.tasks || [];
+    if (next.view === "work") render();
+  }, failed);
+}
+function showSystemWork(on) {
+  next.records = on ? "system" : "user";
+  if (on) loadSystemWork();
+  if (next.view === "work") render(); else navigateView("work");
+}
+function systemWorkFoot() {
+  var acts = el("div", "acts"), more = el("button", "act", t(next.systemEnded ? "ui.next.work.systemOpenOnly" : "ui.next.work.systemEnded"));
+  more.dataset.systemEnded = "1";
+  more.addEventListener("click", function () { next.systemEnded = !next.systemEnded; loadSystemWork(); });
+  acts.appendChild(more);
+  return acts;
+}
+
 function renderWork(view) {
+  var system = next.records === "system";
+  $("work-system").setAttribute("aria-pressed", String(system));
+  if (system) $("view-hint").textContent = t("ui.next.work.systemHint");
   if (next.search) {
     var hits = el("div", "list");
     hits.appendChild(el("h2", "group", next.found ? t("ui.next.work.found", { n: next.found.length }) : t("ui.next.work.searching")));
@@ -101,9 +149,14 @@ function renderWork(view) {
   }
   var groups = {};
   WORK_GROUPS.forEach(function (name) { groups[name] = []; });
-  next.rows.forEach(function (row) { groups[nextGroupOf(nextStateOf(row).key)].push(row); });
-  groups.done = groups.done.slice(0, 10);
-  if (next.rows.length === 0) { view.appendChild(el("p", "empty", t("ui.next.work.empty"))); return; }
+  var rows = system ? next.system || [] : next.rows;
+  rows.forEach(function (row) { groups[nextGroupOf(nextStateOf(row).key)].push(row); });
+  if (!system) groups.done = groups.done.slice(0, 10);
+  if (rows.length === 0) {
+    view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
+    if (system && next.system) view.appendChild(systemWorkFoot());
+    return;
+  }
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
     if (next.layout === "list" && groups[name].length === 0) return;
@@ -113,6 +166,7 @@ function renderWork(view) {
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);
+  if (system) view.appendChild(systemWorkFoot());
 }
 
 var INBOX_GROUPS = ["answer", "approve", "review", "stuck", "other"];
@@ -128,6 +182,8 @@ function inboxPlace(item) {
   // A stalled routine goes to what is in its way: the card it waits behind, else the agent that has to be resumed.
   var card = item.stall && item.stall.card && isTask(item.stall.card.id) ? item.stall.card.id : "";
   if (card) return { go: function () { openPanel(card); }, label: t("ui.next.inbox.go", { place: card }) };
+  // A record nobody asked for that holds a conversation (INV-2676) goes to its own panel, where it is stopped.
+  if (item.holds) return { go: function () { openPanel(item.ref); }, label: t("ui.next.inbox.go", { place: item.ref }) };
   if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
   var place = INBOX_PLACES[item.kind];
   if (place) {
@@ -399,6 +455,7 @@ function refresh() {
     if (chat.agentId && !next.agents[chat.agentId]) chat.agentId = "";
     if (chat.agentId && next.agents[chat.agentId]) chat.box = next.agents[chat.agentId].boxId || chat.box;
     render();
+    if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
     // Work opened from a link was drawn before anybody's name was known.
     if (first && panel.task) renderPanel();
   }, failed).finally(function () {
@@ -466,6 +523,7 @@ function nextStart() {
     settings.pane = ""; writeViewAddress("chat", "");
   });
   $("work-find").addEventListener("input", function () { findWork($("work-find").value.trim()); });
+  $("work-system").addEventListener("click", function () { showSystemWork(next.records !== "system"); });
   document.querySelectorAll("[data-layout]").forEach(function (button) {
     button.addEventListener("click", function () { next.layout = button.dataset.layout; render(); });
   });

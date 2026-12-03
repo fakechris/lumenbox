@@ -50,9 +50,12 @@ export function taskListRoute(route: string, url: URL, res: ServerResponse, deps
   const inbox = url.searchParams.get("inbox") === "1";
   const priority = (url.searchParams.get("priority") ?? "").split(",").filter(Boolean).slice(0, 100);
   const scope = url.searchParams.get("records");
+  // What is not finished, for a list that is about what can still be stopped: the system's own records (INV-2676).
+  const unfinished = url.searchParams.get("open") === "1";
   // A question answered in chat is not a card (INV-1822): it is found by searching, never listed.
   const tasks = available.filter(task => search !== "" || !answeredInChat(task)).filter(task => !search || [task.title, task.description, task.id].some(value => value?.toLocaleLowerCase().includes(search))).filter(task => !scope || !deps.audience || (deps.audience(task) === "user") === (scope === "user")).filter(task => !inbox || (task.proposedBy !== undefined && task.status !== "dropped"));
-  const rows = boardOrder(tasks, [], []).map(row => row.task).sort((a, b) => {
+  const listed = unfinished ? tasks.filter(task => task.status !== "done" && task.status !== "dropped") : tasks;
+  const rows = boardOrder(listed, [], []).map(row => row.task).sort((a, b) => {
     const left = priority.indexOf(a.id), right = priority.indexOf(b.id);
     return left >= 0 && right >= 0 ? left - right : left >= 0 ? -1 : right >= 0 ? 1 : 0;
   });
@@ -66,7 +69,8 @@ export function taskListRoute(route: string, url: URL, res: ServerResponse, deps
   const limit = Math.min(100, Math.max(1, Math.trunc(Number(url.searchParams.get("limit") ?? 50))));
   try {
     if (!Number.isFinite(limit)) throw new Error("invalid limit");
-    const page = deps.pages.read(rows, JSON.stringify([search, scope, inbox, priority, other, url.searchParams.get("agent"), url.searchParams.get("conversation")]), url.searchParams.get("cursor"), limit);
+    const query = [search, scope, inbox, priority, other, url.searchParams.get("agent"), url.searchParams.get("conversation"), unfinished];
+    const page = deps.pages.read(rows, JSON.stringify(query), url.searchParams.get("cursor"), limit);
     deps.send(res, 200, { ...page, tasks: page.tasks.map(project) });
   } catch {
     deps.send(res, 409, { reset: true, ...apiError("task-execution-reset") });

@@ -30,6 +30,7 @@ import type { Draft } from "./outbox-drafts.ts";
 import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { receiptOf } from "./person-word.ts";
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
+import { holdsConversation } from "./task-attention.ts";
 
 export interface AttentionItem {
   kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update" | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox";
@@ -58,6 +59,8 @@ export interface AttentionItem {
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt">;
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
+  /** A record nobody asked for that holds a conversation (INV-2676): which one, and why it waits. The page words it. */
+  holds?: { conversation: string; reason?: string };
 }
 
 export interface Attention {
@@ -250,6 +253,19 @@ export function attentionFor(input: AttentionInput): Attention {
     stages[task.id] = taskStage(task, stageWorldOf(task, { undeliverableChats, questions: input.questions, ...(input.agentIds !== undefined ? { agentIds: input.agentIds } : {}), ...(input.chatKeyOf !== undefined ? { chatKeyOf: input.chatKeyOf } : {}), ...(input.active !== undefined ? { active: input.active } : {}), ...(input.checkPending ? { checkPending: input.checkPending } : {}) }));
   }
   for (const task of input.tasks) {
+    // A record nobody asked for that waits and holds its conversation (INV-2676): nothing is let in behind it, a routine
+    // there is skipped at every window, and no person is its requester — so it is listed for whoever can reach it, to
+    // open and stop. Only that: the host's other records hold nothing and stay off the list. Put off, it is not said again.
+    const nobodys = isLive(task) && input.agentIds !== undefined && taskAudience(task, input.agentIds, input.personIds) !== "user";
+    if (nobodys && holdsConversation(task) && !(task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > now)) {
+      const who = task.assigneeId !== undefined ? input.nameOf(task.assigneeId) : "its agent";
+      mine.push({
+        kind: "exception", ref: task.id, title: task.title,
+        detail: `A conversation with ${who} is waiting behind this record, which nobody asked for; routines there are skipped. Open it and stop it.`,
+        holds: { conversation: task.conversation ?? "main", ...(task.workRoot?.state.reason !== undefined ? { reason: task.workRoot.state.reason } : {}) },
+        ...(task.assigneeId !== undefined ? { agentId: task.assigneeId, with: who } : {}),
+      });
+    }
     if (!isLive(task) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
     const stale = task.mandate?.stale;

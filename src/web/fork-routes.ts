@@ -41,6 +41,8 @@ export interface ForkSummaryView {
   lastAt: string;
   stepsCount: number;
   doing?: string | Record<string, string>;
+  /** The work it was sent out for (INV-2676): the inspector says so and links back to it. */
+  taskId?: string;
 }
 
 /** Projects one `ForkChild` plus optional live step state and usage into the wire shape `next-ui` reads. */
@@ -74,6 +76,7 @@ export function serializeForkSummary(
     lastAt: fork.lastAt,
     stepsCount: fork.steps.length,
     ...(live?.doing ? { doing: live.doing } : {}),
+    ...(fork.taskId !== undefined ? { taskId: fork.taskId } : {}),
   };
 }
 

@@ -22,7 +22,7 @@ export const WORDS = {
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
-    workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明",
+    workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次",
   },
   en: {
@@ -39,7 +39,7 @@ export const WORDS = {
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
-    workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up",
+    workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
     setup: "Set up aimdr", setupAgain: "Set up aimdr again",
   },
 };
@@ -98,7 +98,7 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
-  const workerPath = /^## Assignment: (?:文件检查|File check)\n(?:读取文件|Read the file): (\/[^\r\n]+)/m.exec(said)?.[1];
+  const workerPath = /^## Assignment: (?:文件检查|File check)[^\r\n]*\n(?:读取文件|Read the file): (\/[^\r\n]+)/m.exec(said)?.[1];
   if (workerPath) {
     return rounds < 1
       ? [call("read_file", { path: workerPath }, "workerRead")]
@@ -115,6 +115,14 @@ export function reply(lang, said, turn) {
         done_when: lang === "zh" ? "报告文件已读取" : "Report that the file was read",
       }] }, "workerFork")]
       : [text(s.workerStarted)];
+  }
+  // One piece of work, two background runs (INV-2676): its panel lists both. Only the person's own words send them out.
+  if (said.startsWith(w.workerPair)) {
+    const path = said.slice(w.workerPair.length).trim(), brief = part => ({
+      title: `${lang === "zh" ? "文件检查" : "File check"} ${part}`, scope: `${lang === "zh" ? "读取文件" : "Read the file"}: ${path}`, mode: "explore",
+      done_when: lang === "zh" ? "报告文件已读取" : "Report that the file was read",
+    });
+    return rounds < 1 ? [call("Fork", { action: "spawn", background: true, briefs: [brief("A"), brief("B")] }, "pairFork")] : [text(s.workerStarted)];
   }
   if (has(w.workerFollowup)) return [text(s.workerFollowupDone)];
   // A file handed with the message (the note the host adds, drop-files.ts): read it, then say what it says.

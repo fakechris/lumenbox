@@ -218,6 +218,8 @@ function renderSideNeeds() {
       btn.type = "button";
       btn.appendChild(el("span", "", item.stall ? stallTitle(item.stall) : item.title || owedText(item)));
       btn.addEventListener("click", function () {
+        var place = item.stall || item.holds ? inboxPlace(item) : null; // a stalled routine, or a record that holds a conversation, goes to what is in the way, as its inbox row does
+        if (place) { place.go(); return; }
         var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
         var targetAgent = (row && row.assigneeId) || (item.answer && item.answer.agentId) || item.agentId;
         var targetConv = (row && row.conversation) || (item.answer && item.answer.conversation) || "main";

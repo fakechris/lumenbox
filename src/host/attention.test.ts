@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { TaskStore } from "./tasks.ts";
 import { attentionFor } from "./attention.ts";
 import type { Task } from "./tasks.ts";
 import type { WatchedQuestion } from "./question-expiry.ts";
@@ -215,4 +216,16 @@ test("a routine the host paused says what ends it by its cause, and its skipped 
   assert.match(detail("r-missing_credentials"), /Its key is not in the vault\. Fix the cause, then turn the routine on again in Automations\./);
   assert.match(`${mine.at(-1)!.title} — ${detail("x2")}`, /Routine Watch is not running: 3 windows skipped since 2026-12-03 04:00Z — Its previous run has not finished\. Stop that run if it is stuck/);
   assert.equal(mine.at(-1)!.stall?.count, 3, "the facts travel whole, for a page that words them itself");
+
+  // The same for what holds a conversation with no routine behind it yet (INV-2676): a record nobody asked for that waits
+  // there is listed, to be opened and stopped — and only that. One set aside for a later request, one that was answered,
+  // one a person put off, and a person's own waiting request (which has its own entry) are not.
+  const board = new TaskStore(null);
+  const root = (id: string, status: "waiting" | "answered", wait?: "interrupted" | "focus") => ({ state: { id, owner: "ada", conversation: "ops", generation: 1, epoch: 0, status, ...(wait ? { wait } : {}), reason: "execution interrupted", messages: [], peers: [], awaiting: [] } });
+  const record = (title: string, requester: string, workRoot: ReturnType<typeof root>) => board.create({ title, requester, assigneeId: "ada", conversation: "ops", origin: { kind: requester === "host" ? "internal" : "user" }, workRoot })!;
+  const holding = record("Host work: w1", "host", root("w1", "waiting", "interrupted"));
+  record("Host work: w2", "host", root("w2", "waiting", "focus")); record("Host work: w3", "host", root("w3", "answered")); record("Asked by a person", "chris", root("w5", "waiting", "interrupted"));
+  board.update(record("Host work: w4", "host", root("w4", "waiting", "interrupted")).id, { snoozeUntil: "2099-01-01T00:00:00.000Z" }, "host");
+  const waits = attentionFor({ principalId: "", identities: [], all: true, tasks: board.list(), questions: [], nameOf: id => (id === "ada" ? "Ada" : id), agentIds: new Set(["ada"]), personIds: new Set(["chris"]) }).mine.filter(item => item.holds !== undefined);
+  assert.deepEqual(waits.map(item => [item.kind, item.ref, item.title, item.holds, item.agentId]), [["exception", holding.id, "Host work: w1", { conversation: "ops", reason: "execution interrupted" }, "ada"]]);
 });

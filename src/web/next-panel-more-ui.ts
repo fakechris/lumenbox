@@ -23,6 +23,24 @@ function dependsBlock(task) {
 }
 
 /**
+ * The background runs sent out for this work (INV-2676): how each stands, what it is called and what it did last. A run
+ * is one execution under a conversation and is gone at a restart; the work is what somebody tracks. One opens where runs
+ * are read — the inspector beside the conversation that sent it — and that says which work it belongs to.
+ */
+function forksBlock(task) {
+  var forks = task.forks || [];
+  if (!forks.length) return null;
+  var box = section(t("ui.next.panel.forks", { n: forks.length })), list = el("div", "fork-strip");
+  forks.forEach(function (fork) {
+    var last = (fork.steps || [])[(fork.steps || []).length - 1] || {}, step = "ui.next.fork.step." + String(last.event || "").replace("fork.", "");
+    var did = [fork.waitingFor || fork.reason || (MSG[step] ? t(step) : ""), agoText(fork.lastAt)].filter(Boolean).join(" · ");
+    list.appendChild(renderForkChip(Object.assign({}, fork, { waitingFor: "", doing: "", scope: "", reason: did }), function () { openTaskFork(fork, task); }));
+  });
+  box.appendChild(list);
+  return box;
+}
+
+/**
  * How far it may go alone, and what it waits on: set by hand, in the Diagnostics tab. The agent normally moves these, and
  * a status was never a person's word: what a person decides is said by the buttons at the panel's foot (INV-2189).
  */

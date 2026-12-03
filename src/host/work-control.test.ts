@@ -41,6 +41,16 @@ test("the real host revokes a task and its native waits before callbacks, retain
     const ownPreview=await workControlRoute("GET /api/work-control/preview",new URL(`http://localhost/?agentId=${mia.id}&taskId=${privateTask.id}`),control,denied);
     assert.ok(ownPreview);const ownBody=ownPreview.body as {legacy:boolean;target:{agentId:string}};
     assert.equal(ownBody.legacy,true);assert.equal(ownBody.target.agentId,"");
+    // A record the host opened has no requester who may drop it, and this one no root to cancel (INV-2679): nobody could end
+    // it. The admin's stop does; a person's plain drop stays refused, and so does the stop for whoever is not an admin.
+    const orphan=tasks.create({title:"Host work: orphan",requester:"host",assigneeId:mia.id,conversation:"elsewhere",origin:{kind:"internal"}})!;
+    const stopOrphan={...denied,readJson:async()=>({taskId:orphan.id})};
+    assert.equal(tasks.update(orphan.id,{status:"dropped"},"chris")?.task.status,"open","the board's own rule: only its requester drops a task");
+    assert.equal((await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{...stopOrphan,refusedAdmin:()=>true}))?.status,0);
+    assert.equal(tasks.get(orphan.id)?.status,"open","refused for who may not stop work");
+    assert.equal((await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,stopOrphan))?.status,200);
+    assert.equal(tasks.get(orphan.id)?.status,"dropped","the admin's stop ends it");
+    assert.equal((await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{...denied,readJson:async()=>({taskId:privateTask.id})}))?.status,409,"a person's task with no root is not dropped this way");
     const killed:string[]=[];
     let releaseLate!:()=>void,lateCreated=false;const lateReady=new Promise<void>(resolve=>{releaseLate=resolve;});
     const rawBox={startJob:async(_command:string,options?:{jobId?:string})=>{if(options?.jobId==="late-creation"){await lateReady;lateCreated=true;return {job_id:"late-creation"};}throw new Error("response lost after creating remote job");},killJob:async(id:string)=>{killed.push(id);if(id==="late-creation" && lateCreated)throw new Error("late stop unreachable");},waitForJob:async()=>({running:false})};

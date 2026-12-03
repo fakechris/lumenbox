@@ -526,6 +526,7 @@ function renderThread(view) {
     pin.addEventListener("click", function () { openPanel(row.id); });
     thread.appendChild(pin);
   });
+  heldLines().forEach(function (line) { thread.appendChild(line); }); // next-views-ui.ts
   // The plan shown is the plan of what the person asked: one an agent made for work nobody here asked for stays with that work.
   var plan = planIsMine() ? planCard() : null, setup = setupCard(), asked = askedList();
   if (asked) thread.appendChild(asked);

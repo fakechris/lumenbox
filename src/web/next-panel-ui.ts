@@ -213,7 +213,8 @@ function stopBlock(task) {
       var confirm = el("button", "act-danger", t("ui.next.act.stopConfirm")), note = el("span", "why", t("ui.next.panel.stopNote"));
       confirm.addEventListener("click", function () {
         var stopped = function () { toast(t("ui.next.done.stopped")); loadPanel(); refreshSoon(); };
-        if (preview.token) postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token }).then(stopped, failed);
+        // The host's own record has no requester who could drop it: the admin's stop ends it either way (INV-2679).
+        if (preview.token || task.requester === "host") postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(stopped, failed);
         else updateTask({ status: "dropped" }, t("ui.next.done.stopped"));
       });
       acts.replaceChildren(note, confirm);
@@ -253,7 +254,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), processBlock(task),
+  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
 }
 
