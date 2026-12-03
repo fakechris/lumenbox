@@ -150,3 +150,55 @@ test("past the cap the job is killed and the agent told so; watching the same jo
   assert.equal(woken.length, 2);
   assert.match(woken[1]!, /exit code 0: job-srv/);
 });
+
+test("the wake a job's end owes is written down as the watch begins and outlives the host: a new process over the same ledger watches the job again and wakes the agent once; a record-only job owes nothing; a job the box no longer knows is said to be unknown (INV-2652)", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { PendingWork } = await import("./pending-work.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-job-wake-"));
+  try {
+    const path = join(dir, "pending-work.jsonl");
+    const owed = () => new PendingWork(path).open().filter(row => row.kind === "job-wake").map(row => String(row.data?.jobId));
+    const woken: string[] = [];
+    /** One host process: its own watch and its own handle on the ledger file. */
+    const host = (box: JobWatchBox | undefined) => {
+      const ledger = new PendingWork(path);
+      return new JobWatch({ box: () => box, ledger: () => ledger, wake: async (_a, conversation, text) => { woken.push(`${conversation}: ${text}`); }, log: () => {}, pollMs: 5, mergeMs: 5 });
+    };
+
+    // The first process starts watching a build and dies before it ends.
+    const stillRunning: JobWatchBox = { waitForJob: () => new Promise(() => {}), killJob: async () => {} };
+    const first = host(stillRunning);
+    first.watch({ agentId: "a1", conversation: "feishu-oc_1", jobId: "job-build", command: "npm run build", onEnd: "wake" });
+    first.watch({ agentId: "a1", conversation: "feishu-oc_1", jobId: "job-poll", command: "sleep 20; curl -s http://host/api", onEnd: "record" });
+    first.watch({ agentId: "a1", conversation: "main", jobId: "job-gone", command: "make deploy" });
+    assert.deepEqual(owed(), ["job-build", "job-gone"], "durable before the turn moves on; an end that only goes on the record owes no wake");
+
+    // A new process: nothing in memory, the ledger on disk, the build finished meanwhile and one job the box has forgotten.
+    const after: JobWatchBox = {
+      async waitForJob(request) {
+        if (request.job_id === "job-gone") throw new Error("No job job-gone");
+        return { running: false, exit_code: 0, log_path: `/jobs/${request.job_id}.log`, tail: "built in 41s", reason: "exited" };
+      },
+      async killJob() {},
+    };
+    const second = host(after);
+    assert.equal(second.recover(), 2);
+    await settle(() => woken.length >= 2);
+    assert.equal(woken.length, 2);
+    assert.match(woken.find(text => text.startsWith("feishu-oc_1"))!, /finished with exit code 0: job-build[\s\S]*built in 41s/, "woken in the conversation it was started from, though the exit was 0: the policy it was started with");
+    assert.match(woken.find(text => text.startsWith("main"))!, /was being watched when the host restarted, and its end could not be read: job-gone[\s\S]*Whether it finished is not known/);
+    assert.deepEqual(owed(), [], "settled once the agent has been told");
+    assert.equal(host(after).recover(), 0, "a third start has nothing left to wake for");
+
+    // A box that is not connected yet: the wake stays owed for the next start.
+    const third = host(stillRunning);
+    third.watch({ agentId: "a1", conversation: "main", jobId: "job-later", command: "npm test", onEnd: "wake" });
+    assert.equal(host(undefined).recover(), 1);
+    await settle();
+    assert.deepEqual(owed(), ["job-later"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

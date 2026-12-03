@@ -51,8 +51,10 @@ export type DropWhy = "restart" | "unrecorded" | "refused" | "cancelled";
  * are effects a tool result asked for (INV-861, effects.ts): recorded here for the same reason —
  * written before they are acknowledged, settled when delivered — and recovered by effects.ts,
  * not by the fork sweep. `orchestrate` is a fan-out plan (INV-862), recovered by orchestrate.ts.
+ * `job-wake` is the wake owed when a command a turn let go of ends (INV-2652), written by
+ * job-watch.ts as the watch begins and watched again by it after a restart.
  */
-export type WorkKind = "fork" | "delegate" | "pause" | "ext-job" | "reminder" | "orchestrate" | "command";
+export type WorkKind = "fork" | "delegate" | "pause" | "ext-job" | "reminder" | "orchestrate" | "command" | "job-wake";
 
 /** Whether a kind belongs to the fork ledger proper, which the startup sweep settles. */
 export function isForkLedgerKind(kind: WorkKind): boolean {
