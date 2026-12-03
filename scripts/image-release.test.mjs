@@ -97,6 +97,14 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   assert.equal(args.at(-1), "docker/box");
 });
 
+test("the no-push image check watches every source input to the box build", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/image-build-check.yml", import.meta.url), "utf8");
+  const pullRequest = workflow.slice(workflow.indexOf("  pull_request:\n"), workflow.indexOf("  push:\n"));
+  const push = workflow.slice(workflow.indexOf("  push:\n"), workflow.indexOf("\npermissions:\n"));
+  assert.match(pullRequest, /^      - src\/\*\*$/m);
+  assert.match(push, /^      - src\/\*\*$/m);
+});
+
 test("a release declares which engines it carries, and the build and the published image are both held to it", () => {
   const all = { opencode: "1", claude: "2", pi: "3", mcode: "4" };
   // Undeclared, a release is what it has always been: all four, each required.

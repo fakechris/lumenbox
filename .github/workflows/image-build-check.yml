@@ -14,8 +14,7 @@ on:
       - scripts/build-vendor.mjs
       - scripts/build-xwatchdog.mjs
       - scripts/image-release.mjs
-      - src/boxd/**
-      - src/xwatchdog/**
+      - src/**
   push:
     branches:
       - main
@@ -32,8 +31,7 @@ on:
       - scripts/build-vendor.mjs
       - scripts/build-xwatchdog.mjs
       - scripts/image-release.mjs
-      - src/boxd/**
-      - src/xwatchdog/**
+      - src/**
 
 permissions:
   contents: read
