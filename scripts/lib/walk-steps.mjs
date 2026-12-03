@@ -486,14 +486,28 @@ export const STEPS = [
   {
     name: "taken in: the marks go, the agent answers",
     act: async c => {
-      await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      c.failedTranscriptReads = 0; c.failTranscriptReads = true; c.recoveryPromptPosts = 0;
+      const failTranscript = async route => {
+        const request = new URL(route.request().url());
+        if (c.failTranscriptReads && c.failedTranscriptReads === 0 && request.pathname === "/api/transcript" && request.searchParams.get("agent") === c.meta.agent && request.searchParams.get("conversation") === "main" && request.searchParams.get("unread") === "1" && request.searchParams.get("sync") === "1") {
+          c.failedTranscriptReads++;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "synthetic transcript read failure" }) });
+        } else await route.continue();
+      };
+      const notePrompt = request => { const url = new URL(request.url()); if (request.method() === "POST" && url.pathname === "/api/prompt") c.recoveryPromptPosts++; };
+      await c.page.route("**/api/transcript**", failTranscript); c.page.on("request", notePrompt);
+      try {
+        await c.idle(); c.failTranscriptReads = false;
+        await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      } finally { c.failTranscriptReads = false; c.page.off("request", notePrompt); await c.page.unroute("**/api/transcript**", failTranscript); }
       // Known defect (reported with INV-2388): the two messages are recorded as one entry once taken in, and drawn as one
       // bubble. Seen, it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
       const joined = `${c.w.queued1} ${c.w.queued2}`;
       c.merged = (await c.seen()).bubbles.some(bubble => bubble.text === joined);
       if (c.merged) c.said.splice(c.said.indexOf(c.w.queued1), 2, joined);
     },
-    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`)],
+    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`),
+      ...want(c.failedTranscriptReads > 0, "the synthetic transcript read failure was not exercised"), ...want(c.recoveryPromptPosts === 0, `${c.recoveryPromptPosts} prompt(s) were resubmitted during transcript recovery`)],
     known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
     needs: 0,
   },
@@ -557,20 +571,111 @@ export const STEPS = [
     name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",
     act: async c => {
       // Delay the captured HTTP snapshot while SSE continues on its separate connection (INV-2550).
+      let transcriptReads = 0, transcriptReadsInFlight = 0;
       const pattern = "**/api/transcript?**", delayed = async route => {
-        const response = await route.fetch(); await c.page.waitForTimeout(250); await route.fulfill({ response });
+        transcriptReadsInFlight++;
+        try {
+          const response = await route.fetch(); transcriptReads++;
+          await c.page.waitForTimeout(250); await route.fulfill({ response });
+        } finally { transcriptReadsInFlight--; }
       };
       await c.page.route(pattern, delayed);
       try {
         await c.send(c.w.streamed);
         await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50);
-        await c.send(c.w.midway); c.orders = { sent: placed(c, await c.seen()) };
+        const accepted = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/prompt" && response.request().method() === "POST");
+        await c.send(c.w.midway); c.midwayAcceptedAt = (await (await accepted).json()).at;
+        await until(c.page, async () => (await c.seen()).messageTimes.some(time => time.text.includes(c.w.midway)), 10000, 50);
+        const summary = c.page.locator(".msg-me").filter({ hasText: c.w.midway }).last().locator("details.msg-time > summary");
+        const opened = async () => {
+          const time = (await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway));
+          return !!time?.open && time.exactVisible === time.exact;
+        };
+        const closed = async () => !(await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway))?.open;
+        await summary.focus(); await c.page.keyboard.press("Enter");
+        c.exactTimeKeyboard = await until(c.page, opened, 5000, 50);
+        await summary.press("Enter"); await until(c.page, closed, 5000, 50);
+        await summary.click();
+        c.exactTimePointer = await until(c.page, opened, 5000, 50);
+        await until(c.page, async () => (await c.seen()).unread > 0, 5000, 50);
+        await until(c.page, () => transcriptReadsInFlight === 0, 5000, 50);
+        await c.page.waitForTimeout(300);
+        const readsBeforeRetry = transcriptReads, focusedSummary = await summary.elementHandle();
+        await summary.focus();
+        await until(c.page, () => transcriptReads > readsBeforeRetry, 5000, 50);
+        c.queuedSummaryReplaced = !!focusedSummary && await until(c.page, () => focusedSummary.evaluate(node => !node.isConnected), 5000, 50);
+        c.queuedFocusPreserved = await summary.evaluate(node => document.activeElement === node);
+        c.queuedDisclosureOpen = await summary.evaluate(node => node.parentElement.open);
+        if (focusedSummary) await focusedSummary.dispose();
+        const beforeTurnEnds = await c.seen(), timeFor = text => beforeTurnEnds.messageTimes.find(time => time.text.includes(text));
+        c.midwayTime = timeFor(c.w.midway); c.streamATime = timeFor(c.s.streamA);
+        c.orders = { sent: placed(c, beforeTurnEnds) };
         await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
-        await c.idle(); c.orders["turn ended"] = placed(c, await c.seen());
+        await c.idle();
+        const afterTurn = await c.seen();
+        c.orders["turn ended"] = placed(c, afterTurn);
+        c.midwayTimeAfterTurn = afterTurn.messageTimes.find(time => time.text.includes(c.w.midway));
+        const viewport = c.page.viewportSize();
+        const outgoingTime = c.page.locator(".thread .msg-me").filter({ hasText: c.w.midway }).last().locator("details.msg-time");
+        const assistantTime = c.page.locator(".thread .msg").filter({ hasText: c.s.midwayDone }).last().locator("details.msg-time");
+        const assistantSummary = assistantTime.locator("summary");
+        await c.page.setViewportSize({ width: 320, height: viewport.height });
+        try {
+          c.consecutiveDisclosureLowerInitiallyOpen = await assistantTime.evaluate(node => node.open);
+          if (c.consecutiveDisclosureLowerInitiallyOpen) {
+            await assistantSummary.click();
+            await until(c.page, () => assistantTime.evaluate(node => !node.open), 5000, 50);
+          }
+          const outgoingSummary = outgoingTime.locator("summary");
+          await outgoingSummary.focus();
+          c.consecutiveUpperFocused = await outgoingSummary.evaluate(node => document.activeElement === node);
+          if (await outgoingTime.evaluate(node => node.open)) {
+            await outgoingSummary.press("Enter");
+            await until(c.page, () => outgoingTime.evaluate(node => !node.open), 5000, 50);
+          }
+          await outgoingSummary.press("Enter");
+          c.consecutiveDisclosureUpperOpen = await until(c.page, () => outgoingTime.evaluate(node => node.open), 5000, 50);
+          await assistantSummary.scrollIntoViewIfNeeded();
+          const target = await assistantSummary.evaluate(node => {
+            const rect = node.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y);
+            return { x, y, top: rect.top + window.scrollY, hit: hit ? hit.tagName.toLowerCase() + "." + String(hit.className) : "none" };
+          });
+          await c.page.mouse.click(target.x, target.y);
+          c.consecutiveDisclosureLowerOpen = await until(c.page, () => assistantTime.evaluate(node => node.open), 5000, 50);
+          c.consecutiveDisclosureTargetHit = target.hit;
+          c.consecutiveDisclosureActive = await c.page.evaluate(() => {
+            const node = document.activeElement;
+            return node ? node.tagName.toLowerCase() + "." + String(node.className) : "none";
+          });
+          const afterDisclosure = await assistantTime.evaluate(node => {
+            const rect = node.querySelector("summary").getBoundingClientRect();
+            return { open: node.open, top: rect.top + window.scrollY };
+          });
+          c.consecutiveDisclosureShift = afterDisclosure.top - target.top;
+          c.consecutiveDisclosureStable = c.consecutiveDisclosureUpperOpen && c.consecutiveDisclosureLowerOpen && Math.abs(c.consecutiveDisclosureShift) < 1;
+        } finally { await c.page.setViewportSize(viewport); }
       } finally { await c.page.unroute(pattern, delayed); }
     },
-    expect: async (c, seen) => Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
-      want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),
+    expect: async (c, seen) => {
+      const afterReload = text => seen.messageTimes.find(time => time.text.includes(text));
+      const userTime = afterReload(c.w.midway), assistantTime = afterReload(c.s.streamA);
+      return [
+        ...Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
+          want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),
+        ...want(c.midwayAcceptedAt && c.midwayTime?.datetime === c.midwayAcceptedAt, "the queued user bubble does not use the host admission timestamp"),
+        ...want(c.midwayTimeAfterTurn?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed when its turn completed"),
+        ...want(c.midwayTime?.label.includes(c.midwayTime?.exact || "") && !!c.midwayTime?.exact, "the user timestamp does not expose precise local time accessibly"),
+        ...want(c.exactTimeKeyboard, "the exact local time could not be opened with the keyboard"),
+        ...want(c.exactTimePointer, "the exact local time could not be opened by pointer"),
+        ...want(c.queuedSummaryReplaced, "the queued-message transcript refresh did not redraw the focused timestamp disclosure"),
+        ...want(c.queuedFocusPreserved, "the queued-message transcript refresh moved keyboard focus off its timestamp disclosure"),
+        ...want(c.queuedDisclosureOpen, "the queued-message transcript refresh closed its focused timestamp disclosure"),
+        ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerOpen + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
+        ...want(userTime?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed after reload"),
+        ...want(!!c.streamATime?.datetime && assistantTime?.datetime === c.streamATime.datetime, "the live assistant timestamp did not survive transcript reload"),
+      ];
+    },
     needs: 0,
     reload: "once the turn has ended",
   },

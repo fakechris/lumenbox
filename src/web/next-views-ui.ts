@@ -287,21 +287,30 @@ function eachField(view, visit) {
   });
 }
 function foldKey(summary) {
+  var foldKey = summary.parentNode.dataset.foldKey;
+  if (foldKey !== undefined) return "fold:" + foldKey;
   var boxId = summary.parentNode.dataset.boxId;
   return boxId === undefined ? "summary:" + summary.textContent : "box:" + boxId;
 }
 function keepEdits(view) {
-  var kept = { fields: {}, open: new Set() };
+  var kept = { fields: {}, open: new Set(), focusedFold: "" };
   if (!view) return kept;
   eachField(view, function (node, key) {
     if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked, focus: document.activeElement === node, at: node.selectionStart };
   });
   view.querySelectorAll("details[open] > summary").forEach(function (summary) { kept.open.add(foldKey(summary)); });
+  var active = document.activeElement;
+  if (active && view.contains(active) && active.parentNode && active.parentNode.dataset.foldKey && active.parentNode.dataset.foldKey.indexOf("message-time:") === 0) kept.focusedFold = foldKey(active);
   return kept;
 }
 function restoreEdits(view, kept) {
   if (!view || !kept) return;
-  view.querySelectorAll("details > summary").forEach(function (summary) { if (kept.open.has(foldKey(summary))) summary.parentNode.open = true; });
+  var focusedFold = null;
+  view.querySelectorAll("details > summary").forEach(function (summary) {
+    var key = foldKey(summary);
+    if (kept.open.has(key)) summary.parentNode.open = true;
+    if (kept.focusedFold === key) focusedFold = summary;
+  });
   eachField(view, function (node, key) {
     var was = kept.fields[key];
     if (!was) return;
@@ -309,6 +318,7 @@ function restoreEdits(view, kept) {
     node.dataset.edited = "1";
     if (was.focus) { node.focus(); try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
   });
+  if (focusedFold) focusedFold.focus();
 }
 
 function render() {

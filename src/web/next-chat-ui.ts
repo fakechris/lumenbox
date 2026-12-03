@@ -39,6 +39,52 @@ function agentOwes(agent) {
   });
 }
 
+function messageTime(at, entry) {
+  if (typeof at !== "string" || !at || !Number.isFinite(Date.parse(at))) return null;
+  var date = new Date(at), age = nextAgo(date.toISOString(), Date.now());
+  var relative = t("ui.next.time." + age.key, { n: age.n });
+  var exact = new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short"
+  }).format(date);
+  var detail = el("details", "msg-time"), summary = el("summary", "msg-time-summary");
+  if (entry !== undefined) detail.dataset.foldKey = "message-time:" + JSON.stringify([
+    entry.role || "", entry.causedBy || [], entry.messageId || entry.id || "", entry.turnId || "",
+    entry.executionId || "", entry.textThrough === undefined ? "" : entry.textThrough,
+    entry.messageAt !== undefined ? entry.messageAt : entry.at || ""
+  ]);
+  var node = el("time", "msg-time-relative", relative);
+  node.setAttribute("datetime", date.toISOString());
+  node.setAttribute("title", exact);
+  summary.setAttribute("aria-label", relative + ", " + exact);
+  summary.appendChild(node);
+  detail.appendChild(summary);
+  detail.appendChild(el("span", "msg-time-exact", exact));
+  return detail;
+}
+
+function refreshMessageTimes(now) {
+  if (typeof document === "undefined" || next.view !== "chat") return;
+  document.querySelectorAll("time.msg-time-relative").forEach(function (node) {
+    var at = node.getAttribute("datetime"), parsed = Date.parse(at || "");
+    if (!Number.isFinite(parsed)) return;
+    var age = nextAgo(new Date(parsed).toISOString(), now), relative = t("ui.next.time." + age.key, { n: age.n });
+    node.textContent = relative;
+    if (node.parentElement) node.parentElement.setAttribute("aria-label", relative + ", " + node.title);
+  });
+}
+
+function refreshVisibleMessageTimes() {
+  if (typeof document !== "undefined" && !document.hidden) refreshMessageTimes(Date.now());
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", refreshVisibleMessageTimes);
+}
+
+if (typeof window !== "undefined" && typeof window.setInterval === "function") {
+  window.setInterval(function () { refreshMessageTimes(Date.now()); }, 60000);
+}
+
 /** One agent's row in the sidebar. */
 function agentRow(agent) {
   var row = el("button", "agent"), body = el("span", "body");
@@ -188,7 +234,11 @@ function clearMessageQuote(key) {
 }
 
 function bubble(entry, bare) {
-  if (entry.aside && !entry.live) return el("div", "aside", entry.text);
+  if (entry.aside && !entry.live) {
+    var aside = el("div", "aside", entry.text), asideTime = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
+    if (asideTime) aside.appendChild(asideTime);
+    return aside;
+  }
   var isLong = entry.role === "user" && typeof entry.text === "string" && (entry.text.length > 500 || entry.text.split("\\n").length > 8);
   var isRoutineBrief = entry.role === "user" && entry.source === "routine" && typeof entry.text === "string" && entry.text.startsWith("[scheduled]");
   var isFoldable = isLong || isRoutineBrief;
@@ -253,6 +303,8 @@ function bubble(entry, bare) {
   if (entry.role === "assistant" && typeof entry.text === "string" && typeof renderEntityPills === "function") {
     renderEntityPills(node, entry.text);
   }
+  var at = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
+  if (at) node.appendChild(at);
   if (!bare) node.appendChild(messageTools(entry));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   return node;
@@ -487,7 +539,7 @@ function renderThread(view) {
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
     var own = ownTurn();
-    if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text }, true));
+    if (own && chat.live.text) thread.appendChild(bubble({ role: "assistant", text: chat.live.text, messageAt: chat.live.at }, true));
     unreadBubbles(thread, agent);
     // Stop is the composer's button (next-stop-ui.ts); this line says what it is doing, and once pressed, what it waits on.
     var bar = el("div", "livebar"), name = agent ? agent.name : "";
@@ -600,9 +652,19 @@ function withSent(entries, sent, agentId, conversation, busy) {
 }
 
 /** Holds a sent message until the record has it: from this page's own send, or from the queue's "prompt" event for any of the person's pages. */
-function noteSent(agentId, conversation, messageId, text, handed) {
-  if (!agentId || !messageId || (!text && !(handed && handed.length)) || chat.sent.some(function (row) { return row.messageId === messageId; })) return;
-  var row = { agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text || "", at: new Date().toISOString() };
+function noteSent(agentId, conversation, messageId, text, handed, at) {
+  if (!agentId || !messageId || (!text && !(handed && handed.length))) return;
+  var existing = chat.sent.filter(function (row) { return row.messageId === messageId; })[0];
+  if (existing) {
+    if (typeof at === "string" && Number.isFinite(Date.parse(at))) {
+      existing.messageAt = at;
+      chat.entries.concat(chat.unread).forEach(function (entry) { if ((entry.causedBy || []).includes(messageId)) entry.messageAt = at; });
+      if (next.view === "chat") render();
+    }
+    return;
+  }
+  var row = Object.assign({ agentId: agentId, conversation: conversation || "main", messageId: messageId, text: text || "", at: new Date().toISOString(), messageAt: "" },
+    typeof at === "string" && Number.isFinite(Date.parse(at)) ? { messageAt: at } : {});
   chat.sent = chat.sent.concat([handed && handed.length ? Object.assign(row, { handed: handed }) : row]);
   if (agentId === chat.agentId && (conversation || "main") === chat.conversation &&
       !chat.entries.concat(chat.unread).some(function (entry) { return (entry.causedBy || []).includes(messageId); })) {
@@ -717,8 +779,8 @@ async function sendMessage(now) {
       var reply = !to && sendReply(said, files && files.ids), messageId = newMessageId(); // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
       if (now && chat.live && said && !to) body.sendNow = true;
-      await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
-      if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed); // shown at once, not when the turn writes it (INV-2367)
+      var accepted = await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
+      if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed, accepted && accepted.at); // shown at once, not when the turn writes it (INV-2367)
       if (files) attachSent(files.ids);
     } catch (error) {
       // A lost response is not proof that the server never got the message.
@@ -745,7 +807,7 @@ function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
-  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed); // from another page of the person's too
+  if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
   if (event.type === "turn_started") { chat.live = { text: "", doing: "" }; render(); if (chat.unread.length) loadThread(); } // a turn opened on what was queued
   else if (event.type === "steered") {
     var pending = chat.pendingSendNow.get(chatTarget());
@@ -753,23 +815,23 @@ function applyChatEvent(event) {
     loadThread();
   }
   else if (event.type === "step_interrupted" && chat.live) {
-    chat.live.interrupting = true; chat.live.text = ""; render();
+    chat.live.interrupting = true; chat.live.text = ""; delete chat.live.at; render();
   }
-  else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; chat.live.text += event.delta; render(); }
+  else if (event.type === "text" && typeof event.delta === "string") { chat.live = chat.live || { text: "", doing: "" }; if (!chat.live.at && typeof event.at === "string") chat.live.at = event.at; chat.live.text += event.delta; render(); }
   // What it said as it set to work stays said: the same line a chat receives while the tools run.
   else if (event.type === "interim" && typeof event.text === "string" && ownTurn()) {
-    chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, opening: true }]); if (chat.live) chat.live.text = ""; render();
+    chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, opening: true, messageAt: event.at }]); if (chat.live) { chat.live.text = ""; delete chat.live.at; } render();
   }
   // One thing told mid-turn stays said too, with its files, and the turn goes on below it (INV-1853).
-  else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [] }]); render(); }
+  else if (event.type === "told" && typeof event.text === "string") { chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: event.text, told: true, files: event.files || [], messageAt: event.at }]); render(); }
   else if (event.type === "tool_start") {
     chat.live = chat.live || { text: "", doing: "" };
     // What it said before the step stays where it was said (INV-2380): the record already holds it there, as it is drawn (INV-2495).
-    if (chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text.trim(), aside: true, live: true }]);
-    chat.live.text = ""; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render();
+    if (chat.live.text.trim() && ownTurn()) chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: chat.live.text.trim(), aside: true, live: true, messageAt: chat.live.at }]);
+    chat.live.text = ""; delete chat.live.at; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || ""; render();
   }
   else if (event.type === "retrying" && chat.live) {
-    if (event.discardPartial) chat.live.text = "";
+    if (event.discardPartial) { chat.live.text = ""; delete chat.live.at; }
     chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt }); render();
   }
   else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); render(); }

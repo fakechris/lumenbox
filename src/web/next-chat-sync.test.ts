@@ -7,21 +7,28 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const text = (value: string, through = 0) => ({ kind: "text", role: "assistant", text: value, executionId: "run", textThrough: through });
 const user = { kind: "text", role: "user", text: "P", causedBy: ["p"] };
 function fixture() {
-  const reads: Array<(snapshot: unknown) => void> = [];
-  const timers = new Map<number, () => void>(); let timer = 0;
+  const reads: Array<{ url: string; resolve: (snapshot: unknown) => void; reject: (error: Error) => void }> = [];
+  const errors: Error[] = [];
+  const timers = new Map<number, { fn: () => void; delay: number }>(); let timer = 0;
   const c = vm.createContext({ window: {}, next: { view: "chat", agents: { ada: { running: true }, rex: { running: true } } },
-    getJson: (url: string) => url.startsWith("/api/transcript") ? new Promise(resolve => reads.push(resolve)) : Promise.resolve(null),
-    setTimeout(fn: () => void) { timers.set(++timer, fn); return timer; }, clearTimeout(id: number) { timers.delete(id); },
-    render() {}, failed(error: Error) { throw error; } });
+    getJson: (url: string) => url.startsWith("/api/transcript") ? new Promise((resolve, reject) => reads.push({ url, resolve, reject })) : Promise.resolve(null),
+    setTimeout(fn: () => void, delay: number) { timers.set(++timer, { fn, delay }); return timer; }, clearTimeout(id: number) { timers.delete(id); },
+    render() {}, failed(error: Error) { errors.push(error); } });
   vm.runInContext(NEXT_CHAT_JS, c);
   c.seeChat = () => {}; c.loadConversations = () => {}; c.ownTurn = () => true;
   Object.assign(c.chat, { agentId: "ada", loadedFor: "ada", entries: [text("A")], live: { text: "", doing: "" } });
   const event = (seq: number, event: object) => c.chatEvent({ agentId: "ada", conversation: "main", executionId: "run", ...event }, `epoch:${seq}`);
   const words = () => [...c.chat.entries.map((e: { text: string }) => e.text), ...(c.chat.live?.text ? [c.chat.live.text] : []), ...c.chat.unread.map((e: { text: string }) => e.text)];
   const snapshot = async (seq: number, entries: unknown[], through: number, running = true, liveText = "") => {
-    reads.shift()!({ entries, cursor: `epoch:${seq}`, live: running ? { text: liveText, doing: "Read", executionId: "run", textEnd: through + liveText.length } : null }); await tick();
+    reads.shift()!.resolve({ entries, cursor: `epoch:${seq}`, live: running ? { text: liveText, doing: "Read", executionId: "run", textEnd: through + liveText.length } : null }); await tick();
   };
-  return { c, reads, event, words, snapshot, expire: () => { for (const fn of [...timers.values()]) fn(); } };
+  const fireTimer = async () => {
+    const next = [...timers.entries()].sort((a, b) => a[1].delay - b[1].delay)[0];
+    assert.ok(next, "a pending sent/unread message schedules a transcript refresh");
+    timers.delete(next[0]); next[1].fn(); await tick();
+  };
+  const rejectRead = async () => { reads.shift()!.reject(new Error("transcript temporarily unavailable")); await tick(); };
+  return { c, reads, errors, timers, event, words, snapshot, fireTimer, rejectRead, expire: () => { for (const { fn } of [...timers.values()]) fn(); } };
 }
 
 test("a snapshot taken before live commits cannot erase them; it replays only uncovered events", async () => {
@@ -104,4 +111,28 @@ test("a stalled history read releases buffered events and its late response cann
   assert.deepEqual(f.words(), ["A", "BC"], "late HTTP completion is no longer authoritative");
   f.c.loadThread(); await f.snapshot(3, [text("A"), text("BC", 2)], 2, false);
   assert.deepEqual(f.words(), ["A", "BC"]);
+});
+
+test("a missed completion and failed transcript read converge without losing queued or compacted history", async () => {
+  const f = fixture(); f.c.chat.tail = 40;
+  f.event(1, { type: "prompt", messageId: "p", text: "P", at: "2026-12-03T01:30:48.866Z" });
+  await f.snapshot(1, [text("Compacted history"), { ...user, unread: true }], 0, true);
+  assert.equal(f.c.chat.unread[0]!.unread, true, "the server's pending queue remains visible");
+  assert.equal(f.c.chat.sent[0]!.messageId, "p", "the accepted message is retained once while queued");
+
+  await f.fireTimer();
+  assert.match(f.reads[0]!.url, /tail=40/, "refreshes preserve the currently requested history window");
+  await f.rejectRead();
+  assert.equal(f.errors.length, 1, "the synthetic transcript read failed once");
+  assert.equal(f.c.chat.unread[0]!.unread, true, "a failed refresh does not discard a legitimate pending message");
+  await f.fireTimer();
+  await f.snapshot(7, [text("Compacted history"), user, text("Answer")], 1, false);
+
+  assert.deepEqual(f.words(), ["Compacted history", "P", "Answer"]);
+  assert.equal(f.c.chat.live, null, "the authoritative snapshot recovers a missed turn_finished event");
+  assert.equal(f.c.chat.sent.length, 0, "the message is reconciled from its transcript cause, not resubmitted");
+  assert.equal(f.c.chat.unread.length, 0);
+  assert.equal(f.c.chat.tail, 40);
+  assert.equal(f.reads.length, 0);
+  assert.equal(f.timers.size, 0);
 });

@@ -20,7 +20,7 @@ export function read(page) {
     const textOf = node => (node ? node.innerText || "" : "").replace(/\s+/g, " ").trim();
     const rect = id => { const node = document.getElementById(id); if (!shown(node)) return null; const b = node.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
     // A person's bubble, as its own words: without the work it quotes and without the "not read yet" mark beside it.
-    const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, button, .handed")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
+    const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, .msg-time, button, .handed")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
     const thread = document.querySelector(".thread");
     const bubbles = [...(thread ? thread.querySelectorAll(".msg-me") : [])].map(node => ({
       text: own(node), quote: textOf(node.querySelector(".quote")), unread: node.classList.contains("unread"), files: [...node.querySelectorAll(".handed a")].map(textOf), // what it carried (INV-2492)
@@ -36,6 +36,15 @@ export function read(page) {
     const lines = selector => [...document.querySelectorAll(selector)].map(textOf);
     return {
       bubbles, visible, needsText: shown(needs) ? textOf(needs) : "",
+      messageTimes: [...document.querySelectorAll(".thread details.msg-time")].map(node => {
+        const time = node.querySelector("time.msg-time-relative"), summary = node.querySelector("summary"), exact = node.querySelector(".msg-time-exact");
+        return {
+          text: own(node.closest(".msg, .msg-me, .aside, .msg-scheduled-hint")), relative: textOf(time),
+          datetime: time?.getAttribute("datetime") || "", exact: time?.getAttribute("title") || "",
+          label: summary?.getAttribute("aria-label") || "", open: node.open === true,
+          exactVisible: shown(exact) ? textOf(exact) : "",
+        };
+      }),
       needPill: shown(pill) ? textOf(pill) : "",
       dock: focusOpen ? { id: focus.dataset.focus || "", text: textOf(focus), all: (focus.textContent || "").replace(/\s+/g, " "), height: focus.getBoundingClientRect().height, open: true }
         : (dock ? { id: dock.dataset.dock, text: textOf(dock), all: (dock.textContent || "").replace(/\s+/g, " "), height: dock.getBoundingClientRect().height, open: dock.hasAttribute("data-open") } : null),

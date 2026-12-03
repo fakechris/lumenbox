@@ -2421,6 +2421,7 @@ export class Orchestrator {
     const agent = this.registry.resolve(agentIdOrName);
     const conversation = options.conversation ?? MAIN_CONVERSATION;
     return this.registry.withContext(agent.id, conversation, async () => {
+    let receivedAt: string | undefined;
     this.bus.sendFromUser(agent.id, text, {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
@@ -2429,11 +2430,14 @@ export class Orchestrator {
       ...(options.steerable === false ? { steerable: false } : {}),
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
       ...(options.messageId !== undefined ? { messageId: options.messageId } : {}),
-      ...(options.sendNow ? { onQueued: (messageId: string) => this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId }) } : {}),
+      ...(options.sendNow ? { onQueued: (messageId: string) => {
+        this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
+      } } : {}),
+      ...(options.onAdmitted !== undefined ? { onAdmitted: (_messageId: string, at: string) => { receivedAt = at; } } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
     });
-    options.onAdmitted?.();
+    options.onAdmitted?.(receivedAt);
     const before = this.registry.readTranscript(agent.id, conversation).length; this.agentFacts.noteInbound(agent.id, conversation, { fromId: "user", ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}), ...(options.messageId !== undefined ? { messageId: options.messageId } : {}) }); // what reached the agent, for its row (INV-1625)
     await this.bus.runExclusive(agent.id, { userDriven: true, conversation });
 

@@ -325,7 +325,7 @@ import {
 } from "./mcp-server.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
-import { type SendMessageDeps, sendMessage } from "./send-message.ts";
+import { promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
 import { recordSent } from "./client-api/chat-access.ts";
 import { readSnapshot } from "../host/task-deliverables.ts";
 import { reachOf, readerOf } from "./reach.ts";
@@ -432,7 +432,7 @@ export interface WebOptions {
 type OutboundEvent =
   | TurnEvent
   | BusEvent
-  | { type: "prompt"; agentId: string; messageId?: string; text: string; userId?: string; conversation?: string }
+  | { type: "prompt"; agentId: string; messageId?: string; text: string; userId?: string; conversation?: string; at?: string }
   | { type: "error"; message: string; agentId?: string; boxId?: string; taskId?: string }
   /** An agent asked the person something; the page shows a card with the answers as buttons. */
   | { type: "question"; agentId: string; agentName: string; question: string; options?: string[]; fallback?: string; conversation?: string }
@@ -1668,8 +1668,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       if (taskId !== undefined) {
         void orchestrator.retitleTask(agent.id, taskId, text).catch(() => {});
       }
-      const promptMessageId = origin?.messageId ?? randomUUID();
-      broadcast({ type: "prompt", agentId: agent.id, messageId: promptMessageId, text, userId: principal, conversation });
+      const prompt = promptAdmission(broadcast, agent.id, origin?.messageId ?? randomUUID(), text, principal, conversation);
       // The card's one-line answer to "what is it doing": each tool call as it starts,
       // for this agent in this conversation only. Coarse on purpose — a card is not a
       // transcript, and the transcript is where the real record already lives. The
@@ -1735,7 +1734,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           conversation,
           ...(taskId !== undefined ? { taskBinding: { taskId, role: "executor" as const } } : {}),
           steerable: false,
-          messageId: promptMessageId,
+          ...prompt,
           ...(origin?.addressed === false ? { addressed: false } : {}),
         });
         await orchestrator.settle();
@@ -6585,7 +6584,9 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const sent = await sendMessage(sendDeps, { agentId, text, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
             ...(caller.userId !== undefined ? { userId: caller.userId } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation,
             sendNow: body.sendNow === true, ...(typeof body.questionId === "string" ? { questionId: body.questionId } : {}) });
-          if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars)); else if ("failed" in sent) send(res, 500, { error: sent.failed }); else send(res, 202, { accepted: true });
+          if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars));
+          else if ("failed" in sent) send(res, 500, { error: sent.failed });
+          else send(res, 202, { accepted: true, at: sent.at });
           return;
         }
 
