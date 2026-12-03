@@ -82,10 +82,21 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
   function live(event: PageEvent): void {
     const agentId = event.agentId;
     if (typeof agentId !== "string") return;
-    // A turn that failed or was interrupted names only its agent: it ends what that agent had open.
-    if (event.type === "turn_failed" || event.type === "turn_interrupted") {
+    // Interruptions name their conversation; a failure still closes the agent's open turns.
+    if (event.type === "turn_interrupted") {
+      const conversation = typeof event.conversation === "string" && event.conversation !== "" ? event.conversation : undefined;
+      if (conversation === undefined) return;
+      const turns = open.get(agentId);
+      const turnId = turns?.get(conversation);
+      if (turnId !== undefined) tell(agentId, conversation, { kind: "turn", state: "stopped", turnId });
+      turns?.delete(conversation);
+      if (turns?.size === 0) open.delete(agentId);
+      dirty.add(keyOf(agentId, conversation));
+      return;
+    }
+    if (event.type === "turn_failed") {
       for (const [conversation, turnId] of open.get(agentId) ?? []) {
-        tell(agentId, conversation, { kind: "turn", state: event.type === "turn_failed" ? "failed" : "stopped", turnId });
+        tell(agentId, conversation, { kind: "turn", state: "failed", turnId });
         dirty.add(keyOf(agentId, conversation));
       }
       open.delete(agentId);

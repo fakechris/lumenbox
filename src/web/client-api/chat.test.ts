@@ -126,6 +126,32 @@ test("an already active runtime turn seeds a stable stream identity", t => {
   unwatch();
 });
 
+test("an interruption ends only its conversation turn identity", t => {
+  const ledger = new ChangeLedger(undefined);
+  const chat = chatAccess({
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => true, unread: () => [], display: () => [], chatKeyFor: () => undefined,
+    boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
+  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
+  t.after(chat.close);
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "main" });
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "peer-thread" });
+  const mainTurnId = chat.access.activeTurnId("a2", "main");
+  const peerTurnId = chat.access.activeTurnId("a2", "peer-thread");
+  assert.ok(mainTurnId && peerTurnId);
+  const mainEvents: LiveEvent[] = [], peerEvents: LiveEvent[] = [];
+  const unwatchMain = chat.access.watch("a2", "main", event => mainEvents.push(event));
+  const unwatchPeer = chat.access.watch("a2", "peer-thread", event => peerEvents.push(event));
+
+  chat.live({ type: "turn_interrupted", agentId: "a2", conversation: "peer-thread" });
+
+  assert.equal(chat.access.activeTurnId("a2", "main"), mainTurnId);
+  assert.equal(chat.access.activeTurnId("a2", "peer-thread"), null);
+  assert.deepEqual(mainEvents, []);
+  assert.deepEqual(peerEvents, [{ kind: "turn", state: "stopped", turnId: peerTurnId }]);
+  unwatchMain();
+  unwatchPeer();
+});
+
 test("a readable hidden conversation stream snapshots before buffered events", async t => {
   const call = await api(t, {
     activeTurnId: () => "turn-current",

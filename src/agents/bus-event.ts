@@ -35,7 +35,7 @@ export type BusEvent =
        */
       waiting: number;
     }
-  | { type: "turn_interrupted"; agentId: string; reason: string }
+  | { type: "turn_interrupted"; agentId: string; conversation?: string; reason: string }
   | { type: "step_interrupted"; agentId: string; conversation: string; reason: typeof SEND_NOW }
   | { type: "boundary_probe"; agentId: string; kind: string; detail: string }
   /** The teammate chain budget stopped a send (INV-1277); the attention panel shows the pair. */

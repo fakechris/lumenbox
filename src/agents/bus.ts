@@ -1,6 +1,7 @@
 import { isSideWork, SIDE_LANE, SIDE_RETRIES, sideBatch } from "./side-work.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import type { InboundMessage } from "./admitted-message.ts";
+import type { ActiveTurn } from "./active-turn.ts";
 export type { InboundMessage } from "./admitted-message.ts";
 import type { TaskBinding } from "../host/execution-binding.ts";
 /**
@@ -86,16 +87,6 @@ export type TurnRunner = (
   conversation: string,
   acknowledge: () => void
 ) => Promise<void>;
-
-interface ActiveTurn {
-  workId?: string;
-  principalId?: string;
-  controller: TurnInterrupt;
-  /** True while the running turn was started by the user, not by a wake. */
-  userDriven: boolean;
-  /** A person's work is moving in this turn — their message, or the host continuing it: side work yields (INV-1824). */
-  forPerson?: boolean; preempted?: boolean;
-}
 
 /**
  * The unit of serialization: one agent within one conversation.
@@ -402,7 +393,7 @@ export class AgentBus {
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
     if (running && !running.userDriven) {
-      this.onEvent({ type: "turn_interrupted", agentId, reason: "priority_message" });
+      this.onEvent({ type: "turn_interrupted", agentId, conversation: running.conversation ?? message.conversation ?? MAIN_CONVERSATION, reason: "priority_message" });
       running.controller.preempt();
     }
     return admission;
@@ -738,7 +729,7 @@ export class AgentBus {
     for (const [key, running] of this.active) {
       const agentId = agentOfKey(key);
       if (!agentIds.includes(agentId)) continue;
-      this.onEvent({ type: "turn_interrupted", agentId, reason });
+      this.onEvent({ type: "turn_interrupted", agentId, conversation: running.conversation ?? key.slice(agentId.length + 1), reason });
       running.controller.abort();
       stopped.add(agentId);
     }
@@ -834,6 +825,7 @@ export class AgentBus {
       this.active.set(key, {
         controller,
         userDriven: options.userDriven ?? false,
+        conversation,
       });
 
       let inbound: InboundMessage[] = [];
@@ -851,6 +843,7 @@ export class AgentBus {
         if (inbound.length === 0) return;
         this.active.get(key)!.workId = inbound[0] ? messageWorkId(inbound[0]) : undefined;
         if (this.workAttention && (inbound[0]?.work?.owner !== agentId || !this.workAttention.valid(inbound[0].work, agentId))) executionConversation = peerWorkConversation(inbound, conversation);
+        this.active.get(key)!.conversation = executionConversation;
         if (inbound[0]?.work) this.workAttention?.execution(inbound[0].work, agentId, executionConversation);
         this.active.get(key)!.principalId = inbound[0]?.principalId; this.active.get(key)!.userDriven = inbound.some(personMessage);
         // The person's work is moving: a colleague's errand in flight yields, and is tried again after.
@@ -858,7 +851,7 @@ export class AgentBus {
         if (key !== workerKey(agentId, SIDE_LANE) && (ownWork || inbound.some(personMessage) || inbound.some(message => message.goal !== undefined || message.resumeOf !== undefined))) {
           this.active.get(key)!.forPerson = true;
           const side = this.active.get(workerKey(agentId, SIDE_LANE));
-          if (side !== undefined) { side.preempted = true; this.onEvent({ type: "turn_interrupted", agentId, reason: "user_work" }); side.controller.abort(); }
+          if (side !== undefined) { side.preempted = true; this.onEvent({ type: "turn_interrupted", agentId, ...(side.conversation !== undefined ? { conversation: side.conversation } : {}), reason: "user_work" }); side.controller.abort(); }
         }
         let acknowledged = false;
         const acknowledge = () => {
