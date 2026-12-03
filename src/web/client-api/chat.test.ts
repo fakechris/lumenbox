@@ -18,19 +18,19 @@ import type { DecisionAccess } from "./inbox.ts";
 
 const credential: ClientCredential = { id: "tok_dee", kind: "personal", principalId: "dee", label: "t", scopes: ["chat:read", "chat:write", "work:decide"], createdAt: "2026-11-28T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" };
 
-async function api(t: TestContext, chat: Partial<ChatAccess>, decisions: Partial<DecisionAccess> = {}) {
+async function api(t: TestContext, chat: Partial<ChatAccess>, decisions: Partial<DecisionAccess> = {}, hidden = false) {
   const frame = clientApi({
     world: {
       // Dee reaches a2 and not a1.
       reachOf: () => ({ box: () => true, agent: id => id !== "a1", task: () => true }),
-      agents: () => [{ id: "a2", name: "Writer", description: "", boxId: "b", boxName: "Box", teams: [], hidden: false, working: false }], tasks: () => [], attention: () => ({ mine: [], theirs: [] }), actor: () => undefined,
+      agents: () => [{ id: "a2", name: "Writer", description: "", boxId: "b", boxName: "Box", teams: [], hidden, working: false }], tasks: () => [], attention: () => ({ mine: [], theirs: [] }), actor: () => undefined,
       changes: { latest: 0, after: () => ({ reset: false, lines: [] }), onAppend: () => () => {}, onClose: () => () => {} }, noteAgents: () => {},
     },
     tokens: { clientFor: presented => (presented === "lbxp_dee" ? { credential } : { refused: "invalid" }), touch: () => "2026-11-28T00:00:00.000Z" },
     person: id => (id === "dee" ? { id, name: "Dee", role: "driver" } : undefined),
     installationMode: () => "organisation", version: "0.0.0", homeAgentOf: () => undefined,
     signIns: { blocked: () => undefined, failed: () => {}, succeeded: () => {} }, address: () => "127.0.0.1", devices: {} as never,
-    chat: { conversations: () => [{ id: "main" }], kindOf: () => "main", ...chat } as ChatAccess, decisions: decisions as DecisionAccess, files: {} as never, desktops: {} as never, push: {} as never,
+    chat: { conversations: () => [{ id: "main" }], kindOf: () => "main", activeTurnId: () => null, ...chat } as ChatAccess, decisions: decisions as DecisionAccess, files: {} as never, desktops: {} as never, push: {} as never,
     idempotency: new IdempotencyStore({ ttlMs: 60_000 }), secretIdempotency: new IdempotencyStore({ ttlMs: 30_000 }), log: () => {},
   });
   const server = createServer((req, res) => { void frame.handle(req, res, new URL(req.url ?? "/", "http://localhost")); });
@@ -65,8 +65,9 @@ test("a paused chain is answered by a message, to whichever of its two agents th
 test("the page's events become a conversation's live stream and its change records: named once, then a record per new message, never the words", t => {
   const entries: DisplayEntry[] = [{ kind: "text", role: "user", text: "Old words." }];
   const ledger = new ChangeLedger(undefined);
+  let runtimeActive = false;
   const chat = chatAccess({
-    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => false, unread: () => [], display: () => entries, chatKeyFor: () => undefined,
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => runtimeActive, unread: () => [], display: () => entries, chatKeyFor: () => undefined,
     boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
   }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
   t.after(chat.close);
@@ -74,10 +75,15 @@ test("the page's events become a conversation's live stream and its change recor
   const unwatch = chat.access.watch("a2", "main", event => heard.push(event));
   // A message taken: the conversation is named at once, as it was before the message's own entries.
   chat.live({ type: "prompt", agentId: "a2", messageId: "m-1", conversation: "main" });
+  runtimeActive = true;
   chat.live({ type: "turn_started", agentId: "a2", conversation: "main" });
+  const firstTurnId = chat.access.activeTurnId("a2", "main");
+  assert.ok(firstTurnId);
   chat.live({ type: "text", agentId: "a2", conversation: "main", delta: "Do" });
   chat.live({ type: "tool_start", agentId: "a2", conversation: "main", tool: "bash", input: { command: "ls -la /secret" }, toolUseId: "tu-1" });
+  assert.equal(chat.access.activeTurnId("a2", "main"), firstTurnId, "intermediate stream and durable activity keeps the same turn id");
   entries.push({ kind: "text", role: "user", text: "New words." }, { kind: "text", role: "assistant", text: "Done." });
+  runtimeActive = false;
   chat.live({ type: "turn_failed", agentId: "a2" });
   chat.access.note();
   const id = conversationIdOf("a2", "main");
@@ -90,7 +96,55 @@ test("the page's events become a conversation's live stream and its change recor
   assert.deepEqual(heard.map(event => event.kind === "step" ? [event.kind, event.state, event.tool] : event.kind === "turn" ? [event.kind, event.state] : [event.kind]), [
     ["sent"], ["turn", "started"], ["text"], ["step", "started", "bash"], ["turn", "failed"],
   ], "a failed turn, which names only its agent, ends the turn its conversation had open");
+  assert.equal(heard.find((event): event is Extract<LiveEvent, { kind: "text" }> => event.kind === "text")?.turnId, firstTurnId);
+  assert.equal(heard.find((event): event is Extract<LiveEvent, { kind: "step" }> => event.kind === "step")?.turnId, firstTurnId);
+  assert.equal(chat.access.activeTurnId("a2", "main"), null, "the authoritative runtime says the old turn is no longer active");
   chat.access.note();
   assert.equal(ledger.latest, 4, "nothing new: nothing written");
+  runtimeActive = true;
+  chat.live({ type: "turn_started", agentId: "a2", conversation: "main" });
+  assert.notEqual(chat.access.activeTurnId("a2", "main"), firstTurnId, "a new turn gets a new identity");
   unwatch();
+});
+
+test("an already active runtime turn seeds a stable stream identity", t => {
+  const ledger = new ChangeLedger(undefined);
+  const chat = chatAccess({
+    send: async () => ({ failed: "unused" }), stop: () => {}, sendNow: () => false, active: () => true, unread: () => [], display: () => [], chatKeyFor: () => undefined,
+    boxOf: () => { throw new Error("unused"); }, receiveFiles: async () => undefined, record: () => {},
+  }, { listConversations: () => [{ id: "main" }], conversationFirstLine: () => undefined, contextStore: () => ({ current: () => ({ epoch: 0 }) }) as never }, ledger, () => {});
+  t.after(chat.close);
+  const first = chat.access.activeTurnId("a2", "main");
+  assert.ok(first);
+  assert.equal(chat.access.activeTurnId("a2", "main"), first);
+  const heard: LiveEvent[] = [];
+  const unwatch = chat.access.watch("a2", "main", event => heard.push(event));
+  chat.live({ type: "text", agentId: "a2", conversation: "main", delta: "continuing" });
+  assert.equal(heard[0]?.kind === "text" ? heard[0].turnId : undefined, first);
+  unwatch();
+});
+
+test("a readable hidden conversation stream snapshots before buffered events", async t => {
+  const call = await api(t, {
+    activeTurnId: () => "turn-current",
+    watch: (_agentId, _conversation, listener) => {
+      listener({ kind: "text", delta: "stale", turnId: "turn-old" });
+      return () => {};
+    },
+  }, {}, true);
+  const response = await call(`/conversations/${encodeURIComponent(conversationIdOf("a2", "main"))}/stream`);
+  assert.equal(response.status, 200);
+  const reader = response.body!.getReader();
+  let seen = "";
+  while (!seen.includes("event: text\n")) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    seen += Buffer.from(value).toString("utf8");
+  }
+  const snapshotAt = seen.indexOf("event: turn_snapshot\n");
+  const bufferedAt = seen.indexOf("event: text\n");
+  assert.ok(snapshotAt >= 0 && bufferedAt > snapshotAt, seen);
+  assert.match(seen, /"turnSnapshot":\{"activeTurnId":"turn-current"\}/);
+  assert.match(seen, /"delta":"stale","turnId":"turn-old"/);
+  await reader.cancel();
 });

@@ -399,14 +399,14 @@ test("with a model that answers, a repeated message makes one turn; the stream c
   const body = { clientMessageId: "turn-once-0001", text: "Make it blue." };
   const sends = await Promise.all([1, 2, 3].map(n => box.read<{ messageId: string }>("sendMessage", { token: dee, id: main, body, headers: { "idempotency-key": `turn-once-key-${n}` } })));
   assert.equal(new Set(sends.map(sent => sent.messageId)).size, 1, "three sends, one message");
-  assert.ok(await until(/event: turn\ndata: \{"kind":"turn","turn":\{"state":"ended"\}\}/), seen);
-  assert.match(seen, /event: text\ndata: \{"kind":"text","text":\{"delta":"Done\."\}\}/, "the words as they came");
+  assert.ok(await until(/event: turn\ndata: \{"kind":"turn","turn":\{"state":"ended","turnId":"[^"]+"\}\}/), seen);
+  assert.match(seen, /event: text\ndata: \{"kind":"text","text":\{"delta":"Done\.","turnId":"[^"]+"\}\}/, "the words as they came");
   const turns = model.requests.filter(request => request.tools > 0 && request.last.includes("Make it blue."));
   assert.equal(turns.length, 1, `one turn for the message: ${JSON.stringify(model.requests.map(request => request.last.slice(0, 60)))}`);
   // Kept: the person's words and the answer, each with a change record and a `message` event.
   assert.ok(await until(/event: message\n/), seen);
   // The contract package's examples of the live stream (scripts/contract-package.mjs --capture): the first event of each kind, as sent.
-  for (const [, kind, data] of seen.matchAll(/event: ([a-z]+)\ndata: (\{[^\n]*\})\n/g)) capture("event", `streamConversation.${kind}`, JSON.parse(data!));
+  for (const [, kind, data] of seen.matchAll(/event: ([a-z_]+)\ndata: (\{[^\n]*\})\n/g)) capture("event", `streamConversation.${kind}`, JSON.parse(data!));
   const after = await box.read<{ items: { type: string; id: string; conversationId?: string }[] }>("getChanges", { token: dee, query: `?since=${before}` });
   const kept = after.items.filter(item => item.type === "message");
   assert.ok(kept.length >= 2 && kept.every(item => item.conversationId === main), JSON.stringify(after.items));

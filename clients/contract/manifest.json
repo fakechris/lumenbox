@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.10.6",
-  "api": "1.10",
+  "version": "1.11.8",
+  "api": "1.11",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "d43c35a5a4820498f50b0b56fc8004d85510631209c7cd5c7b043d4dd0f9f602",
-      "bytes": 351155
+      "sha256": "17d67ceb31f379b4c01588c1f7ce9d58fd1c901c191ceb35d2616debe6e0bf1f",
+      "bytes": 352300
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -232,7 +232,7 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "contract test",
-      "sha256": "08de4b374aeabcc21069ff97606722edb0f21735f31d954b9f22d4c2e700bfbf",
+      "sha256": "02fa9cba328e64ad73dda7b1a5a549de9531b3ec42f186321e2019186ab61a98",
       "bytes": 952
     },
     {
@@ -241,7 +241,7 @@
       "operationId": "getMeta",
       "schema": "Meta",
       "source": "examples/responses/getMeta.json, as a newer server",
-      "sha256": "65446430fac1714b84880bb1166f43098d71d16b6d4c5e2777095c25ac7ab4a4",
+      "sha256": "cedb74e26d9b1bc360edf39531dbd5be5dac2558ffde43d53ff1164e49855ea4",
       "bytes": 1245
     },
     {
@@ -693,6 +693,24 @@
       "source": "examples/events/streamConversation.turn.json, as a newer server",
       "sha256": "f1208a636d5219bb8f4e0a685564f0369b5f0981581547b9a528aa5e908bde80",
       "bytes": 266
+    },
+    {
+      "path": "examples/events/streamConversation.turn_snapshot.json",
+      "role": "event",
+      "operationId": "streamConversation",
+      "schema": "ConversationEvent",
+      "source": "a live stream in a contract test",
+      "sha256": "06974f717485833e4736210ef1c7eaa8cca1816d491032187cbd9a6727f0cfb6",
+      "bytes": 52
+    },
+    {
+      "path": "examples/forward-compat/streamConversation.turn_snapshot.json",
+      "role": "forward-compat",
+      "operationId": "streamConversation",
+      "schema": "ConversationEvent",
+      "source": "examples/events/streamConversation.turn_snapshot.json, as a newer server",
+      "sha256": "b82d66c490ed13940a2316004b75df3775b0f1cd0558e79d0c15f483ccdd2e21",
+      "bytes": 246
     },
     {
       "path": "examples/errors/access-removed.json",

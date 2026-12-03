@@ -26,3 +26,28 @@ export const known = (description: string, values: readonly string[]): Schema =>
 export const list = (items: Schema, description: string): Schema => ({ type: "array", items, description });
 /** A resource declared in `SCHEMAS`; the OpenAPI builder refuses a name that is not there. */
 export const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+
+/** What a credential may be used for. A token never raises anything: a call needs the person's role, the scope and the person's reach. */
+export const SCOPES = {
+  "agents:read": "Read the agents the person may reach.",
+  "work:read": "Read work, its history and the board.",
+  "work:decide": "Answer what waits on the person: count work as done, put it off, stop it, approve or deny.",
+  "chat:read": "Read conversations the person may read.",
+  "chat:write": "Send messages and card actions in conversations the person may drive.",
+  "files:read": "Read deliverables.",
+  "devices:manage": "List and remove the person's own devices.",
+  "desktop:view": "Watch an agent's desktop.",
+  "desktop:clipboard": "Read, write, and paste an agent's desktop clipboard.",
+  "desktop:control": "Drive an agent's desktop.",
+} as const;
+export type Scope = keyof typeof SCOPES;
+export const SCOPE_NAMES = Object.keys(SCOPES) as Scope[];
+/** A service token reads; anything that acts is for a person's own credential. */
+export const SERVICE_SCOPES: readonly Scope[] = ["agents:read", "work:read", "chat:read", "files:read"];
+
+export const CREDENTIAL_KINDS = ["personal", "service", "device"] as const;
+export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
+/** The kinds a token store mints; a device credential arrives with sign-in from a phone (INV-2214). */
+export type ClientTokenKind = Exclude<CredentialKind, "device">;
+/** What a device credential carries: everything a person's own client does, except driving a desktop, which v1 leaves to the page (docs/110 §4). */
+export const DEVICE_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(scope => scope !== "desktop:control");
