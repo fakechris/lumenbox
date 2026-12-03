@@ -73,6 +73,7 @@ export const SECTIONS = [
  * are the people working on this repository.
  */
 export function isUserFacing(path) {
+  if (path === "docker/box/engine-versions.json") return false;
   if (!/^(src|electron|docker|deploy)\//.test(path)) return false;
   if (/\.test\.[cm]?[jt]s$/.test(path)) return false;
   if (path.startsWith("src/fixtures/")) return false;
