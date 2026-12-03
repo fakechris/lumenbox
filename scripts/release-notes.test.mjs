@@ -59,6 +59,14 @@ test("the notes are assembled in the fixed section order, with what a person wri
   assert.match(notes, /^# LumenBox 0\.4\.16: \[TO WRITE AT RELEASE: the headline/);
   assert.match(notes, /## Upgrading\n\n\[TO WRITE AT RELEASE: "Data from <previous> loads unchanged"[^\n]*\n\nOn Kubernetes, update the image\.\n/);
   assert.match(notes, /`LumenBox-0\.4\.16-arm64\.dmg`[\s\S]*## Box image\n\n`fakechris\/lumenbox:0\.4\.16`/);
+  assert.match(notes, /- Intel: `LumenBox-0\.4\.16\.dmg` or `LumenBox-0\.4\.16-mac\.zip`/);
+  const previousRelease = assemble("0.4.19", []);
+  assert.match(previousRelease, /- Intel: `LumenBox-0\.4\.19\.dmg` or `LumenBox-0\.4\.19-mac\.zip`/);
+  const currentRelease = assemble("0.4.20", []);
+  assert.match(currentRelease, /Starting with 0\.4\.20, the Mac desktop app supports Apple Silicon only/);
+  assert.match(currentRelease, /last Intel-capable \[0\.4\.19 release\]\(https:\/\/github\.com\/fakechris\/lumenbox\/releases\/tag\/v0\.4\.19\) remains available/);
+  assert.match(currentRelease, /- Apple Silicon: `LumenBox-0\.4\.20-arm64\.dmg` or `LumenBox-0\.4\.20-arm64-mac\.zip`/);
+  assert.doesNotMatch(currentRelease, /- Intel:|`LumenBox-0\.4\.20\.dmg`|`LumenBox-0\.4\.20-mac\.zip`/);
   assert.equal(notes.split(PLACEHOLDER).length - 1, 5, "the headline, the intro, the upgrade line, the downloads and the box image");
 });
 
@@ -155,4 +163,3 @@ test("--pr-check and --missing read what git says changed, with no network", () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-

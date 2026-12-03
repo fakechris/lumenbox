@@ -151,12 +151,7 @@ jobs:
       - run: npm run build
       - name: Install Chromium for the conversation walk
         run: npx playwright-core install chromium
-      - name: Ensure the Intel app can launch for release-check
-        run: |
-          if ! arch -x86_64 /usr/bin/true; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-      - name: Build and sign both macOS installers
+      - name: Build and sign the Apple Silicon Mac installers
         env:
           LUMENBOX_MAC_SIGNING: adhoc
         run: |
@@ -167,14 +162,15 @@ jobs:
           RELEASE_CHECK_SKIP_IMAGE: '1'
           LUMENBOX_MAC_SIGNING: adhoc
         run: node scripts/release-check.mjs
-      - name: Collect the four installers, checksums and licenses
+      - name: Collect the Apple Silicon installers, checksums and licenses
         run: |
           mkdir -p release-assets
-          for name in "LumenBox-$VERSION.dmg" "LumenBox-$VERSION-mac.zip" \
-                      "LumenBox-$VERSION-arm64.dmg" "LumenBox-$VERSION-arm64-mac.zip"; do
+          for name in "LumenBox-$VERSION-arm64.dmg" "LumenBox-$VERSION-arm64-mac.zip"; do
             test -s "dist-app/$name"
             cp "dist-app/$name" release-assets/
           done
+          test ! -e "dist-app/LumenBox-$VERSION.dmg"
+          test ! -e "dist-app/LumenBox-$VERSION-mac.zip"
           cp dist/third-party-licenses.txt release-assets/
           cd release-assets
           shasum -a 256 LumenBox-*.dmg LumenBox-*.zip > SHA256SUMS
@@ -215,6 +211,5 @@ jobs:
           if [[ "$PUBLISH" != true ]]; then args+=(--draft); fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
             --notes-file "docs/releases/$tag.md" "${args[@]}" \
-            release-assets/"LumenBox-$VERSION.dmg" release-assets/"LumenBox-$VERSION-mac.zip" \
             release-assets/"LumenBox-$VERSION-arm64.dmg" release-assets/"LumenBox-$VERSION-arm64-mac.zip" \
             release-assets/SHA256SUMS release-assets/third-party-licenses.txt
