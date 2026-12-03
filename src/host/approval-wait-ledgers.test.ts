@@ -1,6 +1,6 @@
 /**
  * The 2026-11-05 shape on the real ledgers (INV-1622): an approval from yesterday whose turn
- * ended does not block a new goal for the agent and expires on the sweep; one a turn in this
+ * ended does not block a new goal for the agent and, a day old, expires on the sweep; one a turn in this
  * conversation is parked on blocks, by name, and is left alone.
  */
 
@@ -48,8 +48,8 @@ test("an old approval whose turn ended neither blocks the agent nor survives the
     assert.match(describeHolding(held[0]!, today.getTime()), new RegExp(`^审批 ${adaApproval.slice(0, 8)} 仍在等人（0 min 前：Ada: bash — cp report.md outbox/）`));
     assert.deepEqual(approvalsHolding(open, "ada", "main", gate.pending()), [], "Ada's other conversations are free");
 
-    // The sweep: Vic's expires (turn ended, and a day old); Ada's is left alone.
-    const stale = staleApprovals(open, gate.pending(), today.getTime());
+    // The sweep: Vic's expires (a day old); Ada's is left alone.
+    const stale = staleApprovals(gate.pending(), today.getTime());
     assert.deepEqual(stale.map(s => s.id), [vicApproval]);
     for (const s of stale) assert.equal(gate.deny(s.id, "host", s.reason, "approval-expired"), true);
     assert.deepEqual(gate.pending().map(a => a.id), [adaApproval]);

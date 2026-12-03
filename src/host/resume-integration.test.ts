@@ -15,6 +15,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { MAX_RESUMES, TurnLedger } from "./resume.ts";
 import { answerApproval } from "../web/approval-answer.ts";
+import { APPROVAL_MAX_AGE_MS, staleApprovals } from "./approval-wait.ts";
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "agentbox-resume-"));
@@ -891,5 +892,43 @@ test("INV-948: an obsolete approval before a live one does not bypass parking", 
     assert.deepEqual(f.steps().stepsOf("t1").open, []);
   } finally {
     f.cleanup();
+  }
+});
+
+test("an approval whose turn ended by saying it waits survives the sweep, and a later Allow runs the call once (INV-2686)", async () => {
+  const f = stepFixture();
+  const previousApprovalTools = process.env.AGENTBOX_APPROVAL_TOOLS;
+  process.env.AGENTBOX_APPROVAL_TOOLS = "bash";
+  try {
+    const ada = f.registry.create({ name: "Ada" });
+    let round = 0;
+    // The ordinary shape: the call is held for a person, the model says so, and the turn ends. Nothing is parked.
+    const orch = await f.restart(() => {
+      round += 1;
+      if (round === 1) return call("c1", "bash", { command: "rm -rf build" });
+      if (round === 2) return say("I asked for your approval to clean the build.");
+      return round === 3 ? call("c2", "bash", { command: "rm -rf build" }) : say("Cleaned.");
+    });
+    void orch.prompt(ada.id, "clean the build");
+    await orch.settle();
+    assert.equal(orch.policy.pending().length, 1, "the card is still on the screen");
+    const approvalId = orch.policy.pending()[0]!.id;
+    assert.deepEqual(orch.turns!.interrupted({ includeForks: true }), [], "the turn that asked has ended");
+    assert.equal(orch.approvalIsParked(approvalId), false);
+
+    // The host's sweep, a minute later and an hour later: the person has not answered yet, and may still.
+    for (const later of [60_000, 3_600_000]) assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + later), [], `expired ${later / 1000} s after the turn ended`);
+    // After a day it is over.
+    assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + APPROVAL_MAX_AGE_MS + 60_000).map(stale => stale.id), [approvalId]);
+
+    const deps = { policy: orch.policy, parked: (id: string) => orch.approvalIsParked(id), broadcast: () => {},
+      deliverSystem: (agentId: string, text: string, conversation: string, work?: Parameters<typeof orch.bus.deliverSystem>[3]) => { orch.bus.deliverSystem(agentId, text, conversation, work); } };
+    assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true, "the Allow lands");
+    await orch.settle();
+    assert.deepEqual(f.ran, ["bash:rm -rf build"], "the agent heard the answer and ran the call once");
+  } finally {
+    f.cleanup();
+    if (previousApprovalTools === undefined) delete process.env.AGENTBOX_APPROVAL_TOOLS;
+    else process.env.AGENTBOX_APPROVAL_TOOLS = previousApprovalTools;
   }
 });

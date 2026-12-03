@@ -597,7 +597,7 @@ test("fork tool call hitting PolicyGate bubbles approval to parent Needs you, wa
     await until(() => policy.pending().length === 1, "approval to appear on PolicyGate");
     const approval = policy.pending()[0]!;
     assert.equal(approval.returnTo?.conversation, "main", "routed to parent conversation, not fork/*");
-    assert.equal(approval.harnessResumes, true, "marked harnessResumes so staleApprovals keeps it alive");
+    assert.equal(approval.harnessResumes, true, "marked harnessResumes: the harness continues the fork once it is answered");
     assert.match(approval.why ?? "", /\[子任务: Deploy check\]/);
     assert.equal(ledger.forks.get(forkId)?.status, "waiting");
 

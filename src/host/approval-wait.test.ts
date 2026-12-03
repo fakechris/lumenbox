@@ -1,4 +1,4 @@
-/** A pending approval blocks only the conversation whose turn is parked on it, and expires when nothing waits on it or after a day (INV-1622). */
+/** A pending approval blocks only the conversation whose turn is parked on it, and expires after a day (INV-1622, INV-2686). */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,16 +27,14 @@ test("only an approval a turn in this conversation is parked on holds it; other 
   assert.match(describeHolding(approval({ requestedAt: new Date(T0 - 3 * 86_400_000).toISOString() }), T0), /3 d 前/);
 });
 
-test("an approval nothing waits on expires with its reason; one still held does not; a day old expires whatever holds it; a harness-resumed one waits for its day", () => {
+test("an approval expires after a day and for no other reason: one whose turn has ended still waits for the person (INV-2686)", () => {
   const held = approval({});
-  const orphan = approval({ id: "ap-2", fingerprint: "f2" });
+  const turnEnded = approval({ id: "ap-2", fingerprint: "f2" });
   const old = approval({ id: "ap-3", fingerprint: "f3", requestedAt: new Date(T0 - 25 * 3_600_000).toISOString() });
   const harness = approval({ id: "ap-4", fingerprint: "f4", harnessResumes: true });
-  const turns = ledger([turn({})], { t1: ["ap-1", "ap-3"] });
-  const stale = staleApprovals(turns, [held, orphan, old, harness], T0);
-  assert.deepEqual(stale.map(s => s.id), ["ap-2", "ap-3"]);
-  assert.match(stale[0]!.reason, /turn that asked has ended/);
-  assert.match(stale[1]!.reason, /waited 25 hours/);
-  assert.deepEqual(staleApprovals(undefined, [held, orphan, old], T0).map(s => s.id), ["ap-3"], "without a ledger only age expires");
-  assert.deepEqual(staleApprovals(turns, [orphan], T0, 7 * 86_400_000).map(s => s.id), ["ap-2"]);
+  const stale = staleApprovals([held, turnEnded, old, harness], T0);
+  assert.deepEqual(stale.map(s => s.id), ["ap-3"]);
+  assert.match(stale[0]!.reason, /waited 25 hours/);
+  assert.deepEqual(staleApprovals([turnEnded], T0 + 59 * 60_000), [], "an hour after its turn ended the card can still be answered");
+  assert.deepEqual(staleApprovals([turnEnded], T0, 30_000).map(s => s.id), ["ap-2"], "the limit is the caller's to shorten");
 });
