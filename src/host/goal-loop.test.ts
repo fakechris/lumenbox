@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
 import { newPursuit, type GoalMarker } from "./goal-mode.ts";
-import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
+import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
 
 /**
  * A harness around the loop: a fake bus that records wakes, a clock that only moves when the
@@ -16,7 +16,7 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "agentbox-goal-loop-"));
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let nowMs = Date.parse("2026-09-27T09:00:00Z");
-  const timers: { fn: () => void; at: number; cancelled: boolean }[] = [];
+  const timers: { fn: () => void; at: number; ms: number; cancelled: boolean }[] = [];
   const wakes: { agentId: string; text: string; goal?: GoalMarker }[] = [];
   const told: string[] = [];
   const busy: string[] = [];
@@ -37,7 +37,7 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
     notify: async (_task, text) => { told.push(text); },
     log: () => {},
     now: () => new Date(nowMs),
-    schedule: (fn, ms) => { const entry = { fn, at: nowMs + ms, cancelled: false }; timers.push(entry); return { cancel: () => { entry.cancelled = true; } }; },
+    schedule: (fn, ms) => { const entry = { fn, at: nowMs + ms, ms, cancelled: false }; timers.push(entry); return { cancel: () => { entry.cancelled = true; } }; },
     ...over,
   };
   const loop = new GoalLoop(deps);
@@ -45,6 +45,10 @@ function harness(over: Partial<GoalLoopDeps> = {}) {
   const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: "nova", conversation: "feishu-private", pursuit: newPursuit({ objective: "quarterly report", workId: "w-1", chatKey: "feishu:private" }) })!;
   return {
     tasks, loop, wakes, told, timers, fire, task,
+    /** Continuations waiting out their delay — not the looks a held one has arranged. */
+    armed: () => timers.filter(t => !t.cancelled && t.ms === CONTINUATION_DELAY_MS).length,
+    /** The delays of the looks a held continuation has arranged. */
+    looks: () => timers.filter(t => !t.cancelled && t.ms !== CONTINUATION_DELAY_MS).map(t => t.ms),
     tick: (ms: number) => { nowMs += ms; },
     setBusy: (value: boolean) => { active = value; },
     setQueued: (value: number) => { queued = value; },
@@ -82,16 +86,18 @@ test("an idle conversation with an active goal gets one continuation after the d
 test("busy conversations, queued messages, questions and approvals hold the loop; a paused goal is never woken", async () => {
   const h = harness();
   try {
-    h.setBusy(true); h.loop.onTurnFinished("nova"); assert.equal(h.timers.length, 0, "a running turn");
-    h.setBusy(false); h.setQueued(2); h.loop.onTurnFinished("nova"); assert.equal(h.timers.length, 0, "queued messages");
-    h.setQueued(0); h.setBlocked("a question waiting on the person"); h.loop.onTurnFinished("nova"); assert.equal(h.timers.length, 0, "a question");
-    h.setBlocked(); h.loop.onTurnFinished("nova"); assert.equal(h.timers.length, 1, "free at last");
-    // Busy again by the time the delay elapses: the start is abandoned, not queued.
+    h.setBusy(true); h.loop.onTurnFinished("nova"); assert.equal(h.armed(), 0, "a running turn");
+    h.setBusy(false); h.setQueued(2); h.loop.onTurnFinished("nova"); assert.equal(h.armed(), 0, "queued messages");
+    h.setQueued(0); h.setBlocked("a question waiting on the person"); h.loop.onTurnFinished("nova"); assert.equal(h.armed(), 0, "a question");
+    h.setBlocked(); h.loop.onTurnFinished("nova"); assert.equal(h.armed(), 1, "free at last");
+    // Busy again by the time the delay elapses: the start is not queued behind the turn — and not forgotten (INV-2659).
     h.setBusy(true); h.fire(); assert.equal(h.wakes.length, 0);
+    assert.equal(h.looks().length, 1, "the loop has arranged to look again");
     h.setBusy(false);
     h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "paused", "principal-user");
     h.loop.onTurnFinished("nova");
-    assert.equal(h.timers.length, 0, "a paused goal is not the loop's");
+    h.fire();
+    assert.equal(h.timers.length, 0, "a paused goal is not the loop's: the look finds it paused and arranges nothing more");
     h.tasks.setPursuit(h.task.id, p => ({ ...p, status: "active", pausedReason: undefined, completion: "answer" }), "resumed");
     h.loop.onTurnFinished("nova"); h.fire();
     const wake = h.wakes.at(-1)!;
@@ -102,10 +108,78 @@ test("busy conversations, queued messages, questions and approvals hold the loop
     assert.equal(h.pursuit().status, "active", "the question is not the answer to the request");
     assert.equal(h.pursuit().spent.errorStreak ?? 0, 0);
     assert.equal(h.pursuit().spent.cost, 12);
-    assert.equal(h.timers.length, 0, "no failure retry while waiting for the answer");
+    assert.equal(h.armed(), 0, "no failure retry while waiting for the answer");
     h.setBlocked();
     h.loop.onTurnFinished("nova");
-    assert.equal(h.timers.length, 1, "the goal can resume once the answer is in");
+    assert.equal(h.armed(), 1, "the goal can resume once the answer is in");
+  } finally { h.cleanup(); }
+});
+
+// INV-2659: an approval that expires, a wake window that rolls and a mandate a person restores end no
+// turn. A continuation dropped on one of them left the goal active with nothing running and nothing arranged.
+test("a continuation that cannot start is held and starts by itself once the way is clear, with no turn ending in between", () => {
+  let gate: { allowed: boolean; reason?: string } = { allowed: true };
+  let mandate = true;
+  const h = harness({ wakeGate: () => gate, revalidate: () => mandate });
+  try {
+    // Held when first considered.
+    h.setBlocked("审批 ab12cd34 仍在等人");
+    h.loop.onTurnFinished("nova");
+    assert.equal(h.armed(), 0);
+    assert.deepEqual(h.looks(), [HELD_RECHECK_MS]);
+    h.tick(HELD_RECHECK_MS); h.fire();
+    assert.deepEqual(h.looks(), [HELD_RECHECK_MS * 2], "still held: it looks again, less often");
+    for (let i = 0; i < 3; i++) { h.tick(HELD_RECHECK_MAX_MS); h.fire(); }
+    assert.deepEqual(h.looks(), [HELD_RECHECK_MAX_MS], "and never less often than the cap");
+    // The approval is settled without a turn. Nothing tells the loop; the next look finds the way clear.
+    h.setBlocked();
+    h.tick(HELD_RECHECK_MAX_MS); h.fire();
+    assert.equal(h.armed(), 1, "a continuation is armed");
+    h.fire();
+    assert.equal(h.wakes.length, 1, "and starts");
+    assert.equal(h.timers.length, 0, "nothing is left looking once it has");
+    const first = h.wakes[0]!;
+    assert.equal(h.loop.turnStarting("nova", CONV, [{ id: "g1", fromId: "user", fromName: "user", text: first.text, priority: false, receivedAt: "", synthetic: true, goal: first.goal }]), true);
+    void h.loop.turnEnded({ marker: first.goal!, how: "done", worked: true });
+
+    // Refused at the moment of starting — by the wake gate, then by a lapsed mandate: held the same way.
+    gate = { allowed: false, reason: "over the wake rate" };
+    h.loop.onTurnFinished("nova"); h.fire();
+    assert.equal(h.wakes.length, 1, "refused by the gate");
+    assert.deepEqual(h.looks(), [HELD_RECHECK_MS]);
+    gate = { allowed: true }; mandate = false;
+    h.tick(HELD_RECHECK_MS); h.fire(); h.fire();
+    assert.equal(h.wakes.length, 1, "the mandate no longer holds");
+    assert.equal(h.looks().length, 1);
+    mandate = true;
+    h.tick(HELD_RECHECK_MS * 2); h.fire(); h.fire();
+    assert.equal(h.wakes.length, 2, "the window rolled and the mandate is back: the continuation starts");
+    assert.deepEqual(h.told, [], "none of these waits reached the limit");
+  } finally { h.cleanup(); }
+});
+
+test("a goal held past the limit tells the person once what it is waiting on; its own conversation's turn is not such a wait", async () => {
+  const h = harness();
+  try {
+    const look = () => { h.tick(HELD_RECHECK_MAX_MS); h.fire(); };
+    // A long turn of the person's in the same conversation: its end reconsiders the goal, and there is nothing to report.
+    h.setBusy(true);
+    h.loop.onTurnFinished("nova");
+    for (let waited = 0; waited < HELD_NOTICE_MS * 2; waited += HELD_RECHECK_MAX_MS) look();
+    assert.deepEqual(h.told, []);
+    // Then a question nobody answers.
+    h.setBusy(false); h.setBlocked("有一个提问在等你回答");
+    look();
+    for (let waited = 0; waited < HELD_NOTICE_MS - HELD_RECHECK_MAX_MS; waited += HELD_RECHECK_MAX_MS) look();
+    assert.deepEqual(h.told, [], "the wait is counted from when the question was in the way, not from the turn before it");
+    look(); await Promise.resolve();
+    assert.equal(h.told.length, 1);
+    assert.match(h.told[0]!, new RegExp(`^目标 ${h.task.id} 仍在进行，但下一步已经等了 30 分钟没能开始：有一个提问在等你回答。`));
+    assert.equal(h.pursuit().status, "active", "telling is not pausing: it continues by itself when the wait ends");
+    for (let waited = 0; waited < HELD_NOTICE_MS * 2; waited += HELD_RECHECK_MAX_MS) look();
+    assert.equal(h.told.length, 1, "once per wait");
+    h.setBlocked(); look(); h.fire();
+    assert.equal(h.wakes.length, 1);
   } finally { h.cleanup(); }
 });
 
@@ -256,6 +330,7 @@ test("the wake gate holds a continuation, and rearm looks at every active goal a
     h.loop.onTurnFinished("nova"); h.fire();
     assert.equal(h.wakes.length, 0, "refused by the gate");
     assert.equal(h.pursuit().spent.continuations, 0, "and not counted");
+    h.timers.length = 0; // the old process and the look it had arranged are gone
     const fresh = new GoalLoop({ ...(h.loop as unknown as { deps: GoalLoopDeps }).deps, wakeGate: () => ({ allowed: true }) });
     assert.equal(fresh.rearm(), 1);
     h.fire();

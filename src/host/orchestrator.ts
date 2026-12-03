@@ -1122,9 +1122,9 @@ export class Orchestrator {
       agentName: id => this.registry.tryGet(id)?.profile.name,
       bus: this.bus,
       busy: (agentId, conversation) => [
-        ...(this.hasOpenTurn(agentId, conversation) ? ["an open turn in the ledger"] : []),
-        ...(this.policy.pending().some(item => item.agentId === agentId) ? ["a pending approval"] : []),
-        ...((this.options.pendingQuestions?.(agentId, conversation) ?? 0) > 0 ? ["a question waiting on the person"] : []),
+        ...(this.hasOpenTurn(agentId, conversation) ? ["这个会话里有一个回合还没有收尾"] : []),
+        ...approvalsHolding(openTurnsOf(this.turns, this.steps), agentId, conversation, this.policy.pending()).map(held => describeHolding(held, Date.now())), // this conversation's only, as a context switch (INV-1622, INV-2659)
+        ...((this.options.pendingQuestions?.(agentId, conversation) ?? 0) > 0 ? ["有一个提问在等你回答"] : []),
       ],
       wakeGate: agentId => {
         const name = this.registry.tryGet(agentId)?.profile.name ?? agentId;
