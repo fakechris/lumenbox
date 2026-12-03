@@ -2319,7 +2319,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             }),
           runTurn: async ({ agentId, conversation, prompt }) => {
             if (!externalEnabled(agentId)) throw Error("This external entry was disabled by the operator.");
-            const before = registry.readTranscript(agentId, conversation).length;
+            const from = registry.readTranscript(agentId, conversation).length;
             await orchestrator.prompt(agentId, prompt, undefined, {
               conversation,
               steerable: false,
@@ -2327,7 +2327,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
               synthetic: true, // model-text: involute
             });
             await orchestrator.settleIn(agentId, conversation);
-            return orchestrator.replySince(agentId, before, conversation);
+            return orchestrator.replySince(agentId, from, conversation);
           },
           // Who may ask (INV-575, docs/54 §3.6): the actor over there resolves to a person
           // here through the roster — `involute:<actorId>` is one more identity a Principal
