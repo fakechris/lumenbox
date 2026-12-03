@@ -5,9 +5,11 @@
  */
 
 import { posix } from "node:path";
+import type { Pause } from "../agents/pause.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
 import { formatForkPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
+import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
@@ -329,6 +331,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     void context.bus
       .runExclusive(context.agent.id, { conversation: target.child })
       .then(async () => {
+        if (context.bus.pauseOf?.(context.agent.id) !== undefined) {
+          await holdThroughPause(context, target.child, { cancelled: () => CANCELLED_FORKS.has(target.id) });
+        }
         if (CANCELLED_FORKS.has(target.id)) return;
         const said = readChildAssistantText(context, target.child);
         const handoff = readHandoff(said);
@@ -478,6 +483,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   const configurationNoticeCollectors = ids.map(id =>
     id === undefined || input.background === true ? undefined : collectForkConfigurationNotices(context.agent.id, id)
   );
+  // A pause that holds a child ends the join, as a new instruction does: the held ones report later (INV-2639).
+  let heldByPause = (_pause: Pause): void => {};
+  const paused = new Promise<Pause>(resolve => { heldByPause = resolve; });
   const runs = specs.map(async (spec, index) => {
     const conversation = children[index]!;
     const forkId = ids[index];
@@ -534,6 +542,12 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         });
       }
       await context.bus.runExclusive(context.agent.id, { conversation });
+      if (context.bus.pauseOf?.(context.agent.id) !== undefined) {
+        await holdThroughPause(context, conversation, {
+          cancelled: () => forkId !== undefined && CANCELLED_FORKS.has(forkId),
+          held: pause => heldByPause(pause),
+        });
+      }
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) {
         hows[index] = "aborted";
         result = `--- fork ${index + 1} (cancelled) ---\nStopped before completion.`;
@@ -628,9 +642,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         ? context.bus.onSteering(context.agent.id, parent, () => resolve("steered"))
         : () => {};
   });
-  let outcome: "done" | "steered";
+  let outcome: "done" | "steered" | Pause;
   try {
-    outcome = await Promise.race([all, woken]);
+    outcome = await Promise.race([all, woken, paused]);
   } catch (error) {
     const notices = configurationNoticeCollectors.flatMap(collect => collect?.() ?? []);
     for (const notice of notices) context.bus.deliverSystem(context.agent.id, notice, parent, context.work);
@@ -685,7 +699,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       const status = hows[index] === "failed" ? "failed" : handoffs[index]!;
       const seq = context.bus.deliverSystem(
         context.agent.id,
-        parentWakeMessage(forkId, status, text, true),
+        parentWakeMessage(forkId, status, text, outcome === "steered"),
         parent,
         context.work
       );
@@ -694,14 +708,17 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       }
     });
   }
-  return {
-    text:
-      `A new instruction arrived while ${specs.length} fork${specs.length === 1 ? "" : "s"} ` +
+  const cutShort = typeof outcome === "object"
+    ? pausedJoinText(outcome, specs.length, finished.length, stillRunning)
+    : `A new instruction arrived while ${specs.length} fork${specs.length === 1 ? "" : "s"} ` +
       `ran, so the join was cut short: ${finished.length} of ${specs.length} finished ` +
       `(below), and fork${stillRunning.length === 1 ? "" : "s"} ` +
       `${stillRunning.map(index => index + 1).join(", ")} ${stillRunning.length === 1 ? "is" : "are"} ` +
       "still running — each will arrive here as a message when it lands. The instruction " +
-      "is in your next round; read it before deciding what to do with these." +
+      "is in your next round; read it before deciding what to do with these.";
+  return {
+    text:
+      cutShort +
       (stillRunningNotices.length > 0 ? `\n\n${stillRunningNotices.join("\n\n")}` : "") +
       (finishedResults.length > 0 ? `\n\n${finishedResults.join("\n\n")}` : ""),
     commit: commitFor(finished),
