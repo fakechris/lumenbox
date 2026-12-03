@@ -111,6 +111,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [114-architecture-assessment-2026-11-29](114-architecture-assessment-2026-11-29.md) | Architecture assessment, 2026-11-29: where the code departs from seven engineering properties | current | 2026-11-29 |
 | [115-conversation-interaction-polish](115-conversation-interaction-polish.md) | Conversation interaction polish: inline decisions, queue-first composer, and focused review | current | 2026-11-30 |
 | [116-implicit-worker-sessions](116-implicit-worker-sessions.md) | Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure | current | 2026-12-02 |
+| [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |
