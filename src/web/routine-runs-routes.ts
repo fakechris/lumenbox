@@ -21,7 +21,7 @@ export async function routineRunsRoute(
     /** The agent a run's record names, as an id and a name the page can link to. */
     agentOf: (nameOrId: string) => { id: string; name: string } | undefined;
     mayReadAgent: (agentId: string) => boolean;
-    /** The conversation a chatKey's runs land in. */
+    /** The conversation a chatKey's runs landed in, for a run from before a routine had its own (INV-2641); `own` marks a run in the routine's. */
     conversationOf: (chatKey: string) => string;
   }
 ): Promise<{ status: number; body: unknown } | undefined> {
@@ -31,7 +31,9 @@ export async function routineRunsRoute(
     const runs = scheduler.runs(slug, limit).flatMap(run => {
       const agent = run.agent === undefined ? undefined : deps.agentOf(run.agent);
       if (agent !== undefined && !deps.mayReadAgent(agent.id)) return [];
-      return [{ ...run, ...(agent !== undefined ? { agentId: agent.id, agentName: agent.name, conversation: run.deliver !== undefined ? deps.conversationOf(run.deliver) : "main" } : {}) }];
+      if (agent === undefined) return [run];
+      const where = run.conversation !== undefined ? { conversation: run.conversation, own: true } : { conversation: run.deliver !== undefined ? deps.conversationOf(run.deliver) : "main" };
+      return [{ ...run, agentId: agent.id, agentName: agent.name, ...where }];
     });
     const upcoming = (await scheduler.status()).find(entry => entry.slug === slug)?.upcoming ?? [];
     return { status: 200, body: { slug, runs, upcoming, hold: scheduler.holds.holdOf(slug) ?? null, failures: scheduler.holds.streakOf(slug), pauseAfter: scheduler.holds.pauseAfter, doneMeans: DONE_MEANS } };

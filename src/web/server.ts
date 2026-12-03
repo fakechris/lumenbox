@@ -850,6 +850,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     principalName: principalId => principals.list().find(person => person.id === principalId)?.name,
     principalIdentities: principalId => principals.list().find(person => person.id === principalId)?.identities,
     // A scheduled skill that named a chat reports into it. Without this a morning brief ran every morning into the main conversation, which no chat reads — the automation worked and nobody ever saw it.
+    routineChat: (conversation, chatKey) => conversations.record(conversation, chatKey),
     deliverToChat: async (chatKey, text, fromAgentId, exempt) => {
       // A routine reports into its own box's rooms (INV-541). A chat nobody has driven is
       // nobody's — a skill file may name a room the bot has never been messaged in, and

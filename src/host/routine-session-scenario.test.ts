@@ -1,0 +1,185 @@
+/**
+ * A routine's own conversation, on the real stack with a scripted model (docs/43): two routines
+ * firing every 10 and 15 minutes, and one that reports to a chat.
+ *
+ * `npm test` simulates one day of them (240 real turns, 40 replaced stretches): a test file has 30
+ * seconds under the loaded suite, and the week docs/117 §5 describes is 1,680 turns. Everything
+ * asserted is a bound per stretch, so a day shows it; `ROUTINE_SCENARIO_DAYS=7` runs the week.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { AgentBus } from "../agents/bus.ts";
+import { conversationIdle } from "../agents/conversation-idle.ts";
+import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
+import { runEpisode, type Script } from "./scenario.ts";
+
+// ── 2026-12-03, the main conversation two routines wore out (INV-2641, docs/117 §3.1) ────────
+//
+// Two routines, every 10 and every 15 minutes, ran for three days in the conversation a person had given work in:
+// 6,631 entries and 71 summaries later the agent could say nothing of that work, and a run with nothing to do cost
+// 286,000 tokens. Each routine now has a conversation of its own, the host hands every run its record, and that
+// conversation is replaced — never summarised — once it holds a few runs.
+
+/** The orchestrator's routine runner over an episode's bus and registry: the real `runRoutine`, the real scheduler, a chat door that records. */
+async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; frontId: string }, dir: string, routines: () => readonly Record<string, unknown>[]) {
+  const { Scheduler } = await import("./schedule.ts");
+  const { runRoutine } = await import("./routine-run.ts");
+  const { RoutineResultLedger } = await import("./routine-resolve.ts");
+  const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl")), pushed: { chat: string; text: string }[] = [], pending: Promise<unknown>[] = [];
+  const host = (registry: AgentRegistry): import("./routine-run.ts").RoutineRunHost => ({
+    registry, bus: world.bus, usage: { spentByTurns: () => 0 },
+    prompt: (agent, text, options) => world.registry.withContext(agent, options.conversation ?? "main", async () => {
+      world.bus.sendFromUser(agent, text, options);
+      await world.bus.runExclusive(agent, { userDriven: true, conversation: options.conversation ?? "main" });
+    }),
+    settleIn: (agentId, conversation) => conversationIdle(world.bus, agentId, conversation),
+    delivery: () => ({ ledger, recentChat: () => [], deliverToChat: async (chat, text) => { pushed.push({ chat, text }); return { delivered: true }; } }),
+  });
+  /** A host process: the scheduler reads the run list back from disk, and nothing in memory is carried over. */
+  const start = (registry: AgentRegistry = world.registry) => new Scheduler({
+    due: async () => routines() as never,
+    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
+      const run = runRoutine(host(registry), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin });
+      pending.push(run.catch(() => {}));
+      return run;
+    },
+    defaultAgent: () => world.frontId,
+    path: join(dir, "schedules.jsonl"),
+  });
+  /** Everything a tick started has ended and is on the run list. */
+  const settled = async () => { while (pending.length > 0) await Promise.all(pending.splice(0)); await new Promise(resolve => setImmediate(resolve)); };
+  return { start, settled, pushed };
+}
+
+const DAYS = Number(process.env.ROUTINE_SCENARIO_DAYS ?? 1);
+
+test("two routines every 10 and 15 minutes leave the main conversation to its person, each keeps a cursor across runs and a restart, and neither is ever summarised (INV-2641)", { timeout: 120_000 }, async () => {
+  const { mock } = await import("node:test");
+  const { parseSchedule } = await import("./schedule.ts");
+  const { routineConversation, SESSION_RUNS, SESSION_ENTRIES } = await import("./routine-session.ts");
+  const { AgentRegistry: Registry } = await import("../agents/registry.ts");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-week-"));
+  const MINUTE = 60_000, start = Date.parse("2026-12-07T00:00:00Z");
+  mock.timers.enable({ apis: ["Date"], now: start });
+  const every = (spec: string) => { const parsed = parseSchedule(spec); assert.ok("schedule" in parsed); return parsed.schedule; };
+  const routines = [
+    { slug: "inbox-watch", name: "Inbox watch", path: "/home/box/work/skills/inbox-watch/SKILL.md", schedule: every("@every 10m"), whenIdle: "run" },
+    { slug: "queue-check", name: "Queue check", path: "/home/box/work/skills/queue-check/SKILL.md", schedule: every("@every 15m"), whenIdle: "run" },
+  ];
+  // What each kind of turn was sent: a watch run's cursor as its prompt showed it, an idle check's request in characters.
+  const cursors: number[] = [], idle: number[] = [], unexpected: string[] = [];
+  let lastDay = "";
+  const script: Script = ({ system, messages }) => {
+    const last = JSON.stringify(messages.at(-1)?.content ?? ""), all = JSON.stringify(messages);
+    const opening = JSON.stringify(messages.findLast(message => message.role === "user" && JSON.stringify(message.content).includes("[scheduled]"))?.content ?? "");
+    if (opening.includes("Inbox watch") && all.includes("[scheduled]") && !all.includes("first-day")) {
+      if (last.includes("tool_result")) return { say: "Nothing new in the inbox." };
+      const cursor = Number(/\*\*cursor\*\*[^\n]*?: (\d+)/.exec(system)?.[1] ?? 0);
+      cursors.push(cursor);
+      return { call: "Checkpoint", input: { name: "cursor", value: String(cursor + 1), partial: false } };
+    }
+    if (opening.includes("Queue check") && !all.includes("first-day")) { idle.push(system.length + all.length); return { say: "Queue is empty." }; }
+    if (all.includes("where does the first-day task stand")) { lastDay = all; return { say: "The Q1 outline: sections one and two are drafted." }; }
+    if (all.includes("first-day task")) return { say: "On it: the Q1 report outline." };
+    unexpected.push(all.slice(0, 200));
+    return { say: "?" };
+  };
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Nova" }], says: [], script, maxRounds: 10_000,
+      drive: async ({ bus, registry, frontId, say }) => {
+        const world = await routineWorld({ bus, registry, frontId }, dir, () => routines);
+        let scheduler = world.start();
+        const sessions = routines.map(routine => routineConversation(routine.slug));
+        const longest = [0, 0];
+        const until = async (from: number, to: number) => {
+          for (let minute = from; minute < to; minute += 5) {
+            mock.timers.setTime(start + minute * MINUTE);
+            await scheduler.tick();
+            await world.settled();
+            sessions.forEach((conversation, i) => { longest[i] = Math.max(longest[i]!, registry.readTranscript(frontId, conversation).length); });
+          }
+        };
+        await until(0, 60);
+        await say("Here is the first-day task: draft the Q1 report outline. It is the main thing this week.");
+        const main = registry.readTranscript(frontId).length;
+        assert.ok(main > 0);
+        const total = DAYS * 1440, restart = Math.floor((total * 3) / 7 / 60) * 60 + 20;
+        await until(60, restart);
+
+        // The host restarts part of the way through: a new scheduler over the run list on disk, a new registry over the same files.
+        const before = { session: registry.readTranscript(frontId, sessions[0]).length, cursor: cursors.at(-1)!, epoch: registry.contextStore(frontId, sessions[0]).current().epoch };
+        scheduler = world.start(new Registry(registry.root));
+        await until(restart, restart + 5);
+        assert.equal(cursors.at(-1), before.cursor + 1, "after a restart the next run reads the cursor the run before it wrote");
+        assert.equal(registry.contextStore(frontId, sessions[0]).current().epoch, before.epoch, "in the same conversation, not a new one");
+        assert.ok(registry.readTranscript(frontId, sessions[0]).length > before.session, "which went on from where it was");
+        assert.equal(scheduler.runs("inbox-watch", 1)[0]?.conversation, sessions[0], "and is the one its run list points a person to");
+        await until(restart + 5, total);
+
+        assert.equal(registry.readTranscript(frontId).length, main, "all those runs added nothing to the main conversation");
+        assert.deepEqual([cursors.length, idle.length], [total / 10, total / 15], "every window of both routines ran");
+        assert.deepEqual(cursors, cursors.map((_, run) => run), "each watch run read the cursor the one before it wrote: none lost at a restart or when the conversation was replaced");
+        const perRun = [4, 2]; // a trigger, the checkpoint call and its result, the reply; a trigger and the reply
+        for (const [i, entries] of longest.entries()) assert.ok(entries <= SESSION_RUNS * perRun[i]! && entries < SESSION_ENTRIES, `${sessions[i]} never held more than ${SESSION_RUNS} runs (${entries} entries)`);
+        // Its first run is sent an empty conversation; no later one is sent more than that plus the few runs a stretch holds.
+        assert.ok(Math.max(...idle) < idle[0]! + 10_000, `a run with nothing to do is sent a request under a fixed size throughout: ${idle[0]} characters at first, never over ${Math.max(...idle)}`);
+        assert.equal(Math.max(...idle), Math.max(...idle.slice(0, 2 * SESSION_RUNS)), "and the largest was already reached by the second stretch: nothing accumulates after it");
+        for (const [i, conversation] of sessions.entries()) {
+          const kept = registry.readAllContextTranscripts(frontId, conversation) as { kind?: string }[];
+          assert.equal(kept.filter(entry => entry.kind === "summary").length, 0, "no stretch of a routine's conversation was ever summarised");
+          assert.equal(registry.contextStore(frontId, conversation).current().epoch, Math.ceil([cursors.length, idle.length][i]! / SESSION_RUNS) - 1, `it was replaced every ${SESSION_RUNS} runs, and every stretch is still on record`);
+        }
+        assert.deepEqual(registry.listConversations(frontId).map(row => row.id), ["main"], "a routine's conversation is not in the list of the agent's conversations");
+
+        await say("Some time on: where does the first-day task stand?");
+        assert.match(lastDay, /draft the Q1 report outline/, "at the end the agent still has the first day's task in front of it, word for word");
+        assert.doesNotMatch(lastDay, /\[scheduled\]|Queue is empty|Nothing new in the inbox/, "and none of a routine's rounds");
+      },
+    });
+    assert.deepEqual(unexpected, [], "every model call was a turn of a routine or of the person: no summariser was ever asked");
+    assert.deepEqual(result.score.refusals, []);
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a routine that reports to a chat runs in its own conversation: the chat is sent every result and its conversation gains nothing (INV-2641)", async () => {
+  const { routineConversation } = await import("./routine-session.ts");
+  const chat = "feishu:oc_ops", chatConversation = conversationIdFor(chat), session = routineConversation("morning-brief");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-chat-"));
+  let briefs = 0;
+  const script: Script = ({ messages }) => {
+    if (JSON.stringify(messages).includes("[scheduled]")) { briefs += 1; return { say: `Brief ${briefs}: 1) standup at ten 2) the overdue invoice` }; }
+    return { say: "Morning." };
+  };
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [], script,
+    drive: async ({ bus, registry, frontId }) => {
+      const { parseSchedule } = await import("./schedule.ts");
+      const parsed = parseSchedule("@every 1d");
+      assert.ok("schedule" in parsed);
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [{ slug: "morning-brief", name: "Morning brief", path: "/home/box/work/skills/morning-brief/SKILL.md", schedule: parsed.schedule, deliver: chat, deliverWhen: "always", whenIdle: "run" }]);
+      const scheduler = world.start();
+      bus.sendFromUser(frontId, "good morning", { conversation: chatConversation });
+      await bus.runExclusive(frontId, { userDriven: true, conversation: chatConversation });
+      const before = registry.readTranscript(frontId, chatConversation).length;
+      for (let run = 0; run < 2; run++) { assert.deepEqual(await scheduler.runNow("morning-brief"), { ok: true }); await world.settled(); }
+
+      assert.deepEqual(world.pushed, [1, 2].map(n => ({ chat, text: `Brief ${n}: 1) standup at ten 2) the overdue invoice` })), "the chat is sent each result, as before");
+      assert.equal(registry.readTranscript(frontId, chatConversation).length, before, "and its conversation holds nothing of the runs: no trigger, no tool round, no reply");
+      assert.equal(registry.readTranscript(frontId).length, 0, "nor does the main conversation");
+      assert.equal((registry.readTranscript(frontId, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "the runs are in the routine's own conversation");
+      assert.deepEqual(scheduler.runs("morning-brief").map(run => [run.outcome, run.said, run.conversation]), [2, 1].map(n => ["done", `Brief ${n}: 1) standup at ten 2) the overdue invoice`, session]), "and its run list says what each reported and where to read it");
+      assert.match(JSON.stringify(registry.readTranscript(frontId, session).at(-2)), /\[run record\][^"]*Its last run, newest first:\\n- [^"]*: done — reported: Brief 1: /, "which the second run was told when it opened");
+    },
+  });
+  try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});

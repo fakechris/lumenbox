@@ -104,11 +104,12 @@ function autoRuns(routine) {
     line.appendChild(el("span", "why", new Date(run.at).toLocaleString() + (run.manual ? " · " + t("ui.next.auto.byHand") : "")));
     // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
     var needs = run.code === "needs-this-computer" && run.reason;
-    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "");
+    // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
+    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "") + (run.said ? " · " + run.said : "");
     line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
-    if (run.agentId && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open
+    if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
       var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
       go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
       line.appendChild(go);

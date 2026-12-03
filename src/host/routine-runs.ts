@@ -71,6 +71,10 @@ export interface RunRecord {
   cardTitle?: string;
   windows?: number;
   since?: string;
+  /** On `started`: the routine's own conversation, where the run happens (routine-session.ts, INV-2641). Absent on a run from before it had one. */
+  conversation?: string;
+  /** On `finished`: what the run reported, in one line — what its next run is told (INV-2641). */
+  said?: string;
 }
 
 /**
@@ -103,6 +107,8 @@ export interface RoutineRun {
   retrying?: number;
   ms?: number;
   tokens?: number;
+  conversation?: string;
+  said?: string;
 }
 
 export interface RoutineHold {
@@ -127,13 +133,13 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.slug !== slug) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry"]) };
+      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry", "conversation"]) };
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said"]));
       open = undefined;
     } else if (record.event === "skipped") {
       runs.push({ at: record.at, outcome: "skipped", ...pick(record, ["agent"]), code: record.code ?? "overlap_in_flight", reason: record.reason ?? "the previous run had not finished" });

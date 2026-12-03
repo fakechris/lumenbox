@@ -386,6 +386,18 @@ export class UsageLog {
     return total;
   }
 
+  /** What an agent was billed in these conversations since a moment (INV-2641): the forks a routine's run sent, each a conversation of its own. */
+  spentInConversations(agentId: string, conversations: ReadonlySet<string>, sinceMs: number): number {
+    let total = 0;
+    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+      if (record.agentId !== agentId || record.conversation === undefined || !conversations.has(record.conversation)) continue;
+      const at = Date.parse(record.at ?? "");
+      if (!Number.isNaN(at) && at < sinceMs) continue;
+      total += record.inputTokens + record.outputTokens + record.cacheReadTokens + record.cacheWriteTokens;
+    }
+    return total;
+  }
+
   /**
    * Whether anything has been dropped from the front of this file.
    *

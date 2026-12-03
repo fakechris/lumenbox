@@ -1,0 +1,164 @@
+/**
+ * A routine's own conversation on a whole host (INV-2641): what the orchestrator, its scheduler and its
+ * work bookkeeping do together, which the pieces cannot show apart. The week-long episode is in
+ * routine-session-scenario.test.ts.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentRegistry } from "../agents/registry.ts";
+import { exportAudit } from "./audit-export.ts";
+import { Orchestrator } from "./orchestrator.ts";
+import { routineConversation, routineConversations, runRecord, SESSION_RUNS, sessionSpent } from "./routine-session.ts";
+import { forkedFrom, ownRun } from "./run-result.ts";
+import { heartbeatSlug, standingDir } from "./standing.ts";
+import { fakeModel } from "./testing/fake-model.ts";
+import { isHiddenConversation } from "../web/agent-facts.ts";
+
+async function finished(host: Orchestrator, slug: string) {
+  for (let i = 0; i < 400 && host.scheduler.runs(slug)[0]?.outcome === "running"; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  await host.settle();
+  return host.scheduler.runs(slug)[0];
+}
+
+test("a routine's runs keep their cursor in its own conversation through a replaced transcript and a restart, and the main conversation holds none of them (INV-2641)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "routine-session-")), previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const agents = join(dir, "agents");
+    let registry = new AgentRegistry(agents);
+    const mia = registry.create({ name: "Mia" });
+    mkdirSync(standingDir(registry.dirFor(mia.id)), { recursive: true });
+    writeFileSync(join(standingDir(registry.dirFor(mia.id)), "HEARTBEAT.md"), "- [ ] Check the queue\n");
+    const slug = heartbeatSlug(mia.id), session = routineConversation(slug);
+    // What each run was shown: the cursor in its prompt, and its opening message.
+    const cursors: number[] = [], openings: string[] = [], other: string[] = [];
+    const reply = (content: unknown[], stop: string) => ({ id: "r", type: "message", role: "assistant", model: "test", content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 40, output_tokens: 2 } }) as never;
+    const model = () => fakeModel(({ params }) => {
+      const sent = JSON.stringify(params.messages), shown = JSON.stringify(params.system) + sent;
+      if (!sent.includes("[scheduled]")) { other.push(sent.slice(0, 120)); return reply([{ type: "text", text: "Hello." }], "end_turn"); }
+      if (JSON.stringify(params.messages.at(-1)).includes("tool_result")) return reply([{ type: "text", text: `Queue checked, ${cursors.length} so far.` }], "end_turn");
+      cursors.push(Number(/\*\*cursor\*\*[^\n]*?: (\d+)/.exec(shown.replace(/\\n/g, "\n"))?.[1] ?? 0));
+      openings.push(sent);
+      return reply([{ type: "tool_use", id: `c${cursors.length}`, name: "Checkpoint", input: { name: "cursor", value: String(cursors.length), partial: false } }], "tool_use");
+    });
+    let host = new Orchestrator({ registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, client: model() });
+    const run = async () => { assert.deepEqual(await host.scheduler.runNow(slug), { ok: true }); return finished(host, slug); };
+
+    const runs = SESSION_RUNS + 2;
+    for (let n = 0; n < runs; n++) assert.equal((await run())?.outcome, "done");
+    assert.deepEqual(cursors, Array.from({ length: runs }, (_, n) => n), "each run was shown the cursor the one before it wrote, across the replaced transcript");
+    assert.equal(registry.contextStore(mia.id, session).current().epoch, 1, `after ${SESSION_RUNS} runs the next one opened a new stretch`);
+    assert.equal((registry.readTranscript(mia.id, session) as { text?: string }[]).filter(entry => entry.text?.startsWith("[scheduled]")).length, 2, "which holds only the runs since");
+    assert.equal(registry.readAllContextTranscripts(mia.id, session).some(entry => (entry as { kind?: string }).kind === "summary"), false, "and nothing was summarised to make room");
+    assert.doesNotMatch(openings[SESSION_RUNS]!, /Queue checked, 1 so far/, "the first run of the new stretch is not sent the old one");
+    assert.match(openings[SESSION_RUNS]!, /\[run record\].*Its last 3 runs, newest first:\\n- [^"]*: done — reported: Queue checked, 6 so far\./, "but is told how its last runs ended and what they reported");
+    assert.match(openings[0]!, /\[run record\].*No earlier run is on record\./);
+    assert.deepEqual(registry.readTranscript(mia.id), [], "the main conversation holds nothing of any run");
+
+    // The host restarts: another process over the same files.
+    host.scheduler.stop();
+    registry = new AgentRegistry(agents);
+    host = new Orchestrator({ registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, client: model() });
+    const before = registry.readTranscript(mia.id, session).length;
+    assert.equal((await run())?.outcome, "done");
+    assert.equal(cursors.at(-1), runs, "after a restart the run reads the cursor written before it");
+    assert.ok(registry.readTranscript(mia.id, session).length > before, "in the same conversation");
+    assert.match(openings.at(-1)!, new RegExp(`reported: Queue checked, ${runs} so far\\.`), "with the record of the runs before the restart");
+
+    // Where a person finds it, and where nobody stumbles on it.
+    assert.equal(host.scheduler.runs(slug)[0]?.conversation, session, "the run list names the conversation of each run");
+    assert.deepEqual(registry.listConversations(mia.id).map(row => row.id), ["main"], "it is not among the agent's conversations");
+    assert.equal(isHiddenConversation(session), true, "and counts towards no unread number");
+    assert.deepEqual(routineConversations(registry, mia.id), [session], "an export and a search for what to forget still reach it");
+    const manifest = exportAudit({ home: dir, registry, out: join(dir, "export"), box: registry.boxOf(mia.id).id, from: "2000-01-01T00:00:00Z", to: "2100-01-01T00:00:00Z" });
+    assert.ok((manifest.files[join("transcripts", mia.id, `${session}.epoch-1.jsonl`)] ?? 0) > 0, "its transcript, every stretch, is in the audit export");
+
+    await host.prompt(mia.id, "hello");
+    assert.deepEqual(other.length, 1, "a person's turn in the main conversation is sent none of it");
+    assert.doesNotMatch(other[0]!, /Queue checked|run record/);
+    host.scheduler.stop();
+  } finally {
+    if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a routine's conversation is replaced after a few runs, at a bound of entries, or as soon as it holds a summary", () => {
+  const trigger = { role: "user", text: "[scheduled] This turn was started by a timer, not by a person. Read the skill.", at: "2026-12-03T00:00:00Z" };
+  const said = { role: "assistant", text: "Nothing new.", at: "2026-12-03T00:00:01Z" };
+  const runs = (n: number) => Array.from({ length: n }, () => [trigger, said]).flat();
+  assert.equal(sessionSpent(runs(SESSION_RUNS - 1)), undefined, "still small");
+  assert.equal(sessionSpent(runs(SESSION_RUNS)), "runs");
+  assert.equal(sessionSpent([trigger, ...Array.from({ length: 300 }, () => said)]), "entries", "one run that went on for hundreds of rounds");
+  assert.equal(sessionSpent([{ role: "user", kind: "summary", text: "Earlier: …", covers: 40, at: "2026-12-03T00:00:00Z" }, trigger, said]), "summarised", "a summary is never built on by the next run");
+  assert.equal(sessionSpent([{ ...trigger, fromPerson: true }, said, { ...trigger, fromPerson: true }]), undefined, "a person who typed a trigger's words is not a run");
+});
+
+test("the run record is a few lines however long the routine has run, and says what each run reported", () => {
+  const long = "x".repeat(5_000);
+  const history = Array.from({ length: 500 }, (_, n) => ({ at: `2026-12-03T${String(n % 24).padStart(2, "0")}:00:00.000Z`, outcome: n % 7 === 0 ? ("failed" as const) : ("done" as const), reason: long, said: "Checked: 3 new orders.", agent: "Mia" }));
+  const record = runRecord([{ at: "2026-12-04T00:00:00.000Z", outcome: "skipped", reason: "Mia is paused" }, { at: "2026-12-04T00:00:00.000Z", outcome: "running" }, ...history]);
+  assert.ok(record.length < 1_500, `bounded: ${record.length} characters for 500 runs`);
+  assert.equal(record.split("\n- ").length - 1, 3, "its last three runs");
+  assert.match(record, /- 2026-12-03 00:00Z: failed \(x{200}\) — reported: Checked: 3 new orders\./, "a failure with why, cut to a line");
+  assert.doesNotMatch(record, /skipped|running|paused/, "a window that did not run is said once, by the note about skipped windows, not here");
+  assert.match(record, /Keep what the next run needs[^\n]*with Checkpoint/, "and it says where to keep what the next run needs");
+});
+
+test("the forks a routine's run sent are charged to that run, and nobody else's are (INV-2641)", () => {
+  const since = Date.parse("2026-12-03T10:00:00Z"), at = (minute: number) => [{ at: new Date(since + minute * 60_000).toISOString() }];
+  const forks = [
+    { parent: "routine/watch", child: "fork/a", steps: at(1) },
+    { parent: "fork/a", child: "fork/a-1", steps: at(2) }, // a fork's own fork
+    { parent: "routine/watch", child: "fork/earlier", steps: at(-30) }, // sent by the run before this one
+    { parent: "main", child: "fork/persons", steps: at(1) }, // the person's own work, at the same time
+  ];
+  const mine = forkedFrom(forks, "routine/watch", since);
+  assert.deepEqual([...mine].sort(), ["fork/a", "fork/a-1"]);
+  const rows = [{ conversation: "fork/a", tokens: 300 }, { conversation: "fork/a-1", tokens: 50 }, { conversation: "fork/persons", tokens: 9_000 }, { conversation: "fork/earlier", tokens: 700 }];
+  const usage = {
+    spentByTurns: (ids: ReadonlySet<string>) => ids.size * 100,
+    spentInConversations: (_agent: string, conversations: ReadonlySet<string>) => rows.filter(row => conversations.has(row.conversation)).reduce((sum, row) => sum + row.tokens, 0),
+  };
+  const turns = { turnsOf: () => ({ ids: new Set(["t1"]), ends: [{ how: "done" }] }) };
+  assert.equal(ownRun(turns, usage, "m1").tokens, 100, "as before: the run's own turn");
+  assert.deepEqual(ownRun(turns, usage, "m1", { agentId: "mia", conversations: mine, sinceMs: since }), { result: "done", tokens: 450 }, "and with its forks: 100 of its own, 300 and 50 of theirs");
+});
+
+test("a run with no chat still has its commitments written down; a routine that named its tools keeps the one for its notes; a reminder stays in its chat (INV-2641)", async () => {
+  const { runRoutine } = await import("./routine-run.ts");
+  const { conversationIdFor } = await import("../agents/registry.ts");
+  const dir = mkdtempSync(join(tmpdir(), "routine-run-"));
+  try {
+    const registry = new AgentRegistry(join(dir, "agents")), mia = registry.create({ name: "Mia" });
+    const prompted: { conversation?: string; toolScope?: readonly string[]; origin?: string }[] = [], reconciled: string[] = [], delivered: string[] = [];
+    const { RoutineResultLedger } = await import("./routine-resolve.ts");
+    const host: import("./routine-run.ts").RoutineRunHost = {
+      registry, usage: { spentByTurns: () => 0 },
+      bus: { workAttention: undefined, pauseOf: () => undefined, dropAdmissionsWhere: () => 0, isActive: () => false, heard: undefined } as never,
+      // A turn, as far as a run can tell: the prompt and a reply land in the conversation it was sent to.
+      prompt: async (agent, text, options) => {
+        prompted.push({ ...(options.conversation !== undefined ? { conversation: options.conversation } : {}), ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}) });
+        registry.appendTranscript(agent, { role: "user", text, at: new Date().toISOString() }, options.conversation);
+        registry.appendTranscript(agent, { role: "assistant", text: "Next week: send the invoice.", at: new Date().toISOString() }, options.conversation);
+      },
+      settleIn: async () => {},
+      reconcile: async (slug, _agent, _agentId, conversation, said) => { reconciled.push(`${slug} in ${conversation}: ${said}`); return undefined; },
+      delivery: () => ({ ledger: new RoutineResultLedger(join(dir, "results.jsonl")), recentChat: () => [], deliverToChat: async (chat, text) => { delivered.push(`${chat}: ${text}`); return { delivered: true }; } }),
+    };
+
+    const quiet = await runRoutine(host, { agent: mia.id, prompt: "[scheduled] weekly retro", slug: "weekly-retro", toolScope: ["read_file"] });
+    assert.deepEqual(reconciled, ["weekly-retro in routine/weekly-retro: Next week: send the invoice."], "what it committed to is checked and kept though no chat hears it, so its next run opens with it");
+    assert.deepEqual(prompted[0], { conversation: "routine/weekly-retro", toolScope: ["read_file", "Checkpoint"] }, "its declared tools, and the one its notes for next time are written with");
+    assert.deepEqual([quiet.result, quiet.said, delivered], ["done", "Next week: send the invoice.", []], "its run list says what it reported; nothing was sent anywhere");
+
+    await runRoutine(host, { agent: mia.id, prompt: "Remind them about the invoice.", deliver: "feishu:oc_ops", identity: "reminder:1", origin: "host:reminder" });
+    assert.deepEqual(prompted[1], { conversation: conversationIdFor("feishu:oc_ops"), origin: "host:reminder" }, "a member's reminder is said in the chat it was set in, with that chat's history");
+    assert.deepEqual(delivered, ["feishu:oc_ops: Next week: send the invoice."]);
+    assert.deepEqual(routineConversations(registry, mia.id), ["routine/weekly-retro"], "and is given no conversation of its own");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

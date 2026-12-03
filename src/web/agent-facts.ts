@@ -17,15 +17,16 @@ import { type AttentionItem, isDecision, urgencyOf } from "../host/attention.ts"
 import { type DecisionWorld, decisionsFor, type Viewer } from "./decisions.ts";
 import { apiError } from "./api-error.ts";
 import { isForkChild } from "../host/pending-work.ts";
+import { isRoutineConversation } from "../host/routine-session.ts";
 import type { MemberNow } from "./member-now.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 
 /** Internal conversation ids hidden by `registry.listConversations`, so nobody can open them to clear an unread count. */
 const HIDDEN_CONVERSATION = /^(work|audit|peer)-[a-f0-9]{32}$/;
 
-/** Whether a conversation is an internal thread the page never lists (forks, peer/work/audit threads). */
+/** Whether a conversation is an internal thread the page never lists (forks, peer/work/audit threads, a routine's own conversation). */
 export function isHiddenConversation(conversation: string): boolean {
-  return isForkChild(conversation) || HIDDEN_CONVERSATION.test(conversation);
+  return isForkChild(conversation) || isRoutineConversation(conversation) || HIDDEN_CONVERSATION.test(conversation);
 }
 
 export interface AgentFactsDeps {

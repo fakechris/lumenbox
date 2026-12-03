@@ -39,14 +39,15 @@ import { mkdirSync } from "node:fs";
 import { appendLine } from "./jsonl.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RunResult } from "./run-result.ts";
-/** How one run ended, as its runner tells it: the result, why, a code, and its own turns' tokens (INV-2153). */
-type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number };
+/** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
+type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string };
 import { NOT_STARTED, readRunLedger, RoutineHolds, runsOf, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { classifyFailure } from "./failure-taxonomy.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
 import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
+import { routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 
 /**
@@ -191,7 +192,7 @@ export interface SchedulerDeps {
    * point of waiting is to hand back the answer. Everything else fires and forgets.
    */
   /** What the turn said, with its own result and tokens when known (INV-2153); a failed `code` when it never started. */
-  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[]) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
+  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
   /**
    * Starts a turn. Rejecting is fine: the next window is the retry.
    *
@@ -497,7 +498,7 @@ export class Scheduler {
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
     const ended = this.stalls.of(skill.slug);
-    this.record(skill.slug, "started", { agent, ...started });
+    this.record(skill.slug, "started", { agent, conversation: routineConversation(skill.slug), ...started });
     this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
@@ -517,6 +518,7 @@ export class Scheduler {
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
+          ...(outcome.said !== undefined ? { said: outcome.said } : {}),
           ms: this.now().getTime() - startedAt.getTime(),
           // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
@@ -589,9 +591,10 @@ export class Scheduler {
       if (busy !== undefined) { this.skip(skill, busy, agent); continue; }
       this.log(`${skill.name}: fired by a message in ${deliver}`);
       fired.push(skill.slug);
+      const record = runRecord(this.runs(skill.slug));
       void this.launch(skill, agent, () => this.deps.run(
         agent,
-        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }),
+        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }) + record,
         deliver,
         // No slug, as before: a listener run is not reconciled against commitments.
         undefined,
@@ -674,10 +677,10 @@ export class Scheduler {
       // Marked before starting, so a slow first tick cannot be overtaken by the next one.
       this.lastRun.set(skill.slug, this.now());
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
-      const prior = this.deps.priorCommitments?.(skill.slug), skipped = skippedNote(this.stalls.of(skill.slug));
+      const opening = this.opening(skill, agent);
       void this.launch(skill, agent, () => this.deps.run(
         agent,
-        triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent)) + skipped + (prior !== undefined ? `\n\n${prior}` : ""),
+        opening,
         skill.deliver,
         skill.slug,
         skill.allowedTools,
@@ -839,6 +842,13 @@ export class Scheduler {
       `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` };
   }
 
+  /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
+  private opening(skill: Scheduled, agent: string): string {
+    const prior = this.deps.priorCommitments?.(skill.slug);
+    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent));
+    return trigger + skippedNote(this.stalls.of(skill.slug)) + runRecord(this.runs(skill.slug)) + (prior !== undefined ? `\n\n${prior}` : "");
+  }
+
   private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }): string | undefined {
     const decision = this.runnerDecision(skill);
     if (decision.reason) this.log(`${skill.name}: refuses to run as "${skill.runAs}" — ${decision.seen ? `${decision.seen}; ` : ""}${decision.reason}`);
@@ -876,8 +886,8 @@ export class Scheduler {
     const refused = await this.refusal(skill, agent);
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
     if (refused !== undefined) return { ok: false, reason: `${skill.name} did not run and is paused: ${refused.text}` };
-    // A waiting call runs in the main chat (runAndSay). Its caller holds the routine's secret, not the chat: told only that it is busy.
-    const busy = this.deps.busy?.(options.wait === true && this.deps.runAndSay !== undefined ? { slug: skill.slug, name: skill.name } : skill, agent);
+    // Its caller holds the routine's secret, not the conversation: told only that it is busy.
+    const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return { ok: false, reason: `${skill.name} did not run: its agent is ${busy.code === "member_paused" ? "paused" : "busy with an earlier request"}; send it again later.` };
 
     this.lastRun.set(slug, this.now());
@@ -888,7 +898,7 @@ export class Scheduler {
       body,
       ...(from !== undefined ? { from } : {}),
       ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
-    });
+    }) + runRecord(this.runs(slug));
     const deliver = skill.deliver !== undefined ? { deliver: skill.deliver } : {};
 
     // The caller asked to be told what happened, and is holding a connection open for it. Awaited
@@ -899,7 +909,7 @@ export class Scheduler {
       let failure: string | undefined;
       await this.launch(skill, agent, async () => {
         try {
-          const got = await runAndSay(agent, prompt, skill.allowedTools);
+          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug);
           if (typeof got === "string") { said = got; return; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;
@@ -939,10 +949,10 @@ export class Scheduler {
     // By hand is still this routine running (INV-534): same slug, same opening with last
     // time's commitments, same reconcile afterwards. Without them "run it now" was a
     // different code path that skipped the very thing a person clicks it to test.
-    const priorByHand = this.deps.priorCommitments?.(skill.slug), skipped = skippedNote(this.stalls.of(skill.slug));
+    const opening = this.opening(skill, agent);
     void this.launch(skill, agent, () => this.deps.run(
       agent,
-      triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent)) + skipped + (priorByHand !== undefined ? `\n\n${priorByHand}` : ""),
+      opening,
       skill.deliver,
       skill.slug,
       skill.allowedTools,

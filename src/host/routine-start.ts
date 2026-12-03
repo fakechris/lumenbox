@@ -1,6 +1,7 @@
 import { AGENT_MESSAGE_MAX_LENGTH, type AgentBus } from "../agents/bus.ts";
-import { type AgentRegistry, clampMessage, conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
+import { type AgentRegistry, clampMessage } from "../agents/registry.ts";
 import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
+import { routineConversation } from "./routine-session.ts";
 
 type Attention = Pick<AgentBus, "workAttention" | "pauseOf">;
 
@@ -20,11 +21,15 @@ export function routineBlocked(bus: Attention, agentId: string, conversation: st
   return { code: "member_busy", text: `${name} is waiting on an earlier request in this chat${why}; answer or stop it there, then run this again`, ...card };
 }
 
-/** The scheduler's `busy` for an installation: the routine's own chat, its agent by name, and the board for the title of what is in the way. */
+/**
+ * The scheduler's `busy` for an installation: the routine's own conversation (routine-session.ts), its agent by name,
+ * and the board for the title of what is in the way. A request waiting in the agent's main conversation or in the chat
+ * the routine reports to is not in its way any more (INV-2641): only what one of its own runs left waiting is.
+ */
 export function routineBusy(bus: Attention, registry: Pick<AgentRegistry, "resolve">, titleOf: (taskId: string) => string | undefined) {
-  return (skill: { deliver?: string }, agent: string): RoutineReason | undefined => {
+  return (skill: { slug: string }, agent: string): RoutineReason | undefined => {
     const record = registry.resolve(agent);
-    return routineBlocked(bus, record.id, skill.deliver !== undefined ? conversationIdFor(skill.deliver) : MAIN_CONVERSATION, record.profile.name, titleOf);
+    return routineBlocked(bus, record.id, routineConversation(skill.slug), record.profile.name, titleOf);
   };
 }
 
