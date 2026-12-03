@@ -15,6 +15,7 @@ import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { dispatchTool, FORK_PREFIX, MAX_FORKS } from "./tools.ts";
 import { JobWatch } from "./job-watch.ts";
+import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { SEND_NOW } from "../agents/step-interrupt.ts";
 import { extractForwardedRequest } from "./fork-handoff.ts";
 
@@ -202,13 +203,13 @@ test("the background receipt forbids polling, predicting and narrating the deleg
     const result = await dispatchTool("Fork", { briefs: ["quick one"], background: true }, context);
     assert.match(result.text, /Started 1 fork in the background/);
     assert.match(result.text, /End your turn now/);
-    // What the parent is told not to do while the fork runs: each was seen once.
-    assert.match(result.text, /do not check on the forks' progress/);
-    assert.match(result.text, /do not predict or invent what they will find/);
-    assert.match(result.text, /do not estimate how long they will take/);
-    assert.match(result.text, /do not keep writing about the delegated work/);
-    // And what will happen instead: the result arrives as its own message.
-    assert.match(result.text, /Each result reaches you as its own message/);
+    // What the parent is told not to do while the fork runs, each seen once — polling, predicting or
+    // inventing the result, promising a time — and what happens instead. The same sentence the tool's
+    // description carries, so the call's answer cannot drift from what the model planned on.
+    assert.ok(result.text.includes(ASYNC_CONTRACT), result.text);
+    assert.match(ASYNC_CONTRACT, /reaches you by itself as a message/);
+    assert.match(ASYNC_CONTRACT, /do not poll for it, predict or invent it, or promise when/);
+    assert.match(result.text, /Do not keep writing about the delegated work/);
     const landed = () => seen.some(entry => entry.conversation === "main" && /has finished/.test(entry.text));
     await until(landed, "the background fork to land as a message");
     assert.ok(landed(), "the fork landed as a message");

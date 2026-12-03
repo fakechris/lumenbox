@@ -6,7 +6,9 @@
 
 import { posix } from "node:path";
 import type { Pause } from "../agents/pause.ts";
+import type Anthropic from "@anthropic-ai/sdk";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
+import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
 import { formatForkPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
 import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
@@ -269,6 +271,60 @@ export async function cancelForkById(
   return { ok: true, id: target.id, child: target.child, ...(worktreeStatus !== undefined ? { worktreeStatus } : {}) };
 }
 
+/**
+ * What `action` may be. The schema's enum and the dispatcher below both read this list, so the
+ * model is never offered an action the host refuses, nor refused one it was offered (INV-2656:
+ * the dispatcher took a fourth word, `resume`, that the enum never listed; `steer` is how a
+ * paused fork is resumed, and the one name for it).
+ */
+export const FORK_ACTIONS = ["spawn", "steer", "cancel"] as const;
+
+/** The `Fork` tool as the model is sent it; beside the code that runs it, so the two are read together. */
+export function forkTool(): Anthropic.Tool {
+  return {
+    name: "Fork",
+    description:
+      "Run parallel clean-context forks, or guide/stop them. `mode: \"explore\"` is read-only; repo `cwd` in " +
+      "`execute` mode isolates a git worktree. `action: \"steer\"` guides a running fork or resumes a paused " +
+      "one; `cancel` stops it. `background: true` returns at once. " + ASYNC_CONTRACT,
+    input_schema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: [...FORK_ACTIONS] },
+        briefs: {
+          type: "array",
+          description: "Brief strings or `{ title, scope, do_not_touch?, done_when, mode?, cwd?, isolation? }`.",
+          items: {
+            anyOf: [
+              { type: "string" },
+              {
+                type: "object",
+                properties: {
+                  title: { type: "string" },
+                  scope: { type: "string" },
+                  do_not_touch: { type: "array", items: { type: "string" } },
+                  done_when: { type: "string" },
+                  mode: { type: "string", enum: ["explore", "execute"] },
+                  cwd: { type: "string" },
+                  isolation: { type: "string", enum: ["auto", "worktree", "shared"] },
+                },
+                required: ["scope", "done_when"],
+              },
+            ],
+          },
+        },
+        background: { type: "boolean", description: "Return at once." },
+        mode: { type: "string", enum: ["explore", "execute"] },
+        cwd: { type: "string" },
+        isolation: { type: "string", enum: ["auto", "worktree", "shared"] },
+        fork_id: { type: "string", description: "Fork id (`pw-…`) for `steer`/`cancel`." },
+        message: { type: "string", description: "Guidance for `steer`." },
+        reason: { type: "string", description: "Reason for `cancel`." },
+      },
+    },
+  };
+}
+
 export async function runForkTool(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
   // A fork that forks is a fan-out with no bottom, and the cost is exponential
   // rather than linear. One level, said plainly rather than silently capped.
@@ -284,11 +340,11 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   const parent = context.conversation ?? MAIN_CONVERSATION;
   const action = typeof input.action === "string" ? input.action.trim().toLowerCase() : "spawn";
 
-  if (action === "steer" || action === "resume") {
+  if (action === "steer") {
     const forkId = String(input.fork_id ?? input.id ?? "").trim();
     const message = String(input.message ?? input.steer ?? "").trim();
     if (forkId === "" || message === "") {
-      return { text: `Fork ${action} needs both \`fork_id\` and \`message\`.`, isError: true };
+      return { text: "Fork steer needs both `fork_id` and `message`.", isError: true };
     }
     const target = resolveForkTarget(context, forkId, parent);
     if (target === undefined) {
@@ -372,7 +428,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   }
 
   if (action !== "spawn") {
-    return { text: `Unknown Fork action "${action}". Use "spawn", "steer", "resume", or "cancel".`, isError: true };
+    return { text: `Unknown Fork action "${action}". Use ${FORK_ACTIONS.map(name => `"${name}"`).join(", ")}.`, isError: true };
   }
 
   const specs = parseForkSpecs(input.briefs ?? input.workers);
@@ -627,10 +683,8 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         `Started ${specs.length} fork${specs.length === 1 ? "" : "s"} in the background.${idNote} ` +
         "Each reports here as a message when it lands. End your turn now with what the " +
         "person should hear — that you are on it, in your own words, not that you forked. " +
-        "Until a fork's result arrives there is nothing more for you to do about it: do not " +
-        "check on the forks' progress, do not predict or invent what they will find, do not " +
-        "estimate how long they will take, and do not keep writing about the delegated work. " +
-        "Each result reaches you as its own message, and that is when you fold it in.",
+        `${ASYNC_CONTRACT} Do not keep writing about the delegated work either: ` +
+        "each result is its own message, and that is when you fold it in.",
     };
   }
 

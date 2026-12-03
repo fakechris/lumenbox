@@ -5,7 +5,8 @@
  * switch while one was open anywhere. On 2026-11-05 that was a command Vic asked about the
  * day before, in a conversation whose turn had long ended. The only approval that can confuse
  * a context switch is one a turn in *this* conversation is still parked on — the person's later
- * yes or no would land in a conversation that moved. So that is the only one that blocks.
+ * yes or no would land in a conversation that moved. So that is the only one that blocks a
+ * context switch, a goal's start or a goal's continuation (`approvalsHolding`).
  *
  * The rest expire: when no open turn waits on them any more (the turn was handed back, failed,
  * or was given up on), or after a day. An expired approval is refused on the record, as

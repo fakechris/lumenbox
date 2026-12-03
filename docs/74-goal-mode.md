@@ -136,7 +136,8 @@ Task.pursuit = {
    `nextAction`。**出错、输出不可解析、超时 → 判不通过**，重试一次，再失败 → `paused(needs_person)`。
 3. **通过** → `pursuit.complete`，Task 进 review，人说了算（现有 accept 路径）。**驳回** → 裁决写进
    `lastVerdict`，`rejections + 1`，`nextAction` 进下一次续跑；连续 3 次驳回 → `paused(needs_person)`，
-   把分歧摆给人。
+   把分歧摆给人。「连续」从人上一次看过算起：人在这次暂停后 `/goal resume`，`rejections` 归零，
+   再攒满 3 次才再打扰；不归零的话，恢复后的每一次驳回都会立刻再暂停（INV-2656）。
 
 「停下」永远不等于「完成」：一个回合结束、一次续跑无进展、一个上限到了，都只会让目标暂停。
 

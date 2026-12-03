@@ -642,3 +642,44 @@ test("every Admin route that changes state writes the administration ledger firs
   const quoted = [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  const marker = "}"; // }\n  if (refusedRole("admin")) return;\n  thing.change();\n}` }];
   assert.equal(adminRouteProblems(quoted, {}).length, 1, "a brace in a string or a comment does not end the handler");
 });
+
+test("a number, a list or a must in a tool's description is the one the code holds (INV-2656)", async () => {
+  // The model acts on the description; the host on the code. Seven of these had drifted apart: an
+  // action the dispatcher took that the enum never offered, "always give a default" beside a schema
+  // that did not ask for one, "two days" beside a configurable window, "wait with Jobs" beside a host
+  // that sends the result. Each fact below is read from the code and looked for in the words.
+  const { buildTools } = await import("./tools.ts");
+  const { FORK_ACTIONS, runForkTool } = await import("./fork-tool.ts");
+  const { ASYNC_CONTRACT } = await import("./async-contract.ts");
+  const { CLOSE_PROPOSAL_MS, TASK_NUDGES_BEFORE_ARCHIVE } = await import("./tasks.ts");
+  const { MAX_VERIFY_REJECTIONS } = await import("./goal-mode.ts");
+  type Schema = { properties: Record<string, { enum?: string[]; description?: string; items?: { anyOf?: { required?: string[] }[] } }>; required?: string[] };
+  const tool = (name: string) => {
+    const found = buildTools(true, true).find(candidate => candidate.name === name);
+    assert.ok(found, `${name} is offered`);
+    return { description: found.description ?? "", schema: found.input_schema as unknown as Schema };
+  };
+
+  // Fork: every action offered is taken, and one not offered is refused by name.
+  const fork = tool("Fork");
+  assert.deepEqual(fork.schema.properties.action!.enum, [...FORK_ACTIONS]);
+  const context = { conversation: "main", agent: { id: "a" } } as never;
+  for (const action of FORK_ACTIONS) assert.doesNotMatch((await runForkTool({ action }, context)).text, /Unknown Fork action/, `${action} is offered, so it is taken`);
+  assert.match((await runForkTool({ action: "resume" }, context)).text, /Unknown Fork action "resume"\. Use "spawn", "steer", "cancel"\./, "a paused fork is resumed by steer; a second name for it is a second home");
+  assert.deepEqual(fork.schema.properties.briefs!.items!.anyOf![1]!.required, ["scope", "done_when"], "a structured brief says what done is; a string brief is unaffected");
+
+  // Work that outlives the call: both tools carry the one sentence, and neither tells the model to wait for a result that is sent.
+  for (const name of ["Fork", "Delegate"]) assert.ok(tool(name).description.includes(ASYNC_CONTRACT), `${name} says how its result comes back`);
+  assert.doesNotMatch(tool("Delegate").description, /to\s+wait for it/, "the host sends a delegated job's result; Jobs is for looking in");
+
+  // AskUser: the words ask for a default every time, so the schema requires it.
+  assert.deepEqual(tool("AskUser").schema.required, ["question", "default"]);
+
+  // Tasks and Goal: the counts and the window are the constants, and what is exempt is named.
+  const tasks = tool("Tasks").schema.properties;
+  assert.match(tasks.due!.description!, new RegExp(`after ${TASK_NUDGES_BEFORE_ARCHIVE} nudges with no movement an open or doing task is archived`));
+  for (const kept of ["blocked", "review", "waiting_on", "goal"]) assert.match(tasks.due!.description!, new RegExp(`${kept}[^.]* stays open`), `${kept} is never archived by the sweep, and the description says so`);
+  assert.match(tasks.reason!.description!, new RegExp(`${CLOSE_PROPOSAL_MS / 3_600_000} hours to object`));
+  assert.match(tasks.reason!.description!, /except a goal/, "silence does not close a goal");
+  assert.match(tool("Goal").description, new RegExp(`${MAX_VERIFY_REJECTIONS} rejections in a row`));
+});
