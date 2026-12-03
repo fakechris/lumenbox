@@ -1,0 +1,84 @@
+name: macOS arm64 packaging check
+
+on:
+  push:
+    branches: ["devin/**"]
+    paths:
+      - ".github/workflows/mac-package-check.yml"
+      - ".github/workflows/release.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "electron/**"
+      - "src/box/**"
+      - "src/boxd/**"
+      - "scripts/dist.mjs"
+      - "scripts/notarization.mjs"
+      - "scripts/packaged-boxd.mjs"
+      - "scripts/release-check.mjs"
+      - "scripts/signature.mjs"
+      - "scripts/signature.test.mjs"
+      - "scripts/third-party-licenses.mjs"
+      - "assets/app-icon/**"
+  pull_request:
+    paths:
+      - ".github/workflows/mac-package-check.yml"
+      - ".github/workflows/release.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "electron/**"
+      - "src/box/**"
+      - "src/boxd/**"
+      - "scripts/dist.mjs"
+      - "scripts/notarization.mjs"
+      - "scripts/packaged-boxd.mjs"
+      - "scripts/release-check.mjs"
+      - "scripts/signature.mjs"
+      - "scripts/signature.test.mjs"
+      - "scripts/third-party-licenses.mjs"
+      - "assets/app-icon/**"
+
+permissions:
+  contents: read
+
+jobs:
+  mac-packages:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Require the standard Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+      - run: npm run build
+      - name: Install Chromium for release-check
+        run: npx playwright-core install chromium
+      - name: Build and ad-hoc sign Apple Silicon installers
+        env:
+          LUMENBOX_MAC_SIGNING: adhoc
+        run: npm run dist:mac -- --publish never
+      - name: Check the packaged app and signatures
+        env:
+          LUMENBOX_MAC_SIGNING: adhoc
+          RELEASE_CHECK_SKIP_IMAGE: '1'
+          RELEASE_CHECK_SKIP_WALK: '1'
+        run: node scripts/release-check.mjs
+      - name: Verify the two release assets and their checksums
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          dmg="LumenBox-$version-arm64.dmg"
+          zip="LumenBox-$version-arm64-mac.zip"
+          test -s "dist-app/$dmg"
+          test -s "dist-app/$zip"
+          test ! -e "dist-app/LumenBox-$version.dmg"
+          test ! -e "dist-app/LumenBox-$version-mac.zip"
+          mkdir release-assets
+          cp "dist-app/$dmg" "dist-app/$zip" release-assets/
+          cd release-assets
+          shasum -a 256 "$dmg" "$zip" > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS

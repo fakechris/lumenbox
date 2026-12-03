@@ -86,9 +86,9 @@ Leave **publish** off to create a draft GitHub release. Native Linux runners bui
 architecture without emulation, then assemble the version and `latest` tags on Docker Hub and
 verify the version tag. **The Docker Hub tags are pushed even for a GitHub draft**; a draft is
 not a dry run.
-A macOS runner builds and ad-hoc signs the Apple Silicon and Intel installers by default,
-without an Apple account or any Mac secrets. `release-check` verifies every app, including
-the app in each DMG, and skips only the notarization check. The public workflow always uses
+A macOS runner builds and ad-hoc signs the Apple Silicon DMG and ZIP,
+without an Apple account or any Mac secrets. `release-check` verifies the app, its DMG and ZIP,
+and skips only the notarization check. The public workflow always uses
 ad-hoc signing and has no Developer ID or notarization option. **Never use the company
 Developer ID (team `A69VRB2X6U`) for public releases, on GitHub or on a local Mac.**
 
