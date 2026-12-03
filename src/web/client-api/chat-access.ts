@@ -85,7 +85,7 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
       const conversation = typeof event.conversation === "string" && event.conversation !== "" ? event.conversation : undefined;
       const turnId = typeof event.turnId === "string" ? event.turnId : undefined;
       if (conversation === undefined || turnId === undefined) return;
-      tell(agentId, conversation, { kind: "turn", state: event.type === "turn_interrupted" ? "stopped" : "failed", turnId });
+      if (event.type === "turn_interrupted") tell(agentId, conversation, { kind: "turn", state: "stopped", turnId });
       dirty.add(keyOf(agentId, conversation));
       return;
     }
@@ -103,8 +103,8 @@ export function chatAccess(world: ChatWorld, registry: Pick<AgentRegistry, "list
     if (event.type === "turn_started") {
       tell(agentId, conversation, { kind: "turn", state: "started", ...(turnId ? { turnId } : {}) });
     }
-    else if ((event.type === "turn_finished" && event.outcome !== "failed") || event.type === "aborted") {
-      tell(agentId, conversation, { kind: "turn", state: event.type === "aborted" ? "stopped" : "ended", ...(turnId ? { turnId } : {}) });
+    else if (event.type === "turn_finished" || event.type === "aborted") {
+      tell(agentId, conversation, { kind: "turn", state: event.type === "aborted" ? "stopped" : event.outcome === "failed" ? "failed" : "ended", ...(turnId ? { turnId } : {}) });
     }
     else if (event.type === "text" && typeof event.delta === "string") {
       tell(agentId, conversation, { kind: "text", delta: event.delta, ...(turnId ? { turnId } : {}) });

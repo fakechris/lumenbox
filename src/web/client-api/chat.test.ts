@@ -165,11 +165,11 @@ test("a failure or interruption ends only its owner conversation turn identity",
 
   activeTurns.delete("main");
   chat.live({ type: "turn_finished", agentId: "a2", conversation: "main", turnId: mainTurnId, outcome: "failed" });
-  assert.deepEqual(mainEvents, [], "a failed finish preserves Bus cleanup without publishing a successful terminal event");
+  assert.deepEqual(mainEvents, [{ kind: "turn", state: "failed", turnId: mainTurnId }], "the failed finish is the public terminal outcome");
   chat.live({ type: "turn_failed", agentId: "a2", conversation: "main", turnId: mainTurnId });
   assert.equal(chat.access.activeTurnId("a2", "main"), null);
   assert.equal(chat.access.activeTurnId("a2", "peer-thread"), peerTurnId);
-  assert.deepEqual(mainEvents, [{ kind: "turn", state: "failed", turnId: mainTurnId }]);
+  assert.deepEqual(mainEvents, [{ kind: "turn", state: "failed", turnId: mainTurnId }], "the queued diagnostic does not emit a second terminal");
 
   activeTurns.delete("peer-thread");
   chat.live({ type: "turn_interrupted", agentId: "a2", conversation: "peer-thread", turnId: peerTurnId });

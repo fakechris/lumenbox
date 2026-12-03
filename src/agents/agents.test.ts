@@ -846,6 +846,14 @@ test("two conversations of one agent run concurrently, not one after the other",
     assert.ok(failureEvents.some(event => event.type === "turn_started" && event.conversation === "main" && event.turnId === failure.turnId));
     releasePeer();
     await failedRun;
+
+    const diagnosticsBeforeDirectFailure = failureEvents.filter(event => event.type === "turn_failed").length;
+    failingBus.sendFromUser(ada.id, "direct failure", { conversation: "main" });
+    await assert.rejects(failingBus.runExclusive(ada.id, { conversation: "main" }), /main turn failed/);
+    const directFinishedFailure = [...failureEvents].reverse().find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
+    assert.ok(directFinishedFailure?.turnId);
+    assert.equal(directFinishedFailure?.outcome, "failed", "a direct caller receives a terminal failure without wake");
+    assert.equal(failureEvents.filter(event => event.type === "turn_failed").length, diagnosticsBeforeDirectFailure);
   } finally {
     cleanup();
   }
