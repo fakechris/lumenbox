@@ -34,6 +34,10 @@ const ROUTINES = [
   { slug: "deploy-hook", name: "Deploy hook", kind: "webhook", paused: false, mode: "observe", modeDefaulted: false,
     observed: [{ at: "2026-11-28T09:00:00Z", would: "run as a-7f3e for a webhook call", agent: "a-7f3e" }] },
   { slug: "daily", name: "Daily report", kind: "schedule", paused: false, mode: "auto", modeDefaulted: true, observed: [] },
+  { slug: "launch-watch", name: "Launch watch", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [], nextRun: "2026-12-08T22:00:00Z",
+    end: { until: "2026-12-16", maxRuns: 10, for: "t12" }, runsCounted: 3 },
+  { slug: "trial-week", name: "Trial week", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [],
+    end: { until: "2026-12-05" }, runsCounted: 7, ended: { code: "until", value: "2026-12-05", reason: "it was to run until 2026-12-05" } },
 ];
 
 function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}) {
@@ -124,4 +128,18 @@ test("a routine in observe says what it would have done and offers Let it run; o
   watcher.draw(); await watcher.settle();
   view = await watcher.open("Deploy hook");
   assert.equal(view.buttons(t("ui.next.auto.mode.letRun")).length + view.buttons(t("ui.next.auto.mode.observe")).length, 0);
+});
+
+test("a routine with an end shows it — the day, the runs so far, the task it is for — and one that reached it says Ended and why (INV-2654)", async () => {
+  const at = page("driver");
+  at.draw(); await at.settle();
+  assert.doesNotMatch(at.row("Launch watch").text(), /Ended/, "one still running is not marked");
+  assert.match(at.row("Trial week").text(), /Ended/, "the row of one that is over says so");
+  assert.doesNotMatch(at.row("Trial week").text(), /Runs when its event arrives/, "and does not read as a routine waiting for an event");
+  let view = await at.open("Launch watch");
+  assert.match(view.text(), /Ends: until 2026-12-16 · after 10 runs \(3 so far\) · when task t12 closes\./);
+  view = await at.open("Trial week");
+  assert.match(view.text(), /Ended: it was to run until 2026-12-05\. It will not run again; change the end in its file to run it longer\./);
+  view = await at.open("Daily report");
+  assert.doesNotMatch(view.text(), /Ends:|Ended:/, "a routine with no end says nothing of one");
 });

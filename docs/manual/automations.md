@@ -25,7 +25,19 @@ every run. After a few runs that conversation is replaced with an empty one; the
 
 Observe mode reports and does not act: a routine in observe records that it would have run, and
 nothing runs. Its row in the Automations tab says *Observing*; open it to read "Would have run N
-times · last …" and what it would have done.
+times · last …" and what it would have done. A routine an agent creates by itself starts in
+observe: LumenBox writes `mode: observe` into its file when the agent did not say a mode.
+
+A routine on a schedule can say when it is over, in its file. Any one of these reached ends it:
+
+```
+until: 2026-12-16      # through that day, in the routine's timezone; or an instant, 2026-12-16T18:00+08:00
+max_runs: 10           # after ten runs on its schedule
+for: t12               # when task t12 is done or dropped; a goal is a task, so a goal that is completed or cleared counts
+```
+
+An ended routine does not run again. Its row says *Ended* and why, its run history has one line
+for it, and the chat it reports to is told once.
 
 ## How to do it
 
@@ -35,12 +47,15 @@ times · last …" and what it would have done.
   to run* — on a schedule, a webhook, or a message — and the agent it runs as.
 - **Turn it on:** new routines show as *Paused*. Select *Turn on* beside the routine when
   you are ready for it to run. A paused routine does not respond to its trigger or to *Run now*.
+- **Give it an end:** write `until:`, `max_runs:` or `for:` in the routine's file (Skills → the
+  routine → edit), or ask the agent to. To have an ended routine back, change that line.
 - **Try it safely:** press the routine's row to open it, press *Observe* to watch what it would
   do, then *Let it run* when you trust it. *Run now* runs it once at once, in any mode.
 - **Pause or resume it:** *Pause* and *Turn on*.
 - **Read its history:** press the routine's row. You see its mode and the last runs with their
   outcome — done, partial, failed, skipped, observed, running or interrupted — and, for a run
-  that ended, the first line of what it reported.
+  that ended, the first line of what it reported. A routine with an end shows it above the runs:
+  "Ends: until 2026-12-16 · after 10 runs (3 so far)", or "Ended: …" once it is over.
 - **Webhook routines:** press the routine's row to see the address to call; a routine you have
   just made opens by itself. The secret shows as dots until you press *Show*. *Copy* copies a
   ready `curl` command with the address and the secret. *New secret* asks first, then replaces
@@ -66,8 +81,8 @@ with a valid secret. Turn it on and resend the POST.
 
 ## Where to see the result
 
-- The Automations tab: each routine, whether it is on, and *Observing* or *Off* when it does not
-  run.
+- The Automations tab: each routine, whether it is on, and *Observing*, *Off* or *Ended* when it
+  does not run.
 - A routine's row, pressed: its mode, what it would have run, its run history and, for a webhook
   routine, its address, its secret and how many times it was called.
 - *Needs you*: a routine that has stopped running, with what ends it.
@@ -104,6 +119,19 @@ with a valid secret. Turn it on and resend the POST.
 - A request waiting on you in the agent's main conversation or in a chat no longer stops a routine
   from running. A question one of the routine's own runs asked does, until it is answered or stopped.
 - A routine with no mode written runs: it is `auto`, shown as "Runs (no mode set in its file)".
+  That holds for every routine already in a sandbox, whoever wrote it: an update changes no
+  routine's mode. Only a routine an agent creates from now on is given `mode: observe`, and only
+  when the agent's own write goes through LumenBox (its file tools or a shell command); a file
+  put in the sandbox any other way is read as written. An agent rewriting a routine that already
+  exists never changes its mode by leaving the line out.
+- `until:`, `max_runs:` and `for:` need a `schedule:`; on a webhook or message routine the file is
+  refused, with the reason on the Skills page. `max_runs` counts runs on the schedule: *Run now*,
+  an automatic retry, and a window that was observed or skipped do not count. The count belongs
+  to the routine's name, so a new routine written under the name of one that ended by its count
+  is ended already; give it another name. A `for:` naming a task that is not on the board ends nothing.
+- An ended routine refuses *Run now*, is not listed under *Needs you*, and is not paused: it is
+  over. It is one closed line in the list of what went wrong, as a record. A routine an agent
+  creates on a recurring schedule with no end is told once, when it writes the file, how to give it one.
 - Only an Admin sees a webhook routine's address and secret and may make a new secret; anyone else
   is told so. A viewer may not switch a routine's mode.
 

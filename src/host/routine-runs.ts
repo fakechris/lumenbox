@@ -40,7 +40,7 @@ export interface RoutineReason {
 export interface RunRecord {
   slug: string;
   at: string;
-  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after";
+  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** Which agent ran it. On `started` and `finished`. */
@@ -59,7 +59,7 @@ export interface RunRecord {
   ms?: number;
   /** How the run came out, on `finished` (INV-1404): done, partial or failed. */
   result?: RunResult;
-  /** On `skipped` and `held`, and on a failed `finished`: why, in a machine word and a sentence. */
+  /** On `skipped`, `held` and `ended` (routine-end.ts), and on a failed `finished`: why, in a machine word and a sentence. */
   code?: string;
   reason?: string;
   /** On `held` / `resumed`: who did it — "host" for an automatic hold, else the person. On a `skipped` for a paused agent: who paused it. */
@@ -97,7 +97,7 @@ export function readRunLedger(path: string): RunRecord[] {
 /** One run as a person reads it. */
 export interface RoutineRun {
   at: string;
-  outcome: RunResult | "skipped" | "observed" | "running" | "interrupted";
+  outcome: RunResult | "skipped" | "observed" | "running" | "interrupted" | "ended";
   reason?: string;
   code?: string;
   agent?: string;
@@ -145,6 +145,8 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       runs.push({ at: record.at, outcome: "skipped", ...pick(record, ["agent"]), code: record.code ?? "overlap_in_flight", reason: record.reason ?? "the previous run had not finished" });
     } else if (record.event === "observed") {
       runs.push({ at: record.at, outcome: "observed", ...(record.would !== undefined ? { reason: `would have: ${record.would}` } : {}) });
+    } else if (record.event === "ended") {
+      runs.push({ at: record.at, outcome: "ended", ...pick(record, ["code", "reason"]) });
     }
   }
   if (open !== undefined && options.running !== true) open.outcome = "interrupted";

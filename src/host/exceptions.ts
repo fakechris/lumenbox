@@ -32,6 +32,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import { classifyFailure } from "./failure-taxonomy.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { endWords, type NamedEnd } from "./routine-end.ts";
 import { type NamedStall, stallClosed, type StallFacts, stallWords } from "./routine-stall.ts";
 
 /** A window on what failed lately: resolved entries older than a week are meant to go. */
@@ -80,6 +81,8 @@ export interface Failure {
   subject: string;
   reason: string;
   skip?: StallFacts;
+  /** A routine reached its declared end (INV-2654): an entry of its own, never counted on a failure's. */
+  ended?: true;
 }
 
 type Line =
@@ -92,7 +95,7 @@ const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0,
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
-  const sort = failure.skip !== undefined ? "skipped" : classifyFailure(failure.reason);
+  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : classifyFailure(failure.reason);
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
 
@@ -415,4 +418,17 @@ export function groupExceptions(entries: readonly ExceptionEntry[], titleOf: (ta
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) => b.open - a.open || Number(b.task !== undefined) - Number(a.task !== undefined));
+}
+
+/**
+ * A routine reached the end its file declares (schedule.ts `ended`, INV-2654): one line on the list, closed as it is
+ * written — it says what happened and asks nothing of anybody, so it is never open and never under "Needs you".
+ */
+export function noteRoutineEnded(ledger: ExceptionLedger, ended: NamedEnd): void {
+  try {
+    const entry = ledger.failed({ kind: "routine", subject: ended.slug, ...(ended.agent !== undefined ? { agent: ended.agent } : {}), reason: endWords(ended), ended: true });
+    ledger.dismiss(entry.id, "host");
+  } catch (failure) {
+    console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops a routine
+  }
 }
