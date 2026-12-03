@@ -88,10 +88,6 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}
-          OPENCODE_VERSION: ${{ vars.OPENCODE_VERSION }}
-          CLAUDE_CODE_VERSION: ${{ vars.CLAUDE_CODE_VERSION }}
-          PI_VERSION: ${{ vars.PI_VERSION }}
-          MCODE_VERSION: ${{ vars.MCODE_VERSION }}
         run: |
           metadata="$RUNNER_TEMP/image.json"
           node scripts/build-image.mjs --push-by-digest "linux/$ARCH" "$metadata"

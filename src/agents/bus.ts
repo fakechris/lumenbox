@@ -2,6 +2,7 @@ import { isSideWork, SIDE_LANE, SIDE_RETRIES, sideBatch } from "./side-work.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import type { Lane, SendFromUserOptions } from "./admission-options.ts";
 import type { InboundMessage } from "./admitted-message.ts";
+import { currentTurnOf, interruptActiveTurn, startActiveTurn, type ActiveTurn, type CurrentTurn } from "./active-turn.ts";
 export type { InboundMessage } from "./admitted-message.ts";
 export type { Lane } from "./admission-options.ts";
 /**
@@ -83,16 +84,6 @@ export type TurnRunner = (
   conversation: string,
   acknowledge: () => void
 ) => Promise<void>;
-
-interface ActiveTurn {
-  workId?: string;
-  principalId?: string;
-  controller: TurnInterrupt;
-  /** True while the running turn was started by the user, not by a wake. */
-  userDriven: boolean;
-  /** A person's work is moving in this turn — their message, or the host continuing it: side work yields (INV-1824). */
-  forPerson?: boolean; preempted?: boolean;
-}
 
 /**
  * The unit of serialization: one agent within one conversation.
@@ -405,7 +396,7 @@ export class AgentBus {
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
     if (running && !running.userDriven) {
-      this.onEvent({ type: "turn_interrupted", agentId, reason: "priority_message" });
+      this.onEvent({ type: "turn_interrupted", agentId, conversation: running.conversation ?? message.conversation ?? MAIN_CONVERSATION, ...(running.turnId ? { turnId: running.turnId } : {}), reason: "priority_message" });
       running.controller.preempt();
     }
     return admission;
@@ -689,6 +680,8 @@ export class AgentBus {
     return this.active.has(workerKey(agentId, conversation));
   }
 
+  currentTurn(agentId: string, conversation: string): CurrentTurn | null { return currentTurnOf(this.active, agentId, conversation); }
+
   /** Says an agent's command reached for this machine's credentials or past the box (INV-1553); the host decides what follows. */
   reportProbe(agentId: string, probe: { kind: string; detail: string }): void {
     this.onEvent({ type: "boundary_probe", agentId, kind: probe.kind, detail: probe.detail });
@@ -715,7 +708,7 @@ export class AgentBus {
     for (const [key, running] of this.active) {
       const agentId = agentOfKey(key);
       if (!agentIds.includes(agentId)) continue;
-      this.onEvent({ type: "turn_interrupted", agentId, reason });
+      this.onEvent({ type: "turn_interrupted", agentId, conversation: running.conversation ?? key.slice(agentId.length + 1), ...(running.turnId ? { turnId: running.turnId } : {}), reason });
       running.controller.abort();
       stopped.add(agentId);
     }
@@ -791,7 +784,7 @@ export class AgentBus {
    */
   async runExclusive(
     agentId: string,
-    options: { userDriven?: boolean; conversation?: string } = {}
+    options: { userDriven?: boolean; conversation?: string; onFailure?: (turn: { conversation: string; turnId?: string }) => void } = {}
   ): Promise<void> {
     const agent = this.registry.tryGet(agentId);
     if (!agent) throw new AgentNotFoundError(agentId);
@@ -811,11 +804,13 @@ export class AgentBus {
       this.active.set(key, {
         controller,
         userDriven: options.userDriven ?? false,
+        conversation,
       });
 
       let inbound: InboundMessage[] = [];
       let executionConversation = conversation;
-      let started = false;
+      let turnId: string | undefined;
+      let started = false, failed = false;
       try {
         // Drain inside the exclusive section, so messages that arrived while we
         // were queued are picked up by this turn instead of spawning another —
@@ -828,6 +823,7 @@ export class AgentBus {
         if (inbound.length === 0) return;
         this.active.get(key)!.workId = inbound[0] ? messageWorkId(inbound[0]) : undefined;
         if (this.workAttention && (inbound[0]?.work?.owner !== agentId || !this.workAttention.valid(inbound[0].work, agentId))) executionConversation = peerWorkConversation(inbound, conversation);
+        turnId = startActiveTurn(this.active.get(key)!, executionConversation, randomUUID());
         if (inbound[0]?.work) this.workAttention?.execution(inbound[0].work, agentId, executionConversation);
         this.active.get(key)!.principalId = inbound[0]?.principalId; this.active.get(key)!.userDriven = inbound.some(personMessage);
         // The person's work is moving: a colleague's errand in flight yields, and is tried again after.
@@ -835,7 +831,7 @@ export class AgentBus {
         if (key !== workerKey(agentId, SIDE_LANE) && (ownWork || inbound.some(personMessage) || inbound.some(message => message.goal !== undefined || message.resumeOf !== undefined))) {
           this.active.get(key)!.forPerson = true;
           const side = this.active.get(workerKey(agentId, SIDE_LANE));
-          if (side !== undefined) { side.preempted = true; this.onEvent({ type: "turn_interrupted", agentId, reason: "user_work" }); side.controller.abort(); }
+          interruptActiveTurn(side, agentId, "user_work", this.onEvent);
         }
         let acknowledged = false;
         const acknowledge = () => {
@@ -845,7 +841,7 @@ export class AgentBus {
         };
         if (!this.deferredStart) acknowledge();
         this.heard?.note(agentId, executionConversation, inbound, id => this.registry.has(id));
-        this.onEvent({ type: "turn_started", agentId, conversation: executionConversation, inboundCount: inbound.length });
+        this.onEvent({ type: "turn_started", agentId, conversation: executionConversation, turnId, inboundCount: inbound.length });
         started = true;
         await this.runTurn(agent, inbound, controller.signal, executionConversation, acknowledge);
         // A rejected goal wake may return without opening a turn. It is consumed too.
@@ -859,6 +855,9 @@ export class AgentBus {
           if (spent.length > 0) this.notifySenders(agent, spent, error); // only what will not be tried again
           return;
         }
+        failed = true;
+        const activeTurn = this.active.get(key);
+        options.onFailure?.({ conversation: executionConversation, ...(activeTurn?.turnId ? { turnId: activeTurn.turnId } : {}) });
         // The senders are told. Their acknowledgement said the message would be delivered, and it
         // was — into a turn that then failed, which they would otherwise wait on forever. This is
         // the one case where silence turns that acknowledgement into a lie.
@@ -870,7 +869,7 @@ export class AgentBus {
         }
         // After the active flag is cleared, not before (INV-770): "finished" is read by the goal
         // loop as "this conversation is free", and it used to fire while the turn still held it.
-        if (started) this.onEvent({ type: "turn_finished", agentId, conversation: executionConversation });
+        if (started && turnId !== undefined) this.onEvent({ type: "turn_finished", agentId, conversation: executionConversation, turnId, ...(failed ? { outcome: "failed" } : {}) });
       }
     })();
 
@@ -913,8 +912,9 @@ export class AgentBus {
           try {
             // A paused agent's queue waits for a person, not for this loop (INV-1554): spinning on it would never end.
             while (this.readyCount(agentId, conversation) > 0 && this.pauseOf(agentId) === undefined) {
+              let failedTurn: { conversation: string; turnId?: string } | undefined;
               try {
-                await this.runExclusive(agentId, { userDriven: false, conversation });
+                await this.runExclusive(agentId, { userDriven: false, conversation, onFailure: turn => { failedTurn = turn; } });
               } catch (error) {
                 // Stop this conversation's loop, keep its queue. Anything still here arrived *after*
                 // the failed turn started — the message that turn was given was taken off the queue
@@ -924,6 +924,7 @@ export class AgentBus {
                 this.onEvent({
                   type: "turn_failed",
                   agentId,
+                  ...(failedTurn ? { conversation: failedTurn.conversation, ...(failedTurn.turnId ? { turnId: failedTurn.turnId } : {}) } : {}),
                   error: error instanceof Error ? error.message : String(error),
                   waiting: this.queuedCount(agentId, conversation),
                 });

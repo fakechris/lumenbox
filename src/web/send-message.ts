@@ -60,6 +60,32 @@ export type SendResult =
   /** The queue would not take it (a stopped resource, a work root that cannot be written): nothing was admitted. */
   | { failed: string };
 
+type PromptAdmissionEvent = {
+  type: "prompt";
+  agentId: string;
+  messageId: string;
+  text: string;
+  userId: string;
+  conversation: string;
+  at?: string;
+};
+
+export function promptAdmission(
+  broadcast: (event: PromptAdmissionEvent) => void,
+  agentId: string,
+  messageId: string,
+  text: string,
+  userId: string,
+  conversation: string,
+) {
+  return {
+    messageId,
+    onAdmitted: (at?: string) => {
+      broadcast({ type: "prompt", agentId, messageId, text, userId, conversation, at });
+    },
+  };
+}
+
 /** Sends a person's message; resolves once it is in the agent's queue, or with why it is not. The turn runs on after. */
 export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Promise<SendResult> {
   const { agentId } = input, text = input.text.trim();
