@@ -14,7 +14,8 @@
  *   - `reminder`: an open reminder in the pending-work ledger (reminders.ts);
  *   - `routine`: a skill with a schedule that runs as this agent, a one-time `@at` or a recurring one;
  *   - `task-due`: a live task assigned to the agent with a due date or a snooze still ahead — the
- *     host wakes the assignee when it comes (task-wakes.ts);
+ *     host wakes the assignee when it comes (task-wakes.ts), unless the task is a request waiting
+ *     on a person's answer, whose date is that person's;
  *   - `task-dependency`: a live task of the agent's waiting on other tasks — it is woken when the
  *     last of them closes (task-deps.ts);
  *   - `fork`, `delegate`, `job`: work running for this conversation that reports back into it — a
@@ -46,6 +47,8 @@ import { matches } from "./commitments.ts";
 import type { CrossTurnPromise } from "./guards.ts";
 import type { WatchedJob } from "./job-watch.ts";
 import type { OpenFork } from "./pending-work.ts";
+import { dateWakesAssignee } from "./task-wakes.ts";
+import type { Task } from "./tasks.ts";
 
 export const WAKE_KINDS = ["reminder", "routine", "task-due", "task-dependency", "fork", "delegate", "job", "question", "approval", "goal"] as const;
 export type WakeKind = (typeof WAKE_KINDS)[number];
@@ -69,7 +72,7 @@ export interface WakeWorld {
   now: number;
   /** The open records of the pending-work ledger. */
   ledger?: readonly Pick<OpenFork, "id" | "kind" | "agentId" | "parent" | "child" | "brief" | "data">[];
-  tasks?: readonly { id: string; title: string; status: string; assigneeId?: string; due?: string; snoozeUntil?: string; blockedBy?: readonly string[] }[];
+  tasks?: readonly (Pick<Task, "id" | "title" | "status"> & Partial<Pick<Task, "assigneeId" | "due" | "snoozeUntil" | "blockedBy" | "waitingOn" | "history">>)[];
   /** Skills with a schedule, as the turn was shown them. */
   routines?: readonly { name: string; description?: string; runAs?: string; schedule?: { source: string } }[];
   /** A routine file written during this turn: not in the list above until the next turn reads it. */
@@ -83,8 +86,6 @@ export interface WakeWorld {
 }
 
 const LIVE_TASK = new Set(["open", "doing", "blocked", "review"]);
-/** The statuses in which a task's date wakes its assignee (task-wakes.ts): in review it is somebody else's move. */
-const DATE_WAKES = new Set(["open", "doing", "blocked"]);
 /** Work that reports back into the conversation it was started from, by itself. */
 const REPORTS_BACK: ReadonlySet<WakeKind> = new Set(["fork", "delegate", "job", "question", "approval", "goal"]);
 
@@ -111,7 +112,7 @@ export function wakeSources(world: WakeWorld): WakeSource[] {
   for (const task of world.tasks ?? []) {
     if (task.assigneeId !== world.agentId || !LIVE_TASK.has(task.status)) continue;
     const at = [task.due, task.snoozeUntil].map(value => (value === undefined ? Number.NaN : Date.parse(value))).filter(value => value > world.now).sort((a, b) => a - b)[0];
-    if (at !== undefined && DATE_WAKES.has(task.status)) out.push({ kind: "task-due", id: task.id, about: task.title, at });
+    if (at !== undefined && dateWakesAssignee({ ...task, history: task.history ?? [] })) out.push({ kind: "task-due", id: task.id, about: task.title, at });
     if ((task.blockedBy ?? []).some(id => live.has(id))) out.push({ kind: "task-dependency", id: `${task.id}:deps`, about: task.title });
   }
   for (const routine of world.routines ?? []) {

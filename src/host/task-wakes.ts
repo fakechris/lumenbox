@@ -13,6 +13,9 @@
  * ahead is refused at the tool, because "waiting" with nobody due to look is how work goes quiet for
  * good — two nudges to the requester, then silence.
  *
+ * Not every date is the agent's. A request the agent put in front of a person, still unanswered, is the person's move,
+ * and so is its date (`dateWakesAssignee`): the ageing sweep and the returning card tell them.
+ *
  * Once per date. Which date each task was last woken for is kept beside the board, so a restart does
  * not wake everybody again; moving the date arms it again.
  */
@@ -20,13 +23,25 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { WorkAttention } from "../agents/work-attention.ts";
 import type { PendingWork } from "./pending-work.ts";
-import { workOf } from "./person-word.ts";
-import type { Task, TaskStore } from "./tasks.ts";
+import { awaitsPerson, workOf } from "./person-word.ts";
+import { AGING_ACTOR, type Task, type TaskStore } from "./tasks.ts";
 
 type Dated = Task;
 
-/** Statuses in which the assignee is the one who has to move. A task in review is waiting on somebody else's word. */
+/** Statuses in which the assignee may be the one who has to move. A task in review is waiting on somebody else's word. */
 const ASSIGNEE_MOVES = new Set(["open", "doing", "blocked"]);
+
+/**
+ * Whether a date on this task is the assignee's to be woken for. Not when the task is a request in front of a person
+ * with no answer yet — unless it names something outside it waits on, which is the agent's to go and look at. A person
+ * who answers "remind me later" on a request has put off their own move: when that time comes the card comes back to
+ * them, and waking the agent then had it ask the same thing a second time (the page walk's "Remind me later" step
+ * caught it, once the minute's tick fell after the snooze).
+ */
+export function dateWakesAssignee(task: Pick<Task, "status" | "assigneeId" | "waitingOn" | "history" | "title">, isAgent: (id: string) => boolean = () => false): boolean {
+  if (task.assigneeId === undefined || !ASSIGNEE_MOVES.has(task.status)) return false;
+  return task.waitingOn !== undefined || !awaitsPerson(task, isAgent);
+}
 
 const ahead = (value: string | null | undefined, now: number): boolean => typeof value === "string" && Date.parse(value) > now;
 
@@ -119,7 +134,7 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
   const known = new Set(deps.tasks.map(task => task.id));
   let count = 0;
   for (const task of deps.tasks) {
-    if (task.assigneeId === undefined || !ASSIGNEE_MOVES.has(task.status) || !deps.isAgent(task.assigneeId)) continue;
+    if (task.assigneeId === undefined || !deps.isAgent(task.assigneeId) || !dateWakesAssignee(task, deps.isAgent)) continue;
     // Snoozed past now: the person said "not now", and that covers a due date that has come meanwhile.
     if (ahead(task.snoozeUntil, t)) continue;
     const came = (value: string | undefined) => value !== undefined && Date.parse(value) <= t;
@@ -127,6 +142,13 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
     if (which === undefined) continue;
     const date = `${task.due ?? ""}|${task.snoozeUntil ?? ""}`;
     if (deps.marks.get(task.id) === date) continue;
+    // Somebody has moved the task since the date came — a person answered the request it was, the agent itself worked on
+    // it: whoever that was has seen it, and the agent already had its turn or is about to. The date is spent, not owed.
+    const moved = task.history.findLast(change => change.by !== AGING_ACTOR);
+    if (moved !== undefined && Date.parse(moved.at) > Date.parse((which === "snooze" ? task.snoozeUntil : task.due)!)) {
+      deps.marks.set(task.id, date, known);
+      continue;
+    }
     try {
       const workId = deps.workOf?.({ ...task, assigneeId: task.assigneeId });
       deps.ledger.prepare({

@@ -37,6 +37,20 @@ test("a due date or a snooze that has come is written down for the assignee once
 
     assert.equal(pass([{ ...due, due: "2026-12-07T00:00:00Z" }]), 0, "moved ahead: quiet until then");
     assert.equal(pass([{ ...due, due: "2026-12-07T00:00:00Z" }], new Date("2026-12-07T00:01:00Z")), 1, "and woken for the new date");
+    // A request in front of a person, put off by them ("remind me later"): when that time comes the card returns to the
+    // person, and the agent that asked is not woken to ask again. Once they have answered, or when the task names
+    // something outside it waits on, the date is the agent's again.
+    const asked = { at: "2026-12-01T00:00:00Z", by: "a1", status: "blocked" as const, note: "Please do: take the contract to legal" };
+    const putOff = { at: "2026-12-02T00:00:00Z", by: "user", note: "not now", putOff: true as const };
+    const request = task({ id: "t7", status: "blocked", snoozeUntil: "2026-12-04T00:00:00Z", history: [asked, putOff] });
+    assert.equal(pass([request]), 0, "the person's move, and the person's date");
+    assert.equal(pass([{ ...request, id: "t8", waitingOn: "legal's stamp" }]), 1, "waiting on something outside is the agent's to look at");
+    assert.equal(pass([{ ...request, id: "t9", status: "doing", history: [asked, putOff, { at: "2026-12-03T00:00:00Z", by: "user", note: "Stamped, go ahead." }] }]), 1, "answered before the date: it is the agent's again, and so is the date");
+    // Answered after the time came: their answer already gave the agent its turn, and the date that passed meanwhile does not give it a second.
+    const answeredAfter = { ...request, id: "t10", status: "doing" as const, history: [asked, putOff, { at: "2026-12-04T08:00:00Z", by: "user", note: "Stamped, go ahead." }] };
+    assert.equal(pass([answeredAfter]), 0);
+    assert.equal(pass([answeredAfter]), 0, "spent, not owed: it is not reconsidered");
+    assert.equal(pass([task({ id: "t11", due: "2026-12-05T00:00:00Z", history: [{ at: "2026-12-05T06:00:00Z", by: "aging", note: "nudge 1/2: overdue" }] })]), 1, "the ageing sweep's own nudge is not somebody moving it");
     const snoozed = board.find(candidate => candidate.id === "t6")!;
     assert.equal(pass([snoozed], new Date("2026-12-08T00:01:00Z")), 1, "the end of a snooze wakes the assignee as well");
     assert.match(String(new PendingWork(ledgerPath).open().at(-1)!.data?.text), /was put off until 2026-12-08T00:00:00Z, and that time has come/);
