@@ -37,7 +37,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { desktopAuth } = require("./ui-auth.cjs");
+const { attachPersonalAuth, desktopAuth } = require("./ui-auth.cjs");
 const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { dockSignals, shellWordsReader } = require("./dock-signals.cjs");
 const { syncLoginItem } = require("./login-item.cjs");
@@ -63,6 +63,7 @@ const uiAuth = {
   get token() { return personalAuth().token; },
   get headers() { return personalAuth().headers; },
   bootstrapUrl: base => personalAuth().bootstrapUrl(base),
+  reloadUrl: (currentUrl, base) => personalAuth().reloadUrl(currentUrl, base),
 };
 
 const PORT = Number(process.env.LUMENBOX_PORT || 7777);
@@ -186,7 +187,7 @@ function startServer() {
       updateTrayMenu();
       crashRestarts = 0;
       startServer();
-      whenServerReady(() => { mainWindow?.reload(); restartSupervision(); void thisComputer.daemon.sync(); });
+      whenServerReady(() => { reloadPersonalPage(); restartSupervision(); void thisComputer.daemon.sync(); });
       return;
     }
 
@@ -195,7 +196,7 @@ function startServer() {
     if (crashRestarts <= 3) {
       setTimeout(() => {
         startServer();
-        whenServerReady(() => mainWindow?.reload());
+        whenServerReady(() => reloadPersonalPage());
       }, 1000 * crashRestarts);
       return;
     }
@@ -455,7 +456,7 @@ function checkRendererMemory() {
     memguardReloading = true;
     appendGuardLog(`reloading renderer (footprint ${mb}MB, over for ${Math.round(overForMs / 60000)}min)`);
     log(`renderer footprint ${mb}MB over ${MEMGUARD_LIMIT_MB}MB; reloading the page`);
-    mainWindow?.reload();
+    reloadPersonalPage();
     setTimeout(() => {
       memguardReloading = false;
       memguardOverSince = 0;
@@ -507,7 +508,14 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") },
   });
   mainWindow.setMenuBarVisibility(false);
-  restrictClipboard(mainWindow.webContents.session, new URL(PAGE).origin);
+  const personalOrigin = new URL(PAGE).origin;
+  restrictClipboard(mainWindow.webContents.session, personalOrigin);
+  attachPersonalAuth(
+    mainWindow.webContents.session,
+    personalOrigin,
+    () => (shellMode === "personal" && personalStarted ? uiAuth.token : undefined),
+    () => mainWindow?.webContents.id
+  );
   // The Manual link and any other off-origin link open in the system browser: not a bare
   // child window, and not in place of the app when a link has no target="_blank".
   const openOutside = url => shell.openExternal(url).catch(err => log(`could not open ${url}: ${err.message}`));
@@ -528,6 +536,15 @@ function createWindow() {
  */
 let shellMode = "personal";
 let firstRunHtml = null;
+function reloadPersonalPage() {
+  if (!mainWindow) return;
+  if (shellMode === "personal") {
+    void mainWindow.loadURL(uiAuth.reloadUrl(mainWindow.webContents.getURL(), PAGE));
+    return;
+  }
+  mainWindow.reload();
+}
+
 function loadShellPage() {
   if (!mainWindow) return;
   if (shellMode === "personal") { whenServerReady(() => mainWindow?.loadURL(uiAuth.bootstrapUrl(PAGE))); return; }
