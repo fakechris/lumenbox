@@ -7317,6 +7317,7 @@ test("a group's question is answered when its own turn ends, while a routine is 
     assert.equal(routineRunningAtAnswer, true, "the routine was still mid-turn when the group was answered");
     assert.deepEqual(result.score.said.map(row => row.text), ["The March export is in the ops folder.", "Reconciliation finished."]);
   } finally { result.cleanup(); }
+});
 
 // ── 2026-12-03, INV-2646: a routine stopped running twice in one day and nobody was told ──
 //
