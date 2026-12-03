@@ -27,6 +27,18 @@ export interface TaskWorkRoot {
     confirmedBy?: string; confirmedAt?: string;
   };
 }
+/** Said on a plan nobody was behind, when the host lets go of it. */
+export const STRANDED_PLAN = "released: no request was behind this plan, so nobody could finish or stop it";
+/**
+ * A plan left waiting that nobody can answer: work the host opened for itself (a turn it picked
+ * back up after the process ended), with no person's message in it and no goal carrying it on.
+ * Recorded as waiting, it refused every routine in its conversation for as long as it stood.
+ */
+export const strandedPlan = (task: Task): boolean => {
+  const state = task.workRoot?.state;
+  return !!state && state.status === "waiting" && state.wait === "plan" && state.messages.length === 0 &&
+    task.requester === "host" && task.pursuit === undefined && !task.workRoot?.requests?.length;
+};
 /** A root whose shape can be read at all. One that cannot is left on its task and never loaded (INV-1822). */
 const soundRoot = (task: Task): task is Task & { workRoot: TaskWorkRoot } =>
   typeof task.workRoot?.state === "object" && task.workRoot.state !== null;
@@ -100,13 +112,23 @@ export class TaskWorkRoots implements RootPersistence {
     }
     const records: CurrentWork[] = [],
       cancellations: CancelledWork[] = [];
-    for (const task of this.tasks())
-      if (soundRoot(task)) {
+    for (const held of this.tasks())
+      if (soundRoot(held)) {
+        const task = strandedPlan(held) ? this.release(held) : held;
         records.push(task.workRoot.state);
         if (task.workRoot.cancellation) cancellations.push(task.workRoot.cancellation);
         this.written.set(task.id, JSON.stringify(task.workRoot));
       }
     return { records, cancellations };
+  }
+  /** Ends a stranded plan where it is recorded, so the conversation it held is open again when the host starts. */
+  private release(task: Task & { workRoot: TaskWorkRoot }): Task & { workRoot: TaskWorkRoot } {
+    const { wait: _wait, ...state } = task.workRoot.state;
+    const at = new Date().toISOString();
+    const closed = task.status === "open" || task.status === "doing" ? { status: "done" as const, updatedAt: at, history: [...task.history, { at, by: "host", status: "done" as const, note: STRANDED_PLAN }].slice(-30) } : {};
+    const released = { ...task, ...closed, workRoot: { ...task.workRoot, state: { ...state, status: "answered" as const, reason: STRANDED_PLAN } } };
+    this.write(released);
+    return released;
   }
   save(records: readonly CurrentWork[], cancellations: readonly CancelledWork[]) {
     const tasks = new Map(this.tasks().map(task => [task.id, task]));

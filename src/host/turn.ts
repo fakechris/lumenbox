@@ -1,6 +1,6 @@
 import type { ResultChecks } from "./result-check-policy.ts";
 import {workBox} from "./work-executor.ts";
-import { taskHoldsAttention } from "./task-attention.ts";
+import { closesWithTurn, planHolds } from "./task-attention.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer } from "./tool-capabilities.ts"; import { MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
@@ -1595,7 +1595,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       // A request the host carried across budgets is over when this turn answers (INV-1823): its own
       // pursuit, which the loop closes just after, is not something the work still waits on.
       const answering = goal !== undefined && !quietGoal && how === "done";
-      const unfinished = registry.readDurableState(agent.id, conversation).todos?.some(item => item.status !== "done") || !answering && taskHoldsAttention(deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
+      const unfinished = planHolds(bus.workAttention.byId(work.id), goal !== undefined, registry.readDurableState(agent.id, conversation).todos, answering ? undefined : deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? ""), conversation);
       const unavailable = bus.workAttention.get(work.owner, work.conversation)?.unavailable?.[0];
       const pendingPeers = (deps.policy?.pending().filter(item=>item.returnTo?.work.id===work.id).length??0) + (bus.workAttention.byId(work.id)?.awaiting.length ?? 0) + bus.relatedPending(agent.id, work) + (deps.pendingWork?.open().filter(item => item.workId === workId && item.kind !== "reminder" && item.kind !== "command").length ?? 0);
       const [reason, wait] = whyWaiting({ lacking: blockedCapability ?? unavailable?.tool, how: modelAuthRejected ? MODEL_AUTH_REJECTED : stoppedBy === "person" ? "done" : how, confirmationPending, pendingPeers: pendingPeers > 0, unfinished: !!unfinished });
@@ -1604,7 +1604,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       // ending, which the chat door applied and the web door never reached. A turn that put up a card
       // has not finished the exchange: a press on it continues this work.
       const card = wait === undefined && !toolsUsedThisTurn.has("ShowUI") ? deps.tasks?.get(taskBinding?.taskId ?? work.taskId ?? "") : undefined;
-      if (card?.workRoot?.automatic) deps.tasks!.turnFinished(card.id);
+      if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     }
     deps.tasks?.progress.close(progressContext);
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn);

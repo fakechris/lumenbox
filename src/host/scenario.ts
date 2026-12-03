@@ -546,6 +546,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
     await runTurn(record, inbound, signal, {
       client,
+      ...(inbound[0]?.resumeOf !== undefined ? { resumeOf: inbound[0].resumeOf } : {}), // as the orchestrator hands a resumed turn its marker
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
