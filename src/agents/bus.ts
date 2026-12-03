@@ -1,8 +1,9 @@
 import { isSideWork, SIDE_LANE, SIDE_RETRIES, sideBatch } from "./side-work.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
+import type { Lane, SendFromUserOptions } from "./admission-options.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 export type { InboundMessage } from "./admitted-message.ts";
-import type { TaskBinding } from "../host/execution-binding.ts";
+export type { Lane } from "./admission-options.ts";
 /**
  * Agent-to-agent messaging.
  *
@@ -16,8 +17,6 @@ import type { TaskBinding } from "../host/execution-binding.ts";
  * inside one turn, so its transcript and profile have a single writer.
  */
 
-import type { ResumeMarker } from "../host/resume.ts";
-import type { GoalMarker } from "../host/goal-mode.ts";
 import { randomUUID } from "node:crypto";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
@@ -61,8 +60,6 @@ export const SYSTEM_SENDER = "system";
 
 
 /** Ordered: `user` beats `agent` beats `background`, and the drain enforces exactly that. */
-export type Lane = "user" | "agent" | "background";
-
 const LANE_ORDER: readonly Lane[] = ["user", "agent", "background"];
 
 /** The lane a message belongs to, from what it declared or what it is. */
@@ -369,7 +366,12 @@ export class AgentBus {
   }
 
   /** Queues an inbound message and interrupts the recipient if it is priority. */
-  private enqueue(agentId: string, message: InboundMessage, onQueued?: (id: string, receivedAt: string) => void): number | undefined {
+  private enqueue(
+    agentId: string,
+    message: InboundMessage,
+    onQueued?: (id: string, receivedAt: string) => void,
+    onAdmitted?: (id: string, receivedAt: string) => void,
+  ): number | undefined {
     // Recorded before it is queued, and before the sender is told anything. The other order would
     // acknowledge work that is not yet written down, which is the whole failure being fixed.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
@@ -383,6 +385,7 @@ export class AgentBus {
     const queue = this.pending.get(agentId) ?? [];
     queue.push({ ...message, admission });
     this.pending.set(agentId, queue);
+    onAdmitted?.(message.id, message.receivedAt);
 
     if (isSteering(message)) {
       const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
@@ -456,34 +459,7 @@ export class AgentBus {
   sendFromUser(
     agentId: string,
     text: string,
-    options: {
-      conversation?: string;
-      steerable?: boolean;
-      lane?: Lane;
-      synthetic?: boolean; origin?: string; // the host part that wrote it (INV-1571); implies synthetic
-      /** False when the message named nobody in a room; see `InboundMessage.addressed`. */
-      addressed?: boolean;
-      /** Bound for a host-generated envelope around already-limited input. */
-      maxTextLength?: number;
-      /**
-       * The id the message already has, when it came through a door: minted where the
-       * channel message was admitted and written to `messages.jsonl` there, so the same
-       * id runs from the channel's own message id to the transcript's `causedBy`
-       * (INV-613). Absent for everything else — the web, a routine, a teammate — and a
-       * fresh one is minted here as before.
-       */
-      messageId?: string;
-      /** A routine's declared tools; see `InboundMessage.toolScope`. */
-      toolScope?: readonly string[];
-      /** A goal continuation's marker; see `InboundMessage.goal`. */
-      goal?: GoalMarker;
-      taskBinding?: TaskBinding;
-      principalId?: string;
-      onQueued?: (id: string, receivedAt: string) => void;
-      resumeOf?: ResumeMarker;
-      work?: WorkStamp; workRelation?: "new" | "continue";
-      audit?: import("../host/audit-context.ts").AuditContext;
-    } = {}
+    options: SendFromUserOptions = {}
   ): number | undefined {
     return this.enqueue(agentId, {
       id: options.messageId ?? randomUUID(),
@@ -504,7 +480,7 @@ export class AgentBus {
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
-    }, options.onQueued);
+    }, options.onQueued, options.onAdmitted);
   }
 
   /**

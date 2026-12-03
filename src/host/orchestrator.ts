@@ -2430,10 +2430,10 @@ export class Orchestrator {
       ...(options.steerable === false ? { steerable: false } : {}),
       ...(options.lane !== undefined ? { lane: options.lane } : {}),
       ...(options.messageId !== undefined ? { messageId: options.messageId } : {}),
-      ...(options.sendNow || options.onAdmitted !== undefined ? { onQueued: (messageId: string, at: string) => {
-        receivedAt = at;
-        if (options.sendNow) this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
+      ...(options.sendNow ? { onQueued: (messageId: string) => {
+        this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
       } } : {}),
+      ...(options.onAdmitted !== undefined ? { onAdmitted: (_messageId: string, at: string) => { receivedAt = at; } } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
       ...(options.toolScope !== undefined ? { toolScope: options.toolScope } : {}),
     });

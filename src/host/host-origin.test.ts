@@ -116,6 +116,51 @@ test("scenario: an admitted audit is answered in its own host context; the perso
   }
 });
 
+test("capturing an admitted message time does not skip interruption of eligible background work", async () => {
+  const root = mkdtempSync(join(tmpdir(), "host-admission-time-")), previousHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = root;
+  let orchestrator: Orchestrator | undefined;
+  let agentId = "";
+  let background: Promise<void> | undefined;
+  let person: Promise<void> | undefined;
+  try {
+    const registry = new AgentRegistry(join(root, "agents")), agent = registry.create({ name: "Mia" });
+    agentId = agent.id;
+    let started!: () => void;
+    const backgroundStarted = new Promise<void>(resolve => { started = resolve; });
+    const client = fakeModel(({ index }) => {
+      if (index === 0) { started(); return new Promise<never>(() => {}); }
+      return {
+        id: "r", type: "message", role: "assistant", model: "test",
+        content: [{ type: "text", text: "The work is moving." }], stop_reason: "end_turn", stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 4 },
+      } as never;
+    });
+    orchestrator = new Orchestrator({ registry, client, useBox: false, inbox: null, mcp: null, hooks: null, tasks: null, extensions: null, pendingWork: null });
+    let backgroundFinished = false;
+    background = orchestrator.prompt(agent.id, "background work", undefined, { lane: "background", synthetic: true, origin: "host:job" })
+      .then(() => { backgroundFinished = true; }, () => { backgroundFinished = true; });
+    await backgroundStarted;
+
+    let admittedAt: string | undefined;
+    person = orchestrator.prompt(agent.id, "What is the latest status?", { userId: "chris" }, { onAdmitted: at => { admittedAt = at; } });
+    const interrupted = await Promise.race([
+      background.then(() => true),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2_000)),
+    ]);
+    assert.equal(interrupted, true, "capturing the admission time must not bypass background interruption");
+    assert.equal(backgroundFinished, true);
+    assert.match(admittedAt ?? "", /^\d{4}-\d\d-\d\dT.*Z$/);
+    await person;
+  } finally {
+    if (orchestrator && agentId && orchestrator.bus.isActive(agentId)) orchestrator.stopAgent(agentId, "test");
+    await Promise.allSettled([background, person].filter((promise): promise is Promise<void> => promise !== undefined));
+    if (previousHome === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previousHome;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a turn the host opened through prompt() is not the person's, whoever set it off; a cue still owes that person an answer (INV-829)", async () => {
   const root = mkdtempSync(join(tmpdir(), "host-opened-")), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
