@@ -22,7 +22,7 @@ import {
   triggerPrompt,
   type Scheduled,
 } from "./schedule.ts";
-import { NOT_STARTED } from "./routine-runs.ts";
+import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
 
 function scheduleOf(text: string) {
   const result = parseSchedule(text);
@@ -902,7 +902,7 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
     let clock = new Date("2026-11-01T09:00:00Z");
     let lastPerson: Date | undefined = new Date("2026-11-01T08:00:00Z");
     const runs: string[] = [];
-    const told: string[][] = [];
+    const told: string[][] = [], listed: string[] = [];
     // A heartbeat reports to no chat: it stops like the rest, and there is nobody to tell.
     const skills: Scheduled[] = ["brief", "heartbeat:ada"].map(slug => ({ slug, name: slug, path: "/p", schedule: scheduleOf("@every 1d"), ...(slug === "brief" ? { deliver: "telegram:1" } : {}) }));
     const make = () => {
@@ -912,10 +912,12 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
         defaultAgent: () => "agent-ada",
         writerOf: () => ({ agentId: "agent-ada", agentName: "Ada" }),
         idle: { lastPersonAt: () => lastPerson, days: () => 7 },
+        stalled: (stall, over) => { if (over === undefined) listed.push(`${stall.slug}: ${stall.code}${stall.held === true ? ", held" : ""}`); },
         now: () => clock,
         path,
       });
       scheduler.idleExplain = idled => { told.push(idled.map(routine => routine.slug)); };
+      scheduler.stallExplain = stall => { told.push([`stall ${stall.slug}`]); };
       return scheduler;
     };
     const at = async (scheduler: Scheduler, day: number) => { clock = new Date(Date.parse("2026-11-01T09:00:00Z") + day * DAY); await scheduler.tick(); await new Promise(resolve => setImmediate(resolve)); return runs.splice(0).sort(); };
@@ -924,6 +926,7 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
     assert.deepEqual(await at(scheduler, 0), ["brief", "heartbeat:ada"]);
     assert.deepEqual(await at(scheduler, 8), [], "eight days after the last message, nothing due runs");
     assert.deepEqual(told, [["brief"]], "only the routine that reports to a chat has a chat to tell");
+    assert.deepEqual(listed, ["brief: idle_owner, held", "heartbeat:ada: idle_owner, held"], "the window each did not run is on the exception list as a hold, and that one message is the only one (INV-2646)");
     assert.deepEqual(scheduler.held().map(entry => [entry.slug, entry.hold.code, entry.hold.by]), [["brief", "idle_owner", "host"], ["heartbeat:ada", "idle_owner", "host"]]);
     assert.match(scheduler.held()[0]!.hold.reason, /no message from a person for 8 days/);
     assert.deepEqual(scheduler.runs("brief").map(run => [run.outcome, run.code ?? null]), [["skipped", "idle_owner"], ["done", null]], "the window that did not run is on the run list with why");
@@ -983,6 +986,157 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     assert.deepEqual(await scheduler.fireWebhook(hook.slug, "payload", undefined, { wait: true }), { ok: true, said: "Filed." });
     assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "done");
     assert.equal(scheduler.runs(hook.slug)[0]?.tokens, 100, "a run that started is billed its own turn's tokens");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 2026-12-03: an agent paused at its spend line had 32 windows of two routines skipped in four hours, then every
+// window skipped all afternoon behind a card nobody could answer. Each skip was a line in the ledger; nobody was told.
+test("the windows a routine did not run are one stall: counted across a restart, told once per cause, ended by a run that is told what it missed (INV-2646)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-stall-"));
+  try {
+    const path = join(dir, "schedules.jsonl");
+    let clock = Date.parse("2026-12-03T04:00:00Z");
+    let blocked: RoutineReason | undefined;
+    const listed: [number, string, boolean][] = [], told: string[] = [], prompts: string[] = [];
+    const make = () => {
+      const scheduler = new Scheduler({
+        due: async () => [{ slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 10m") }],
+        run: async (_agent, prompt) => { prompts.push(prompt); },
+        busy: () => blocked,
+        stalled: (stall, over) => { listed.push([stall.count, stall.code, over === "started"]); },
+        defaultAgent: () => "ada", now: () => new Date(clock), log: () => {}, path,
+      });
+      scheduler.stallExplain = stall => { told.push(`${stall.code} at ${stall.count}`); };
+      return scheduler;
+    };
+    const windows = async (scheduler: Scheduler, n: number) => { for (let i = 0; i < n; i++) { clock += 600_000; await scheduler.tick(); await new Promise(resolve => setImmediate(resolve)); } };
+
+    let scheduler = make();
+    await windows(scheduler, 1);
+    assert.equal(prompts.length, 1);
+    assert.doesNotMatch(prompts[0]!, /skipped/, "a run that follows a run is told nothing about skips");
+
+    blocked = { code: "member_paused", text: "Ada is paused; resume them, then run this again", by: "LumenBox (spend limit)" };
+    await windows(scheduler, 16);
+    const stall = scheduler.stalls.of("watch");
+    assert.equal(stall?.count, 16, "sixteen windows, one stall");
+    assert.equal(stall?.since, "2026-12-03T04:20:00.000Z", "since the first window that did not run");
+    assert.deepEqual(listed.map(([count]) => count), [...Array(16).keys()].map(n => n + 1), "the list's one entry is given each new count");
+    assert.deepEqual(told, ["member_paused at 1"], "a person is told once, not once per window");
+    assert.equal(scheduler.runs("watch", 100).filter(run => run.outcome === "skipped").length, 16, "the run list still has every window");
+
+    // A restart in the middle neither loses the count nor says it again.
+    scheduler = make();
+    await windows(scheduler, 2);
+    assert.equal(scheduler.stalls.of("watch")?.count, 18);
+    assert.deepEqual(told, ["member_paused at 1"]);
+
+    // The agent is resumed, and what is in the way now is a card: another way out, so it is said once more.
+    blocked = { code: "member_busy", text: "Ada is waiting on an earlier request in this chat (unfinished plan); answer or stop it there, then run this again", card: { id: "t12", title: "Host work: 39b1a312" } };
+    await windows(scheduler, 3);
+    assert.deepEqual(told, ["member_paused at 1", "member_busy at 19"]);
+    assert.deepEqual([scheduler.stalls.of("watch")?.count, scheduler.stalls.of("watch")?.code, scheduler.stalls.of("watch")?.card?.id], [21, "member_busy", "t12"], "still one stall, now naming the card");
+
+    blocked = undefined;
+    await windows(scheduler, 1);
+    assert.equal(prompts.length, 2, "the next window runs");
+    assert.match(prompts[1]!, /\[host\] Since this routine last ran, 21 windows of it were skipped, the first at 2026-12-03 04:20Z/);
+    assert.match(prompts[1]!, /18 because you were paused by LumenBox \(spend limit\)/);
+    assert.match(prompts[1]!, /3 because this chat was waiting on an earlier request \(t12 "Host work: 39b1a312"\)/);
+    assert.deepEqual(listed.at(-1), [21, "member_busy", true], "and the entry is closed with what it came to");
+    assert.equal(scheduler.stalls.of("watch"), undefined);
+    await windows(scheduler, 1);
+    assert.doesNotMatch(prompts[2]!, /skipped/, "said to one run, not to every run after");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stalled routine that is switched off or removed has nothing due: its entry is closed once, and comes back with its count if it is turned on still blocked (INV-2646)", async () => {
+  let clock = Date.parse("2026-12-03T04:00:00Z");
+  const routine: Scheduled = { slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 10m") };
+  let routines: Scheduled[] = [routine];
+  const listed: string[] = [];
+  const scheduler = new Scheduler({
+    due: async () => routines, run: async () => {}, busy: () => ({ code: "member_paused", text: "Ada is paused; resume them, then run this again" }),
+    stalled: (stall, over) => { listed.push(`${stall.count} ${over ?? "skipped"}`); },
+    defaultAgent: () => "ada", now: () => new Date(clock), log: () => {}, path: null,
+  });
+  const windows = async (n: number) => { for (let i = 0; i < n; i++) { clock += 600_000; await scheduler.tick(); } return listed.splice(0); };
+  assert.deepEqual(await windows(2), ["1 skipped", "2 skipped"]);
+  routines = [{ ...routine, paused: true }];
+  assert.deepEqual(await windows(3), ["2 off"], "switched off: closed, and said once however many ticks pass");
+  routines = [routine];
+  assert.deepEqual(await windows(1), ["3 skipped"], "turned on and still blocked: listed again, counting from its last run");
+  routines = [];
+  assert.deepEqual(await windows(2), ["3 off"], "its file removed: closed again");
+});
+
+test("a run overlapping its own next window once is not a stall; twice running it is, and is said then (INV-2646)", async () => {
+  let clock = Date.parse("2026-12-03T04:00:00Z"), release: () => void = () => {};
+  const listed: number[] = [], told: string[] = [];
+  const scheduler = new Scheduler({
+    due: async () => [{ slug: "slow", name: "Slow", path: "/p", schedule: scheduleOf("@every 10m") }],
+    run: () => new Promise<void>(resolve => { release = resolve; }),
+    stalled: stall => { listed.push(stall.count); },
+    defaultAgent: () => "ada", now: () => new Date(clock), log: () => {}, path: null,
+  });
+  scheduler.stallExplain = stall => { told.push(`${stall.code} at ${stall.count}`); };
+  const window = async () => { clock += 600_000; await scheduler.tick(); await new Promise(resolve => setImmediate(resolve)); };
+  await window();
+  await window();
+  assert.deepEqual([listed, told], [[], []], "one window lost to a slow run is on the run list and nowhere else");
+  await window();
+  assert.deepEqual([listed, told], [[2], ["overlap_in_flight at 2"]]);
+  release();
+});
+
+test("windows that passed while the host was not running are written down once at its first tick, counted in the stall, and not replayed (INV-2646)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-host-down-"));
+  try {
+    const path = join(dir, "schedules.jsonl");
+    let clock = Date.parse("2026-12-01T09:00:00Z");
+    const prompts: string[] = [], told: string[] = [], listed: [number, string, boolean][] = [];
+    const routines: Scheduled[] = [
+      { slug: "watch", name: "Watch", path: "/p", schedule: scheduleOf("@every 10m") },
+      { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC" },
+      { slug: "off", name: "Off", path: "/p", schedule: scheduleOf("@every 10m") },
+    ];
+    const make = () => {
+      const scheduler = new Scheduler({
+        due: async () => routines, run: async (_agent, prompt, _deliver, slug) => { prompts.push(`${slug}: ${prompt}`); },
+        stalled: (stall, over) => { listed.push([stall.count, `${stall.slug}/${stall.code}`, over === "started"]); },
+        defaultAgent: () => "ada", now: () => new Date(clock), log: () => {}, path,
+      });
+      scheduler.stallExplain = stall => { told.push(stall.slug); };
+      return scheduler;
+    };
+    const tick = async (scheduler: Scheduler) => { await scheduler.tick(); await new Promise(resolve => setImmediate(resolve)); return prompts.splice(0); };
+
+    assert.equal((await tick(make())).length, 3, "all three run at 09:00 on the 1st");
+    routines[2] = { ...routines[2]!, paused: true };
+
+    // The host is down until 10:35 on the 4th.
+    clock = Date.parse("2026-12-04T10:35:00Z");
+    const scheduler = make(), ran = await tick(scheduler);
+    assert.deepEqual(ran.map(prompt => prompt.split(":")[0]), ["watch"], "one late run of the interval routine; the daily one waits for tomorrow, and nothing is caught up");
+    const missed = (slug: string) => scheduler.runs(slug, 100).filter(run => run.code === "host_down");
+    assert.equal(missed("watch").length, 1, "one line for the gap, not one per window");
+    assert.match(missed("watch")[0]!.reason ?? "", /the host was not running: 440 windows passed since 2026-12-01 09:10Z and were not run/);
+    assert.match(missed("daily")[0]!.reason ?? "", /3 windows passed since 2026-12-02 09:00Z/, "the 2nd, the 3rd and this morning's");
+    assert.deepEqual(missed("off"), [], "a routine somebody switched off missed nothing");
+    assert.match(ran[0]!, /440 windows of it were skipped, the first at 2026-12-01 09:10Z: 440 because the host was not running/, "the run that follows is told");
+    assert.deepEqual(listed, [[440, "watch/host_down", false], [3, "daily/host_down", false], [440, "watch/host_down", true]], "on the list with a true count; the one that ran again is closed");
+    assert.deepEqual(told, [], "nobody is told to do anything about it");
+    assert.equal(scheduler.stalls.of("daily")?.count, 3);
+
+    // The same process ticking again writes nothing more, and neither does a quick restart.
+    clock += 60_000;
+    assert.deepEqual(await tick(scheduler), []);
+    assert.deepEqual(await tick(make()), []);
+    assert.equal(missed("watch").length + missed("daily").length, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -25,7 +25,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [04-design](04-design.md) | Design | current | 2026-11-19 |
 | [05-data](05-data.md) | Data | current | 2026-11-29 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
-| [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-11-20 |
+| [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-03 |
 | [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-11-29 |
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
@@ -47,7 +47,7 @@ this file and the headers disagree. Edit the header, not this table.
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
 | [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-30 |
-| [manual/automations](manual/automations.md) | Automations | current | 2026-11-29 |
+| [manual/automations](manual/automations.md) | Automations | current | 2026-12-03 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-11-06 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-11-29 |
 | [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |

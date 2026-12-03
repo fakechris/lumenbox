@@ -154,6 +154,7 @@ const provider = { ...resolveProviderPreset("anthropic")!, label: "Scripted", mo
 // in it is kept, so the agent can read what it was given and the page can show it (INV-2492).
 const files = new Map<string, string>();
 const kept: Record<string, unknown> = {
+  jobs: async () => ({ jobs: [] }), // nothing runs in the background here: what pausing an agent asks before it stops any (INV-2646)
   uploadFile: async (path: string, base64: string) => { files.set(path, base64); return { path, size: base64.length }; },
   writeFile: async (path: string, content: string) => { files.set(path, Buffer.from(content).toString("base64")); return { path, size: Buffer.byteLength(content) }; },
   // In parts, as the page's files go (boxd upload-part.ts): appended in order, named on the last.

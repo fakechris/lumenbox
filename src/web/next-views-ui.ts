@@ -22,9 +22,23 @@ function owedText(item) {
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
   if (item.kind === "nudged") return t("ui.next.inbox.nudged");
+  if (item.stall) return stallWay(item.stall, item.with);
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
   return item.detail || "";
+}
+
+/**
+ * A routine whose windows keep being skipped, in the page's own words (INV-2646): how many and since when, then what is in
+ * the way and what ends it. The server's sentence says the same in English; this is the one a person reads here.
+ */
+function stallTitle(stall) { return t("ui.next.stall.title", { name: stall.name, n: stall.count, since: agoText(stall.since) }); }
+function stallWay(stall, who) {
+  var known = ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner"].indexOf(stall.code) >= 0;
+  var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
+  return t("ui.next.stall." + (known ? stall.code : stall.held ? "held" : "other"), {
+    agent: who || t("ui.next.stall.itsAgent"), by: stall.by ? t("ui.next.stall.by", { by: stall.by }) : "", card: card, reason: stall.reason,
+  });
 }
 
 function chip(state) { return el("span", "chip " + state.tone, t("ui.next.state." + state.key)); }
@@ -111,6 +125,10 @@ var INBOX_PLACES = { "box-update": ["settings", "boxes"], "provider-resting": ["
 var INBOX_AGENT_KINDS = ["spend-limit", "boundary-probe"];
 /** The place a row goes to, with the words on its button; none where the row opens what it is about itself. */
 function inboxPlace(item) {
+  // A stalled routine goes to what is in its way: the card it waits behind, else the agent that has to be resumed.
+  var card = item.stall && item.stall.card && isTask(item.stall.card.id) ? item.stall.card.id : "";
+  if (card) return { go: function () { openPanel(card); }, label: t("ui.next.inbox.go", { place: card }) };
+  if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
   var place = INBOX_PLACES[item.kind];
   if (place) {
     var where = place[0] === "settings" ? t("ui.pane." + place[1]) : t("ui.next.nav." + place[0]);
@@ -125,7 +143,7 @@ function settle(node, text) { node.replaceChildren(el("span", "body", text)); no
 function inboxRow(item) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
-  body.appendChild(el("div", "title", item.title));
+  body.appendChild(el("div", "title", item.stall ? stallTitle(item.stall) : item.title));
   body.appendChild(el("div", "why", owedText(item)));
   open.appendChild(el("span", "who", initial(item.with || item.title)));
   open.appendChild(body);
@@ -492,6 +510,7 @@ function nextStart() {
     var kind = event && event.type;
     if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
     if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
+    if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
       readWorkFiles(workFiles.box, workFiles.dir); render();

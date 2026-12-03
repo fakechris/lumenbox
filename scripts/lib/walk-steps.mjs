@@ -4,7 +4,7 @@
  * the person afterwards, which "Needs you" must say; `reload` reloads the page after the step and checks it all again.
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
-import { until } from "./walk-page.mjs";
+import { needsCount, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
 
@@ -1458,6 +1458,53 @@ export const STEPS = [
       ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop rerendered the inspector"),
     ],
     note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
+    needs: 0,
+  },
+  {
+    // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
+    // Last, so no step after it moves in time.
+    name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",
+    act: async c => {
+      await c.open();
+      await c.api("/api/agents/pause", { id: c.meta.agent, reason: c.lang === "zh" ? "演练暂停" : "paused for the walk" });
+      const made = await c.api("/api/automations", { name: `Synthetic ${c.lang} watch ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "* * * * *", timezone: "UTC", agent: c.meta.agent });
+      await c.api("/api/schedules/resume", { slug: made.slug });
+      c.stalled = made;
+      c.stallNow = async () => ((await c.get("/api/attention")).mine ?? []).find(item => item.stall !== undefined);
+      c.stallRowNow = async () => {
+        await c.open(); // the list as the page reads it now
+        await c.page.locator("#needs").click();
+        await until(c.page, async () => (await c.page.locator(".row .why").count()) > 0, 5000, 100);
+        const row = (await c.page.locator(".row .body").allInnerTexts()).join("\n");
+        await c.open();
+        return row;
+      };
+      await until(c.page, async () => (await c.stallNow()) !== undefined, 45000, 500); // the scheduler's next tick, half a minute at most
+      c.stallItem = await c.stallNow();
+      await until(c.page, async () => needsCount(await c.seen()) === 1, 10000, 250);
+      c.stallRow = await c.stallRowNow();
+    },
+    expect: async c => {
+      const [title] = c.t("ui.next.stall.title", { name: "|", n: "|", since: "|" }).split("|"), [, , way] = c.t("ui.next.stall.member_paused", { agent: "Ada", by: "|" }).split("|");
+      return [
+        ...want(c.stallItem?.stall?.code === "member_paused" && c.stallItem?.stall?.count >= 1 && c.stallItem?.decision === true, `the routine's skipped windows are not one decision that waits: ${JSON.stringify(c.stallItem)}`),
+        ...want(inc(c.stallRow, title) && inc(c.stallRow, way), `the inbox row does not say "${title}…" and "…${way}": ${JSON.stringify(c.stallRow)}`),
+      ];
+    },
+    needs: 1,
+  },
+  {
+    // Resuming and running again is the scenario's (scenario.test.ts): resuming an agent here draws the host's note as the
+    // person's bubble (INV-2677). Here the routine is switched off, which leaves nothing due, and the agent resumed after.
+    name: "the routine switched off: nothing is due, and its entry leaves Needs you by itself",
+    act: async c => {
+      await c.api("/api/schedules/pause", { slug: c.stalled.slug });
+      await until(c.page, async () => (await c.stallNow()) === undefined, 45000, 500); // seen at the scheduler's next tick
+      c.stallClosed = ((await c.get("/api/exceptions")).groups ?? []).flatMap(group => group.entries).find(entry => entry.skip !== undefined);
+      await c.open();
+      await fetch(c.meta.base + "/api/agents/resume", { method: "POST", headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris", "content-type": "application/json" }, body: JSON.stringify({ id: c.meta.agent }) }).catch(() => {});
+    },
+    expect: async c => want(c.stallClosed?.resolution === "dismissed" && c.stallClosed?.resolvedBy === "host", `the entry was not closed by the host: ${JSON.stringify(c.stallClosed)}`),
     needs: 0,
   },
 ];

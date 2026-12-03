@@ -196,3 +196,23 @@ test("an approval item carries the task's level and the agent's labelled case; a
   assert.match(out.mine.find(item => item.kind === "approval")!.detail, /· task L4 · Vic says \(its own words, not checked\): the build is stale$/);
   assert.match(out.mine.find(item => item.kind === "question")!.detail, /· Ada leans to: the work account$/);
 });
+
+test("a routine the host paused says what ends it by its cause, and its skipped window is not a second item (INV-2646)", () => {
+  const held = (code: string, reason: string) => ({ slug: `r-${code}`, name: code, at: "2026-12-03T04:00:00.000Z", by: "host", code, reason, agentId: "ada" });
+  const { mine } = attentionFor({
+    principalId: "", identities: [], all: true, tasks: [], questions: [], nameOf: id => (id === "ada" ? "Ada" : id),
+    routinesHeld: [held("idle_owner", "no message from a person for 8 days; it resumes when someone writes again"), held("consecutive_failures", "failed 3 times in a row; the last: 429"), held("missing_credentials", "its key is not in the vault")],
+    routinesStalled: [
+      { id: "x1", subject: "r-idle_owner", agent: "ada", skip: { name: "idle_owner", code: "idle_owner", count: 1, since: "2026-12-03T04:00:00.000Z", reason: "no message from a person for 8 days", held: true } },
+      { id: "x2", subject: "watch", agent: "ada", skip: { name: "Watch", code: "overlap_in_flight", count: 3, since: "2026-12-03T04:00:00.000Z", reason: "the previous run has not finished" } },
+    ],
+  });
+  const detail = (ref: string) => mine.find(item => item.ref === ref)?.detail ?? "";
+  assert.deepEqual(mine.map(item => `${item.kind} ${item.ref}`), ["routine-paused r-idle_owner", "routine-paused r-consecutive_failures", "routine-paused r-missing_credentials", "exception x2"], "the held routine is listed once, as the item that resumes it");
+  assert.match(detail("r-idle_owner"), /it resumes when someone writes again\. Turning it on in Automations resumes it too, and `when_idle: run` in its file keeps it running with nobody writing\./, "nobody writing: writing ends it, and a monitor is marked to run anyway");
+  assert.doesNotMatch(detail("r-idle_owner"), /failure count/, "it did not fail");
+  assert.match(detail("r-consecutive_failures"), /fix the cause, then resume it — its failure count starts again/);
+  assert.match(detail("r-missing_credentials"), /Its key is not in the vault\. Fix the cause, then turn the routine on again in Automations\./);
+  assert.match(`${mine.at(-1)!.title} — ${detail("x2")}`, /Routine Watch is not running: 3 windows skipped since 2026-12-03 04:00Z — Its previous run has not finished\. Stop that run if it is stuck/);
+  assert.equal(mine.at(-1)!.stall?.count, 3, "the facts travel whole, for a page that words them itself");
+});

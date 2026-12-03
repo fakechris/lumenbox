@@ -1,0 +1,64 @@
+/**
+ * A routine that stopped running is said once, to somebody who can end it, as what needs a person (INV-2646, docs/101).
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { OutboundPurpose } from "../host/outbound.ts";
+import { PUSHES_PER_DAY, PushBudget } from "../host/push-budget.ts";
+import type { NamedStall } from "../host/routine-stall.ts";
+import { routineNotices, type RoutineNoticeDeps } from "./routine-notices.ts";
+
+const stall = (more: Partial<NamedStall>): NamedStall => ({
+  slug: "watch", name: "Inbox watch", agent: "ada", since: "2026-12-03T11:54:00.000Z", at: "2026-12-03T11:54:00.000Z", count: 1, streak: 1, causes: {},
+  code: "member_busy", reason: "Ada is waiting on an earlier request in this chat (unfinished plan)", card: { id: "t12", title: "Host work: 39b1a312" }, ...more,
+});
+
+function wired(owner?: string) {
+  const pushed: { chatKey: string; text: string; purpose: OutboundPurpose }[] = [], told: { to: string; text: string; why: { about: string; from?: string; exempt?: boolean } }[] = [], logged: string[] = [], shown: string[] = [];
+  const pushBudget = new PushBudget();
+  const scheduler: Parameters<typeof routineNotices>[0] = { idleExplain: undefined, stallExplain: undefined };
+  const deps = {
+    followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} },
+    pushBudget,
+    channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => { pushed.push({ chatKey, text, purpose }); return { delivered: true }; } },
+    reach: { ownerOf: () => (owner !== undefined ? { id: owner } : undefined), tell: async (to: string, text: string, why: { about: string; from?: string; exempt?: boolean }) => { told.push({ to, text, why }); return { delivered: to !== "unreachable" }; } },
+    principals: { list: () => [{ id: "chris" }, { id: "lin" }, { id: "guest" }], roleOf: (id: string) => (id === "guest" ? "driver" : "admin") },
+    registry: { tryGet: (id: string) => (id === "ada" ? { profile: { name: "Ada" } } : undefined), box: { id: "box-1" } },
+    broadcast: (event: { message: string; agentId?: string }) => { shown.push(`${event.agentId}: ${event.message}`); },
+    localeOfPerson: (id: string) => (id === "lin" ? "zh" : "en"),
+    log: (line: string) => { logged.push(line); },
+  } as unknown as RoutineNoticeDeps;
+  routineNotices(scheduler, deps);
+  const explain = async (which: NamedStall) => { scheduler.stallExplain!(which); await new Promise(resolve => setImmediate(resolve)); };
+  return { pushed, told, logged, shown, pushBudget, explain };
+}
+
+test("a stalled routine that reports to a chat tells that chat, in its language, as what needs a person: counted, never held for the digest (INV-2646)", async () => {
+  const w = wired("chris");
+  for (let n = 0; n < PUSHES_PER_DAY; n++) w.pushBudget.admit({ agentId: "ada", chatKey: "feishu:oc_ops", text: "report" });
+  assert.equal(w.pushBudget.admit({ agentId: "ada", chatKey: "feishu:oc_ops", text: "one more" }), "hold", "the agent's allowance for today is spent");
+  await w.explain(stall({ deliver: "feishu:oc_ops" }));
+  assert.equal(w.pushed.length, 1, "it goes anyway");
+  assert.deepEqual(w.pushed[0]!.purpose, { kind: "notice", about: "routine not running: watch", urgent: true, from: "ada" }, "marked as what cannot wait for a quiet conversation");
+  assert.match(w.pushed[0]!.text, /例行任务「Inbox watch」没有在运行：Ada 在这个任务的对话里还在等 t12 "Host work: 39b1a312"/, "in the language of the door, naming the card that is in the way");
+  assert.match(w.pushed[0]!.text, /从 2026-12-03 11:54Z 起.*回答它或者停止它/, "since when, and what ends it");
+  assert.equal(w.pushBudget.counts("ada").exempt, 1, "and counted on the agent's day as that");
+  assert.deepEqual(w.told, [], "the chat was told; nobody is told twice");
+  assert.match(w.shown.join(), /^ada: .*Inbox watch/, "and the open page is given the notice, which is what makes it read Needs you again");
+});
+
+test("one that reports to no chat tells its agent's own person; an agent that is nobody's tells the admins, each in their language (INV-2646)", async () => {
+  const mine = wired("chris");
+  await mine.explain(stall({ code: "member_paused", reason: "Ada is paused; resume them, then run this again", by: "LumenBox (spend limit)", card: undefined }));
+  assert.deepEqual(mine.told.map(row => [row.to, row.why]), [["chris", { about: "routine not running: watch", exempt: true, from: "ada" }]]);
+  assert.match(mine.told[0]!.text, /Routine Inbox watch is not running: Ada is paused by LumenBox \(spend limit\)\..* Resume Ada and it runs at its next window\./, "who paused it, and that resuming is the way out");
+  assert.deepEqual(mine.pushed, []);
+
+  const shared = wired();
+  await shared.explain(stall({ held: true, code: "missing_credentials", reason: "its key is not in the vault" }));
+  assert.deepEqual(shared.told.map(row => row.to), ["chris", "lin"], "the admins, not everybody on the roster");
+  assert.match(shared.told[0]!.text, /Routine Inbox watch is paused: its key is not in the vault\. Fix the cause, then turn it on again in Automations\./, "one the host paused says paused, and where it is turned on");
+  assert.match(shared.told[1]!.text, /例行任务「Inbox watch」已被暂停：its key is not in the vault。处理好原因后，在“自动化”里重新开启它。/);
+  assert.deepEqual(shared.logged, [], "somebody was reached");
+});

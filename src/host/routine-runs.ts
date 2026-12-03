@@ -28,6 +28,12 @@ import type { RunResult } from "./run-result.ts";
 export interface RoutineReason {
   code: "overlap_in_flight" | "consecutive_failures" | (string & {});
   text: string;
+  /** What is in the way, when a skip can name it (INV-2646): the card the chat waits on, or who paused the agent. */
+  card?: { id: string; title?: string };
+  by?: string;
+  /** On a skip that stands for several windows (the host was not running): how many, and the first of them. */
+  windows?: number;
+  since?: string;
 }
 
 /** One line of the ledger. Append-only, like everything else durable here. */
@@ -56,10 +62,15 @@ export interface RunRecord {
   /** On `skipped` and `held`, and on a failed `finished`: why, in a machine word and a sentence. */
   code?: string;
   reason?: string;
-  /** On `held` / `resumed`: who did it — "host" for an automatic hold, else the person. */
+  /** On `held` / `resumed`: who did it — "host" for an automatic hold, else the person. On a `skipped` for a paused agent: who paused it. */
   by?: string;
   /** On `pause-after`: the new K. */
   pauseAfter?: number;
+  /** On `skipped` (INV-2646): the card in the way and its title then; the windows one line stands for and the first of them. */
+  card?: string;
+  cardTitle?: string;
+  windows?: number;
+  since?: string;
 }
 
 /**

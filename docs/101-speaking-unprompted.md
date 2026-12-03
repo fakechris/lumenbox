@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: unprompted-speech
-     updated: 2026-11-20
+     updated: 2026-12-03
 -->
 # 101. Speaking unprompted: what a member says to a person nobody asked it to say
 
@@ -36,6 +36,12 @@ Unchanged by this document, and owned by the code that counts: each member has a
 of unprompted messages (`push-budget.ts`), each room a daily allowance of the host's own
 (`follow-up-budget.ts`). Past the allowance a message is held for the room's digest. What needs a
 person is never held.
+
+A routine that has stopped running behind something only a person can end — its agent is paused,
+or its chat is waiting on an earlier request — is one of those: it is said once per cause, not
+once per skipped window, counted on the agent's day and never held (`routine-stall.ts`, INV-2646).
+It is also what §4.5 calls work that is stuck on the person, so it does not wait for a quiet
+conversation.
 
 ## 3. Whether anybody is there
 

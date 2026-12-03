@@ -13,6 +13,10 @@
  * for the same task (or conversation) with the same kind of reason is one entry with a count, so
  * a command failing ten times is one line that says 10, not ten lines.
  *
+ * A routine whose windows are skipped is on it too (INV-2646): nothing failed, but nothing ran, and
+ * forty skipped windows are one entry that says 40, since when, why and what ends it. It is the
+ * scheduler's stall (routine-stall.ts) kept here as it stands; a run starting closes it.
+ *
  * A person acts on an entry three ways: Retry (each kind through its own path, `retryException`),
  * Hand to me (it becomes a decision on the attention strip, attention.ts), or Dismiss. Only a
  * delivery and a routine are ever retried without a person — the outbox's own backoff and the
@@ -28,6 +32,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import { classifyFailure } from "./failure-taxonomy.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { type NamedStall, stallClosed, type StallFacts, stallWords } from "./routine-stall.ts";
 
 /** A window on what failed lately: resolved entries older than a week are meant to go. */
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -63,6 +68,8 @@ export interface ExceptionEntry {
   handedBy?: string;
   retriedAt?: string;
   retriedBy?: string;
+  /** A routine's skipped windows as the scheduler counted them (INV-2646), whole, so a page can word it: `attempt` is then how many windows, not how many failures. */
+  skip?: StallFacts;
 }
 
 export interface Failure {
@@ -72,18 +79,21 @@ export interface Failure {
   task?: string;
   subject: string;
   reason: string;
+  skip?: StallFacts;
 }
 
 type Line =
   | ({ e: "failed"; key: string; at: string } & Failure)
-  | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string }
+  | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
   | { e: "handed" | "retried"; key: string; at: string; by: string };
 
 const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0, n);
 
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
-  return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, classifyFailure(failure.reason)].join("\u0000");
+  // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
+  const sort = failure.skip !== undefined ? "skipped" : classifyFailure(failure.reason);
+  return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
 
 const episodeId = (key: string, at: string) => `x${createHash("sha256").update(`${key}\u0000${at}`).digest("hex").slice(0, 12)}`;
@@ -128,12 +138,13 @@ export class ExceptionLedger {
    * The same thing worked: every open entry it matches is resolved. A job matches by its command
    * in its conversation; a turn by its conversation; a delivery by its chat; a routine by its slug.
    */
-  succeeded(match: { kind: ExceptionKind; subject: string; agent?: string; conversation?: string }): ExceptionEntry[] {
+  succeeded(match: { kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
     const open = this.list().filter(entry =>
-      entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject &&
+      entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
     );
-    for (const entry of open) this.append({ e: "resolved", key: this.keyOf(entry), at: this.now().toISOString(), how: "succeeded" });
+    const note = (entry: ExceptionEntry) => (match.note !== undefined && entry.skip !== undefined ? { reason: match.note } : {});
+    for (const entry of open) this.append({ e: "resolved", key: this.keyOf(entry), at: this.now().toISOString(), how: "succeeded", ...note(entry) });
     return open.map(entry => this.get(entry.id)!);
   }
 
@@ -194,6 +205,7 @@ export class ExceptionLedger {
       if (line.e === "failed") {
         if (open !== undefined && open.resolvedAt === undefined) {
           Object.assign(open, { attempt: open.attempt + 1, at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
+          if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           continue;
         }
         const entry: ExceptionEntry = {
@@ -201,6 +213,7 @@ export class ExceptionLedger {
           ...(line.agent !== undefined ? { agent: line.agent } : {}),
           ...(line.conversation !== undefined ? { conversation: line.conversation } : {}),
           ...(line.task !== undefined ? { task: line.task } : {}),
+          ...(line.skip !== undefined ? { attempt: line.skip.count, skip: line.skip } : {}),
         };
         episodes.push(entry);
         current.set(line.key, entry);
@@ -208,7 +221,7 @@ export class ExceptionLedger {
         continue;
       }
       if (open === undefined || open.resolvedAt !== undefined) continue;
-      if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}) });
+      if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}), ...(line.reason !== undefined ? { reason: line.reason } : {}) });
       else if (line.e === "handed") Object.assign(open, { handedAt: line.at, handedBy: line.by });
       else Object.assign(open, { retriedAt: line.at, retriedBy: line.by });
     }
@@ -231,9 +244,10 @@ export class ExceptionLedger {
       if (entry.resolvedAt !== undefined && Date.parse(entry.resolvedAt) < since) continue;
       const key = keyOf.get(entry.id)!;
       const failure = { kind: entry.kind, subject: entry.subject, reason: entry.reason, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(entry.conversation !== undefined ? { conversation: entry.conversation } : {}), ...(entry.task !== undefined ? { task: entry.task } : {}) };
-      // The count survives as that many failed lines; the first keeps the episode's id.
-      kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure }));
-      for (let n = 1; n < entry.attempt; n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure }));
+      // The count survives as that many failed lines; the first keeps the episode's id. Skipped windows carry their own count: two lines, the first and the latest.
+      const skip = entry.skip !== undefined ? { skip: entry.skip } : {};
+      kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure, ...skip }));
+      for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
       if (entry.retriedAt !== undefined) kept.push(JSON.stringify({ e: "retried", key, at: entry.retriedAt, by: entry.retriedBy }));
       if (entry.resolvedAt !== undefined) kept.push(JSON.stringify({ e: "resolved", key, at: entry.resolvedAt, how: entry.resolution, ...(entry.resolvedBy !== undefined ? { by: entry.resolvedBy } : {}) }));
@@ -274,6 +288,31 @@ export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversati
 export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined): void {
   if (result === "failed") ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? "the run failed" });
   else ledger.succeeded({ kind: "routine", subject: slug });
+}
+
+/**
+ * A routine's stall as the scheduler has it now (schedule.ts `stalled`, INV-2646): one entry that carries the count, the
+ * cause and the way out as they stand. `over`: a run started — the entry closes saying how long it had not run — or the
+ * routine was switched off or removed, and the entry is dismissed: nothing is due any more.
+ * A failed run's own entry is another one, and is left as it is.
+ */
+export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nameOf: (agentId: string) => string, over?: "started" | "off"): void {
+  try {
+    const who = stall.agent !== undefined ? nameOf(stall.agent) : "its agent", words = stallWords(stall, who);
+    if (over === "started") {
+      ledger.succeeded({ kind: "routine", subject: stall.slug, skipped: true, note: stallClosed(stall, who, new Date().toISOString()) });
+      return;
+    }
+    if (over === "off") {
+      for (const entry of ledger.list()) if (entry.kind === "routine" && entry.subject === stall.slug && entry.skip !== undefined && entry.resolvedAt === undefined) ledger.dismiss(entry.id, "host");
+      return;
+    }
+    const { name, code, count, since, reason, card, by, held } = stall;
+    const skip: StallFacts = { name, code, count, since, reason, ...(card !== undefined ? { card } : {}), ...(by !== undefined ? { by } : {}), ...(held === true ? { held } : {}) };
+    ledger.failed({ kind: "routine", subject: stall.slug, ...(stall.agent !== undefined ? { agent: stall.agent } : {}), reason: `${words.title}. ${words.detail}`, skip });
+  } catch (failure) {
+    console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops a routine
+  }
 }
 
 /** What each kind of Retry needs, injected so each path is the one its source already has. */
