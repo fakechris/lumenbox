@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
@@ -60,6 +64,36 @@ test("release image builds use the checked-in engine pins and reject overrides",
   assert.deepEqual(releaseEngineBuildArgs({}, () => {}), expected);
   assert.deepEqual(releaseEngineBuildArgs({ LUMENBOX_RELEASE_ENGINES: "pi" }, () => {}), ["--build-arg", `PI_VERSION=${pins.PI_VERSION}`]);
   assert.throws(() => releaseEngineBuildArgs({ OPENCODE_VERSION: "override" }, () => {}), /conflicts with docker\/box\/engine-versions\.json/);
+});
+
+test("the release digest CLI passes the checked-in pins to Docker", { skip: process.platform === "win32" }, t => {
+  const dir = mkdtempSync(join(tmpdir(), "lumenbox-image-release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const argsFile = join(dir, "docker-args.txt");
+  const docker = join(dir, "docker");
+  writeFileSync(docker, '#!/bin/sh\nprintf "%s\\n" "$@" > "$DOCKER_ARGS_FILE"\n', { mode: 0o700 });
+
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push-by-digest", "linux/amd64", join(dir, "metadata.json")], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: [dir, process.env.PATH].filter(Boolean).join(delimiter),
+      DOCKER_ARGS_FILE: argsFile,
+      OPENCODE_VERSION: "",
+      CLAUDE_CODE_VERSION: "",
+      PI_VERSION: "",
+      MCODE_VERSION: "",
+    },
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const args = readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  const pins = JSON.parse(readFileSync(new URL("../docker/box/engine-versions.json", import.meta.url), "utf8"));
+  assert.deepEqual(args.slice(0, 4), ["buildx", "build", "--platform", "linux/amd64"]);
+  for (const name of Object.values(ENGINE_PINS)) assert.ok(args.includes(`${name}=${pins[name]}`), `${name} reaches Docker`);
+  assert.ok(args.includes("type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true"));
+  assert.equal(args.at(-1), "docker/box");
 });
 
 test("a release declares which engines it carries, and the build and the published image are both held to it", () => {
