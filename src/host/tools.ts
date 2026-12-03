@@ -71,7 +71,7 @@ import { KEPT_MARKER, keepFetchedPage, keptPointer, pruneOccasionally } from "./
 import { ABSENT, type FileVersions, versionOf } from "./files.ts";
 import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forgettable, inventory } from "./forget.ts";
 import type { GoalGate } from "./goal-gate.ts";
-import { checklistAdditions, describePursuit } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
+import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
 import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
@@ -89,7 +89,7 @@ import { runOperationTool, withOperationTool } from "./operation-tool.ts"; impor
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
-import { runForkTool } from "./fork-tool.ts";
+import { forkTool, runForkTool } from "./fork-tool.ts"; import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { EXPLORE_WITHHELD_TOOLS, type ForkMode, isExploreMutatingCall, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
@@ -100,7 +100,7 @@ import { skillWriteRefusal } from "./skill-contract.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
-import { clampContract, describeTask, isLive, isTaskStatus, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
+import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
 import { taskVisibilityNote } from "./task-audience.ts";
 import {
   type BotTemplate,
@@ -948,48 +948,7 @@ export function buildTools(
           required: ["command"],
         },
       },
-      {
-        name: "Fork",
-        description:
-          "Run parallel clean-context forks, or guide/stop them. `background: true` returns at once and " +
-          "delivers results when done. `mode: \"explore\"` is read-only; repo `cwd` in `execute` mode " +
-          "isolates a git worktree. Use `action: \"steer\"` to guide a running/paused fork or `cancel` to stop it.",
-        input_schema: {
-          type: "object",
-          properties: {
-            action: { type: "string", enum: ["spawn", "steer", "cancel"] },
-            briefs: {
-              type: "array",
-              description: "Brief strings or `{ title, scope, do_not_touch?, done_when?, mode?, cwd?, isolation? }`.",
-              items: {
-                anyOf: [
-                  { type: "string" },
-                  {
-                    type: "object",
-                    properties: {
-                      title: { type: "string" },
-                      scope: { type: "string" },
-                      do_not_touch: { type: "array", items: { type: "string" } },
-                      done_when: { type: "string" },
-                      mode: { type: "string", enum: ["explore", "execute"] },
-                      cwd: { type: "string" },
-                      isolation: { type: "string", enum: ["auto", "worktree", "shared"] },
-                    },
-                    required: ["scope"],
-                  },
-                ],
-              },
-            },
-            background: { type: "boolean", description: "Return at once; results arrive as messages." },
-            mode: { type: "string", enum: ["explore", "execute"] },
-            cwd: { type: "string" },
-            isolation: { type: "string", enum: ["auto", "worktree", "shared"] },
-            fork_id: { type: "string", description: "Fork id (`pw-…`) for `steer`/`cancel`." },
-            message: { type: "string", description: "Guidance for `steer`." },
-            reason: { type: "string", description: "Reason for `cancel`." },
-          },
-        },
-      },
+      forkTool(),
       {
         name: "Orchestrate",
         description:
@@ -1128,16 +1087,15 @@ export function buildTools(
             recommended: { type: "string", description: "Which answer you lean to and why, in one sentence, when you have a view. Shown beside the question as yours." }, default: { // recommended: INV-1651
               type: "string",
               description:
-                "What you will do if they move on without answering — one sentence. Always " +
-                "give one; a question with no default is a stall. If nobody answers within the " +
-                "window, you are woken to proceed on it.",
+                "What you will do if they move on without answering — one sentence. If nobody " +
+                "answers within the window, you are woken to proceed on it.",
             },
             expires_in_minutes: {
               type: "number",
-              description: "How long to wait for an answer before proceeding on the default (or, with none, deciding yourself). Default 240; at most a week.",
+              description: "How long to wait for an answer before proceeding on the default. Default 240; at most a week.",
             },
           },
-          required: ["question"],
+          required: ["question", "default"], // the words ask for one every time, so the schema does (INV-2656)
         },
       },
       {
@@ -1658,7 +1616,7 @@ export function buildTools(
         "how a goal ends from your side: give a pointer per checklist item (a path, a command's output, a URL), the decisions you made and what your checks did not cover, " +
         "and a verifier that has not seen this conversation checks every item " +
         "against the current state. Claim only when every item is actually true now — an open " +
-        "todo or a missing artifact is refused outright, and three rejections hand the goal to " +
+        "todo or a missing artifact is refused outright, and " + MAX_VERIFY_REJECTIONS + " rejections in a row hand the goal to " +
         "the person. Stopping is not finishing.",
       input_schema: {
         type: "object",
@@ -1733,7 +1691,7 @@ evidence: {
               "status/note/assignee; list the board; read current details of your assigned task.",
           },
           id: { type: "string", description: "The task id, e.g. \"t12\". For read, take, update and propose_close." },
-          due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date nudges the requester; two nudges with no movement archive it." },
+          due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
           goal_area: { type: "string", description: "For create: this task is a goal the person stated, in this area (health, fitness, career, learning, money…). One open goal per area: if one exists you are told its id — follow it up instead of starting again. Set due to the next check-in." },
           commitment: { type: "string", description: "For create with goal_area: what the person committed to, in their words (\"run 3 times a week\")." },
           waiting_on: { type: "string", description: "For update: who or what this is waiting for outside the box (a supplier, a deploy window, somebody on leave). It is still asked about, but never archived for not moving — waiting is not abandonment. Empty string clears it." },
@@ -1741,7 +1699,7 @@ evidence: {
           parent: { type: "string", description: "For create: the task this one is a part of, which then waits on it. Defaults to the task you are doing in this conversation, so splitting your task into pieces for teammates makes it wait for them; \"none\" for work that is not part of it." },
           sign_off: { type: "boolean", description: "For update: true when the person asked to see the result before it counts as done (\"show me first\"). Otherwise a delivered result ends without asking them." },
           snooze_until: { type: "string", description: "For update: leave it alone until this date or instant (YYYY-MM-DD or ISO). The answer to a nudge that is \"not now\" — the board stays quiet about it until then. Empty string looks again now." },
-          reason: { type: "string", description: "For propose_close: why this task should be closed, in one sentence the requester can read. They have two days to object; their silence closes it." },
+          reason: { type: "string", description: "For propose_close: why this task should be closed, in one sentence the requester can read. They have " + CLOSE_PROPOSAL_MS / 3_600_000 + " hours to object; their silence closes it, except a goal, which only their word closes." },
           title: { type: "string", description: "For create: one line of what is to be done." },
           description: { type: "string", description: "For create: details a stranger would need." },
           status: {
@@ -3143,7 +3101,7 @@ export async function dispatchTool(
                 ? "This box is attached over the network and cannot reach the host's relay, so the engine is using whatever credential the box itself has.\n"
                 : "No model relay is configured here, so it is using whatever credential the box " +
                   "itself has — if it has none, it will say so in its output.\n") +
-          `Use Jobs to wait for it. It is doing the work; you are still the one who ` +
+          `${ASYNC_CONTRACT} It is doing the work; you are still the one who ` +
           `has to check it did the right thing.`,
       };
     }

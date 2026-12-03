@@ -5,7 +5,10 @@
  * switch while one was open anywhere. On 2026-11-05 that was a command Vic asked about the
  * day before, in a conversation whose turn had long ended. The only approval that can confuse
  * a context switch is one a turn in *this* conversation is still parked on — the person's later
- * yes or no would land in a conversation that moved. So that is the only one that blocks.
+ * yes or no would land in a conversation that moved. So that is the only one that blocks a
+ * context switch or a goal's start (`approvalsHolding`, read by the orchestrator's
+ * `contextBlockers`). A goal's *continuation* is still held by any pending approval of the agent,
+ * in whatever conversation (the goal loop's `busy` in orchestrator.ts): INV-2659 decides that one.
  *
  * The rest expire: when no open turn waits on them any more (the turn was handed back, failed,
  * or was given up on), or after a day. An expired approval is refused on the record, as

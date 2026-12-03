@@ -441,7 +441,14 @@ export function goalCommand(deps: GoalCommandDeps, input: GoalCommandInput): Goa
     if (current === undefined) return { text: "当前会话没有目标可继续。" };
     if (current.pursuit!.status !== "paused") return { text: `目标 ${current.id} 正在推进（${current.pursuit!.status}），无需 resume。` };
     const pursuit = current.pursuit!;
-    deps.tasks.setPursuit(current.id, p => ({ ...p, status: "active", pausedReason: undefined, pausedBy: undefined }), `resumed by the person (/goal resume) after ${pursuit.pausedReason ?? "pause"}`, input.requester, now);
+    // Their resume after the verifier's disagreement was put to them starts the count again: "in a row"
+    // means since the person last looked. Kept, every later rejection paused the goal at once (INV-2656).
+    const heard = pursuit.pausedReason === "needs_person";
+    deps.tasks.setPursuit(
+      current.id,
+      p => ({ ...p, status: "active", pausedReason: undefined, pausedBy: undefined, ...(heard ? { spent: { ...p.spent, rejections: 0 } } : {}) }),
+      `resumed by the person (/goal resume) after ${pursuit.pausedReason ?? "pause"}`, input.requester, now
+    );
     return { text: `目标 ${current.id} 继续推进。` };
   }
   if (command.kind === "clear") {
@@ -658,7 +665,7 @@ export function stopNotice(task: Pick<Task, "id" | "pursuit">, reason: PausedRea
 /** Tools a verifier may hold: it reads and it runs what the person confirmed, nothing else. */
 export const VERIFIER_TOOLS: readonly string[] = ["read_file", "list_dir", "bash", "ReadKept", "TaskProgress"];
 
-/** Rejections in a row before the disagreement goes to the person. */
+/** Rejections in a row before the disagreement goes to the person; their `/goal resume` after that starts the row again. */
 export const MAX_VERIFY_REJECTIONS = 3;
 /** Verifier attempts per claim: one, and one more when the first did not end in a verdict. */
 export const MAX_VERIFY_ATTEMPTS = 2;

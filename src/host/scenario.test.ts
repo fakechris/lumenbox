@@ -3154,8 +3154,7 @@ test("a parent starts forks, ends its turn, and after the results land writes on
     const { score } = episode;
     // The receipt told the parent what not to do while the forks ran.
     assert.equal(receipts.length, 1, "the parent read the background receipt once");
-    assert.match(receipts[0]!, /do not check on the forks' progress/);
-    assert.match(receipts[0]!, /do not estimate how long they will take/);
+    assert.match(receipts[0]!, /do not poll for it, predict or invent it, or promise when/);
     // The parent's turn ended right there: one short message, nothing about the forks.
     assert.match(score.said[0]!.text, /稍后回你/);
     assert.doesNotMatch(score.said[0]!.text, /fork|delegat/i);
@@ -7108,7 +7107,7 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
     }
     if (!resumeRequested && resumedForkId !== undefined && serialized.includes("Please resume the worker now.")) {
       resumeRequested = true;
-      return { call: "Fork", input: { action: "resume", fork_id: resumedForkId, message: "Retry setup with the current sandbox configuration." } };
+      return { call: "Fork", input: { action: "steer", fork_id: resumedForkId, message: "Retry setup with the current sandbox configuration." } };
     }
     if (serialized.includes("Asked the person on one card")) return { say: "I requested the missing configuration from you." };
     if (/Please ask me to request MISSING_CONFIG/.test(serialized)) {
