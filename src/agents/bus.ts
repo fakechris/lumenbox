@@ -14,8 +14,8 @@ export type { Lane } from "./admission-options.ts";
  * a fresh turn. Nothing blocks waiting for a response, so two agents can never
  * deadlock on each other.
  *
- * Turns are serialized per agent by an exclusive-run queue: an agent is only ever
- * inside one turn, so its transcript and profile have a single writer.
+ * Turns are serialized per agent and conversation by an exclusive-run queue: one turn at
+ * a time in a conversation, so its transcript has a single writer; conversations run side by side.
  */
 
 import { randomUUID } from "node:crypto";

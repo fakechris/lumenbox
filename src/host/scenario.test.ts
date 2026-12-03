@@ -30,6 +30,7 @@ import { WorkAttention } from "../agents/work-attention.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
+import { conversationIdle } from "../agents/conversation-idle.ts";
 import { type ChannelAdapter, ChannelManager, type InboundMessage as ChannelMessage } from "../channels/manager.ts";
 import { Messages } from "../channels/messages.ts";
 import { EMPTY_REPLY_NOTE } from "../channels/strings.ts";
@@ -7260,4 +7261,60 @@ test("a foreground fork returns the host configuration notice during its live pa
     episode.cleanup();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// INV-2638. A group's answer used to be read once the whole installation was quiet. With conversations running side by
+// side that is no longer "once its turn is over": a routine mid-turn in the member's main conversation held the answer
+// back for as long as it ran. The door waits on its own conversation (agents/conversation-idle.ts), as web/server.ts does.
+test("a group's question is answered when its own turn ends, while a routine is still mid-turn in the member's main conversation", async () => {
+  let begun!: () => void, release!: () => void, arrive!: () => void;
+  const started = new Promise<void>(resolve => { begun = resolve; }), held = new Promise<void>(resolve => { release = resolve; }), arrived = new Promise<void>(resolve => { arrive = resolve; });
+  const sent: string[] = [];
+  let routineRunningAtAnswer: boolean | undefined;
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    script: async ({ opened }) => {
+      if (!opened.includes("nightly reconciliation")) return { say: "The March export is in the ops folder." };
+      begun();
+      await held;
+      return { say: "Reconciliation finished." };
+    },
+    drive: async ({ registry, bus, frontId }) => {
+      const key = "feishu:oc_ops", conversation = conversationIdFor(key);
+      let receive!: (message: ChannelMessage) => Promise<string | undefined>;
+      const adapter: ChannelAdapter = {
+        name: "feishu", start: async handler => { receive = handler; }, stop() {},
+        send: async (_to, text) => { sent.push(text); routineRunningAtAnswer ??= bus.isActive(frontId, "main"); arrive(); return undefined; },
+      };
+      const manager = new ChannelManager({
+        mayDrive: () => true, log: () => {},
+        ask: async (_name, text, _identity, _chat, _progress, _thread, _task, _interim, _stream, origin) => {
+          bus.sendFromUser(frontId, text, { conversation, steerable: false, messageId: origin!.messageId });
+          await bus.runExclusive(frontId, { userDriven: true, conversation });
+          await conversationIdle(bus, frontId, conversation);
+          return replyForMessage(registry.readTranscript(frontId, conversation), origin!.messageId);
+        },
+      });
+      manager.register(adapter, true, "test"); manager.start();
+      await new Promise(resolve => setImmediate(resolve));
+      // The routine: a host-opened turn in the main conversation that does not end until the episode says so.
+      bus.sendFromUser(frontId, "Run the nightly reconciliation.", { steerable: false, synthetic: true, lane: "background" });
+      const routine = bus.runExclusive(frontId, { conversation: "main" });
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await started;
+        void receive({ identity: "feishu:user", chatKey: key, privateChat: true, senderLabel: "user", text: "Where is the March export?", messageId: "question1" });
+        await Promise.race([arrived, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the answer was held back by the routine in the main conversation")), 5_000); })]);
+        await manager.idle();
+      } finally {
+        clearTimeout(timer); release();
+        await routine; await bus.idle(); manager.stop();
+      }
+    },
+  });
+  try {
+    assert.deepEqual(sent, ["The March export is in the ops folder."]);
+    assert.equal(routineRunningAtAnswer, true, "the routine was still mid-turn when the group was answered");
+    assert.deepEqual(result.score.said.map(row => row.text), ["The March export is in the ops folder.", "Reconciliation finished."]);
+  } finally { result.cleanup(); }
 });

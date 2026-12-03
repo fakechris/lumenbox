@@ -1737,7 +1737,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           ...prompt,
           ...(origin?.addressed === false ? { addressed: false } : {}),
         });
-        await orchestrator.settle();
+        await orchestrator.settleIn(agent.id, conversation);
       } finally {
         clearInterval(progressPoll); stopProgress?.();
         channelTurnListeners.delete(listener);
@@ -2316,17 +2316,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
                 },
               ];
             }),
-          runTurn: async input => {
-            if (!externalEnabled(input.agentId)) throw Error("This external entry was disabled by the operator.");
-            const before = registry.readTranscript(input.agentId, input.conversation).length;
-            await orchestrator.prompt(input.agentId, input.prompt, undefined, {
-              conversation: input.conversation,
+          runTurn: async ({ agentId, conversation, prompt }) => {
+            if (!externalEnabled(agentId)) throw Error("This external entry was disabled by the operator.");
+            const from = registry.readTranscript(agentId, conversation).length;
+            await orchestrator.prompt(agentId, prompt, undefined, {
+              conversation,
               steerable: false,
               lane: "background",
               synthetic: true, // model-text: involute
             });
-            await orchestrator.settle();
-            return orchestrator.replySince(input.agentId, before, input.conversation);
+            await orchestrator.settleIn(agentId, conversation);
+            return orchestrator.replySince(agentId, from, conversation);
           },
           // Who may ask (INV-575, docs/54 §3.6): the actor over there resolves to a person
           // here through the roster — `involute:<actorId>` is one more identity a Principal

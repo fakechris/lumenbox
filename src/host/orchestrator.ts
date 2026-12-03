@@ -125,6 +125,7 @@ import { TEACH_MAX_TOKENS, TeachRunner, parseTrace, teachingClarificationCue } f
 import { SkillHistory, TeachDrafts, parseTeachingResponse, publishTeachingSkill } from "./teach-drafts.ts";
 import { lazyRuleStore, RuleStore } from "./rules.ts";
 import { MAIN_CONVERSATION, conversationIdFor } from "../agents/registry.ts";
+import { conversationIdle } from "../agents/conversation-idle.ts";
 import type { HostProcessDeps, HostRunner } from "./host-runner.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
@@ -735,7 +736,8 @@ export class Orchestrator {
         conversation, messageId,
         ...scope,
       });
-      await this.settle(); const unstarted = origin !== undefined ? undefined : routineNotStarted(this.bus, agentId, conversation, prompt, record.profile.name); if (unstarted !== undefined) return unstarted;
+      await this.settleIn(agentId, conversation);
+      const unstarted = origin !== undefined ? undefined : routineNotStarted(this.bus, agentId, conversation, prompt, record.profile.name); if (unstarted !== undefined) return unstarted;
       const said = this.replySince(agentId, before, conversation).trim();
       const ended = own(), result = ended.result;
       // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
@@ -773,7 +775,8 @@ export class Orchestrator {
     runAndSay: async (agent, prompt, toolScope) => {
       const agentId = this.registry.resolve(agent).id, messageId = randomUUID();
       await this.prompt(agent, prompt, undefined, { steerable: false, lane: "background", synthetic: true, messageId, ...(toolScope !== undefined ? { toolScope } : {}) }); // model-text: routine
-      await this.settle(); const unstarted = routineNotStarted(this.bus, agentId, MAIN_CONVERSATION, prompt, this.registry.resolve(agent).profile.name); if (unstarted !== undefined) return unstarted;
+      await this.settleIn(agentId);
+      const unstarted = routineNotStarted(this.bus, agentId, MAIN_CONVERSATION, prompt, this.registry.resolve(agent).profile.name); if (unstarted !== undefined) return unstarted;
       return { said: this.replyForMessage(agentId, messageId).trim(), ...ownRun(this.turns, this.usage, messageId) };
     },
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
@@ -2582,7 +2585,7 @@ export class Orchestrator {
     }
     console.error(`[commitments] ${slug}: ${checks.filter(c => c.missing.length > 0).length} of ${checks.length} commitment(s) not held`);
     await this.prompt(agent, gaps.cue, undefined, { steerable: false, lane: "background", synthetic: true, origin: "host:commitments", conversation });
-    await this.settle();
+    await this.settleIn(agentId, conversation);
     // What the cue actually produced, checked rather than believed (INV-534): the agent
     // saying "created" is a sentence, and the ledger is about what exists. Whatever is
     // still unheld is said once, on the delivery itself — not cued again, because a
@@ -2664,10 +2667,13 @@ export class Orchestrator {
     await this.acpDelegates.reattachAll(this.pendingWork, agentId => this.boxFor(agentId), agentId => this.registry.tryGet(agentId)?.profile.name);
   }
 
-  /** Waits for every agent woken as a side effect of the last prompt. */
+  /** Waits for everybody: no turn in flight and nothing ready anywhere. Whoever owes one reply waits with `settleIn` instead. */
   settle(timeoutMs?: number): Promise<void> {
     return this.bus.idle(timeoutMs);
   }
+
+  /** Waits for one conversation's own turns and nobody else's (agents/conversation-idle.ts, INV-2638). */
+  settleIn(agentId: string, conversation?: string): Promise<void> { return conversationIdle(this.bus, agentId, conversation); }
 
   /**
    * The starter team, created once when there are no agents at all.
