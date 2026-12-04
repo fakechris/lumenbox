@@ -2026,13 +2026,11 @@ export class BrowserService {
       // Closed even when the check failed: a failed upgrade should not also leave a tab
       // behind on somebody's desktop.
       await closeTarget(port, target.id, host);
-      // The tab existed while a popup sweep might have seen it, so it is registered as
-      // already-known rather than left to look new on the next action.
       this.knownTargets.get(display)?.add(target.id);
     }
   }
 
-  /** Drops the connection for a desktop, so the next call attaches afresh. */
+  async sessionCdp(display: number): Promise<CdpSession> { return (await this.pageFor(display)).session; }
   release(display: number): void {
     this.pages.get(display)?.close();
     this.pages.delete(display);

@@ -97,6 +97,7 @@ import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-servic
 import { AcpOpenError, AcpService } from "./acp-service.ts";
 import { JobService } from "./job-service.ts"; import { JobLimitError, jobLimitsFrom } from "./job-limits.ts"; import { logLimitsFrom } from "./log-retention.ts"; import { diskSpace, outputLimitsFrom } from "./job-output-guard.ts";
 import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./browser-service.ts";
+import { handleSiteSessionOp } from "./browser-session-handoff.ts";
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
 import { currentRoots, DOWNLOAD_ROOT, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
 import { headlessRefusal } from "./headless.ts"; import { ConfinementRefused, confinementFor } from "./confinement.ts"; import { nativeScreenFor } from "./native-screen.ts";
@@ -568,6 +569,9 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
       }
       case "fill_secret":
         return browser.fillSecret(display, String(body.ref ?? ""), String(body.secret_value ?? ""), body.domains ?? [], body.snapshot);
+      case "import_session":
+      case "revoke_session":
+        return handleSiteSessionOp(body.op, await browser.sessionCdp(display), body.session);
       case "wait":
         return browser.waitFor(
           display,
