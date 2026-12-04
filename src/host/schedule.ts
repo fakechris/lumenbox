@@ -48,6 +48,7 @@ import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineSta
 import { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
+import { ranInMain } from "./routine-desktop.ts";
 import { type Ended, endWords, type NamedEnd, type RoutineEnd, RoutineEnds } from "./routine-end.ts";
 import { type CheckStatus, RoutineChecks, type RunCheck } from "./routine-check.ts";
 import type { Hooked, Listening, RoutineEvent, RoutineMode, Scheduled } from "./routine-kinds.ts";
@@ -143,7 +144,9 @@ export interface SchedulerDeps {
    */
   priorCommitments?: (slug: string) => string | undefined;
   /** Why the agent cannot take a routine's turn in its chat now (INV-2036): skipped when due, refused by hand, never a 0-second Done. */
-  busy?: (skill: { slug: string; name: string; deliver?: string }, agent: string) => RoutineReason | undefined;
+  busy?: (skill: { slug: string; name: string; deliver?: string; allowedTools?: readonly string[] }, agent: string) => RoutineReason | undefined;
+  /** What a run is told, once, when its routine lost the desktop by moving out of the main conversation (routine-desktop.ts, INV-2684). */
+  lostDesktop?: (skill: Scheduled, agent: string, inMainBefore: boolean) => string;
   /** The work directory of an agent's box, which a run's prompt names (INV-1737); the image's when not given. */
   workDirOf?: (agent: string) => string;
   /** Who a schedule wakes when it names nobody. */
@@ -577,7 +580,7 @@ export class Scheduler {
       const refused = await this.refusal(skill, agent);
       if (refused !== undefined || this.deps.allowed?.(skill) === false) { if (refused !== undefined) this.undelivered(heard, refused); continue; }
       // Skipped like a due window, never a failure: a chat held by an earlier request must not pause the listener.
-      const busy = this.deps.busy?.({ slug: skill.slug, name: skill.name, deliver }, agent);
+      const busy = this.deps.busy?.({ ...skill, deliver }, agent);
       if (busy !== undefined) { this.skip(skill, busy, agent); this.undelivered(heard, busy); continue; }
       this.log(`${skill.name}: fired by a message in ${deliver}`);
       fired.push(skill.slug);
@@ -835,7 +838,8 @@ export class Scheduler {
   private opening(skill: Scheduled, agent: string, check = this.checks.owed(skill.slug)): string {
     const prior = this.deps.priorCommitments?.(skill.slug);
     const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent));
-    return trigger + skippedNote(this.stalls.of(skill.slug)) + check + this.past(skill.slug) + (prior !== undefined ? `\n\n${prior}` : "");
+    const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, skill.slug)) ?? "";
+    return trigger + skippedNote(this.stalls.of(skill.slug)) + check + desktop + this.past(skill.slug) + (prior !== undefined ? `\n\n${prior}` : "");
   }
 
   private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }): string | undefined {
