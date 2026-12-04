@@ -168,9 +168,12 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   exists never changes its mode by leaving the line out.
 - `until:`, `max_runs:` and `for:` need a `schedule:`; on a webhook or message routine the file is
   refused, with the reason on the Skills page. `max_runs` counts runs on the schedule: *Run now*,
-  an automatic retry, and a window that was observed or skipped do not count. The count belongs
-  to the routine's name, so a new routine written under the name of one that ended by its count
-  is ended already; give it another name. A `for:` naming a task that is not on the board ends nothing.
+  an automatic retry, and a window that was observed or skipped do not count. The count is one
+  routine's own: a routine created under the name of one that was deleted — by an agent, or on
+  this page — starts from zero, and its history still lists the earlier runs. Editing a routine
+  keeps its count, and raising `max_runs` on one that ended lets it run the difference. A file put
+  in the sandbox any other way is not seen being created, and keeps the count its name had. A
+  `for:` naming a task that is not on the board ends nothing.
 - An ended routine refuses *Run now*, is not listed under *Needs you*, and is not paused: it is
   over. It is one closed line in the list of what went wrong, as a record. A routine an agent
   creates on a recurring schedule with no end is told once, when it writes the file, how to give it one.

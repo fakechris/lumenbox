@@ -7,23 +7,30 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { AgentRegistry } from "../agents/registry.ts";
 import { ExceptionLedger, noteRoutineEnded } from "./exceptions.ts";
+import { Orchestrator } from "./orchestrator.ts";
+import { TurnLedger } from "./resume.ts";
 import { type NamedEnd, endReached } from "./routine-end.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { type Scheduled, Scheduler } from "./schedule.ts";
+import { SkillProvenance } from "./skill-provenance.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
+import { TaskStore } from "./tasks.ts";
+import { dispatchTool } from "./tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-const file = (lines: string) => `---\nname: Nightly check\ndescription: Use when the nightly check is due.\n${lines}\n---\nLook, and say what changed.\n`;
+const file = (lines: string, body = "Look, and say what changed.") => `---\nname: Nightly check\ndescription: Use when the nightly check is due.\n${lines}\n---\n${body}\n`;
 /** A skill file as the scheduler is handed it: the real parse and the real reading into a routine. */
-function routine(lines: string, slug = "nightly-check"): Scheduled {
-  const read = skillFrom(slug, parseSkillFile(file(lines)));
-  assert.ok("skill" in read, JSON.stringify(read));
-  return routinesOf("box-1", [read.skill]).scheduled[0]!;
+function read(content: string, slug = "nightly-check"): Scheduled {
+  const skill = skillFrom(slug, parseSkillFile(content));
+  assert.ok("skill" in skill, JSON.stringify(skill));
+  return routinesOf("box-1", [skill.skill]).scheduled[0]!;
 }
+const routine = (lines: string, slug?: string): Scheduled => read(file(lines), slug);
 
 /** A scheduler over one ledger file and a clock a test moves; every run ends done at once. */
 function host(dir: string, routines: () => Scheduled[], more: { tasks?: Map<string, string> } = {}) {
@@ -121,6 +128,62 @@ test("max_runs counts timed runs — not one by hand, not an observed window —
     assert.deepEqual(w.ended.map(end => [end.code, end.value, end.reason]), [["max_runs", "3", "it has run 3 times, and its max_runs is 3"]]);
     assert.deepEqual([(await scheduler.status())[0]!.runsCounted, (await w.start().status())[0]!.runsCounted], [3, 3], "the count is the ledger's, so a restart has it");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a routine created under the name of one that ended by its count runs its own count from zero; a rewrite, a box that was away and a restart do not start it again (INV-2689)", async () => {
+  const dir = tempDir("agentbox-routine-end-");
+  try {
+    // The routines are the files in the box, written there by the agent's own write_file and seen by the host as it is.
+    const path = "/home/box/work/skills/nightly-check/SKILL.md", files = new Map<string, string>();
+    const box = {
+      readFile: async (at: string) => { const content = files.get(at); if (content === undefined) throw new Error("no such file"); return { content }; },
+      writeFile: async (at: string, content: string) => { files.set(at, content); return { path: at, bytes_written: content.length }; },
+    };
+    let away = false;
+    const w = host(dir, () => (away ? [] : [...files.values()].map(content => read(content))));
+    let scheduler = w.start();
+    const seen = new SkillProvenance(null);
+    seen.routineBorn = slug => scheduler.created(slug);
+    const context = { agent: { id: "ada", profile: { name: "Ada" } }, registry: {} as never, bus: {} as never, box, skillProvenance: seen } as unknown as Parameters<typeof dispatchTool>[2];
+    const counted = 'schedule: "0 22 * * *"\ntimezone: UTC\nmode: auto\nmax_runs: 3';
+    const write = async (body?: string) => assert.match((await dispatchTool("write_file", { path, content: file(counted, body) }, context)).text, /^Wrote \d+ bytes/);
+
+    await write();
+    await w.nights(scheduler, 2);
+    await write("Look twice, and say what changed.");
+    assert.equal(scheduler.ends.runsOf("nightly-check"), 2, "the agent rewriting a routine that is there is the same routine: its two runs are still counted");
+    away = true;
+    await w.nights(scheduler, 1);
+    away = false;
+    assert.equal(scheduler.ends.runsOf("nightly-check"), 2, "nor is a routine whose box was away for a window a new one when it is back");
+    await w.nights(scheduler, 3);
+    assert.deepEqual([w.ran.length, w.ended.map(end => end.reason)], [3, ["it has run 3 times, and its max_runs is 3"]], "so it ran three times and ended");
+
+    files.delete(path);
+    await w.nights(scheduler, 1);
+    await write();
+    scheduler = w.start(); // and the host restarts before the new routine's first window
+    await w.nights(scheduler, 5);
+    assert.equal(w.ran.length, 3 + 3, "the routine written under the old one's name ran at its next three windows, and not at the two after");
+    assert.deepEqual(w.ended.map(end => end.reason), Array(2).fill("it has run 3 times, and its max_runs is 3"), "it ended by its own count, which was said once more");
+    assert.equal(scheduler.runs("nightly-check", 50).filter(run => run.outcome === "done").length, 6, "and the name's history is all still on the run list: the first routine's runs were not taken off the ledger");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the host joins the two itself: a write its record of skill writes saw make a routine is a created line on its scheduler's ledger (INV-2689)", () => {
+  const root = tempDir("agentbox-routine-end-"), was = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = root;
+  try {
+    const host = new Orchestrator({ registry: new AgentRegistry(join(root, "agents")), useBox: false, inbox: null, tasks: new TaskStore(null), turns: new TurnLedger(join(root, "turns.jsonl")) });
+    const wrote = { path: "/home/box/work/skills/nightly-check/SKILL.md", agentId: "ada", agentName: "Ada", tool: "write_file" };
+    host.skillProvenance.noteWrite(wrote);
+    host.skillProvenance.noteWrite({ ...wrote, born: true });
+    const lines = readFileSync(join(root, "schedules.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { slug: string; event: string });
+    assert.deepEqual(lines.map(line => [line.slug, line.event]), [["nightly-check", "created"]], "one line, for the write that made it and not for the one that only wrote it");
+  } finally {
+    if (was === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = was;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a routine that is for a task ends when the task is done or dropped, with the task named as the reason; an unknown or live task ends nothing", async () => {

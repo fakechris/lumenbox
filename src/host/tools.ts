@@ -361,8 +361,9 @@ export interface ToolContext extends TellContext {
   docReader?: { read: (url: string) => Promise<{ text: string; isError?: boolean }> };
   /** Records which agent wrote into a skill, for the scheduler (skill-provenance.ts). */
   skillProvenance?: {
-    noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string }): string | undefined;
+    noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
+    routineBorn?: ((slug: string) => void) | undefined;
   };
   /**
    * The template this turn is installing, when it is an imported bot's setup turn (docs/29).
@@ -2737,7 +2738,8 @@ export async function dispatchTool(
             `whether or not you wait.` + (secrets !== undefined ? `\n${sandboxSecretsNote(secrets.names, undefined)}` : ""),
         };
       }
-      const foregroundMs = foregroundWindowMs(), routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : []);
+      const foregroundMs = foregroundWindowMs();
+      const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], context.skillProvenance?.routineBorn);
       const running = box.exec(command, {
         cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
@@ -3407,7 +3409,8 @@ export async function dispatchTool(
         };
       }
 
-      const { content: updated, note: asWritten } = await skillFileAsWritten({ path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
+      const { content: updated, note: asWritten, born } = await skillFileAsWritten(
+        { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3431,7 +3434,7 @@ export async function dispatchTool(
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context) });
+      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
       return {
         text:
@@ -3506,7 +3509,8 @@ export async function dispatchTool(
           isError: true,
         };
       }
-      const { content: written, note: asWritten } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
+      const { content: written, note: asWritten, born } = await skillFileAsWritten(
+        { path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
       const writeContract = await skillWriteRefusal(box, path, written, skillsOf(context)); // INV-1375: the skill's skill.yaml, if any
@@ -3521,7 +3525,7 @@ export async function dispatchTool(
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context) });
+      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
       return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}` };
     }
 

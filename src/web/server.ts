@@ -4101,6 +4101,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             }
             await box.exec(`mkdir -p '${dirPath}'`, { timeoutMs: 5000 });
             await box.writeFile(`${dirPath}/${SKILL_FILENAME}`, fileContent);
+            orchestrator.scheduler.created(slug); // a new routine, whoever had the name before (INV-2689)
             await orchestrator.skills.refresh(true);
             log(`automation created: ${slug} (${triggerType})${caller.userId === undefined ? "" : ` by ${caller.userId}`}`);
             send(res, 200, { ok: true, slug });

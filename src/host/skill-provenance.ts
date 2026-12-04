@@ -52,6 +52,8 @@ export function skillsWrittenBy(command: string, dir: string = SKILLS_DIR): stri
 
 export class SkillProvenance {
   private readonly writers = new Map<string, Writer>();
+  /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
+  routineBorn: ((slug: string) => void) | undefined;
 
   /** `path` null keeps no file, for tests. */
   constructor(private readonly path: string | null) {
@@ -75,9 +77,10 @@ export class SkillProvenance {
   }
 
   /** Records a tool-path write to `path`, if it is inside a skill. Returns the slug when it was. */
-  noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string }): string | undefined {
+  noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined {
     const slug = skillSlugOf(input.path, input.skills);
     if (slug !== undefined) this.record(slug, input);
+    if (slug !== undefined && input.born === true) this.routineBorn?.(slug);
     return slug;
   }
 

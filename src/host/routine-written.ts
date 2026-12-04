@@ -21,6 +21,10 @@
  * grant, in the file. A write that adds the line to a routine that did not have it loses the line, and its author is
  * told; one that keeps a line a person put there keeps it.
  *
+ * **A routine that is made is said to the scheduler** (INV-2689). The same reading of a write — a routine where there
+ * was none — is when a routine's own count of runs starts (routine-end.ts), so a routine written under the name of one
+ * that is gone is not held to the old one's `max_runs`. A rewrite of a routine that is there starts nothing again.
+ *
  * A template's setup turn is not this: what it writes is stamped with the template and paused
  * (template.ts), and a person turns it on.
  *
@@ -37,6 +41,9 @@ import { rewriteFrontmatter, stampTemplateWrite } from "./template.ts";
 
 const said = (meta: Record<string, string>, key: string): string | undefined => meta[key]?.trim() || undefined;
 const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedule") !== undefined || said(meta, "trigger") !== undefined;
+/** Whether writing `content` over `prior` (undefined: there was no file) makes a routine: one is there after, and none was before. */
+export const makesRoutine = (prior: string | undefined, content: string): boolean =>
+  isRoutine(parseSkillFile(content).meta) && (prior === undefined || !isRoutine(parseSkillFile(prior).meta));
 
 /**
  * The content to keep for a skill file an agent wrote over `prior` (undefined: there was none), and
@@ -50,9 +57,8 @@ export function routineAsWritten(prior: string | undefined, content: string): { 
   }
   const meta = parseSkillFile(content).meta;
   if (!isRoutine(meta) || said(meta, "mode") !== undefined) return { content };
-  const before = prior === undefined ? undefined : parseSkillFile(prior).meta;
-  if (before !== undefined && isRoutine(before)) {
-    const kept = said(before, "mode");
+  if (!makesRoutine(prior, content)) {
+    const kept = said(parseSkillFile(prior!).meta, "mode");
     return kept === undefined ? { content } : { content: rewriteFrontmatter(content, { set: { mode: kept } }) };
   }
   const schedule = said(meta, "schedule");
@@ -79,19 +85,20 @@ function withoutNewUrgency(prior: string | undefined, content: string): string |
 const isSkillFile = (path: string, skills: string): boolean => skillSlugOf(path, skills) !== undefined && path.endsWith(`/${SKILL_FILENAME}`);
 
 /**
- * A tool's write of `content` to `path`, as the host keeps it. In a template's setup turn the
- * template's stamp; otherwise the routine rules above. `prior` is read only when it decides something.
+ * A tool's write of `content` to `path`, as the host keeps it, and whether it makes a routine (`born`). In a template's
+ * setup turn the template's stamp; otherwise the routine rules above. `prior` is read only when it decides something.
  */
 export async function skillFileAsWritten(
   write: { path: string; content: string; skills: string; templateSetup?: string },
   prior: () => Promise<string | undefined>
-): Promise<{ content: string; note: string }> {
-  if (!isSkillFile(write.path, write.skills)) return { content: write.content, note: "" };
-  if (write.templateSetup !== undefined) return { content: stampTemplateWrite(write.content, write.templateSetup), note: "" };
-  const meta = parseSkillFile(write.content).meta;
-  if (urgencyOf(meta.urgency) !== "urgent" && (!isRoutine(meta) || said(meta, "mode") !== undefined)) return { content: write.content, note: "" };
-  const kept = routineAsWritten(await prior(), write.content);
-  return { content: kept.content, note: kept.note !== undefined ? `\n\n${kept.note}` : "" };
+): Promise<{ content: string; note: string; born: boolean }> {
+  if (!isSkillFile(write.path, write.skills)) return { content: write.content, note: "", born: false };
+  const meta = parseSkillFile(write.content).meta, routine = isRoutine(meta), urgent = urgencyOf(meta.urgency) === "urgent" && write.templateSetup === undefined;
+  const before = routine || urgent ? await prior() : undefined, born = routine && makesRoutine(before, write.content);
+  if (write.templateSetup !== undefined) return { content: stampTemplateWrite(write.content, write.templateSetup), note: "", born };
+  if (!urgent && (!routine || said(meta, "mode") !== undefined)) return { content: write.content, note: "", born };
+  const kept = routineAsWritten(before, write.content);
+  return { content: kept.content, note: kept.note !== undefined ? `\n\n${kept.note}` : "", born };
 }
 
 /** Just enough of a box to read a skill file and put it back. */
@@ -105,9 +112,9 @@ const read = (box: SkillFiles, path: string): Promise<string | undefined> => box
 /**
  * The same rules for a shell command that looks like it writes skills (`slugs`, as the provenance
  * ledger attributed them). Call before the command runs; the function returned is called after it,
- * puts back any routine file the rules change, and gives what to tell the author.
+ * puts back any routine file the rules change, says which of them it made a routine of (`born`), and gives what to tell the author.
  */
-export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: readonly string[]): Promise<() => Promise<string>> {
+export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: readonly string[], born?: (slug: string) => void): Promise<() => Promise<string>> {
   const paths = slugs.map(slug => `${skills}/${slug}/${SKILL_FILENAME}`);
   const before = await Promise.all(paths.map(path => read(box, path)));
   return async () => {
@@ -116,6 +123,7 @@ export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: r
       const now = await read(box, path);
       if (now === undefined || now === before[index]) continue;
       const kept = routineAsWritten(before[index], now);
+      if (makesRoutine(before[index], now)) born?.(slugs[index]!);
       const put = kept.content === now ? undefined : await box.writeFile(path, kept.content).then(() => undefined, (error: unknown) => (error instanceof Error ? error.message : String(error)));
       if (put !== undefined) notes.push(`The host could not keep ${path} as a new routine should start (${put}): write \`mode: observe\` into it yourself.`);
       else if (kept.note !== undefined) notes.push(kept.note);

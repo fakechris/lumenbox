@@ -871,6 +871,7 @@ export class Orchestrator {
         ? new SkillProvenance(null)
         : (options.skillProvenance ??
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
+    this.skillProvenance.routineBorn = slug => this.scheduler.created(slug); // a routine's count of runs starts where it was made (INV-2689)
     this.hooks =
       options.hooks === null
         ? undefined

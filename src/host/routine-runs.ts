@@ -41,7 +41,7 @@ export interface RoutineReason {
 export interface RunRecord {
   slug: string;
   at: string;
-  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended";
+  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** Which agent ran it. On `started` and `finished`. */
