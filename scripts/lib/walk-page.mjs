@@ -72,6 +72,7 @@ export function needsCount(seen) {
 const RAW = [
   [/\[object [A-Za-z]+\]/, "[object …]"], [/\bundefined\b/, "undefined"], [/\bNaN\b/, "NaN"], [/\{\{|\}\}/, "an unfilled {{placeholder}}"],
   [/\b(?:ui|err|cli|server)\.[a-z][\w-]*\.[\w.-]+/, "a raw message key"], [/\{"[\w-]+":/, "raw JSON"],
+  [/<\/?(?:host_notification|system_reminder)\b/, "the host's markup for the model"],
 ];
 /** Four English words in a row: in the Chinese page, a sentence that was not translated. Names and commands are fewer. */
 const ENGLISH = /\b[A-Za-z][a-z']+(?:[ ,]+[A-Za-z][a-z']+){3,}\b/;

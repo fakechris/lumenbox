@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { workHistoryConversation, workStateConversation } from "../agents/work-attention.ts";
 import { toDisplayEntries } from "../web/transcript.ts";
-import { activeWindow, type HistoryEntry, MAX_SUMMARY_GENERATIONS, type SummaryEntry } from "./compaction.ts";
+import { answerApproval } from "../web/approval-answer.ts";
+import { activeWindow, type HistoryEntry, MAX_SUMMARY_GENERATIONS, summaryEntry, type SummaryEntry } from "./compaction.ts";
+import { PolicyGate } from "./policy.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 import { carriedBy } from "./summary-carry.ts";
 import { TaskStore } from "./tasks.ts";
@@ -158,4 +160,51 @@ test("a conversation compacted to the bound is given one handoff written from th
     },
   });
   try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// An approval a person has not answered is kept by the gate, and its turn has ended (INV-2686): nothing in the
+// transcript holds it. A new stretch replaces what the agent reads of that transcript, so this is what it could lose:
+// the card, the answer's way back to the agent, or the one-time grant spent twice.
+test("an approval waiting when the conversation is given a new stretch still waits after it, can be answered, and the call it allows runs once (INV-2642)", { timeout: 60_000 }, async () => {
+  const dir = tempDir("agentbox-rollover-approval-");
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  let cards = 0, handoffs = 0, asked = false, retried = false;
+  policy.onApprovalRequested = () => { cards += 1; };
+  const command = "echo sent > /home/box/work/sent.txt";
+  const script: Script = ({ system, messages }) => {
+    if (system.startsWith("You write a handoff note to yourself")) { handoffs += 1; return { say: "## Goals\n- write sent.txt once the person allows it\n## Next step\n- wait for the answer" }; }
+    const last = JSON.stringify(messages.at(-1) ?? "");
+    if (last.includes("tool_result")) return { say: retried ? "Written." : "I asked for your approval to write the file." };
+    if (last.includes("Write the sent file") && !asked) { asked = true; return { call: "bash", input: { command } }; }
+    if (last.includes("from the host") && last.includes("NOT executed") && !retried) { retried = true; return { call: "bash", input: { command } }; }
+    return { say: "Working on it." };
+  };
+  const result = await runEpisode({
+    team: [{ name: "Nova", toolPermissions: { tools: { bash: "ask" } } }], says: [], script, policy,
+    drive: async ({ registry, bus, frontId, files, say }) => {
+      await say("Write the sent file.");
+      const [waiting] = policy.pending();
+      assert.ok(waiting && policy.pending().length === 1 && !files.has("/home/box/work/sent.txt"), "the call is held for a person, and the turn that asked has ended");
+
+      // The conversation reaches its bound while the card is on the screen: the summary at its head has been folded as often as one may be.
+      const thread = workHistoryConversation(bus.workAttention!.get(frontId, "main")!, frontId, "main");
+      const length = registry.readTranscript(frontId, thread).length;
+      registry.appendTranscript(frontId, summaryEntry("WORN paraphrase of a paraphrase", length, new Date(), { from: 0, to: length, generation: MAX_SUMMARY_GENERATIONS }), thread);
+      await say("Carry on with the rest while I look at that.");
+      assert.equal(handoffs, 1, "the next turn opened a new stretch");
+      assert.deepEqual([policy.pending().map(item => item.id), cards, files.has("/home/box/work/sent.txt")], [[waiting.id], 1, false], "the same approval still waits, nothing asked again and nothing run");
+
+      // The person answers on the page's path (approval-answer.ts): the grant, and the line that tells the agent.
+      const answered = answerApproval({ policy, parked: () => false, broadcast: () => {}, deliverSystem: (agentId, text, conversation, work) => { bus.deliverSystem(agentId, text, conversation, work); } },
+        { id: waiting.id, allow: true, scope: "once", decider: "user:chris" });
+      assert.equal(answered, true, "the Allow lands");
+      await bus.idle();
+      assert.equal(files.get("/home/box/work/sent.txt"), "sent", "the agent heard the answer in the new stretch and ran the call");
+      const record = registry.readTranscript(frontId, thread) as { kind?: string; blocks?: { type: string; id?: string; tool_use_id?: string; is_error?: boolean; input?: { command?: string } }[] }[];
+      const calls = record.flatMap(entry => entry.blocks ?? []).filter(block => block.type === "tool_use" && block.input?.command === command).map(block => block.id);
+      const ran = record.flatMap(entry => entry.blocks ?? []).filter(block => block.type === "tool_result" && calls.includes(block.tool_use_id) && block.is_error !== true);
+      assert.deepEqual([calls.length, ran.length, cards, policy.pending().length], [2, 1, 1, 0], "asked once and run once: the held call and its one allowed retry, no second card");
+    },
+  });
+  try { assert.equal(retried, true); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });

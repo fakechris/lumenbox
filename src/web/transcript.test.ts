@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
 import { toDisplayEntries } from "./transcript.ts";
+import { messagesOf } from "./client-api/conversations.ts";
 import { questionCallIds } from "./question-inbox.ts";
 import { buildAuditPrompt } from "../host/audit.ts";
 import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
@@ -623,6 +624,20 @@ test("where the host recorded who said a message, that decides; the text's openi
       "a request says where it came from when it was not typed here, and a routine's brief is the request it opened; " +
       "the harness's own cue for a first turn is a quiet row, not a brief somebody wrote (INV-2061)");
     assert.equal(labelled[3]!.background === true, false, "and the hello it asked for is said to the person");
+    // INV-2677: a resume and a goal's continuation are queued the way a routine is, for the person who set them off, and
+    // were drawn as that person's bubble with the host's markup in it. The words are the host's, whoever stands behind them.
+    heard.note("ada", "main", [message("m-resume", { synthetic: true }), message("m-goal", { synthetic: true })], () => false);
+    const notes = toDisplayEntries([
+      { role: "user", text: "<host_notification source=\"pause\">Chris resumed you after about 1 minute; Chris had paused you.</host_notification>", causedBy: ["m-resume"], at },
+      { role: "assistant", text: "Back on it.", at },
+      { role: "user", text: "<host_notification source=\"goal\">\nContinue working toward goal t1 (continuation 2 of at most 5).\n</host_notification>", causedBy: ["m-goal"], at },
+      { role: "assistant", text: "Continuing.", at },
+    ], [], () => undefined, false, id => heard.get("ada", id));
+    assert.deepEqual(notes.map(entry => [entry.kind, (entry as { provenance?: string }).provenance, entry.background === true]),
+      [["trigger", "host", false], ["text", undefined, false], ["trigger", "host", false], ["text", undefined, false]],
+      "the host's note is a quiet row of the host's, never a bubble, and what the agent says after it is still said to the person");
+    assert.deepEqual(messagesOf("c_x", 0, notes, "en").map(built => [built.message.kind, built.message.text]), [["notice", undefined], ["agent", "Back on it."], ["notice", undefined], ["agent", "Continuing."]],
+      "and a phone reads it as a notice with no text, not as something the person sent");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

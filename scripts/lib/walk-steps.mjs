@@ -1627,17 +1627,31 @@ export const STEPS = [
     needs: 1,
   },
   {
-    // Resuming and running again is the scenario's (scenario.test.ts): resuming an agent here draws the host's note as the
-    // person's bubble (INV-2677). Here the routine is switched off, which leaves nothing due, and the agent resumed after.
+    // Resuming and running again is the scenario's (scenario.test.ts). Here the routine is switched off, which leaves
+    // nothing due; the agent is resumed in the step after.
     name: "the routine switched off: nothing is due, and its entry leaves Needs you by itself",
     act: async c => {
       await c.api("/api/schedules/pause", { slug: c.stalled.slug });
       await until(c.page, async () => (await c.stallNow()) === undefined, 45000, 500); // seen at the scheduler's next tick
       c.stallClosed = ((await c.get("/api/exceptions")).groups ?? []).flatMap(group => group.entries).find(entry => entry.skip !== undefined);
       await c.open();
-      await fetch(c.meta.base + "/api/agents/resume", { method: "POST", headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris", "content-type": "application/json" }, body: JSON.stringify({ id: c.meta.agent }) }).catch(() => {});
     },
     expect: async c => want(c.stallClosed?.resolution === "dismissed" && c.stallClosed?.resolvedBy === "host", `the entry was not closed by the host: ${JSON.stringify(c.stallClosed)}`),
     needs: 0,
+  },
+  {
+    // INV-2677: the note the host writes the agent on a resume was drawn as the person's bubble, markup and all. Nobody
+    // typed it: the agent takes it up and answers, and the page shows no bubble for it, live or after a reload.
+    name: "the agent resumed: it takes up the host's note, which is nobody's bubble and shows no markup",
+    act: async c => {
+      const turns = (await c.fetchTurns()).length;
+      await c.api("/api/agents/resume", { id: c.meta.agent });
+      c.resumeTaken = await until(c.page, async () => (await c.fetchTurns()).length > turns, 20000, 250);
+      await c.idle();
+    },
+    // The rules every step is held to say the rest: no bubble that nobody typed, none of the host's markup on the page.
+    expect: async c => want(c.resumeTaken, "the agent did not start on the note it was resumed with"),
+    needs: 0,
+    reload: "after the resume",
   },
 ];
