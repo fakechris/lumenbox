@@ -166,7 +166,7 @@ test("a conversation compacted to the bound is given one handoff written from th
 // transcript holds it. A new stretch replaces what the agent reads of that transcript, so this is what it could lose:
 // the card, the answer's way back to the agent, or the one-time grant spent twice.
 test("an approval waiting when the conversation is given a new stretch still waits after it, can be answered, and the call it allows runs once (INV-2642)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-rollover-approval-"));
+  const dir = tempDir("agentbox-rollover-approval-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let cards = 0, handoffs = 0, asked = false, retried = false;
   policy.onApprovalRequested = () => { cards += 1; };
