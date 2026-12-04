@@ -4,14 +4,16 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { DisplayManager, DisplayOwnershipError, UserInControlError } from "./displays.ts";
 import { NATIVE_SCREEN_INDEX, nativeScreenFor } from "./native-screen.ts";
 import { headlessRefusal } from "./headless.ts";
 import type { ComputerExecutionError } from "../cua/execution.ts";
 import type { HelperRequest, MacScreenPorts } from "../cua/macos-executor.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function screen(options: { onHelper?: (request: HelperRequest) => void } = {}) {
   const sent: HelperRequest[] = [];
@@ -28,7 +30,7 @@ function screen(options: { onHelper?: (request: HelperRequest) => void } = {}) {
   };
   let stop: (() => void) | undefined;
   const native = nativeScreenFor({ headless: true, enabled: true, platform: "darwin", ports, screenshotDelayMs: 0, log: () => {}, onStop: close => { stop = close; } })!;
-  const dir = mkdtempSync(join(tmpdir(), "inv1707-native-screen-"));
+  const dir = tempDir("inv1707-native-screen-");
   const displays = new DisplayManager(() => {}, dir, native.runtime);
   // What boxd's /computer does before every input (main.ts handleComputer).
   const authorize = () => { displays.assertAgentControls(NATIVE_SCREEN_INDEX); };

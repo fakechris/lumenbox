@@ -8,14 +8,17 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentBus } from "../agents/bus.ts";
 import { conversationIdle } from "../agents/conversation-idle.ts";
 import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import { runEpisode, type Script } from "./scenario.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // ── 2026-12-03, the main conversation two routines wore out (INV-2641, docs/117 §3.1) ────────
 //
@@ -62,7 +65,7 @@ test("two routines every 10 and 15 minutes leave the main conversation to its pe
   const { parseSchedule } = await import("./schedule.ts");
   const { routineConversation, SESSION_RUNS, SESSION_ENTRIES } = await import("./routine-session.ts");
   const { AgentRegistry: Registry } = await import("../agents/registry.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-week-"));
+  const dir = tempDir("agentbox-routine-week-");
   const MINUTE = 60_000, start = Date.parse("2026-12-07T00:00:00Z");
   mock.timers.enable({ apis: ["Date"], now: start });
   const every = (spec: string) => { const parsed = parseSchedule(spec); assert.ok("schedule" in parsed); return parsed.schedule; };
@@ -154,7 +157,7 @@ test("two routines every 10 and 15 minutes leave the main conversation to its pe
 test("a routine that reports to a chat runs in its own conversation: the chat is sent every result and its conversation gains nothing (INV-2641)", async () => {
   const { routineConversation } = await import("./routine-session.ts");
   const chat = "feishu:oc_ops", chatConversation = conversationIdFor(chat), session = routineConversation("morning-brief");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-chat-"));
+  const dir = tempDir("agentbox-routine-chat-");
   let briefs = 0;
   const script: Script = ({ messages }) => {
     if (JSON.stringify(messages).includes("[scheduled]")) { briefs += 1; return { say: `Brief ${briefs}: 1) standup at ten 2) the overdue invoice` }; }

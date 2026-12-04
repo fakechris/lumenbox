@@ -1,8 +1,7 @@
 /** Settings → Supervision routes (INV-1528): settings saved without touching the rest of config.json, runs queued, read and stopped, nothing secret returned. */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_SUPERVISION, supervisionFromBody } from "../supervision/config.ts";
@@ -10,8 +9,12 @@ import { appendLine } from "../host/jsonl.ts";
 import { runDir } from "../supervision/queue.ts";
 import { redact, supervisionRoute } from "./supervision-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function setup() {
-  const home = mkdtempSync(join(tmpdir(), "sup-routes-"));
+  const home = tempDir("sup-routes-");
   const configPath = join(home, "config.json");
   writeFileSync(configPath, JSON.stringify({ provider: "minimax", env: { OPENAI_API_KEY: "sk-secret-value-123456789" } }));
   let body: Record<string, unknown> = {};

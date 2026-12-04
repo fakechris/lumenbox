@@ -8,16 +8,19 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PolicyGate } from "./policy.ts";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("at L2 the agent reads the board, keeps its plan as a file and submits it on its own task; a routine file, a shell command and a move of somebody else's task are still refused", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-hand-back-level-"));
+  const dir = tempDir("agentbox-hand-back-level-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let taskId = "", otherId = "";

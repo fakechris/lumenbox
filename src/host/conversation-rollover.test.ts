@@ -4,8 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -13,6 +12,10 @@ import { activeWindow, type HistoryEntry, MAX_SUMMARY_GENERATIONS, summaryEntry,
 import { ConversationRollover, HANDOFF_NOTE_CHARS, recordView, ROLLOVER_RETRY_MS, stretchSpent } from "./conversation-rollover.ts";
 import { routineConversation } from "./routine-session.ts";
 import { historyToMessages } from "./turn.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const at = "2026-12-01T08:00:00.000Z";
 const person = (text: string): HistoryEntry => ({ role: "user", text, at, fromPerson: true });
@@ -32,7 +35,7 @@ function filesUnder(dir: string): Record<string, string> {
 }
 
 function harness(options: { conversation?: string; head?: SummaryEntry; replies?: (string | undefined)[]; during?: () => void } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "rollover-"));
+  const root = tempDir("rollover-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Nova", boxId: registry.box.id });
   const conversation = options.conversation ?? "main";

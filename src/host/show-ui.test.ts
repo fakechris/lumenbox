@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, appendFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   actionText,
@@ -22,6 +21,10 @@ import {
   type SurfaceRecord,
 } from "./show-ui.ts";
 import { dispatchTool, PERSON_FACING_TOOLS, FORK_WITHHELD_TOOLS } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const card = [
   { id: "root", component: "Column", children: ["title", "pick"] },
@@ -81,7 +84,7 @@ test("the action line round-trips, with and without context", () => {
 });
 
 test("the ledger survives a restart, latest line wins, closed stays closed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-surfaces-"));
+  const dir = tempDir("agentbox-surfaces-");
   const path = join(dir, "surfaces.jsonl");
   try {
     const first = new SurfaceLedger(path);

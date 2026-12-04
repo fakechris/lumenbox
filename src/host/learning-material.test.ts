@@ -1,15 +1,18 @@
 /** Learning material (INV-1377): a schema'd directory evaluations write and an improvement turn reads. */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { improvementCue, materialProblem, readMaterial, writeMaterial, type MaterialTask } from "./learning-material.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const task = (over: Partial<MaterialTask>): MaterialTask => ({ id: "t1", source: "skill-eval", input: "make me a weekly report", passed: false, feedback: "should have opened weekly-report", skill: { slug: "weekly-report" }, ...over });
 
 test("material round-trips through the fixed layout, redacted and schema-checked", () => {
-  const dir = mkdtempSync(join(tmpdir(), "material-"));
+  const dir = tempDir("material-");
   try {
     writeMaterial(dir, [task({ output: `token ghp_${"a".repeat(36)}`, tools: ["read_file(/x)"] }), task({ id: "t2", passed: true, feedback: "opened as it should" })]);
     assert.deepEqual(readFileSync(join(dir, "index.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)), [
@@ -26,7 +29,7 @@ test("material round-trips through the fixed layout, redacted and schema-checked
   }
   assert.match(materialProblem({ ...task({}), id: "../x" }) ?? "", /id/);
   assert.match(materialProblem({ ...task({}), feedback: "" }) ?? "", /feedback/);
-  assert.throws(() => writeMaterial(mkdtempSync(join(tmpdir(), "material-bad-")), [task({ input: "" })]), /input is required/);
+  assert.throws(() => writeMaterial(tempDir("material-bad-"), [task({ input: "" })]), /input is required/);
 });
 
 test("the improvement cue carries the skill, its failing tasks as the basis, and passing ones to keep", () => {

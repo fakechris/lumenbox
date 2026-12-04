@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentNotFoundError, AgentRegistry } from "../agents/registry.ts";
 import { MemoryMirror } from "./memory-mirror.ts";
@@ -18,11 +17,15 @@ import { TaskStore } from "./tasks.ts";
 import { UnknownAgentError } from "./task-agents.ts";
 import { TurnLedger } from "./resume.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const MADE_UP = "7c3e91a4-0000-4000-8000-000000000001";
 const note = { at: "2026-11-03T05:13:28.000Z", kind: "pitfall" as const, text: "Check the reviewer first.", source: "pitfall:self-accept-refused" };
 
 function home() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-unknown-agent-"));
+  const root = tempDir("agentbox-unknown-agent-");
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents"));
   return { root, registry, cleanup: () => { delete process.env.AGENTBOX_HOME; rmSync(root, { recursive: true, force: true }); } };

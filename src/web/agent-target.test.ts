@@ -7,9 +7,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { BoxProvisioner } from "../box/provisioner.ts";
@@ -19,6 +18,10 @@ import { catalogMembers } from "../host/catalog-install.ts";
 import { recipeDirFor } from "../host/template.ts";
 import { agentTarget } from "./agent-target.ts";
 import { startWebServer } from "./server.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("nobody named a sandbox: the person's own, else the installation's, else the first that runs — never one that does not", () => {
   const { defaultTargetOf, targetRefusalOf } = agentTarget;
@@ -31,7 +34,7 @@ test("nobody named a sandbox: the person's own, else the installation's, else th
 });
 
 test("the routes that make an agent use the page's rule: their own sandbox by default, a stopped one refused in words, a team template too", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agent-target-"));
+  const home = tempDir("agent-target-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

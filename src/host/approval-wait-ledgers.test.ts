@@ -6,15 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvalsHolding, describeHolding, openTurnsOf, staleApprovals } from "./approval-wait.ts";
 import { PolicyGate } from "./policy.ts";
 import { StepLedger, TurnLedger } from "./resume.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("an old approval whose turn ended neither blocks the agent nor survives the sweep; the parked one blocks and stays", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-approval-wait-"));
+  const root = tempDir("agentbox-approval-wait-");
   try {
     const yesterday = new Date("2026-11-04T02:36:16Z");
     const today = new Date("2026-11-05T12:22:42Z");

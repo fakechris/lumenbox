@@ -9,8 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,6 +17,10 @@ import { AcpService } from "../boxd/acp-service.ts";
 import { type AcpBox, AcpDelegates } from "./acp-delegate.ts";
 import { PendingWork } from "./pending-work.ts";
 import { PolicyGate } from "./policy.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ENGINE = fileURLToPath(new URL("../boxd/testing/fake-acp-engine.mjs", import.meta.url));
 const command = `node ${ENGINE}`;
@@ -49,7 +52,7 @@ function boxOver(acp: AcpService, env: Record<string, string> = {}): AcpBox {
 }
 
 function fixture(options: { commandsNeedingConsent?: string[]; consentWaitMs?: number; cancelGraceMs?: number } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "acp-delegate-"));
+  const dir = tempDir("acp-delegate-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),

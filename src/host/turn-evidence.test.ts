@@ -9,16 +9,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { TurnLedger } from "./resume.ts";
 import { keepFetchedPage, pruneFetched } from "./fetched.ts";
 import { keepToolResult, readKeptSources, referencedKeptPaths, resetKeptPruneClock } from "./results.ts";
 import { checkQuotes } from "./quote-check.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): { path: string; cleanup: () => void } {
-  const path = mkdtempSync(join(tmpdir(), "agentbox-turn-evidence-"));
+  const path = tempDir("agentbox-turn-evidence-");
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }
 

@@ -7,11 +7,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { CommitmentLedger, bindingsOf, describeGaps, matches, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { dedupeKey } from "./memory.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const RETRO = `周报・9/7 ~ 9/13
 
@@ -70,7 +73,7 @@ test("a commitment is held by a card with a due date, an @at routine, or a remin
 });
 
 test("the ledger keeps each run's commitments, and the next run opens with where they stand", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-commitments-"));
+  const dir = tempDir("agentbox-commitments-");
   try {
     const ledger = new CommitmentLedger(join(dir, "commitments.jsonl"));
     assert.equal(priorCommitmentsPrompt(ledger.lastFor("weekly-retro"), []), undefined);
@@ -115,7 +118,7 @@ test("a finished or dropped card does not carry this week's commitment, and a de
 });
 
 test("a commitment keeps the card it was bound to, and one nobody restated is still carried (INV-534)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-commitments-carry-"));
+  const dir = tempDir("agentbox-commitments-carry-");
   try {
     const ledger = new CommitmentLedger(join(dir, "commitments.jsonl"));
     const week1 = [{ text: "send the weekly reminder", due: "2026-09-11" }, { text: "close t12", due: "2026-09-19" }];

@@ -4,8 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { Effects, parseEffects } from "./effects.ts";
 import { Extensions } from "./extensions.ts";
@@ -13,8 +12,12 @@ import { McpManager, VirtualServer, type VirtualToolEntry } from "./mcp.ts";
 import { PendingWork } from "./pending-work.ts";
 import { fingerprintOf, PolicyGate } from "./policy.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function harness(entries: VirtualToolEntry[], clock = { now: new Date("2026-09-29T08:00:00Z") }) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-effects-"));
+  const dir = tempDir("agentbox-effects-");
   const mcp = new McpManager([]);
   mcp.setVirtual(new VirtualServer("ext", entries));
   const policy = new PolicyGate({
@@ -195,7 +198,7 @@ test("a reminder is delivered once when due, and survives a restart; one past a 
 });
 
 test("an extension registers a host-only tool and returns effects; jobDone reaches the runner", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-ext-effects-"));
+  const dir = tempDir("agentbox-ext-effects-");
   try {
     const file = join(dir, "publisher.mjs");
     writeFileSync(

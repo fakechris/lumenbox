@@ -7,13 +7,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { MESSAGES_SCHEMA, Messages, messagesPath } from "./messages.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function ledger(): { messages: Messages; path: string; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-messages-"));
+  const root = tempDir("agentbox-messages-");
   const path = messagesPath(root);
   return { messages: new Messages(path), path, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }

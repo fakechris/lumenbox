@@ -5,16 +5,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchTool } from "./tools.ts";
 import { Vault } from "./vault.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const FAKE = "FAKE-KEY-0123456789abcdef";
 
 function world() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sandbox-secrets-"));
+  const dir = tempDir("agentbox-sandbox-secrets-");
   const audit = join(dir, "vault-audit.jsonl");
   const vault = new Vault(join(dir, "vault.json"), audit);
   const sent: { command: string; env?: Record<string, string>; stdinEnv?: string; background?: boolean }[] = [];

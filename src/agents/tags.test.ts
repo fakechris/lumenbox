@@ -9,10 +9,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { AgentRegistry, normaliseTags, MAX_TAGS } from "./registry.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a team name is one spelling, whatever was typed", () => {
   assert.deepEqual(normaliseTags(["Editorial", "editorial ", " EDITORIAL"]), ["editorial"]);
@@ -26,7 +28,7 @@ test("a team name is one spelling, whatever was typed", () => {
 });
 
 test("an agent is born with teams, keeps them, and can be in several", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tags-"));
+  const root = tempDir("agentbox-tags-");
   try {
     const registry = new AgentRegistry(root);
     const scout = registry.create({ name: "scout", boxId: registry.box.id, tags: ["Content Team"] });
@@ -52,7 +54,7 @@ test("an agent is born with teams, keeps them, and can be in several", () => {
 });
 
 test("renaming a team changes every member at once, or refuses and says why (INV-119)", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tags-rename-"));
+  const root = tempDir("agentbox-tags-rename-");
   try {
     const registry = new AgentRegistry(root);
     const a = registry.create({ name: "a", boxId: registry.box.id, tags: ["media", "ops"] });

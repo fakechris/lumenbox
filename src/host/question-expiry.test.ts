@@ -7,10 +7,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, speakersOf, spokeSince, UNSIGNED } from "./question-expiry.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 
@@ -108,7 +111,7 @@ test("only the person who was asked answers it (INV-533)", () => {
 });
 
 test("an explicitly answered question cannot apply its default after restart before the sweep", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-answered-"));
+  const dir = tempDir("agentbox-answered-");
   try {
     const path = join(dir, "questions.jsonl");
     const first = new QuestionWatch(path);
@@ -122,7 +125,7 @@ test("an explicitly answered question cannot apply its default after restart bef
 });
 
 test("a pending question survives a restart, with its default and its clock (INV-533)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-questions-"));
+  const dir = tempDir("agentbox-questions-");
   try {
     const path = join(dir, "questions.jsonl");
     const first = new QuestionWatch(path);
@@ -144,7 +147,7 @@ test("a pending question survives a restart, with its default and its clock (INV
 });
 
 test("expiry retains the work version that asked, rather than adopting a later user request", () => {
-  const dir=mkdtempSync(join(tmpdir(),"question-work-scope-"));
+  const dir=tempDir("question-work-scope-");
   try {
     const path=join(dir,"questions.jsonl"), work={id:"install",owner:"Mia",conversation:"main",generation:2,epoch:1};
     new QuestionWatch(path).ask({agentId:"Mia",agentName:"Mia",conversation:"main",question:"Which directory?",work,now:T0});

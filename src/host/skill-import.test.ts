@@ -1,14 +1,17 @@
 /** Importing SKILL.md folders (INV-1367): translated into drafts, never installed, refused when unsafe. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { findSkillFolders, importProposal, translateSkill } from "./skill-import.ts";
 import { TeachDrafts } from "./teach-drafts.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tree(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), "skill-import-"));
+  const root = tempDir("skill-import-");
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), content);
@@ -79,7 +82,7 @@ test("unsafe or unreadable imports are refused before a draft exists", () => {
 });
 
 test("a draft's helper files cannot escape the skill or replace SKILL.md", () => {
-  const root = mkdtempSync(join(tmpdir(), "skill-import-paths-"));
+  const root = tempDir("skill-import-paths-");
   try {
     const drafts = new TeachDrafts(root);
     const base = { boxId: "b", agentId: "a", eventsPath: "import:/x", skill: translateSkill(EXPORTED).skill, question: null, source: { kind: "import" as const, from: "/x" } };

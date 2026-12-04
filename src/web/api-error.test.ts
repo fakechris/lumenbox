@@ -7,12 +7,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { createServer as createNetServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apiError, localizedBody } from "./api-error.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const request = (url: string, headers: Record<string, string> = {}) => ({ url, headers }) as unknown as IncomingMessage;
 
@@ -29,7 +32,7 @@ test("a refusal keeps its code and speaks the asker's language: ?lang=, then the
 });
 
 test("Settings speaks the reader's language: prompt parts, connector setup, the catalog, the usage forecast, the shelf and the channels", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-server-words-"));
+  const home = tempDir("agentbox-server-words-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const port = await new Promise<number>((resolve, reject) => {

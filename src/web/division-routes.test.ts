@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -20,13 +19,17 @@ import { TaskStore } from "../host/tasks.ts";
 import { startWebServer } from "./server.ts";
 import { handleForkCancelRoute } from "./fork-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const PORT = await new Promise<number>((resolve, reject) => {
   const probe = createServer().listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port")))); });
 });
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("forks are folded under the thread that started them, ride on their task, and their threads take no message from the page", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-division-routes-"));
+  const home = tempDir("agentbox-division-routes-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -99,7 +102,7 @@ test("forks are folded under the thread that started them, ride on their task, a
 });
 
 test("fork cancel route waits for its child turn to stop before recording cancellation", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-route-"));
+  const root = tempDir("agentbox-fork-cancel-route-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const agent = registry.create({ name: "Ada" });
@@ -140,7 +143,7 @@ test("fork cancel route waits for its child turn to stop before recording cancel
 });
 
 test("an empty JobWatch after restart is not proof of exit; durable worktree is retained", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-restart-"));
+  const root = tempDir("agentbox-fork-cancel-restart-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const agent = registry.create({ name: "Ada" });
@@ -201,7 +204,7 @@ test("an empty JobWatch after restart is not proof of exit; durable worktree is 
 });
 
 test("a lost attached-Box job watch cannot authorize fork worktree cleanup", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-lost-watch-"));
+  const root = tempDir("agentbox-fork-cancel-lost-watch-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const agent = registry.create({ name: "Ada" });
@@ -253,7 +256,7 @@ test("a lost attached-Box job watch cannot authorize fork worktree cleanup", asy
 });
 
 test("an unconfirmed initial job does not skip the post-idle late-adoption sweep", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-late-adoption-"));
+  const root = tempDir("agentbox-fork-cancel-late-adoption-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const agent = registry.create({ name: "Ada" });

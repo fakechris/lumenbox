@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const { logsDir, serverLog } = createRequire(import.meta.url)("../../electron/shell-logs.cjs") as {
   logsDir(env: Record<string, string | undefined>, home: string): string;
@@ -11,7 +14,7 @@ const { logsDir, serverLog } = createRequire(import.meta.url)("../../electron/sh
 };
 
 test("the shell writes its server log where LUMENBOX_LOGS_DIR says, and in ~/Library/Logs/LumenBox when it says nothing (INV-2307)", t => {
-  const root = mkdtempSync(join(tmpdir(), "shell-logs-"));
+  const root = tempDir("shell-logs-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const usual = join(home, "Library", "Logs", "LumenBox");

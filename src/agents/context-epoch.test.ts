@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ContextEpochStore } from "./context-epoch.ts";
 import { AgentRegistry } from "./registry.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "lumenbox-context-"));
+  const root = tempDir("lumenbox-context-");
   const paths = { transcript: join(root, "chat.jsonl"), plan: join(root, "chat.plan.md") };
   return { root, paths, store: new ContextEpochStore(paths), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -82,7 +85,7 @@ test("a crash after prepare completes the same operation on restart", () => {
 });
 
 test("conversation discovery lists an epoch-backed chat once and ignores unrelated jsonl directories", () => {
-  const root = mkdtempSync(join(tmpdir(), "lumenbox-context-list-"));
+  const root = tempDir("lumenbox-context-list-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Nova", boxId: registry.box.id });

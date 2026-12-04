@@ -8,14 +8,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScopeStore } from "./scopes.ts";
 import { Vault } from "./vault.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempStore(): { store: ScopeStore; path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-scopes-"));
+  const dir = tempDir("agentbox-scopes-");
   const path = join(dir, "scopes.json");
   return { store: new ScopeStore(path), path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -39,7 +42,7 @@ test("a scope grants its secrets and narrows its tools; the file is private", ()
 
 test("the vault resolves a secret when the caller's scope grants it, with no direct grant", () => {
   const scopes = tempStore();
-  const vdir = mkdtempSync(join(tmpdir(), "agentbox-scopevault-"));
+  const vdir = tempDir("agentbox-scopevault-");
   try {
     scopes.store.save([{ id: "vendor", name: "Vendor", secretIds: ["VENDOR_KEY"] }]);
     const vault = new Vault(join(vdir, "vault.json"), join(vdir, "audit.jsonl"));

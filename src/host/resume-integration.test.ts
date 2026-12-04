@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
@@ -18,7 +17,7 @@ import { answerApproval } from "../web/approval-answer.ts";
 import { APPROVAL_MAX_AGE_MS, staleApprovals } from "./approval-wait.ts";
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-resume-"));
+  const root = tempDir("agentbox-resume-");
   // The orchestrator opens several ledgers off `agentboxHome()` — the usage log first.
   // Until the hermetic runner refused the default (2026-09-01), these tests appended to
   // the live installation's `usage.jsonl` on every run: a passing test writing into a
@@ -233,6 +232,10 @@ import { StepLedger } from "./resume.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import type { BoxClient } from "../box/client.ts";
 import type Anthropic from "@anthropic-ai/sdk";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function reply(content: Anthropic.ContentBlock[], stop: Anthropic.Message["stop_reason"] = "end_turn"): Anthropic.Message {
   return {

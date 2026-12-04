@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { BoxClient } from "../box/client.ts";
@@ -12,6 +11,10 @@ import { deliverFileTool } from "./deliver-file-tool.ts";
 import { inlineTypeOf, deliverablesDir } from "./task-deliverables.ts";
 import { TaskStore } from "./tasks.ts";
 import type { ToolContext } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const AGENT = "a-ada";
 
@@ -29,7 +32,7 @@ function box(files: Map<string, Buffer>): BoxClient {
 }
 
 function setup(conversation = "main") {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-deliver-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-deliver-"), "tasks.jsonl"));
   const task = tasks.create({ title: "Quarterly report", requester: "p-chris", assigneeId: AGENT, conversation })!;
   tasks.update(task.id, { status: "doing" }, AGENT);
   const files = new Map<string, Buffer>();

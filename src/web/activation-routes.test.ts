@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { admission, joinRequestWords } from "./activation-routes.ts";
 import { type ChannelAdapter, ChannelManager, type InboundMessage, knockRefusal } from "../channels/manager.ts";
@@ -18,6 +17,10 @@ import { holdReason } from "../host/activations.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import type { DirectorySnapshot } from "../host/directory.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** The admission on real stores in a temporary home, with a directory the test rewrites: what a sync finds is `org.listed`. */
 function organisation(home: string, subjects: string[]) {
@@ -75,7 +78,7 @@ function dingtalkOrganisation() {
 }
 
 test("an Admin activates a person or a department and they are on the roster at once, known to the chat, and sign in at that role; anybody else has asked to join, once; a sync ends the sign-in of whoever the directory stopped listing and deletes nothing (INV-2202)", async t => {
-  const home = mkdtempSync(join(tmpdir(), "inv2202-activation-"));
+  const home = tempDir("inv2202-activation-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = "https://org.example";
   let stop: (() => void) | undefined;
@@ -245,7 +248,7 @@ test("an Admin activates a person or a department and they are on the roster at 
 });
 
 test("an activation belongs to the door it was made against, and a request outlives a restart (INV-2202)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2202-source-"));
+  const home = tempDir("inv2202-source-");
   try {
     const path = join(home, "activations.jsonl");
     let incarnation = 1;
@@ -298,7 +301,7 @@ test("a sync that would sign many people out at once is held: nothing changes un
   assert.equal(holdReason({ leaving: 1, standing: 30, listedNow: 0, listedBefore: 60 }), "empty");
   assert.equal(holdReason({ leaving: 0, standing: 30, listedNow: 0, listedBefore: 60 }), undefined, "nobody to sign out: nothing to hold");
 
-  const home = mkdtempSync(join(tmpdir(), "inv2202-brake-"));
+  const home = tempDir("inv2202-brake-");
   try {
     // Thirty people let in by activation, thirty more the directory only lists.
     const active = Array.from({ length: 30 }, (_, index) => `a${String(index + 1).padStart(2, "0")}`), others = Array.from({ length: 30 }, (_, index) => `o${index}`);
@@ -369,7 +372,7 @@ test("a sync that would sign many people out at once is held: nothing changes un
 });
 
 test("leaving ends the sign-in the directory gave and what was made from it; a person with another way in keeps their role and it (INV-2202)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2202-leave-"));
+  const home = tempDir("inv2202-leave-");
   try {
     const { org, principals, activations, tokens, epochs, source, door } = organisation(home, ["bob", "cat", "dan", "eve"]);
     principals.save([{ id: "p-ana", name: "Ana", role: "admin", identities: ["web:ana"] }]);
@@ -407,7 +410,7 @@ test("leaving ends the sign-in the directory gave and what was made from it; a p
 // INV-2221 (docs/109 §2 step c). Somebody the directory lists who is not on the roster wrote to the bot and was held as a knock in
 // memory: lost at a restart, and a second list beside the requests a sign-in makes. Wired here as the server wires it.
 test("a direct message from somebody the directory lists is one request that outlives a restart, and approving it is an activation; an outsider makes none; with no directory the door knocks as before (INV-2221)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-request-"));
+  const home = tempDir("inv2221-request-");
   try {
     const path = join(home, "activations.jsonl");
     const principals = new Principals(join(home, "principals.json"));

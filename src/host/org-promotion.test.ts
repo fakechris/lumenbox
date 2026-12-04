@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -21,10 +20,14 @@ import { receiptId } from "./receipts.ts";
 import type { Task } from "./tasks.ts";
 import { dispatchTool } from "./tools.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const NOW = new Date("2026-11-07T12:00:00.000Z");
 
 function fixture(mode: InstallationMode = "organisation") {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-org-promotion-"));
+  const root = tempDir("agentbox-org-promotion-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents"));

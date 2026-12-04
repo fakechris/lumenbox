@@ -8,12 +8,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CapabilityLedger, capabilityHash } from "./mcp-capabilities.ts";
 import { CONNECTOR_DOORS, connectorSatisfied, doorServers, expandEnv, mergeServers, pinnedPackage } from "./mcp-connectors.ts";
 import { McpManager, RemoteMcpServer } from "./mcp.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ENV = {
   NOTION_API_KEY: "ntn_test",
@@ -113,7 +116,7 @@ test("the capability hash sees the tool set, not its order or its key order", ()
 });
 
 test("the ledger writes a line when a server's tools change and nothing when they do not (INV-813)", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-mcp-ledger-"));
+  const home = tempDir("agentbox-mcp-ledger-");
   const path = join(home, "mcp-capabilities.jsonl");
   const lines: string[] = [];
   try {
@@ -216,7 +219,7 @@ test("a remote server lists its tools and calls one, carrying the session and th
 
 test("a started server lands in the ledger, and a changed tools/list after a restart adds a line (INV-813)", async () => {
   const remote = await withRemoteMcp();
-  const home = mkdtempSync(join(tmpdir(), "agentbox-mcp-ledger-live-"));
+  const home = tempDir("agentbox-mcp-ledger-live-");
   const path = join(home, "mcp-capabilities.jsonl");
   try {
     const ledger = new CapabilityLedger(path);

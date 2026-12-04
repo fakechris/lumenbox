@@ -4,10 +4,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Roots, headlessRefusal, parseRepositories, rootsFrom } from "./headless.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("repositories come from JSON in the environment; anything malformed is no restriction", () => {
   assert.deepEqual(parseRepositories(undefined), []);
@@ -18,7 +21,7 @@ test("repositories come from JSON in the environment; anything malformed is no r
 });
 
 test("inside an rw root is fine, inside an ro root refuses writes, outside refuses everything, a symlink out is outside", () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-roots-")));
+  const dir = realpathSync(tempDir("agentbox-roots-"));
   try {
     const rw = join(dir, "proj");
     const ro = join(dir, "docs");
@@ -52,7 +55,7 @@ test("a headless box refuses the desktop routes with a sentence and serves the r
 });
 
 test("the app's daemon reads its roots from a file and sees a change on the next call; an unreadable or empty file is the work directory alone, never unrestricted", () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-roots-file-")));
+  const dir = realpathSync(tempDir("agentbox-roots-file-"));
   try {
     const work = join(dir, "work"), ada = join(dir, "ada"), file = join(dir, "roots.json");
     for (const d of [work, ada]) mkdirSync(d);

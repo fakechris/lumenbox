@@ -5,16 +5,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { attentionFor, isDecision } from "./attention.ts";
 import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUrgentEvent, retryException, type RetryDeps } from "./exceptions.ts";
 import type { NamedStall } from "./routine-stall.ts";
 import { noteDelivery } from "../web/exception-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(taskOf?: (agentId: string, conversation: string) => string | undefined) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-exceptions-"));
+  const dir = tempDir("agentbox-exceptions-");
   let clock = new Date("2026-11-07T09:00:00Z");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock, ...(taskOf !== undefined ? { taskOf } : {}) });
   return { dir, ledger, advance: (ms: number) => { clock = new Date(clock.getTime() + ms); }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -261,7 +264,7 @@ test("a routine's skipped windows are one entry whatever stood in the way of eac
 });
 
 test("an urgent event is one entry for its routine that only a person closes: a later good run of the routine leaves it, a second event counts on it (INV-2643)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-exceptions-urgent-"));
+  const dir = tempDir("agentbox-exceptions-urgent-");
   try {
     const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
     const event = { agentId: "ada", source: "webhook", routine: { slug: "disk-alert" } };

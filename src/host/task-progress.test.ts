@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
 import { newPursuit } from "./goal-mode.ts";
@@ -13,6 +12,10 @@ import { taskRecord } from "../web/mcp-record.ts";
 import { taskBoardRecord } from "../web/task-board-record.ts";
 import { admitProgressMessage, selectedProgressBinding } from "./progress-admission.ts";
 import type { InboundMessage } from "../agents/bus.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function setup(path: string | null = null, goal = true) {
   const tasks = new TaskStore(path);
@@ -74,7 +77,7 @@ test("old revisions, late files, paused work and closed physical grants cannot o
 });
 
 test("durable admission orders cannot reactivate an older root after a crash; reserved gaps do not replace current work", () => {
-  const dir = mkdtempSync(join(tmpdir(), "task-progress-order-")), path = join(dir, "tasks.jsonl");
+  const dir = tempDir("task-progress-order-"), path = join(dir, "tasks.jsonl");
   try {
     const { tasks, task } = setup(path, false);
     const a = tasks.progress.reserve(task.id, "work-a", "new")!, b = tasks.progress.reserve(task.id, "work-b", "new")!;
@@ -111,7 +114,7 @@ test("producer snapshots survive context loss, page their versions and keep over
 });
 
 test("progress commits fail before acknowledgement and compaction bounds repeated snapshots", () => {
-  const dir = mkdtempSync(join(tmpdir(), "task-progress-storage-")), path = join(dir, "tasks.jsonl");
+  const dir = tempDir("task-progress-storage-"), path = join(dir, "tasks.jsonl");
   try {
     const { tasks, task, open } = setup(path), context = open();
     const initial = report(tasks, context, Array.from({ length: 1000 }, (_, n) => ({ id: "object-" + n, state: "succeeded", version: "v1" })), { total: null });

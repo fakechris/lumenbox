@@ -5,15 +5,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
 import { JobService } from "./job-service.ts";
 import { JobLimitError, jobLimitsFrom } from "./job-limits.ts";
 import { runShell } from "./shell-service.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function service(limits = { perAgent: 2, memoryBytes: 64 * 1024 * 1024 }) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-job-limits-"));
+  const dir = tempDir("agentbox-job-limits-");
   const jobs = new JobService(dir, limits);
   const start = (actor: string | undefined, command = "sleep 30") => jobs.start({ command, nice: 0, scrubbedEnv: process.env, ...(actor !== undefined ? { actor } : {}) });
   const cleanup = async () => {

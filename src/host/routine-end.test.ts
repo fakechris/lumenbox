@@ -4,8 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ExceptionLedger, noteRoutineEnded } from "./exceptions.ts";
@@ -13,6 +12,10 @@ import { type NamedEnd, endReached } from "./routine-end.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { type Scheduled, Scheduler } from "./schedule.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const file = (lines: string) => `---\nname: Nightly check\ndescription: Use when the nightly check is due.\n${lines}\n---\nLook, and say what changed.\n`;
 /** A skill file as the scheduler is handed it: the real parse and the real reading into a routine. */
@@ -71,7 +74,7 @@ test("until a day means through that day in the routine's own zone; until an ins
 });
 
 test("a routine with until runs through its last day and not after: the end is one line on its run list, said once, and survives a restart", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-end-"));
+  const dir = tempDir("agentbox-routine-end-");
   try {
     const nightly = routine('schedule: "0 22 * * *"\ntimezone: UTC\nuntil: 2026-12-09\ndeliver: feishu:oc_ops');
     const w = host(dir, () => [nightly]);
@@ -101,7 +104,7 @@ test("a routine with until runs through its last day and not after: the end is o
 });
 
 test("max_runs counts timed runs — not one by hand, not an observed window — and the routine ends after the last of them", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-end-"));
+  const dir = tempDir("agentbox-routine-end-");
   try {
     const counted = routine('schedule: "0 22 * * *"\ntimezone: UTC\nmax_runs: 3');
     const w = host(dir, () => [counted]);
@@ -121,7 +124,7 @@ test("max_runs counts timed runs — not one by hand, not an observed window —
 });
 
 test("a routine that is for a task ends when the task is done or dropped, with the task named as the reason; an unknown or live task ends nothing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-end-"));
+  const dir = tempDir("agentbox-routine-end-");
   try {
     const tasks = new Map<string, string>();
     const w = host(dir, () => [routine('schedule: "0 22 * * *"\ntimezone: UTC\nfor: t12')], { tasks });
@@ -136,7 +139,7 @@ test("a routine that is for a task ends when the task is done or dropped, with t
 });
 
 test("an ended routine is one closed line on the exception list — never open, never counted on a failed run's entry", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-end-"));
+  const dir = tempDir("agentbox-routine-end-");
   try {
     const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
     const failed = ledger.failed({ kind: "routine", agent: "ada", subject: "nightly-check", reason: "the run failed" });

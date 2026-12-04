@@ -4,16 +4,19 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { ensureHomeAgent, type MemberAgentDeps } from "./member-agent.ts";
 import { Principals } from "./principals.ts";
 import { TEMPLATE_FORMAT } from "./template.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a member's home agent is the organisation's template when one is set and reads, else the assistant; made once, in their own box only", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2220-member-agent-"));
+  const home = tempDir("inv2220-member-agent-");
   try {
     const registry = new AgentRegistry(join(home, "agents")), principals = new Principals(join(home, "principals.json"));
     principals.save(["ana", "bob", "cat"].map(id => ({ id, name: id, role: "driver" as const, identities: [`ding:${id}`] })));

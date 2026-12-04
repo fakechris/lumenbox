@@ -4,6 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JOB_WATCH_CAP_MS, JobWatch, jobEndedNote, mergedEndsNote, stopAndConfirmJob, type JobWatchBox } from "./job-watch.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fakeBox(script: { running: boolean; exit_code?: number; tail?: string }[]): JobWatchBox & { killed: string[]; waits: number } {
   const box = {
     killed: [] as string[],
@@ -156,7 +160,7 @@ test("the wake a job's end owes is written down as the watch begins and outlives
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { PendingWork } = await import("./pending-work.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-job-wake-"));
+  const dir = tempDir("agentbox-job-wake-");
   try {
     const path = join(dir, "pending-work.jsonl");
     const owed = () => new PendingWork(path).open().filter(row => row.kind === "job-wake").map(row => String(row.data?.jobId));

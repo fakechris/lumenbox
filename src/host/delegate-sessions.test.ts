@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CAPSULE_RUN_CEILING, DelegateSessions } from "./delegate-sessions.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("an engine thread is resumed while nothing that defines it changed, and rotated with a reason when something did", () => {
   const sessions = new DelegateSessions(null);
   const base = { agentId: "a", conversation: "main", preset: "claude", cwd: "/home/box/work/repo", model: "m1" };
@@ -43,7 +47,7 @@ test("a thread the engine could not resume is not offered again, and the next ru
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-capsules-"));
+  const dir = tempDir("agentbox-capsules-");
   try {
     const path = join(dir, "delegate-sessions.json");
     const base = { agentId: "a", conversation: "main", preset: "claude", cwd: "/home/box/work/repo", model: "m1" };

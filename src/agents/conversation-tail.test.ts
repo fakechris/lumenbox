@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lastReply } from "./conversation-tail.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a conversation's last reply is the agent's last plain answer, not its steps, the host's note or the person's words", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tail-"));
+  const dir = tempDir("tail-");
   try {
     const path = join(dir, "c.jsonl"), padding = "x".repeat(40_000);
     writeFileSync(path, [

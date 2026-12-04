@@ -5,8 +5,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -15,6 +14,10 @@ import { parseCorpusFile, taskProblem } from "../evals/corpus.ts";
 import { heldValues } from "./audit-export.ts";
 import { type Candidate, cmdEval, collectCandidates, confirmedTask } from "./eval-candidates.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const TOKEN = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
 const ADDRESS = "42 Wallaby Way, Sydney";
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -22,7 +25,7 @@ const RANGE = { from: "2026-11-01T00:00:00Z", to: "2026-11-30T00:00:00Z" };
 
 /** Synthetic throughout: no line here was ever said by anyone. */
 function home(): { root: string; registry: AgentRegistry; ada: string } {
-  const root = mkdtempSync(join(tmpdir(), "inv820-candidates-"));
+  const root = tempDir("inv820-candidates-");
   const registry = new AgentRegistry(join(root, "agents"));
   const tokenFile = join(root, "other.token");
   writeFileSync(tokenFile, "tok\n");

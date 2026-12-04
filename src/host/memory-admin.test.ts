@@ -7,14 +7,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
 import { MemoryAdmin, memoryView, versionOf } from "./memory-admin.ts";
 import { conversationSource, dedupe, recall, renderMemoryFiles, sourceCovers } from "./memory.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const at = (n: number) => `2026-09-${String(n).padStart(2, "0")}T00:00:00.000Z`;
 
@@ -36,7 +39,7 @@ test("the view keeps withdrawn lines, marked, and a re-record after a retraction
 });
 
 test("withdraw and edit are appends with a version check; a stale version is refused with the current line; recall and the mirror follow", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-admin-"));
+  const root = tempDir("agentbox-memory-admin-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const tokenFile = join(root, "tok");
@@ -101,7 +104,7 @@ test("withdraw and edit are appends with a version check; a stale version is ref
 });
 
 test("withdrawing a source disables every derivative, survives restart, and rejects late re-import", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-source-"));
+  const root = tempDir("agentbox-memory-source-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada", boxId: registry.box.id }).id;
@@ -141,7 +144,7 @@ test("withdrawing a source disables every derivative, survives restart, and reje
 });
 
 test("memory refuses a credential at every door, names only its kind, and still lets a leaked line be withdrawn (INV-740)", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-credential-"));
+  const root = tempDir("agentbox-memory-credential-");
   // Built, not written out, so this file never holds a string the scanner would flag.
   const key = `sk-${"a1B2c3D4e5".repeat(3)}`;
   try {
@@ -181,7 +184,7 @@ test("memory refuses a credential at every door, names only its kind, and still 
 });
 
 test("withdrawing a whole conversation disables what it taught, says why, and refuses late writes from it (INV-894)", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-conversation-"));
+  const root = tempDir("agentbox-memory-conversation-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada", boxId: registry.box.id }).id;

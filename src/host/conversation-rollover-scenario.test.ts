@@ -4,8 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { workHistoryConversation, workStateConversation } from "../agents/work-attention.ts";
@@ -14,6 +13,10 @@ import { activeWindow, type HistoryEntry, MAX_SUMMARY_GENERATIONS, type SummaryE
 import { runEpisode, type Script } from "./scenario.ts";
 import { carriedBy } from "./summary-carry.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // ── 2026-12-03, the main conversation that was compacted 71 times (INV-2642, docs/117 §3.2) ────────
 //
@@ -28,7 +31,7 @@ const QUESTION = "Which quarter's figures should the outline use?";
 const ROW = "continued from a handoff the host wrote";
 
 test("a conversation compacted to the bound is given one handoff written from the record, and its todos, checkpoints, plan, waiting work and open question are where they were (INV-2642)", { timeout: 120_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-rollover-"));
+  const dir = tempDir("agentbox-rollover-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const at = "2026-12-01T08:00:00.000Z";
   // A long stretch of work between two things the person says: tool rounds, the bulk of any long record.

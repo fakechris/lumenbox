@@ -6,13 +6,16 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PolicyGate, type PolicyLimits } from "./policy.ts";
 import { RuleStore } from "./rules.ts";
 import { agentRulesFor, groupOf, orgFloor, parseToolPermissions, permissionFor, type ToolPermissions } from "./tool-permissions.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a tool's setting is its own chip, else its group's default, else allow; the talking tools are never asked", () => {
   const permissions: ToolPermissions = { groups: { desk: "ask", web: "ask" }, tools: { read_file: "allow", Delegate: "ask" } };
@@ -46,7 +49,7 @@ test("a body's toolPermissions is checked by name, not quietly dropped", () => {
 });
 
 function world(limits: Partial<PolicyLimits> = {}, rules: Record<string, string> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-toolperm-"));
+  const dir = tempDir("agentbox-toolperm-");
   const rulesDir = join(dir, "rules");
   mkdirSync(rulesDir);
   for (const [name, content] of Object.entries(rules)) writeFileSync(join(rulesDir, `${name}.md`), content);

@@ -6,13 +6,16 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createWriteStream, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { InboundMessage } from "./manager.ts";
 import { type Peer, parseTailmsgRecordConfig, TailmsgDoor, tailmsgIdentity } from "./tailmsg.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SELF = "dev-server.example.ts.net";
 const PEER = "bot-box.example.ts.net";
@@ -50,7 +53,7 @@ async function listen(server: Server): Promise<number> {
 }
 
 test("the door: health, refusals in order, admission, dedupe, wake, the agent's view, files, the reply", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "tailmsg-door-"));
+  const dir = tempDir("tailmsg-door-");
   const logs: string[] = [];
   const delivered: InboundMessage[] = [];
   const sent: { host: string; port: number; body: Record<string, unknown>; connectTo: string | undefined }[] = [];
@@ -239,7 +242,7 @@ function downloadFrom(url: string, to: string, max: number, port: number): Promi
 }
 
 test("tailscale is down: the door logs it, stays closed, and probe says why", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "tailmsg-down-"));
+  const dir = tempDir("tailmsg-down-");
   const logs: string[] = [];
   const door = new TailmsgDoor("tailmsg", { allow: [] }, { self: async () => undefined, whois: async () => undefined, agentKnown: () => false, dir, log: line => logs.push(line) });
   try {

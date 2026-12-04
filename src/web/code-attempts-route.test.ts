@@ -4,17 +4,20 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { CODE_ATTEMPT_LIMITS } from "./code-attempts.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PORT = 7987;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("past the limit of wrong codes, the login refuses with 429 before comparing — even a live code", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-code-attempts-"));
+  const home = tempDir("agentbox-code-attempts-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

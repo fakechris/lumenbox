@@ -5,8 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   capRefusal,
@@ -27,8 +26,12 @@ import {
 } from "./standing.ts";
 import { standingRoot } from "./box-paths.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function scratch(): { dir: string; done: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-standing-"));
+  const dir = tempDir("agentbox-standing-");
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

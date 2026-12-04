@@ -9,11 +9,14 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { HttpKubeApi, inClusterCredentials, kubeconfigCredentials, KubernetesError, parseMinimalYaml } from "./kube-client.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("PVC adoption preserves the bound spec across repeated allocations, while creation honors the requested class", async t => {
   for (const storageClassName of [undefined, "fast"]) {
@@ -96,7 +99,7 @@ users:
 `;
 
 function withKubeconfig(text: string, fn: (path: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-kubeconfig-"));
+  const dir = tempDir("agentbox-kubeconfig-");
   try {
     const path = join(dir, "config");
     writeFileSync(path, text);
@@ -227,7 +230,7 @@ test("an in-cluster token is re-read every time it is asked for, because it rota
   // Kubernetes rotates ServiceAccount tokens (BoundServiceAccountTokenVolume, hourly by default)
   // and rewrites the file underneath the process; a token read once at startup is a 401 an hour
   // in, with nothing pointing at the cause.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sa-"));
+  const dir = tempDir("agentbox-sa-");
   try {
     writeFileSync(join(dir, "token"), "tok-one\n");
     writeFileSync(join(dir, "ca.crt"), "FAKE-CA");
@@ -271,7 +274,7 @@ test("certificate paths resolve against the kubeconfig's own directory, not cwd"
   // kubectl resolves relative certificate-authority / client-certificate / client-key paths
   // against the config file's directory; resolving against process.cwd() would load whichever
   // files the working directory happened to hold.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-kubeconfig-"));
+  const dir = tempDir("agentbox-kubeconfig-");
   try {
     writeFileSync(join(dir, "ca.pem"), "CA-BY-PATH");
     writeFileSync(join(dir, "client.pem"), "CERT-BY-PATH");

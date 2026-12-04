@@ -5,8 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "../host/orchestrator.ts";
@@ -16,8 +15,12 @@ import { fakeModel } from "../host/testing/fake-model.ts";
 import type { TaskRecord } from "./mcp-record.ts";
 import { mcpServerTools } from "./mcp-tools.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("assign_task: a turn that only answers in prose leaves its reply on the task, cut at the cap and scrubbed, for task_status to read", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mcp-task-reply-"));
+  const root = tempDir("mcp-task-reply-");
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {

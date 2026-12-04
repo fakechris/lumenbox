@@ -1,14 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { BootstrapAdmins } from "./bootstrap.ts";
 import { editionEvidence, ensureOwner, holdsSeveralPeople, openRoster, OWNER_ID, PersonalInstallationOnly } from "./installation.ts";
 import { Principals, soleAdmin } from "./principals.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(): { home: string; path: string; codePath: string } {
-  const home = mkdtempSync(join(tmpdir(), "installation-"));
+  const home = tempDir("installation-");
   return { home, path: join(home, "principals.json"), codePath: join(home, "bootstrap-code") };
 }
 

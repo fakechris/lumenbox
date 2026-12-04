@@ -31,11 +31,14 @@ import {
 import { EMPTY_REPLY_NOTE, NO_UPGRADE_WAITING, UPGRADE_IS_ADMIN_CALL, viewerOnly } from "./strings.ts";
 import { CHAT_COMMANDS, renderHelp } from "./commands.ts";
 import { roomFactsOf } from "./dingtalk-room.ts";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PolicyGate } from "../host/policy.ts";
 import { answerFromChat } from "../web/approval-answer.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function testAdapter(): ChannelAdapter & {
   inject: (message: InboundMessage) => Promise<string | undefined>;
@@ -582,7 +585,7 @@ test("an approval notice reaches whoever last drove the agent from a channel, an
  * (an installation whose roster is empty); `telegram:stranger` may not drive.
  */
 function chatApprovals() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-chat-approval-"));
+  const dir = tempDir("agentbox-chat-approval-");
   const path = join(dir, "policy.jsonl");
   const limits = { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["bash"], approvalRequiredCommands: [] };
   const gate = new PolicyGate({ path, limits, spentSince: () => 0 });

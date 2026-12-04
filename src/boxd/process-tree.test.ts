@@ -2,11 +2,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { JobService } from "./job-service.ts";
 import { readProcessTable, treeOf } from "./process-tree.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("the tree is everything under the job, and only groups led from inside it are signalled", () => {
   // 100 = the job's shell (its own group); 101 = `timeout`, which made group 101; 102 = the scan under it;
@@ -37,7 +39,7 @@ function alive(pid: number): boolean {
 }
 
 test("killing a job stops a scan `timeout` moved into its own group", { skip: linux ? false : "needs /proc (Linux; CI runs it)" }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-jobs-tree-"));
+  const dir = tempDir("agentbox-jobs-tree-");
   const jobs = new JobService(dir);
   try {
     const started = jobs.start({ command: "timeout 60 sleep 617; echo after", nice: 0, scrubbedEnv: process.env });

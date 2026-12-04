@@ -10,18 +10,21 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus, type BusEvent } from "./bus.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { AgentRegistry } from "./registry.ts";
 import { WorkAttention } from "./work-attention.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 interface Ran { conversation: string; texts: string[]; aborted: boolean }
 
 function world() {
-  const dir = mkdtempSync(join(tmpdir(), "side-work-"));
+  const dir = tempDir("side-work-");
   const registry = new AgentRegistry(join(dir, "agents"));
   const mia = registry.create({ name: "Mia" }), bob = registry.create({ name: "Bob" });
   const focus = new WorkAttention();

@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { conversationIdFor } from "../agents/registry.ts";
 import type { ChannelAdapter } from "./manager.ts";
@@ -9,8 +8,12 @@ import { recording, SentLedger } from "./sent-ledger.ts";
 import { withSent } from "../web/sent-in-thread.ts";
 import type { DisplayEntry } from "../web/transcript.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a door leaves a line for what it sent and none for what failed; the thread gains only what it did not already say", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "sent-"));
+  const dir = tempDir("sent-");
   try {
     let clock = Date.parse("2026-11-13T00:00:00Z");
     const ledger = new SentLedger(dir, () => {}, () => { clock += 60_000; return new Date(clock); }, text => text.replaceAll("sk-held-1", "[held]"));

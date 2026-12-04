@@ -2,9 +2,12 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { pkceChallenge, clientAssertion, OAuthError } from "./oauth.ts";
 import { loadOrCreateIdentity } from "./identity.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 describe("PKCE", () => {
   test("generates a verifier and challenge of the right shape", async () => {
@@ -27,7 +30,7 @@ describe("PKCE", () => {
 
 describe("clientAssertion", () => {
   test("produces a JWT with the right claims", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "poppy-oauth-"));
+    const dir = tempDir("poppy-oauth-");
     try {
       const identity = await loadOrCreateIdentity(dir, "https://test.example");
       const jwt = await clientAssertion(identity, "https://auth.company.com/token");

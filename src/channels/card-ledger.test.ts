@@ -10,13 +10,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, appendFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CardLedger, type CardRecord } from "./card-ledger.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempPath(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-cards-"));
+  const dir = tempDir("agentbox-cards-");
   return { path: join(dir, "cards.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

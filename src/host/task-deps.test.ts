@@ -11,9 +11,12 @@ import { planCards } from "./plan-cards.ts";
 import { BlockerError, blockerProblem, dependencyLine, dependencyView, openBlockers, parseBlockers, watchDependencies } from "./task-deps.ts";
 import { describeTask, TaskStore } from "./tasks.ts";
 import { readHandoff } from "./tools.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T0 = new Date("2026-11-07T09:00:00Z");
 
@@ -108,7 +111,7 @@ test("the card's view: each blocker with its status, and the live tasks waiting 
 });
 
 test("an Orchestrate plan from a turn working a task: one card per item, the task waits on them, the plan's result is the wake", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-plan-cards-"));
+  const dir = tempDir("agentbox-plan-cards-");
   try {
     const { tasks, woken } = board();
     tasks.create({ title: "Survey the vendors", requester: "p", assigneeId: "ada", conversation: "main" });

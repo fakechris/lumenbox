@@ -1,12 +1,15 @@
 import { claimAccountOf } from "./claim-account.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
 import { MAX_VERIFY_REJECTIONS, VERIFIER_TOOLS, goalCommand, newPursuit, parseGoalVerdict, type ChecklistItem, type GoalMarker } from "./goal-mode.ts";
 import { GoalGate, commandIsConfirmed, manifestHashOf, verifierConversation, type GoalGateDeps } from "./goal-gate.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const CHECKLIST: ChecklistItem[] = [
   { id: "c1", text: "report exists", check: { kind: "artifact", path: "/home/box/work/q3.md" } },
@@ -19,7 +22,7 @@ const REPORT_PASS = "Status: complete\nIntegrity: clean\nContract audit: aligned
 const REPORT_FAIL = "Status: incomplete\nIntegrity: clean\nContract audit: aligned\nItem c1: proven — q3.md exists\nItem c2: contradicted — exit 1: 3 errors\nItem c3: unverified\nItem c4: incomplete — section 3 is a stub\nNext action: fix the three lint errors and finish section 3";
 
 function harness(over: Partial<GoalGateDeps> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-goal-gate-"));
+  const dir = tempDir("agentbox-goal-gate-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let manifest = new Map<string, string>([["/home/box/work/q3.md", "aaa"]]);
   let todos: { status: string; text: string }[] = [];

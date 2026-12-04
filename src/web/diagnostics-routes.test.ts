@@ -2,10 +2,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, openSync, readSync, closeSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, openSync, readSync, closeSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { diagnosticsRoute, heapSnapshot, type DiagnosticsDeps } from "./diagnostics-routes.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const CGROUP = "3957321728\n---lumenbox-section---\n4294967296\n---lumenbox-section---\nlow 0\nhigh 0\nmax 4206248\noom 1916\noom_kill 26\n---lumenbox-section---\nusage_usec 36134327605\nuser_usec 30000000000\nnr_throttled 12\n---lumenbox-section---\n";
 
@@ -31,7 +34,7 @@ test("only an admin reads it; anyone else is refused before anything is measured
   assert.equal(measured, false);
   assert.deepEqual(await diagnosticsRoute("POST /api/diagnostics/heap-snapshot", deps({ refusedAdmin: () => true })), { status: 0, body: null });
   // A snapshot holds every secret the process holds: who took one is written first, and none is taken when it cannot be (INV-2313).
-  const home = mkdtempSync(join(tmpdir(), "agentbox-diag-unwritten-"));
+  const home = tempDir("agentbox-diag-unwritten-");
   try {
     const unwritten = await diagnosticsRoute("POST /api/diagnostics/heap-snapshot", deps({ home, record: () => { throw new Error("disk full"); } }));
     assert.deepEqual([unwritten!.status, (unwritten!.body as { code: string }).code], [503, "admin-ledger-failed"]);
@@ -60,7 +63,7 @@ test("a box that is down or missing is said, not thrown", async () => {
 });
 
 test("a heap snapshot is written under <home>/diagnostics in the format DevTools loads, and says how to remove it", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-diag-"));
+  const home = tempDir("agentbox-diag-");
   try {
     const written = heapSnapshot(home, new Date("2026-11-04T08:00:00.000Z"));
     assert.equal(written.path, join(home, "diagnostics", "2026-11-04T08-00-00-000Z.heapsnapshot"));

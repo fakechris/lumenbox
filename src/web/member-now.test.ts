@@ -1,8 +1,7 @@
 /** A member's row line is the step it marks as doing, while a turn runs and the list is fresh (INV-1926). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, utimesSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus } from "../agents/bus.ts";
@@ -10,8 +9,12 @@ import { ConversationState } from "../host/conversation-state.ts";
 import { AgentFacts } from "./agent-facts.ts";
 import { memberNow, NOW_FRESH_MS } from "./member-now.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("the row's line follows the member's own list as it moves, and goes when the turn ends or the list goes stale", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-member-now-"));
+  const home = tempDir("agentbox-member-now-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   try {

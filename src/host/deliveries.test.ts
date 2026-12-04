@@ -9,10 +9,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, appendFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Deliveries, deliveriesPath } from "./deliveries.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const entry = (id: string) => ({
   id,
@@ -24,7 +27,7 @@ const entry = (id: string) => ({
 });
 
 test("what was owed survives the process that owed it", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-deliveries-"));
+  const home = tempDir("lumen-deliveries-");
   try {
     const path = deliveriesPath(home);
     const first = new Deliveries(path);
@@ -51,7 +54,7 @@ test("what was owed survives the process that owed it", () => {
 });
 
 test("a half-written last line is skipped, since a crash is why this file exists", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-deliveries-"));
+  const home = tempDir("lumen-deliveries-");
   try {
     const path = deliveriesPath(home);
     const store = new Deliveries(path);
@@ -67,7 +70,7 @@ test("a half-written last line is skipped, since a crash is why this file exists
 });
 
 test("the file is a queue, not a history, and does not grow for ever", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-deliveries-"));
+  const home = tempDir("lumen-deliveries-");
   try {
     const path = deliveriesPath(home);
     const store = new Deliveries(path);
@@ -93,7 +96,7 @@ test("the file is a queue, not a history, and does not grow for ever", () => {
 test("crash, then namespace replacement: recovery produces a reported dead letter", () => {
   // The docs/22 §7 item 2 named test. An answer earned under tenant A must not be
   // delivered through whatever now occupies the `feishu` door.
-  const home = mkdtempSync(join(tmpdir(), "lumen-deliveries-"));
+  const home = tempDir("lumen-deliveries-");
   try {
     const path = deliveriesPath(home);
     // The process that dies: owes one answer, stamped with the world it saw.
@@ -121,7 +124,7 @@ test("crash, then namespace replacement: recovery produces a reported dead lette
 });
 
 test("an answer owed under the current incarnation is still owed", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-deliveries-"));
+  const home = tempDir("lumen-deliveries-");
   try {
     const path = deliveriesPath(home);
     new Deliveries(path).open({ ...entry("current"), incarnation: 1 });

@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { DisplayManager } from "./displays.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("an idle managed empty desktop becomes dormant and a new demand starts a new incarnation", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "desktop-resource-"));
+  const dir = tempDir("desktop-resource-");
   let now = 0, starts = 0, stops = 0;
   const manager = new DisplayManager(() => {}, dir, {
     now: () => now, idleMs: 100,
@@ -29,7 +31,7 @@ test("an idle managed empty desktop becomes dormant and a new demand starts a ne
 });
 
 function fixture(options: { adopted?: boolean; idleMs?: number; failStop?: boolean; retryStop?: boolean } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "desktop-resource-"));
+  const dir = tempDir("desktop-resource-");
   let now = 0, stops = 0;
   let beforeStop: (() => Promise<void>) | undefined;
   const manager = new DisplayManager(() => {}, dir, {
@@ -196,7 +198,7 @@ test("late reclamation never stops the next controller generation", async () => 
 });
 
 test("legacy adopted infrastructure is inspected afresh but an unknown workload blocks release", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "desktop-reclaim-"));
+  const dir = tempDir("desktop-reclaim-");
   let workload = true, stops = 0;
   const manager = new DisplayManager(() => {}, dir, {
     now: Date.now, idleMs: 0, adopted: () => true,
@@ -217,7 +219,7 @@ test("legacy adopted infrastructure is inspected afresh but an unknown workload 
 });
 
 test("a revoked desktop can recover from partial stop only through a fresh complete proof", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "desktop-reclaim-partial-"));
+  const dir = tempDir("desktop-reclaim-partial-");
   let inspections = 0, attempts = 0;
   const manager = new DisplayManager(() => {}, dir, {
     now: Date.now, idleMs: 100, adopted: () => false,
@@ -240,7 +242,7 @@ test("a revoked desktop can recover from partial stop only through a fresh compl
 });
 
 test("current-boot revocation replay reconciles a persisted tombstone for cleanup after restart", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "desktop-reclaim-restart-"));
+  const dir = tempDir("desktop-reclaim-restart-");
   let stops = 0;
   const runtime = {
     now: Date.now, idleMs: 100, adopted: () => true,
@@ -266,7 +268,7 @@ test("current-boot revocation replay reconciles a persisted tombstone for cleanu
 
 test("an unsuccessful reinspection never clears the partial-stop safety fence", async () => {
   for (const failure of ["throw", "workload", "stop-refused"] as const) {
-    const dir = mkdtempSync(join(tmpdir(), "desktop-reclaim-fence-"));
+    const dir = tempDir("desktop-reclaim-fence-");
     let partial = false;
     const manager = new DisplayManager(() => {}, dir, {
       now: Date.now, idleMs: 100, adopted: () => false,

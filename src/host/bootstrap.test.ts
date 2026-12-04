@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { BootstrapAdmins } from "./bootstrap.ts";
 import { Principals } from "./principals.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("bootstrap is single-use, atomic with the first admin, private on disk and restart-safe", async () => {
-  const home = mkdtempSync(join(tmpdir(), "bootstrap-"));
+  const home = tempDir("bootstrap-");
   try {
     const path = join(home, "principals.json"), codePath = join(home, "bootstrap-code");
     const bootstrap = new BootstrapAdmins(path, codePath);
@@ -34,7 +37,7 @@ test("bootstrap is single-use, atomic with the first admin, private on disk and 
 });
 
 test("nonempty and corrupt rosters cannot issue bootstrap, expired codes cannot elevate", () => {
-  const home = mkdtempSync(join(tmpdir(), "bootstrap-"));
+  const home = tempDir("bootstrap-");
   try {
     const path = join(home, "principals.json"), codePath = join(home, "bootstrap-code");
     const bootstrap = new BootstrapAdmins(path, codePath);
@@ -57,7 +60,7 @@ test("independent processes race for bootstrap with exactly one winner", async (
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
   const run = promisify(execFile);
-  const home = mkdtempSync(join(tmpdir(), "bootstrap-process-"));
+  const home = tempDir("bootstrap-process-");
   try {
     const path = join(home, "principals.json"), codePath = join(home, "bootstrap-code");
     new BootstrapAdmins(path, codePath).ensure();
@@ -72,7 +75,7 @@ test("independent processes race for bootstrap with exactly one winner", async (
 test("a crashed lock holder cannot strand bootstrap after restart", async () => {
   const { spawn } = await import("node:child_process");
   const { once } = await import("node:events");
-  const home = mkdtempSync(join(tmpdir(), "bootstrap-crash-"));
+  const home = tempDir("bootstrap-crash-");
   try {
     const path = join(home, "principals.json"), codePath = join(home, "bootstrap-code");
     new BootstrapAdmins(path, codePath).ensure();

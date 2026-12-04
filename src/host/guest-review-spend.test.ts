@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -20,12 +19,16 @@ import { resolveProvider } from "./provider.ts";
 import type { SpendLimits, SpendRow } from "./spend-limits.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const reply = (text: string): Anthropic.Message =>
   ({ id: "m", type: "message", role: "assistant", model: "fake", content: [{ type: "text", text, citations: null }], stop_reason: "end_turn", stop_sequence: null,
     usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as Anthropic.Message;
 
 test("a guest answer reviewed during a member turn is a guest usage row on the guest turn, noted against the agent's spend, and never an eval case; the member's review is unchanged", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-guest-review-"));
+  const dir = tempDir("agentbox-guest-review-");
   const saved = { home: process.env.AGENTBOX_HOME, review: process.env.AGENTBOX_ANSWER_REVIEW };
   process.env.AGENTBOX_HOME = dir;
   process.env.AGENTBOX_ANSWER_REVIEW = "shadow";

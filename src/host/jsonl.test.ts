@@ -9,13 +9,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendLine } from "./jsonl.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tmp(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-jsonl-"));
+  const dir = tempDir("agentbox-jsonl-");
   return { path: join(dir, "log.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

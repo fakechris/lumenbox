@@ -10,8 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -29,6 +28,10 @@ import { ORG_SKILLS_LEDGER, OrgSkills, publishRefusal } from "./org-skills.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
 import { loadSkills, type OrgSkillRoot, parseSkillFile, renderSkills, type Skill, SKILL_INDEX_CHARS } from "./skills.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ROOT = orgSkillsDir(undefined);
 const skillText = (name: string, description: string, body = "Do the thing.") => `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
@@ -81,7 +84,7 @@ function message(content: Anthropic.ContentBlock[], stopReason: Anthropic.Messag
 }
 
 test("published once: two boxes' agents list it and read it; an update and a withdrawal reach both; a box that was down gets it when it connects; a change from inside is refused and written over", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-org-skills-"));
+  const home = tempDir("agentbox-org-skills-");
   process.env.AGENTBOX_HOME = home;
   process.env.ANTHROPIC_API_KEY = "test-key";
   try {
@@ -195,7 +198,7 @@ test("published once: two boxes' agents list it and read it; an update and a wit
 });
 
 test("what is refused at publish: a credential, a routine, an agent's own scope, a description past the limit; and a personal installation has no library and no directory", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-org-skills-"));
+  const home = tempDir("agentbox-org-skills-");
   try {
     let mode: InstallationMode = "organisation";
     const library = new OrgSkills(home, { mode: () => mode, held: () => new Map([["DWS_APP_SECRET", "a-value-the-vault-holds-1234"]]) });
@@ -306,7 +309,7 @@ function helloSkill(): Record<string, string> {
 }
 
 test("a required skill's install and sign-in run only after the box's person agrees to those exact lines: asked once, a no remembered, a routine cannot agree, changed lines ask again; then owed until done, kept by an image update; engines read it through a link they cannot write", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-org-skills-"));
+  const home = tempDir("agentbox-org-skills-");
   try {
     const dir = join(home, "box");
     mkdirSync(join(dir, "skills", "own-notes"), { recursive: true });
@@ -459,7 +462,7 @@ test("what a set-up may not leave out, and what an Admin is warned of: an instal
 });
 
 test("three hundred boxes: an unchanged library costs each box one small request a sweep, and a dead or slow box holds up nobody", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-org-skills-"));
+  const home = tempDir("agentbox-org-skills-");
   try {
     const library = new OrgSkills(home, { mode: () => "organisation" });
     library.publish("hello-tool", helloSkill(), "p-admin", "upload");

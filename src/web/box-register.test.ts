@@ -7,17 +7,20 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { writeSixIdentities } from "../host/testing/six-identities.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PORT = 7933;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("connect code → register → listed with a state; replay 409; reconnect idempotent; revoke refuses and is honest", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-box-register-"));
+  const home = tempDir("agentbox-box-register-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   // A personal installation: an organisation takes no box by a code (INV-1697; node-enrol.test.ts).
@@ -90,7 +93,7 @@ test("connect code → register → listed with a state; replay 409; reconnect i
 // the same roster is an organisation and takes none (INV-1697, docs/96 §8 Q3).
 test("desktop with no installation field takes a connection code; a server with the same roster refuses it", async () => {
   for (const desktop of [true, false]) {
-    const home = mkdtempSync(join(tmpdir(), "inv1697-six-"));
+    const home = tempDir("inv1697-six-");
     const previous = process.env.AGENTBOX_HOME;
     process.env.AGENTBOX_HOME = home;
     writeSixIdentities(home, { ledgers: false, boxes: false });

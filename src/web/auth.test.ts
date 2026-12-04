@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { gatewayTrust, publicKeyText, signIdentity } from "./gateway-identity.ts";
@@ -21,6 +20,10 @@ COOKIE_NAME, authorize, parseCookies,
   refusalToDrive,
 } from "./auth.ts";
 import { isLoopbackHost as isLoopback } from "../egress/loopback.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const TOKEN = "s3cret-token-value";
 
@@ -191,7 +194,7 @@ test("a published installation refuses plain HTTP unless somebody says only this
   // docs/10 S-2 said "use TLS" for months, which is the kind of advice that is read after
   // the incident. A person's session is a person's work, and anybody on the path has it.
   const { startWebServer } = await import("./server.ts");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-https-"));
+  const home = tempDir("agentbox-https-");
   const previous = { home: process.env.AGENTBOX_HOME, url: process.env.AGENTBOX_PUBLIC_URL, insecure: process.env.AGENTBOX_INSECURE, exposure: process.env.AGENTBOX_EXPOSURE };
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_PUBLIC_URL;
@@ -232,7 +235,7 @@ test("a published installation refuses plain HTTP unless somebody says only this
 
 test("a published web server keeps member sessions across restarts without logging its operator token (INV-2045, INV-2046)", async t => {
   const { startWebServer } = await import("./server.ts");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-session-restart-"));
+  const home = tempDir("agentbox-session-restart-");
   // An organisation's server as it is deployed: every interface, HTTPS in front, so private (INV-2204). The operator's calls below are the CLI's, from the server itself.
   const set = { AGENTBOX_HOME: home, AGENTBOX_INSECURE: undefined, AGENTBOX_EXPOSURE: undefined, AGENTBOX_UI_TOKEN: undefined, AGENTBOX_NO_TOKEN: undefined, AGENTBOX_PUBLIC_URL: "https://box.example.test" };
   const previous = Object.fromEntries(Object.keys(set).map(key => [key, process.env[key]]));

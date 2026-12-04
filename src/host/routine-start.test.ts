@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearPause, writePause } from "../agents/pause.ts";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -16,6 +15,10 @@ import { Orchestrator } from "./orchestrator.ts";
 import { routineConversation } from "./routine-session.ts";
 import { heartbeatSlug, standingDir } from "./standing.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const person = (id: string) => ({ id, fromId: "user", fromName: "Chris", principalId: "chris", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
 
@@ -26,7 +29,7 @@ async function finished(host: Orchestrator, slug: string) {
 }
 
 test("an auto routine's Run now is a real turn; with the chat held it is refused, skipped or failed with why, never a 0-second Done (INV-2036)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "routine-start-")), previous = process.env.AGENTBOX_HOME;
+  const dir = tempDir("routine-start-"), previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = dir;
   try {
     const registry = new AgentRegistry(join(dir, "agents")), mia = registry.create({ name: "Mia" });
@@ -94,7 +97,7 @@ test("an auto routine's Run now is a real turn; with the chat held it is refused
 });
 
 test("a routine's result and tokens are its own turn's: a neighbouring chat that times out meanwhile neither fails it nor bills it (INV-2153)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "routine-own-turn-")), previous = process.env.AGENTBOX_HOME;
+  const dir = tempDir("routine-own-turn-"), previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = dir;
   try {
     const registry = new AgentRegistry(join(dir, "agents")), mia = registry.create({ name: "Mia" });
@@ -137,7 +140,7 @@ test("a routine's result and tokens are its own turn's: a neighbouring chat that
 // each in the ledger. One pause notice went out and nothing else: nobody could see that the routines had stopped.
 test("an agent paused through sixteen windows is one entry on the exception list and under Needs you; a run starting closes it and is told what it missed (INV-2646)", async () => {
   const { mock } = await import("node:test");
-  const dir = mkdtempSync(join(tmpdir(), "routine-stall-")), previous = process.env.AGENTBOX_HOME;
+  const dir = tempDir("routine-stall-"), previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = dir;
   let clock = Date.parse("2026-12-03T04:00:00Z");
   mock.timers.enable({ apis: ["Date"], now: clock });

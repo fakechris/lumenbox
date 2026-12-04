@@ -302,7 +302,7 @@ test("during a template setup turn a routine the bot writes starts paused and sa
 });
 
 test("a memory kept during a template setup turn is sourced to the template and is about nobody", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tpl-mem-"));
+  const root = tempDir("agentbox-tpl-mem-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const vera = registry.create({ name: "Vera" });
@@ -333,7 +333,7 @@ test("a memory kept during a template setup turn is sourced to the template and 
 });
 
 test("PackTemplate packs from the live files and stages a version the bot cannot publish", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tpl-pack-"));
+  const root = tempDir("agentbox-tpl-pack-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada", title: "转写", avatarColor: "brown" });
@@ -415,7 +415,7 @@ test("a reviewer that has checked nothing this turn cannot accept a task", async
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-review-gate-"));
+  const dir = tempDir("agentbox-review-gate-");
   try {
     const tasks = new TaskStore(join(dir, "tasks.jsonl"));
     tasks.create({ title: "Ship it", requester: "web", assigneeId: "ada", reviewerId: "bob" });
@@ -475,7 +475,7 @@ test("a skill that names the host's ledgers is not written, and a reviewer's acc
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-checked-"));
+  const dir = tempDir("agentbox-checked-");
   try {
     const tasks = new TaskStore(join(dir, "tasks.jsonl"));
     tasks.create({ title: "Ship it", requester: "web", assigneeId: "ada", reviewerId: "bob" });
@@ -985,6 +985,10 @@ import { mkdtempSync as mkLearn, rmSync as rmLearn } from "node:fs";
 import { tmpdir as tmpLearn } from "node:os";
 import { join as joinLearn } from "node:path";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a learning is kept under its host and shown the next time the site is opened", async () => {
   const dir = mkLearn(joinLearn(tmpLearn(), "agentbox-tool-learnings-"));
   try {
@@ -1081,7 +1085,7 @@ test("an assignee reads current task details through Tasks without searching hos
 
 test("Tasks prefers a same-name teammate over the caller and preserves explicit self IDs", async () => {
   const { TaskStore } = await import("./tasks.ts");
-  const root = mkdtempSync(join(tmpdir(), "agentbox-task-assignee-"));
+  const root = tempDir("agentbox-task-assignee-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const agent = registry.create({ name: "Ada" }), teammate = registry.create({ name: "Ada" });
@@ -1129,7 +1133,7 @@ test("WebFetch keeps the whole page on the host and ends its result with a point
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { readFrontmatter } = await import("./fetched.ts");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webfetch-"));
+  const home = tempDir("agentbox-webfetch-");
   try {
     const long = "word ".repeat(12_000);
     const context = {

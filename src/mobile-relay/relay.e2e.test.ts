@@ -22,6 +22,10 @@ import {
   toBase64Url,
 } from "./index.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** Paired phones in memory: what the connector needs of a store. The installation's is the client API's device store (src/web/phone-relay.ts). */
 function memoryStore(): PairedDeviceStore & { list(): PairedDeviceRecord[]; revoke(deviceId: string): boolean } {
   const devices = new Map<string, PairedDeviceRecord>();
@@ -55,7 +59,7 @@ function memoryStore(): PairedDeviceStore & { list(): PairedDeviceRecord[]; revo
 }
 
 test("End-to-end: #fragment QR pairing, Noise_IK reconnect, concurrent /api/v1 + flow-controlled download without blocking POST /stop, VNC-ro stream, and single-device revocation", async () => {
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "lumenbox-relay-e2e-"));
+  const tmpHome = tempDir("lumenbox-relay-e2e-");
   const relay = await startRelayServer(0, "127.0.0.1");
 
   try {
@@ -265,7 +269,7 @@ test("End-to-end: #fragment QR pairing, Noise_IK reconnect, concurrent /api/v1 +
 });
 
 test("Direct LAN/tailnet candidate is preferred when reachable and falls back to relay when unreachable; relay defends XFF and low-order keys", async () => {
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "lumenbox-direct-e2e-"));
+  const tmpHome = tempDir("lumenbox-direct-e2e-");
   const relay = await startRelayServer(0, "127.0.0.1");
 
   try {

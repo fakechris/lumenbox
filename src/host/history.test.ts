@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import {
@@ -26,6 +25,10 @@ import {
   renderHistoryBlock,
   outOfViewCount,
 } from "./history.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const said = (text: string, role: "user" | "assistant" = "user") => ({
   role,
@@ -219,7 +222,7 @@ test("when no entry holds every word, the ones holding the most come back, best 
 });
 
 test("an anchor survives a restart and a late write into an older version", async () => {
-  const root = mkdtempSync(join(tmpdir(), "history-anchor-"));
+  const root = tempDir("history-anchor-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Nova", boxId: registry.box.id });

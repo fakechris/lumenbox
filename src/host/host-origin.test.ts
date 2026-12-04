@@ -16,8 +16,7 @@ import { evidenceDigest } from "./review-dispatch.ts";
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { InboundMessage } from "../agents/bus.ts";
@@ -26,6 +25,10 @@ import { buildTurnPrompt, firstRunCue } from "./prompt.ts";
 import { reviewInputFor } from "./turn.ts";
 import { triggerPrompt } from "./schedule.ts";
 import { fakeModel, type ModelCapture } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const person = { fromId: "user", fromName: "user", text: "please tidy the report", id: "p", priority: false, receivedAt: "" } as InboundMessage;
 const audit = { ...person, id: "a", text: 'Audit task t1290: "fix the import", which Bob claims is done.', synthetic: true, origin: "host:audit" } as InboundMessage;
@@ -68,7 +71,7 @@ test("the model is told who is asking; a person's words and a text with its own 
 });
 
 test("scenario: an admitted audit is answered in its own host context; the person retains their conversation", async () => {
-  const root = mkdtempSync(join(tmpdir(), "host-origin-"));
+  const root = tempDir("host-origin-");
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
@@ -122,7 +125,7 @@ test("scenario: an admitted audit is answered in its own host context; the perso
 });
 
 test("capturing an admitted message time does not skip interruption of eligible background work", async () => {
-  const root = mkdtempSync(join(tmpdir(), "host-admission-time-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("host-admission-time-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   let orchestrator: Orchestrator | undefined;
   let agentId = "";
@@ -167,7 +170,7 @@ test("capturing an admitted message time does not skip interruption of eligible 
 });
 
 test("a turn the host opened through prompt() is not the person's, whoever set it off; a cue still owes that person an answer (INV-829)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "host-opened-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("host-opened-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents")), mia = registry.create({ name: "Mia" }), tasks = new TaskStore(null);
@@ -196,7 +199,7 @@ test("a turn the host opened through prompt() is not the person's, whoever set i
 });
 
 for (const requiredTool of ["bash", "browser_snapshot", "RunOnHost", "UseMcpTool"]) test("a default agent retains blocked user work: " + requiredTool, async () => {
-  const root = mkdtempSync(join(tmpdir(),"attention-default-tools-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("attention-default-tools-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root,"agents")), mia = registry.create({name:"Mia"});
@@ -216,7 +219,7 @@ for (const requiredTool of ["bash", "browser_snapshot", "RunOnHost", "UseMcpTool
 
 
 test("a progress question retains an active goal; a genuine goal pause releases its execution custody", async () => {
-  const root = mkdtempSync(join(tmpdir(), "attention-goal-status-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("attention-goal-status-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents")), mia = registry.create({ name: "Mia" }), tasks = new TaskStore(null);
@@ -234,7 +237,7 @@ test("a progress question retains an active goal; a genuine goal pause releases 
 
 
 test("submitting the current task during a tool round preserves the final user report", async () => {
-  const root = mkdtempSync(join(tmpdir(),"attention-final-report-")), previousHome=process.env.AGENTBOX_HOME;
+  const root = tempDir("attention-final-report-"), previousHome=process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME=root;
   try {
     const registry=new AgentRegistry(join(root,"agents")), mia=registry.create({name:"Mia"}), tasks=new TaskStore(null);
@@ -252,7 +255,7 @@ test("submitting the current task during a tool round preserves the final user r
 });
 
 test("adding a reviewer after submission still permits that reviewer's explicit check request", async () => {
-  const root = mkdtempSync(join(tmpdir(), "late-reviewer-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("late-reviewer-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents")), worker = registry.create({ name: "Worker" }), reviewer = registry.create({ name: "Reviewer" });
@@ -276,7 +279,7 @@ test("adding a reviewer after submission still permits that reviewer's explicit 
 
 
 test("restart retires new and legacy result checks; neither recovery queue nor missing scope can downgrade them to ordinary work", async () => {
-  const root = mkdtempSync(join(tmpdir(), "check-restart-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("check-restart-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents")), worker = registry.create({ name: "Worker" }), reviewer = registry.create({ name: "Checker" });

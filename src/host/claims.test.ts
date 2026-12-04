@@ -9,13 +9,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLAIM_TTL_MS, Claims, claimKey, heldElsewhere } from "./claims.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function path(): { file: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-claims-"));
+  const dir = tempDir("agentbox-claims-");
   return { file: join(dir, "claims.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

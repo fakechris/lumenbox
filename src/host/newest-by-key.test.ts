@@ -1,11 +1,14 @@
 /** The People list's "last active" reads only what the logs gained since the last request, and agrees with a whole read (INV-2082). */
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newestByKey } from "./newest-by-key.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** What a whole read says: the oracle the incremental one must agree with. */
 function whole(path: string): Map<string, string> {
@@ -22,7 +25,7 @@ function whole(path: string): Map<string, string> {
 const line = (identity: string, receivedAt: string) => `${JSON.stringify({ identity, receivedAt, text: "héllo — 你好" })}\n`;
 
 test("appends, a line caught half-written, a rewrite and a removal all read as a whole read would", () => {
-  const dir = mkdtempSync(join(tmpdir(), "newest-"));
+  const dir = tempDir("newest-");
   try {
     const path = join(dir, "messages.jsonl");
     const read = () => new Map(newestByKey(path, "identity", "receivedAt"));

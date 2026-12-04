@@ -12,7 +12,7 @@ import { NetworkEventLog, filterEvents, summariseEvents } from "./events.ts";
 const at = (h: number) => `2026-09-11T${String(h).padStart(2, "0")}:00:00.000Z`;
 
 test("events are queried by box and time range, newest first, refusals on request", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-netevents-"));
+  const dir = tempDir("agentbox-netevents-");
   try {
     const log = new NetworkEventLog(join(dir, "network-events.jsonl"));
     assert.deepEqual(log.query(), { events: [], total: 0 }, "no file is no events");
@@ -55,8 +55,12 @@ test("the summary says per box what was allowed, what was refused, and which hos
 import { egressDeniedBlock } from "./events.ts";
 import type { NetworkEvent } from "./relay.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("events are queried by agent, turn and tool call, and a line written before attribution reads as unattributed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-netevents-"));
+  const dir = tempDir("agentbox-netevents-");
   try {
     const path = join(dir, "network-events.jsonl");
     const log = new NetworkEventLog(path);
@@ -101,7 +105,7 @@ test("the event file rotates once past its cap, keeping one previous generation 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { NetworkEventLog } = await import("./events.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-network-events-"));
+  const dir = tempDir("agentbox-network-events-");
   try {
     const path = join(dir, "network-events.jsonl");
     const log = new NetworkEventLog(path, 400);

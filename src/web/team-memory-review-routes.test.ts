@@ -2,8 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { forTeamTier } from "../host/team-memory-review.ts";
@@ -11,8 +10,12 @@ import { dedupe } from "../host/memory.ts";
 import { mayEnterBox } from "../box/membership.ts";
 import { teamMemoryReviewRoute } from "./team-memory-review-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("admin only; the switch saves; what waits is listed with its writer; a decision makes it live", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-team-review-routes-"));
+  const home = tempDir("agentbox-team-review-routes-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   try {

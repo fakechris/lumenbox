@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createReadStream, createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createReadStream, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createGunzip, createGzip } from "node:zlib";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -17,13 +16,17 @@ import { readTar, sha256, tarEnd, tarHeader, tarPadding } from "./audit-package.
 import { exportOrganisation, type OrganisationManifest } from "./org-audit-export.ts";
 import { verifyAuditPackage } from "./audit-verify.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const SECRET = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
 const PASSWORD = "hunter2-very-long-password";
 const PRIVATE = "the quarterly numbers Ada told her agent";
 const line = (o: unknown) => `${JSON.stringify(o)}\n`;
 
 function installation() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-org-audit-"));
+  const root = tempDir("agentbox-org-audit-");
   const registry = new AgentRegistry(join(root, "agents"));
   writeFileSync(join(root, "grok.token"), "tok\n");
   const grok = registry.attachBox(attachedBox({ name: "grok", baseUrl: "http://127.0.0.1:13370/", tokenFile: join(root, "grok.token") }));

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { InboundMessage } from "../agents/admitted-message.ts";
@@ -10,6 +9,10 @@ import type { OutboundPurpose } from "./outbound.ts";
 import { Outbox } from "./outbox.ts";
 import { answeringPerson, quietChatDoor, type QueuedMessage, QuietQueue, quietSettings, quietVerdict, waitsForQuiet } from "./quiet-delivery.ts";
 import { lastPersonMessage } from "./routine-idle.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const MINUTE = 60_000;
 const at = (minutes: number) => Date.parse("2026-11-20T09:00:00Z") + minutes * MINUTE;
@@ -62,7 +65,7 @@ function room(dir: string, clock: { at: number }) {
 }
 
 test("held while a person is in the conversation, delivered in order once it is quiet; what the member and the host say in between does not restart the wait (INV-1928)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-")), clock = { at: at(0) };
+  const dir = tempDir("agentbox-quiet-"), clock = { at: at(0) };
   try {
     const { heard, queue, sent, push, hears } = room(dir, clock);
     assert.equal((await push("Before anybody wrote.")).delivered, true);
@@ -96,7 +99,7 @@ test("held while a person is in the conversation, delivered in order once it is 
 });
 
 test("a conversation that never goes quiet does not keep a message for ever: at the cap it is delivered, and one queued later waits for its own (INV-1928)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-")), clock = { at: at(0) };
+  const dir = tempDir("agentbox-quiet-"), clock = { at: at(0) };
   try {
     const { queue, sent, open, push, hears } = room(dir, clock);
     const asked = hears("user");
@@ -125,7 +128,7 @@ test("a conversation that never goes quiet does not keep a message for ever: at 
 });
 
 test("a queued message survives a restart and is delivered once — also when the process stopped after the send and before the queue wrote it down (INV-1928)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-")), clock = { at: at(0) };
+  const dir = tempDir("agentbox-quiet-"), clock = { at: at(0) };
   try {
     const before = room(dir, clock);
     before.hears("user");
@@ -167,7 +170,7 @@ test("a queued message survives a restart and is delivered once — also when th
 });
 
 test("a member takes back a waiting message of its own, or puts new words in its place where it stood; nobody else's (INV-1928)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-")), clock = { at: at(0) };
+  const dir = tempDir("agentbox-quiet-"), clock = { at: at(0) };
   try {
     const { queue, sent, push, hears } = room(dir, clock);
     hears("user");

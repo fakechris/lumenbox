@@ -9,8 +9,7 @@
 import { test } from "node:test";
 import { SUPERSEDED } from "./event-urgency.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   describeSchedule,
@@ -24,6 +23,10 @@ import {
   type Scheduled,
 } from "./schedule.ts";
 import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function scheduleOf(text: string) {
   const result = parseSchedule(text);
@@ -339,7 +342,7 @@ test("a window already fired is not fired again after a restart", async () => {
   // in the current minute fired again, and every @every schedule became immediately due. A box that
   // restarts often ran its automations far more often than they said — and an unattended automation
   // firing twice is a duplicate side effect nobody watched.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sched-"));
+  const dir = tempDir("agentbox-sched-");
   const path = join(dir, "schedules.jsonl");
   try {
     const daily: Scheduled = {
@@ -379,7 +382,7 @@ test("a window already fired is not fired again after a restart", async () => {
 });
 
 test("an interval schedule does not become due again just because the box restarted", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sched-"));
+  const dir = tempDir("agentbox-sched-");
   const path = join(dir, "schedules.jsonl");
   try {
     const every30: Scheduled = {
@@ -417,7 +420,7 @@ test("an interval schedule does not become due again just because the box restar
 });
 
 test("a run interrupted by a restart is reported, not resumed and not repeated", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sched-"));
+  const dir = tempDir("agentbox-sched-");
   const path = join(dir, "schedules.jsonl");
   try {
     const skill: Scheduled = {
@@ -472,7 +475,7 @@ test("a run interrupted by a restart is reported, not resumed and not repeated",
 });
 
 test("a torn history line turns off one record, not every automation", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sched-"));
+  const dir = tempDir("agentbox-sched-");
   const path = join(dir, "schedules.jsonl");
   try {
     writeFileSync(path, '{"slug":"poll","at":"2026-08-20T09:00:00.000Z","event":"start');
@@ -875,7 +878,7 @@ test("observe mode records what would have run and runs nothing; off is never ev
 });
 
 test("the ledger's finished line carries the run's result when the runner says it (INV-1404)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "sched-result-"));
+  const dir = tempDir("sched-result-");
   try {
     const path = join(dir, "schedules.jsonl");
     const scheduler = new Scheduler({
@@ -896,7 +899,7 @@ test("the ledger's finished line carries the run's result when the runner says i
 });
 
 test("nobody writing pauses a due routine across a restart; turning it on by hand buys a fresh week; no record of anyone is not idleness (INV-741)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-idle-"));
+  const dir = tempDir("agentbox-idle-");
   try {
     const path = join(dir, "schedules.jsonl");
     const DAY = 86_400_000;
@@ -961,7 +964,7 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
 
 // INV-2036 review: a caller waiting on a webhook whose turn never started was told {ok:true} with no text.
 test("a waiting webhook whose turn never started is told it did not run, and three of them do not pause it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "webhook-unstarted-"));
+  const dir = tempDir("webhook-unstarted-");
   try {
     let started = false;
     const hook = { slug: "intake", name: "Intake", path: "/p", webhook: true };
@@ -995,7 +998,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
 // 2026-12-03: an agent paused at its spend line had 32 windows of two routines skipped in four hours, then every
 // window skipped all afternoon behind a card nobody could answer. Each skip was a line in the ledger; nobody was told.
 test("the windows a routine did not run are one stall: counted across a restart, told once per cause, ended by a run that is told what it missed (INV-2646)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-stall-"));
+  const dir = tempDir("agentbox-stall-");
   try {
     const path = join(dir, "schedules.jsonl");
     let clock = Date.parse("2026-12-03T04:00:00Z");
@@ -1095,7 +1098,7 @@ test("a run overlapping its own next window once is not a stall; twice running i
 });
 
 test("windows that passed while the host was not running are written down once at its first tick, counted in the stall, and not replayed (INV-2646)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-host-down-"));
+  const dir = tempDir("agentbox-host-down-");
   try {
     const path = join(dir, "schedules.jsonl");
     let clock = Date.parse("2026-12-01T09:00:00Z");
@@ -1146,7 +1149,7 @@ test("windows that passed while the host was not running are written down once a
 // INV-2643. A second alert to a routine that was still handling the first was refused as "already running", and a
 // routine an urgent event stopped was written down as having failed: three alerts and the monitor was paused.
 test("an urgent call to a routine that is still running takes its place instead of being refused; an ordinary one is refused as before; a run that made way is not a failure", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "webhook-urgent-"));
+  const dir = tempDir("webhook-urgent-");
   try {
     const alert = { slug: "disk-alert", name: "Disk alert", path: "/p", webhook: true, urgency: "urgent" }, plain = { slug: "intake", name: "Intake", path: "/p", webhook: true };
     const stops = new Map<string, () => void>(), events: { source: string; slug: string; subject: string; refused?: string; work: boolean }[] = [], ended: string[] = [];

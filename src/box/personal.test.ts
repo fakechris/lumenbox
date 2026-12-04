@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { personalBoxConfig } from "./personal.ts";
 import { BoxManager } from "./docker.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("personal Docker configuration never inherits installation credentials, host runtime or publication overrides", () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-config-"));
+  const home = tempDir("personal-config-");
   const previous = { ...process.env };
   try {
     process.env.AGENTBOX_HOME = home;

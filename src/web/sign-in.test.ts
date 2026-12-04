@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { SESSION_COOKIE } from "./session.ts";
 import { invitationLink, loginPageWithDoors, SIGN_IN_DOORS_MARKER, webSignInDoors } from "./sign-in.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const orgs = createRequire(import.meta.url)("../../electron/organisations.cjs") as {
   parseOrganisationAddress(input: string): { origin: string; code?: string };
@@ -40,7 +43,7 @@ test("a door is offered only for a Feishu or DingTalk channel with its app set o
 });
 
 test("an organisation's /login offers its Feishu door; the door's sign-in gives a known person the session the app reads, a stranger the waiting page; the invite comes as a link (INV-1701)", async t => {
-  const home = mkdtempSync(join(tmpdir(), "inv1701-sign-in-"));
+  const home = tempDir("inv1701-sign-in-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   const publicUrl = "https://org.example";
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = publicUrl;
@@ -143,7 +146,7 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
 });
 
 test("a DingTalk door signs in the organisation's employee as the identity their chat messages carry; a stranger, an outsider and a stale state get no session (INV-729)", async t => {
-  const home = mkdtempSync(join(tmpdir(), "inv729-dingtalk-sign-in-"));
+  const home = tempDir("inv729-dingtalk-sign-in-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = "https://org.example";
   let stop: (() => void) | undefined;

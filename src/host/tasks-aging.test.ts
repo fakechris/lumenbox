@@ -7,13 +7,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { attentionFor, nudgeListed } from "./attention.ts";
 import { FollowUpBudget } from "./follow-up-budget.ts";
 import { sweepTaskAging } from "./task-aging-sweep.ts";
 import { CLOSE_PROPOSAL_MS, GOAL_QUIET_FACTOR, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TaskStore, dueOf } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T0 = new Date("2026-09-01T09:00:00Z");
 const plus = (ms: number) => new Date(T0.getTime() + ms);
@@ -31,7 +34,7 @@ test("a due date is stored as an instant, from a date or an instant", () => {
 });
 
 test("overdue and idle tasks nudge twice then archive; movement resets; the history says why", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-aging-"));
+  const dir = tempDir("agentbox-tasks-aging-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const overdue = store.create({ title: "TEAM.md v2 — answer Q1-Q5", requester: "chris", assigneeId: "bot", due: "2026-09-05", now: T0 })!;
@@ -82,7 +85,7 @@ test("overdue and idle tasks nudge twice then archive; movement resets; the hist
 });
 
 test("a close proposal closes by itself after the window, stays open when the requester objects, and the requester cannot propose", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-close-"));
+  const dir = tempDir("agentbox-tasks-close-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     // A day must pass before an assignee may put a 48-hour clock on a request (INV-531).
@@ -125,7 +128,7 @@ test("a close proposal closes by itself after the window, stays open when the re
 });
 
 test("dropping is ending the work: only the requester or reviewer may, and a proposal about a task that changed does not settle (INV-531)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-terminal-"));
+  const dir = tempDir("agentbox-tasks-terminal-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const P = plus(25 * 3_600_000);
@@ -155,7 +158,7 @@ test("dropping is ending the work: only the requester or reviewer may, and a pro
 });
 
 test("a nudge nobody received is not counted, and cannot archive the work (INV-530)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-undelivered-"));
+  const dir = tempDir("agentbox-tasks-undelivered-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     // The room it came from is a Feishu group whose address the host could not resolve.
@@ -189,7 +192,7 @@ test("a nudge nobody received is not counted, and cannot archive the work (INV-5
 });
 
 test("waiting is not abandonment: blocked, in review, waiting on somebody, or snoozed, a task is asked about but never archived (INV-532)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-waiting-"));
+  const dir = tempDir("agentbox-tasks-waiting-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const blocked = store.create({ title: "invoice approval", requester: "chris", assigneeId: "bot", due: "2026-09-05", now: T0 })!;
@@ -227,7 +230,7 @@ test("waiting is not abandonment: blocked, in review, waiting on somebody, or sn
 // "set up once, then followed". A goal is asked about, less often past the cap, and closed only
 // on the person's word; a close proposal on it expires rather than closing it by silence.
 test("a goal is checked in on and never archived for silence; a close proposal on it expires instead of closing it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-aging-"));
+  const dir = tempDir("agentbox-tasks-aging-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const day = 86_400_000;
@@ -272,7 +275,7 @@ test("a goal is checked in on and never archived for silence; a close proposal o
 });
 
 test("work from no chat is asked about by its row in the list: a nudge no person is listed is not counted, and chats are as before (INV-2658)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-sweep-"));
+  const dir = tempDir("agentbox-tasks-sweep-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const agentIds = new Set(["bot"]);

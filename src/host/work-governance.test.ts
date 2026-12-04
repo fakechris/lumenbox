@@ -5,8 +5,7 @@ import { Orchestrator } from "./orchestrator.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   GovernanceLedger,
@@ -20,6 +19,10 @@ import { Scheduler, parseSchedule } from "./schedule.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import { PendingWork } from "./pending-work.ts";
 import { Effects } from "./effects.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const row = (
   key: string,
@@ -47,7 +50,7 @@ const message = (id: string): InboundMessage => ({
   receivedAt: "now",
 });
 const fixture = () => {
-  const dir = mkdtempSync(join(tmpdir(), "work-governance-")),
+  const dir = tempDir("work-governance-"),
     path = join(dir, "work-governance.jsonl"),
     ledger = new GovernanceLedger(path);
   return {

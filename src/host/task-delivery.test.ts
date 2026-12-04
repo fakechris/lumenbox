@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
 import { evidenceDigest } from "./review-dispatch.ts";
@@ -9,7 +8,11 @@ import { requestsResultCheck } from "./task-delivery.ts";
 import { taskDeliveryRoute } from "../web/task-delivery-routes.ts";
 import { deliveryTool } from "./task-delivery-tools.ts";
 
-function fixture() { const dir = mkdtempSync(join(tmpdir(), "task-delivery-")), path = join(dir, "tasks.jsonl"), board = new TaskStore(path); const task = board.create({ title: "Install the package", requester: "person", assigneeId: "worker", reviewerId: "reviewer" })!; return { board, path, task, cleanup: () => rmSync(dir, { recursive: true, force: true }) }; }
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+function fixture() { const dir = tempDir("task-delivery-"), path = join(dir, "tasks.jsonl"), board = new TaskStore(path); const task = board.create({ title: "Install the package", requester: "person", assigneeId: "worker", reviewerId: "reviewer" })!; return { board, path, task, cleanup: () => rmSync(dir, { recursive: true, force: true }) }; }
 
 test("delivery intentions survive restart and repeated submission cannot dispatch another check", () => {
   const f = fixture(); try {

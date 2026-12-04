@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -18,6 +17,10 @@ import { Orchestrator } from "./orchestrator.ts";
 import { enginesCarried, PRESETS } from "./presets.ts";
 import { fakeModel, type ModelCapture } from "./testing/fake-model.ts";
 import { buildTools } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ALL = PRESETS.map(preset => preset.name);
 const enumOf = (tool: Anthropic.Tool | undefined) => (tool?.input_schema.properties as Record<string, { enum?: string[] }> | undefined)?.preset?.enum;
@@ -46,7 +49,7 @@ test("what the image carries is what is offered; an image that says nothing keep
 });
 
 test("a pi-only box: the first request offers Delegate with pi alone, and a delegation to claude is refused naming pi, before the box is touched", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-delegate-engines-"));
+  const root = tempDir("agentbox-delegate-engines-");
   process.env.AGENTBOX_HOME = root;
   process.env.ANTHROPIC_API_KEY = "test-key";
   try {

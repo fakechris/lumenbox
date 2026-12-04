@@ -14,9 +14,12 @@ import { modelConfigured } from "./model-readiness.ts";
 import { buildTools } from "./tools.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** Runs `fn` with the given env, restoring whatever was there before. */
 function withEnv(vars: Record<string, string | undefined>, fn: () => void): void {
@@ -201,7 +204,7 @@ test("the computer tool is withheld from a model that cannot see", () => {
 });
 
 test("the prompt tells a blind agent it has no screen", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-provider-"));
+  const root = tempDir("agentbox-provider-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });

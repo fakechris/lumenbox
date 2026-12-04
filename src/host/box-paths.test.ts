@@ -7,8 +7,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { boxPaths, digestDir, DOCKER_BOX_PATHS, inBox, skillsDir, templatesDir, type BoxPaths } from "./box-paths.ts";
@@ -21,6 +20,10 @@ import { JobService } from "../boxd/job-service.ts";
 import { loadSkills, SKILLS_DIR } from "./skills.ts";
 import { seedStarterSkills } from "./starter-skills.ts";
 import { skillSlugOf, skillsWrittenBy } from "./skill-provenance.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** Every file and directory one delegation names in the box, for each preset. */
 function everyPath(paths: BoxPaths, name: string): string[] {
@@ -128,7 +131,7 @@ test("on a host box every path a delegation names is in the work directory, the 
   assert.equal(digestDir(box), `${work}/digest`);
   assert.equal(inBox("under /home/box/work, as in /home/box/work/x.md", box), `under ${work}, as in ${work}/x.md`);
   // The engine homes are where the box points the engines (STATE_VARIABLES, one table for both sides).
-  const state = mkdtempSync(join(tmpdir(), "box-paths-state-"));
+  const state = tempDir("box-paths-state-");
   try {
     const hostPaths = boxPaths({ kind: "host", workDir: state }, "a1") as BoxPaths;
     const env = stateEnvironment(join(state, ".state", "a1"));
@@ -152,7 +155,7 @@ test("on a host box every path a delegation names is in the work directory, the 
 });
 
 test("on a host box an engine the person installed themselves is never run in the pinned one's place, and a missing pinned one is said, not substituted", () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "box-paths-pinned-")));
+  const root = realpathSync(tempDir("box-paths-pinned-"));
   try {
     const work = join(root, "work");
     const own = join(root, "own-bin");
@@ -208,7 +211,7 @@ test("on a host box an engine the person installed themselves is never run in th
 const live = new HostSandbox();
 
 test("under the real sandbox: an engine started as Delegate starts it on a host box reads its config, its MCP face and the box's skills — the starters seeded there too — and writes only its state directory", { skip: live.unavailableReason() }, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "box-paths-host-")));
+  const root = realpathSync(tempDir("box-paths-host-"));
   const home = join(root, "home");
   const work = join(root, "home", "work");
   const tmp = join(root, "tmp");

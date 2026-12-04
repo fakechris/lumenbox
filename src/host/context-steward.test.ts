@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { ContextSteward, HANDOFF_HEADINGS, keepRealAnchors, parseStewardDecision, STEWARD_COOLDOWN_MS, SUGGESTION_TEXT } from "./context-steward.ts";
@@ -17,11 +16,15 @@ import { FollowUpBudget } from "./follow-up-budget.ts";
 import { newContext } from "./context-recovery.ts";
 import { historyToMessages } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const CONVERSATION = "feishu-private";
 const NOTE = HANDOFF_HEADINGS.map(heading => `## ${heading}\n- ${heading === "Where to look" ? "the constraint is at [e0#0]" : "x"}`).join("\n");
 
 function harness(options: { decide?: string; notes?: { text: string; truncated?: boolean }[]; during?: () => void; spent?: number } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "steward-"));
+  const root = tempDir("steward-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Nova", boxId: registry.box.id });
   registry.appendTranscript(agent.id, { role: "user", text: "永远不要直接推 main", at: "2026-10-15T00:00:00.000Z", fromPerson: true }, CONVERSATION);

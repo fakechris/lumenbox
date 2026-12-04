@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
@@ -10,8 +9,12 @@ import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { Principals } from "../host/principals.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("automation saves refuse borrowed identities before writing, for timers and webhooks", async () => {
-  const home = mkdtempSync(join(tmpdir(), "automations-api-")), previous = process.env.AGENTBOX_HOME;
+  const home = tempDir("automations-api-"), previous = process.env.AGENTBOX_HOME;
   const previousGateway = process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY;
   const previousSkillTtl = process.env.AGENTBOX_SKILL_TTL_MS;
   process.env.AGENTBOX_HOME = home;

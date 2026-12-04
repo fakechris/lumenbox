@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REACTIONS, isReactionEmoji, readReactions, setReaction } from "./reactions.ts";
 
-const scratch = () => join(mkdtempSync(join(tmpdir(), "reactions-")), "conversation.jsonl.reactions.json");
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+const scratch = () => join(tempDir("reactions-"), "conversation.jsonl.reactions.json");
 
 test("a message carries at most one reaction; setting again replaces, null clears", () => {
   const path = scratch();

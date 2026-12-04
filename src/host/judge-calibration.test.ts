@@ -7,8 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AnswerReviewer } from "./answer-review.ts";
@@ -19,10 +18,14 @@ import { JUDGE_LEDGERS, readVerdicts } from "./judge-record.ts";
 import type { SwitchDeps } from "./jev.ts";
 import { dispose, type Verdicts } from "./memory-judge.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const BY = "synthetic test labeller";
 
 function home(): { dir: string; done: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "inv1773-judges-"));
+  const dir = tempDir("inv1773-judges-");
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

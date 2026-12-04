@@ -4,19 +4,22 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DiskWatch, type StatfsLike } from "./disk-watch.ts";
 import { peopleRoute, type PeopleDeps } from "../web/people-routes.ts";
 import { Principals } from "./principals.ts";
 import { InviteStore } from "../web/invite-store.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** A volume of 1000 blocks of 4 KiB with `percent` of what a writer can reach in use. */
 const volume = (percent: number): StatfsLike => ({ bsize: 4096, blocks: 1000, bfree: 1000 - percent * 10, bavail: 1000 - percent * 10 });
 
 test("past 85% an Admin is told, past 95% in red with a log line, and a member never sees it", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-disk-"));
+  const home = tempDir("agentbox-disk-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   try {

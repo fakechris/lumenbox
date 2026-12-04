@@ -12,8 +12,7 @@ import type { GoalMarker } from "./goal-mode.ts";
 import type { GoalTurnReport } from "./goal-loop.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { TurnLedger } from "./resume.ts";
@@ -46,6 +45,10 @@ import { UsageLog } from "./usage.ts";
 import type { Tracer } from "./trace.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
 import { replyForMessage } from "./reply.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 interface Capture {
   params: Anthropic.MessageCreateParams[];
@@ -123,7 +126,7 @@ function stubBox() {
 }
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-turn-"));
+  const root = tempDir("agentbox-turn-");
   const registry = new AgentRegistry(root);
   return { registry, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -199,7 +202,7 @@ test("tool set shrinks to messaging-only without a box", () => {
 // without being delivered, and a finish-only wake gets one response with no tools.
 test("a goal continuation turn: the pursuit's workId, a host inbound entry, undelivered closing words, and a finish-only round", async () => {
   const { registry, cleanup } = fixture();
-  const home = mkdtempSync(join(tmpdir(), "agentbox-goal-turn-"));
+  const home = tempDir("agentbox-goal-turn-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -1314,7 +1317,7 @@ test("a summary is prepared in the background and adopted without a wait", async
 
 /** A policy gate over a temporary file, for the integration tests below. */
 function policyFixture(limits: Partial<PolicyLimits> = {}, spent = 0) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turn-policy-"));
+  const dir = tempDir("agentbox-turn-policy-");
   const gate = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: {
@@ -2016,7 +2019,7 @@ test("a turn that ends with nothing to say says that, rather than ending silentl
     // stopped without narrating it. From the person's side an unreported version of this is "I asked
     // and nothing happened" — indistinguishable from a hang, a crash, or being ignored.
     const { client } = stubClient([message([])], capture);
-    const home = mkdtempSync(join(tmpdir(), "agentbox-empty-"));
+    const home = tempDir("agentbox-empty-");
     const usage = new UsageLog(join(home, "usage.jsonl"));
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
 
@@ -2070,7 +2073,7 @@ test("NothingToSay ends a turn nobody is waiting on: reason recorded, nothing de
       [message([toolUseBlock("NothingToSay", { reason: "the routine does not apply to this message" })], "tool_use")],
       capture
     );
-    const home = mkdtempSync(join(tmpdir(), "agentbox-silent-"));
+    const home = tempDir("agentbox-silent-");
     const usage = new UsageLog(join(home, "usage.jsonl"));
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
     const events: { type: string }[] = [];
@@ -2326,7 +2329,7 @@ test("a turn killed mid-flight leaves a record that it was interrupted", async (
   // was in progress. Before this, an agent four hundred rounds into a task simply stopped — no
   // error, no report, and nothing that would ever run again.
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2358,7 +2361,7 @@ test("a turn killed mid-flight leaves a record that it was interrupted", async (
 
 test("a turn that finishes leaves nothing to resume", async () => {
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2384,7 +2387,7 @@ test("a turn that throws is closed too, not left looking interrupted", async () 
   // A failure and an abort are ends. Leaving them open would have the next startup resume something
   // that already reported itself, which reads as the agent repeating itself for no reason.
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2467,7 +2470,7 @@ test("a max_tokens stop is truncation only when output sits well below the inten
 test("a context-squeezed response is discarded, billed, and the round retried", async () => {
   const { registry, cleanup } = fixture();
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
-  const usagePath = join(mkdtempSync(join(tmpdir(), "agentbox-truncusage-")), "usage.jsonl");
+  const usagePath = join(tempDir("agentbox-truncusage-"), "usage.jsonl");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2779,7 +2782,7 @@ test("output from a command given a credential is not kept in the transcript", (
 
 test("a resumed turn's usage rows carry the work id of the turn it picked up", async () => {
   const { registry, cleanup } = fixture();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-workid-"));
+  const root = tempDir("agentbox-workid-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2822,7 +2825,7 @@ test("a resumed turn's usage rows carry the work id of the turn it picked up", a
 
 test("a turn that is not a resumption starts its own work", async () => {
   const { registry, cleanup } = fixture();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-workid2-"));
+  const root = tempDir("agentbox-workid2-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -3408,7 +3411,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
 
 test("the engine commits a fork only after the results entry is on disk (docs/32 §1)", async () => {
   const { registry, cleanup } = fixture();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-turn-ledger-"));
+  const root = tempDir("agentbox-turn-ledger-");
   try {
     const { PendingWork } = await import("./pending-work.ts");
     const ledgerPath = join(root, "pending-work.jsonl");
@@ -3890,7 +3893,7 @@ test("the tools fingerprint is order-blind and moves only when the tool set does
 
 test("a tool set change moves the tools fingerprint, leaves stable alone, and the diff is on the ledger (INV-782)", async () => {
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-cache-"));
+  const dir = tempDir("agentbox-cache-");
   try {
     let ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -3938,7 +3941,7 @@ test("a tool set change moves the tools fingerprint, leaves stable alone, and th
 
 test("the round span carries the three digests and which segments changed (INV-782)", async () => {
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-cache-"));
+  const dir = tempDir("agentbox-cache-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -3976,7 +3979,7 @@ async function turnWithEffects(conversation: string | undefined) {
   const { McpManager, VirtualServer } = await import("./mcp.ts");
   const { PendingWork } = await import("./pending-work.ts");
   const { Effects } = await import("./effects.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turn-effects-"));
+  const dir = tempDir("agentbox-turn-effects-");
   const mcp = new McpManager([]);
   mcp.setVirtual(new VirtualServer("ext", [
     { name: "publish", description: "Publish.", inputSchema: { type: "object" }, run: async () => ({ text: "staged", effects: [{ type: "pause_turn", reason: "Publish to production?", resumeTool: "_resume" }] }) },

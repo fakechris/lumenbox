@@ -5,8 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { saveConfig } from "../config.ts";
@@ -15,6 +14,10 @@ import { inviteMinutes, leavesNoAdmin, peopleRoute } from "./people-routes.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
 import { InviteStore } from "./invite-store.ts";
 import { SESSION_MAX_AGE_SECONDS } from "./session.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PORT = 7964;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -32,7 +35,7 @@ const login = async (code: string, name: string) => {
 };
 
 test("the roster keeps an admin; a code says who it is for; a person's own code brings back the same person", async t => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-people-"));
+  const home = tempDir("agentbox-people-");
   const previous = process.env.AGENTBOX_HOME;
   const previousPublicUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home;
@@ -317,7 +320,7 @@ test("a lifetime is one of the offered ones, and only a roster that loses its ev
 });
 
 test("a week-long code outlives a restart, works once after it, and is never written or logged (INV-2082)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-people-restart-"));
+  const home = tempDir("agentbox-people-restart-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const logs: string[] = [];

@@ -19,6 +19,10 @@ import {
   startPushGatewayServer,
 } from "./index.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("ES256 APNs JWT and RS256 FCM service-account JWT signatures verify cryptographically and cache properly", async () => {
   const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const ecPrivPem = ec.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -175,7 +179,7 @@ test("PushDeviceStore preserves token across updates, supersedes stale install o
 });
 
 test("End-to-end: the gateway and the host's sendWakes carry zero plaintext, limit per recipient, and report DeviceNotRegistered (the server's half: client-api/push.test.ts)", async () => {
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "lumenbox-push-e2e-"));
+  const tmpHome = tempDir("lumenbox-push-e2e-");
   const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const ecPrivPem = ec.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });

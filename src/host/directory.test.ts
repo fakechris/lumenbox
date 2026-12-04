@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { Principals } from "./principals.ts";
 import { Directories, directorySource, departmentQuotaKey, DIRECTORY_MAX_AGE_MS } from "./directory.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("directory snapshots replace atomically, depart/move people, and isolate tenant incarnations", async () => {
-  const home = mkdtempSync(join(tmpdir(), "directories-"));
+  const home = tempDir("directories-");
   try {
     const directories = new Directories(join(home, "directory.json"));
     const a = directorySource("feishu", 1, "tenant-a", "feishu");

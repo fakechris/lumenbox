@@ -10,13 +10,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { startWebServer } from "./server.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const TOKEN = "admin-acts-t0k";
 /** Values the test sends that no line may hold. */
@@ -39,7 +42,7 @@ function snapshot(home: string, skip: (path: string) => boolean): Map<string, st
 }
 
 test("Admin acts precede valid effects; a missing AskSecret is refused before an act (INV-2313)", async t => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-admin-acts-"));
+  const home = tempDir("agentbox-admin-acts-");
   const previous = { home: process.env.AGENTBOX_HOME, url: process.env.AGENTBOX_PUBLIC_URL };
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_PUBLIC_URL; // set by the public-url case below, which the pairing code then needs

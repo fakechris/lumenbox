@@ -12,10 +12,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describePreflight, isQuiet, preflight } from "./preflight.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** A box that answers with whatever the test wants it to have found. */
 const boxWith = (jobs: unknown[], found: string) =>
@@ -42,7 +45,7 @@ test("a box with nothing to lose is quiet, and says nothing", async t => {
   assert.equal(describePreflight(findings), "");
 
   if (process.platform === "win32") return;
-  const root = mkdtempSync(join(tmpdir(), "box-preflight-"));
+  const root = tempDir("box-preflight-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const dir of ["home/box/.config", "home/box/work", "srv", "opt", "root"]) mkdirSync(join(root, dir), { recursive: true });
   writeFileSync(join(root, "home/box/.config/.bash_history"), "echo one\necho two\n");

@@ -7,8 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as policyModule from "./policy.ts";
@@ -24,7 +23,7 @@ import {
 } from "./policy.ts";
 
 function fixture(limits: Partial<PolicyLimits> & { boxOf?: (agentId: string) => string } = {}, spent = 0) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-"));
+  const dir = tempDir("agentbox-policy-");
   const path = join(dir, "policy.jsonl");
   const { boxOf, ...limitFields } = limits;
   const make = (extra: Partial<PolicyLimits> = {}) =>
@@ -486,7 +485,7 @@ test("the budget window rolls, rather than being decorative text", () => {
   // over everything the usage file still held. A box that exhausted a "24-hour" budget on Monday
   // stayed refused on Tuesday, until enough unrelated records happened to push the old ones out of
   // the file.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-"));
+  const dir = tempDir("agentbox-policy-");
   try {
     let clock = new Date("2026-08-20T12:00:00Z");
     // Monday's 5,000 tokens, and nothing since.
@@ -525,7 +524,7 @@ test("an approval that cannot be recorded is not used", () => {
   // replay after a restart finds it granted-and-unused and permits the identical destructive action
   // a second time without asking anyone. Everything else here stands unlogged — a turn dying over
   // bookkeeping is worse — but consent that cannot be recorded is the exception.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-"));
+  const dir = tempDir("agentbox-policy-");
   try {
     const path = join(dir, "policy.jsonl");
     const limits: PolicyLimits = {
@@ -561,7 +560,7 @@ test("a budget refuses when spend cannot be measured, rather than assuming zero"
   // An unreadable or unwritable usage log reported zero spent, and a budget cannot tell that from
   // "nothing has been spent" — so the ceiling stopped applying at exactly the moment its accounting
   // broke, which is when it matters most.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-"));
+  const dir = tempDir("agentbox-policy-");
   try {
     const limits: PolicyLimits = {
       ...DEFAULT_LIMITS,
@@ -622,7 +621,7 @@ test("a zero limit is a real ceiling, and garbage does not become unlimited", ()
 });
 
 test("a zero budget refuses every model call", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-"));
+  const dir = tempDir("agentbox-policy-");
   try {
     const gate = new PolicyGate({
       path: join(dir, "policy.jsonl"),
@@ -695,7 +694,7 @@ test("compaction does not turn 'always' back into 'ask me every time'", () => {
 });
 
 test("the per-principal cap refuses one person while the box budget still has room", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-ppb-"));
+  const dir = tempDir("agentbox-ppb-");
   try {
     // Chris has spent 900; the per-person cap is 1000, the box budget is 100000.
     const spentByPrincipal: Record<string, number> = { chris: 900, sam: 100 };
@@ -737,7 +736,7 @@ test("an agent has its own allowance, separate from the box's and the person's",
   // Without it the only ceilings were box-wide and per-person, so the only way to bound
   // an agent acting on its own — a routine it wrote for itself — was to forbid it from
   // acting on its own: trading a large capability for a risk that was already measurable.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-"));
+  const dir = tempDir("agentbox-policy-");
   try {
     const limits = {
       perAgentBudgetTokens: 1_000,
@@ -784,7 +783,7 @@ test("an agent has its own allowance, separate from the box's and the person's",
 
 test("the approval list is read when the gate is built, so config.json's env reaches it", () => {
   const previous = process.env.AGENTBOX_APPROVAL_COMMANDS;
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-policy-limits-"));
+  const dir = tempDir("agentbox-policy-limits-");
   try {
     process.env.AGENTBOX_APPROVAL_COMMANDS = "rm -rf /";
     assert.deepEqual(policyModule.defaultLimits().approvalRequiredCommands, ["rm -rf /"]);
@@ -988,6 +987,10 @@ test("the first-use rule (INV-1366): after an outside read, the turn's first cal
 
 // ── the gate's lazy rule store (INV-1511) ─────────────────────────────────────────
 import { lazyRuleStore } from "./rules.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("through the lazy store the orchestrator hands the gate, a rule scoped to a person reaches that person, and the rule hash is there to read", () => {
   const { cleanup, path } = fixture();

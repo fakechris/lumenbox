@@ -7,13 +7,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { KeyBurst, TeachService, TeachSession, parseXi2Line, type TeachDeps, type TeachEvent } from "./teach-service.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a queued demonstration retains the task and agent captured before recording starts, across restart and display reuse", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-binding-"));
+  const root = tempDir("teach-binding-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const service = new TeachService(scripted(root).deps, root);
   const binding = { agentId: "ada", taskId: "task-a" };
@@ -98,7 +101,7 @@ const events = (path: string): TeachEvent[] =>
   readFileSync(path, "utf8").split("\n").filter(l => l.trim() !== "").map(l => JSON.parse(l) as TeachEvent);
 
 test("a demonstration records clicks with where they landed, typing as counts, and outlines after each", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const { deps, input, calls, clock } = scripted(root);
     const session = new TeachSession(3, deps, root, 1000);
@@ -140,7 +143,7 @@ test("a demonstration records clicks with where they landed, typing as counts, a
 });
 
 test("a session with no browser and no input capture still records the video and says so", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const { deps, clock } = scripted(root, { spawnInput: () => undefined, snapshot: async () => undefined });
     const session = new TeachSession(4, deps, root, 1000);
@@ -157,7 +160,7 @@ test("a session with no browser and no input capture still records the video and
 });
 
 test("the service starts on takeover, ends on hand-back or lapse, and queues; the queue claims atomically with a lease", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const { deps, clock } = scripted(root);
     const service = new TeachService(deps, root);
@@ -253,7 +256,7 @@ function recorderBacked(root: string) {
 }
 
 test("the session captures its begin-time identity: session id, recording id, epoch", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const { deps } = recorderBacked(root);
     const service = new TeachService(deps, root);
@@ -269,7 +272,7 @@ test("the session captures its begin-time identity: session id, recording id, ep
 });
 
 test("same-second incarnations are distinct sessions, and finish converges per session", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     const service = new TeachService(backing.deps, root);
@@ -302,7 +305,7 @@ test("same-second incarnations are distinct sessions, and finish converges per s
 });
 
 test("a begin from a newer generation ends the old session instead of returning its record", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     const service = new TeachService(backing.deps, root);
@@ -325,7 +328,7 @@ test("a begin from a newer generation ends the old session instead of returning 
 });
 
 test("generation swap: an old session's end() passes the guard, then the desktop turns over — its stop must not touch the new recording", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     const service = new TeachService(backing.deps, root);
@@ -375,7 +378,7 @@ test("generation swap: an old session's end() passes the guard, then the desktop
 });
 
 test("concurrent finishes of one session converge on a single in-flight promise", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     const service = new TeachService(backing.deps, root);
@@ -399,7 +402,7 @@ test("concurrent finishes of one session converge on a single in-flight promise"
 });
 
 test("reapLapsed and shutdown run the same finish path, still honouring stillHeld", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     const service = new TeachService(backing.deps, root);
@@ -445,7 +448,7 @@ class FakeEncoder extends EventEmitter {
 }
 
 test("actual wiring: a normal finish stops the encoder; a superseded one leaves the new recording running", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   const recordings = join(root, "recordings");
   process.env.BOXD_RECORDINGS_DIR = recordings;
   const { RecordService } = await import("./record-service.ts");
@@ -532,7 +535,7 @@ test("actual wiring: a normal finish stops the encoder; a superseded one leaves 
 });
 
 test("generation regression: a begin awaiting an old finish re-evaluates instead of overwriting a newer generation", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     const service = new TeachService(backing.deps, root);
@@ -562,7 +565,7 @@ test("generation regression: a begin awaiting an old finish re-evaluates instead
 });
 
 test("generation regression: an awaited begin never regresses the epoch past an ENDING newer session", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-teach-"));
+  const root = tempDir("agentbox-teach-");
   try {
     const backing = recorderBacked(root);
     // Both A's and C's end snapshots are held, so each finish suspends mid-end.

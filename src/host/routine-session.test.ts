@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { exportAudit } from "./audit-export.ts";
@@ -18,6 +17,10 @@ import { heartbeatSlug, standingDir } from "./standing.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { isHiddenConversation } from "../web/agent-facts.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 async function finished(host: Orchestrator, slug: string) {
   for (let i = 0; i < 400 && host.scheduler.runs(slug)[0]?.outcome === "running"; i++) await new Promise(resolve => setTimeout(resolve, 5));
   await host.settle();
@@ -25,7 +28,7 @@ async function finished(host: Orchestrator, slug: string) {
 }
 
 test("a routine's runs keep their cursor in its own conversation through a replaced transcript and a restart, and the main conversation holds none of them (INV-2641)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "routine-session-")), previous = process.env.AGENTBOX_HOME;
+  const dir = tempDir("routine-session-"), previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = dir;
   try {
     const agents = join(dir, "agents");
@@ -132,7 +135,7 @@ test("the forks a routine's run sent are charged to that run, and nobody else's 
 test("a run with no chat still has its commitments written down; a routine that named its tools keeps the one for its notes; a reminder stays in its chat (INV-2641)", async () => {
   const { runRoutine } = await import("./routine-run.ts");
   const { conversationIdFor } = await import("../agents/registry.ts");
-  const dir = mkdtempSync(join(tmpdir(), "routine-run-"));
+  const dir = tempDir("routine-run-");
   try {
     const registry = new AgentRegistry(join(dir, "agents")), mia = registry.create({ name: "Mia" });
     const prompted: { conversation?: string; toolScope?: readonly string[]; origin?: string }[] = [], reconciled: string[] = [], delivered: string[] = [];

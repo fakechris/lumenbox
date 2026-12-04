@@ -4,8 +4,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryMirror } from "./memory-mirror.ts";
 import { memoryMirrorDir, renderMemoryFiles } from "./memory.ts";
@@ -13,9 +11,13 @@ import { DOCKER_BOX_PATHS, memoryDir, standingRoot } from "./box-paths.ts";
 import type { MemoryRecord } from "./memory.ts";
 import { readStanding, standingBoxDir, standingFileOf, writeStanding } from "./standing.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fakeRegistry(records: MemoryRecord[], agents: { id: string; name: string }[] = [{ id: "a1", name: "Ada Lovelace" }]) {
   const list = agents.map(a => ({ id: a.id, profile: { name: a.name, description: "" } }));
-  const homes = new Map(list.map(a => [a.id, mkdtempSync(join(tmpdir(), "agentbox-mirror-standing-"))]));
+  const homes = new Map(list.map(a => [a.id, tempDir("agentbox-mirror-standing-")]));
   return {
     records,
     homes,
@@ -209,7 +211,7 @@ test("the read-only memory mirror is keyed by agent id: two names that slug alik
     list: () => agents,
     dirFor: (id: string) => homes.get(id),
   } as never;
-  const homes = new Map(agents.map(agent => [agent.id, mkdtempSync(join(tmpdir(), `agentbox-mirror-${agent.id}-`))]));
+  const homes = new Map(agents.map(agent => [agent.id, tempDir(`agentbox-mirror-${agent.id}-`)]));
   const { files, box } = fakeBox();
   // What the slug-keyed mirror left behind: both agents' memories in one shared directory.
   files.set("/home/box/work/memory/agent/profile.md", "ZHANG_SECRET LI_SECRET");
@@ -235,7 +237,7 @@ test("the read-only memory mirror is keyed by agent id: two names that slug alik
 test("a host box's mirror and standing files are under its own work directory, which is where its prompt points (INV-1734, INV-1736)", async () => {
   // /home/box does not exist on the person's machine: a mirror written there was refused, and the
   // memory section sent the agent to files nobody could write.
-  const work = mkdtempSync(join(tmpdir(), "agentbox-mirror-host-"));
+  const work = tempDir("agentbox-mirror-host-");
   const { registry } = fakeRegistry([fact("the deploy region is us-east-1")]);
   const { files, box } = fakeBox();
   const host = { kind: "host" as const, workDir: work };

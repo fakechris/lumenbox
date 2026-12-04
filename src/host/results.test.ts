@@ -8,16 +8,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { storableResult } from "./turn.ts";
 import { keepToolResult, keptResultPath, resetKeptPruneClock, RESULT_KEPT_MARKER, resultsDir } from "./results.ts";
 import { parseKeptPointer, readFrontmatter, pruneFetched, sha256 } from "./fetched.ts";
 import { DURABLE_RESULT_CHARS } from "../protocol/index.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): { path: string; cleanup: () => void } {
-  const path = mkdtempSync(join(tmpdir(), "agentbox-results-"));
+  const path = tempDir("agentbox-results-");
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }
 

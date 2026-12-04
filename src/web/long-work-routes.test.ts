@@ -1,15 +1,18 @@
 /** The unattended ceiling from the page (INV-1823): anybody reads it, an admin sets it, and what is set is what continuation uses. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { longRequestLimits } from "../host/long-request.ts";
 import { longWorkRoute } from "./long-work-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("the ceiling reads as the standard level, refuses a non-admin and a value out of range, saves for the installation, and a level chosen clears numbers written by hand", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-long-work-"));
+  const home = tempDir("agentbox-long-work-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   try {

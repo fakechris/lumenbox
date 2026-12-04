@@ -10,14 +10,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { OrgKnowledge, orgItemId, type OrgKnowledgeItem } from "./org-knowledge.ts";
 import { docsDirReader, EvidenceWatch, involuteStateReader, ownerAttention, taskChange } from "./org-knowledge-staleness.ts";
 import type { Task } from "./tasks.ts";
 import { buildTools } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const NOW = new Date("2026-11-07T12:00:00.000Z");
 
@@ -27,7 +30,7 @@ const item = (text: string, extra: Partial<OrgKnowledgeItem> = {}): OrgKnowledge
 });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-org-staleness-"));
+  const root = tempDir("agentbox-org-staleness-");
   const registry = new AgentRegistry(join(root, "agents"));
   const ledger = new OrgKnowledge(join(root, "org-knowledge.jsonl"), { mode: () => "organisation", boxes: () => registry, now: () => NOW });
   return { root, registry, ledger, cleanup: () => rmSync(root, { recursive: true, force: true }) };
