@@ -42,6 +42,14 @@
  *   npm run eval -- trend [--dir <results>]  one line per past run, oldest first
  *   npm run eval -- build-corpus [--check]   rewrite evals/corpus/ from the repository's own
  *                                            material (src/evals/corpus-build.ts); --check only says
+ *   npm run eval -- fidelity plan [--k 3] [--compare <base-ref> <candidate-ref>]
+ *                                            what the compaction fidelity eval (INV-2657) costs; makes no call
+ *   npm run eval -- fidelity [--k 3] [--provider <name>] [--fake] [--out <file>] [--report <file>]
+ *                                            one conversation compacted 32 times and handed over, probed
+ *                                            after 1, 4, 8, 16 and 32 compactions, k attempts; writes
+ *                                            docs/evals/FIDELITY-<date>-<model>.md. --fake runs the scripted
+ *                                            stand-ins npm test gates on, and calls nothing
+ *   npm run eval -- fidelity --compare <base-ref> <candidate-ref>   the same on two versions' compaction
  *
  * Not part of `npm test` and not a gate: CI never runs a model. The pieces live in src/evals/ —
  * corpus, graders, subjects, cache, runner, judges, calibration, stats, summary, report, and frozen, surface and
@@ -54,7 +62,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CORPUS_DIR = join(root, "evals/corpus");
@@ -416,7 +424,90 @@ async function buildCorpusCommand(args, out) {
   return args.has("--check") && stale > 0 ? 1 : 0;
 }
 
-const COMMANDS = { run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand };
+/**
+ * The compaction fidelity eval (INV-2657, docs/100 "Compaction fidelity"). Its pieces live in
+ * src/evals/fidelity*.ts; the gate on them is src/evals/fidelity.test.ts, in npm test.
+ */
+async function fidelity(args, out) {
+  const k = Number(args.flag("--k") ?? 3);
+  if (!Number.isInteger(k) || k < 1) throw new Error(`--k needs a whole number of attempts, not ${args.flag("--k")}`);
+  const fake = args.has("--fake");
+  const refs = args.has("--compare") ? comparedRefs(args) : undefined;
+  const { runFidelity, scriptedModels, liveModels } = await import("../src/evals/fidelity.ts");
+  const { FERNCLIFF } = await import("../src/evals/fidelity-material.ts");
+  const { costLines, renderFidelity, renderFidelityComparison } = await import("../src/evals/fidelity-report.ts");
+  const { fidelityStack } = await import("../src/evals/fidelity-stack.ts");
+  const attempt = async (stack, models) => {
+    const dir = mkdtempSync(join(tmpdir(), "lumenbox-fidelity-"));
+    try {
+      return await runFidelity({ stack, models, dir });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const repo = args.flag("--repo") ?? root;
+  if (refs !== undefined) for (const ref of [refs.base, refs.candidate]) (await import("../src/evals/frozen.ts")).resolveRef(repo, ref);
+  // The cost is said before a provider is read: a scripted run of the same material makes the same calls.
+  const scripted = await inScratchHome(async () => attempt(await fidelityStack(), scriptedModels(FERNCLIFF)));
+  if (refs !== undefined) out(`Comparing ${refs.base} with ${refs.candidate} runs the material on both versions' compaction.`);
+  for (const line of costLines(scripted, k, refs !== undefined ? 2 : 1)) out(line);
+  if (args.rest[0] === "plan") {
+    out("No model was called to say this: the counts are a scripted run's (src/evals/fidelity.ts).");
+    return 0;
+  }
+
+  const { tiers, home } = fake ? { tiers: undefined, home: undefined } : await modelTiers(args, false, out);
+  const models = () => (fake ? scriptedModels(FERNCLIFF) : liveModels(tiers));
+  const modelsLine = fake ? "scripted stand-ins" : `${tiers.primary.profile.label} ${tiers.primary.profile.model}; summary and handoff: ${tiers.summary.profile.label} ${tiers.summary.profile.model}`;
+  const at = new Date().toISOString();
+  const attempts = async (stack, label) => {
+    const runs = [];
+    for (let i = 1; i <= k; i++) {
+      runs.push(await inScratchHome(() => attempt(stack, models())));
+      const last = runs.at(-1).observations.at(-1);
+      out(`  ${label}attempt ${i}: ${runs.at(-1).compactions} compactions, ${runs.at(-1).handoffs} handoffs; after ${last?.n ?? 0}, ${last?.answers.filter(one => one.verdict === "hit").length ?? 0} of ${FERNCLIFF.facts.length} facts`);
+    }
+    return runs;
+  };
+  const model = fake ? "" : `-${tiers.primary.profile.model.toLowerCase().replace(/[^a-z0-9.]+/g, "-")}`;
+  let page, record, name;
+  if (refs === undefined) {
+    const runs = await attempts(await fidelityStack(), "");
+    const commit = git(["rev-parse", "--short", "HEAD"]) || "unknown";
+    page = renderFidelity(runs, FERNCLIFF, { at, commit, models: modelsLine, attempts: k, standIn: fake });
+    record = { format: "lumenbox-fidelity/1", at, commit, models: modelsLine, fake, runs };
+    name = `FIDELITY-${at.slice(0, 10)}${model}`;
+  } else {
+    const { freezeRef } = await import("../src/evals/frozen.ts");
+    const sides = [];
+    for (const ref of [refs.base, refs.candidate]) {
+      const build = await freezeRef({ repo, ref });
+      try {
+        const stack = await (await import(pathToFileURL(join(build.dir, "src/evals/fidelity-stack.ts")).href)).fidelityStack();
+        sides.push({ ref, sha: build.sha, runs: await attempts(stack, `${ref} `) });
+      } finally {
+        build.release();
+      }
+    }
+    page = renderFidelityComparison(sides[0], sides[1], FERNCLIFF, { at, models: modelsLine, attempts: k, standIn: fake });
+    record = { format: "lumenbox-fidelity-compare/1", at, models: modelsLine, fake, sides };
+    name = `FIDELITY-COMPARE-${at.slice(0, 10)}-${sides[0].sha.slice(0, 7)}-${sides[1].sha.slice(0, 7)}`;
+  }
+  const outFile = args.flag("--out") ?? (home !== undefined ? join(home, "scorecards", `${name.toLowerCase()}-${at.replace(/[:.]/g, "-")}.json`) : undefined);
+  const reportFile = args.flag("--report") ?? (fake ? undefined : join(REPORTS_DIR, `${name}.md`));
+  refuseStandInPage(fake, reportFile);
+  if (outFile !== undefined) {
+    writeFile(outFile, `${JSON.stringify(record, null, 2)}\n`);
+    out(`result: ${outFile}`);
+  }
+  if (reportFile !== undefined) {
+    writeFile(reportFile, page);
+    out(`report: ${reportFile}`);
+  } else out(`\n${page}`);
+  return 0;
+}
+
+const COMMANDS = { run, plan, judge, "label-sheet": labelSheet, report, trend, "build-corpus": buildCorpusCommand, fidelity };
 
 export async function main(argv, out = line => console.log(line)) {
   const args = parseArgs(argv);
