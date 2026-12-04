@@ -1098,7 +1098,7 @@ export class Orchestrator {
         this.box = client;
         this.boxClients.set(own, client);
         this.resolution = health.resolution;
-        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesCarried(health.contract)); if (health.work_dir) this.boxWorkDirs.set(own, health.work_dir);
+        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesCarried(health.contract)); health.work_dir ? this.boxWorkDirs.set(own, health.work_dir) : this.boxWorkDirs.delete(own);
         this.boxAccess = classifyBox(provisioner.boxName, loadConfig(), this.registry.box.name);
         this.boxAccesses.set(own, this.boxAccess);
         // Connecting again may be a different box — updated, recreated, restarted; nothing it had is guaranteed, and a remembered desktop is the one that never appears.
@@ -1155,7 +1155,7 @@ export class Orchestrator {
       const health = await client.health();
       this.boxClients.set(entry.id, client); this.boxConnected(entry.id);
       this.attachedHealthy.add(entry.id);
-      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesCarried(health.contract)); if (health.work_dir) this.boxWorkDirs.set(entry.id, health.work_dir);
+      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesCarried(health.contract)); health.work_dir ? this.boxWorkDirs.set(entry.id, health.work_dir) : this.boxWorkDirs.delete(entry.id);
       this.boxAccesses.set(entry.id, classifyBox(provisioner.boxName, loadConfig(), entry.name));
       this.forgetDesktopsOf(entry.id);
       const size = health.resolution ? `${health.resolution.display.width}x${health.resolution.display.height}` : "no display";

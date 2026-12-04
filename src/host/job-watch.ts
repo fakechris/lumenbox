@@ -151,7 +151,7 @@ export class JobWatch {
   private readonly recorded = new Map<string, RecordedEnd[]>();
   private readonly unconfirmedStops = new Map<string, string[]>();
   private readonly suppressedWakeConversations = new Set<string>();
-  private readonly held = new Map<string, { notes: string[]; jobs: WatchedJob[]; timer: ReturnType<typeof setTimeout> }>();
+  private readonly held = new Map<string, { notes: string[]; jobs: WatchedJob[]; timer: ReturnType<typeof setTimeout>; resolve: () => void }>();
   private readonly controllers = new Set<AbortController>();
   private stopped = false;
 
@@ -163,7 +163,7 @@ export class JobWatch {
     this.stopped = true;
     for (const controller of this.controllers) controller.abort();
     this.controllers.clear();
-    for (const entry of this.held.values()) clearTimeout(entry.timer);
+    for (const entry of this.held.values()) { clearTimeout(entry.timer); entry.resolve(); }
     this.held.clear();
     this.open.clear();
   }
@@ -337,7 +337,7 @@ export class JobWatch {
         } else { for (const done of batch.jobs) this.paid(done, "gone"); resolve(); }
       }, window);
       timer.unref?.();
-      this.held.set(key, { notes: [note], jobs: [job], timer });
+      this.held.set(key, { notes: [note], jobs: [job], timer, resolve });
     });
   }
 
