@@ -13,6 +13,8 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { clearPause, writePause } from "../agents/pause.ts";
 import { AgentRegistry, conversationIdFor } from "../agents/registry.ts";
+import { personMessage } from "../web/person-actions.ts";
+import { sendMessage, type SendMessageDeps } from "../web/send-message.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { PendingWork } from "./pending-work.ts";
 import { reminderTool } from "./reminders.ts";
@@ -161,4 +163,56 @@ test("an installation that never goes quiet does not fail the answer: a paused c
     await orch.bus.wake(lin.id);
     await world.finish();
   }
+});
+
+/** The page's send (`POST /api/prompt`, web/send-message.ts) wired to the orchestrator as web/server.ts wires it, to a chat's conversation. */
+function pageSend(orch: Orchestrator, pushed: string[], failed: string[]): SendMessageDeps {
+  return {
+    has: () => true, modelReady: async () => true, surfaceWork: () => undefined, admitted: () => {}, log: () => {},
+    chatKeyFor: () => CHAT, pushToChat: (_chatKey, text, about) => { if (about === "console reply") pushed.push(text); },
+    turn: (...args) => orch.prompt(...args), transcriptLength: (id, conversation) => orch.registry.readTranscript(id, conversation).length,
+    replySince: (id, from, conversation) => orch.replySince(id, from, conversation),
+    settleIn: (id, conversation) => orch.settleIn(id, conversation),
+    failed: (_agentId, message) => failed.push(message),
+  };
+}
+
+test("INV-2674: a message from the page reaches its chat with the whole reply, while the member's main conversation is still mid-turn", async () => {
+  const first = gate(), firstStarted = gate(), pushedOnce = gate();
+  const world = await busyElsewhere(async text => {
+    if (text.includes("late result")) return says("The late result changes the answer.");
+    firstStarted.open();
+    await first.passed;
+    return says("Looking.");
+  });
+  try {
+    const { orch, ada } = world, pushed: string[] = [], failed: string[] = [];
+    const deps = pageSend(orch, pushed, failed), conversation = conversationIdFor(CHAT);
+    const push = deps.pushToChat;
+    deps.pushToChat = (...args) => { push(...args); if (args[2] === "console reply") pushedOnce.open(); };
+    const sent = await sendMessage(deps, { agentId: ada.id, conversation, messageId: randomUUID(), text: "Where is the March export?", userId: "web:chris" });
+    assert.equal("admitted" in sent, true);
+    await within(firstStarted.passed, "the page's turn never reached the model");
+    // Lands for this conversation while its turn runs: what it opens there is part of what the chat is owed.
+    orch.bus.deliverSystem(ada.id, "A late result for this chat.", conversation);
+    first.open();
+    await within(pushedOnce.passed, "the reply to the chat was held back by a turn in another conversation");
+    assert.equal(pushed.length, 1);
+    assert.match(pushed[0]!, /Looking\./);
+    assert.match(pushed[0]!, /late result changes the answer/);
+    assert.deepEqual(failed, []);
+    stillBusy(orch, ada.id);
+  } finally { await world.finish(); }
+});
+
+test("INV-2674: an answer sent from a phone settles when its own turn ends, while the member's main conversation is still mid-turn", async () => {
+  const world = await busyElsewhere(() => says("Europe it is."));
+  try {
+    const { orch, ada } = world;
+    let admitted = false;
+    await within(personMessage(orch)(ada.id, "Europe", "chris", conversationIdFor(CHAT), () => { admitted = true; }), "the phone's answer waited on a turn in another conversation");
+    assert.equal(admitted, true);
+    assert.equal(orch.replySince(ada.id, 0, conversationIdFor(CHAT)), "Europe it is.");
+    stillBusy(orch, ada.id);
+  } finally { await world.finish(); }
 });

@@ -1,6 +1,0 @@
-section: Conversations
-inv: INV-2655
-Every agent is now told which steps are yours to take — paying, posting, deleting, typing your details into a site, system dialogs — and that a result it could not confirm is not a success and is not sent twice. Before, only an agent with a desktop on a model that reads images was told; one without a box, or on a text-only model, was not.
-Agents are told in one place how work that goes on after a reply comes back to them — a task, background work, a routine, a question, a reminder — and that "I'll look again on Friday" needs a reminder or a date behind it.
-An agent is sent less on every turn: how to operate a screen goes only to a conversation that holds the desktop tool, and how to write a routine is read from the skill-authoring skill when one is being written. An agent on a text-only model is sent more than before, because it now gets what every agent with a box needs: where files must go to survive and how to hand one over.
-If your team changed "How a turn works" in Settings, it is marked "default updated": the default no longer says how to word a question or when to show a card, which the tools themselves say. A box built before this release keeps working; rebuild it for the clipboard and install notes in `~/reference/debugging-the-box.md`.

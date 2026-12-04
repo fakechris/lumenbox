@@ -1,3 +1,0 @@
-section: Upgrading
-inv: INV-2641
-Existing routines move to their own conversation at their next run; schedules, run history and holds are unchanged, and earlier runs stay where they were recorded. Three things behave differently afterwards. A routine no longer sees the main conversation or its chat's history, so anything it relied on finding there belongs in its file or in a checkpoint. A routine with no `deliver:` used to run in the main conversation and could use the desktop; it now works without it, as routines that report to a chat always have. And a request waiting on you in the main conversation or in a chat no longer makes a routine skip its window.

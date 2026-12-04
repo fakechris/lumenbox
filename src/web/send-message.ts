@@ -30,8 +30,8 @@ export interface SendMessageDeps {
   turn(agentId: string, text: string, caller: { userId?: string }, options: PromptOptions): Promise<void>;
   transcriptLength(agentId: string, conversation: string): number;
   replySince(agentId: string, from: number, conversation: string): string;
-  /** Teammates this turn woke finish before the page looks idle. */
-  settle(): Promise<void>;
+  /** This member's conversation has no turn in flight and nothing ready to start one (`Orchestrator.settleIn`): what a chat's reply waits for. */
+  settleIn(agentId: string, conversation: string): Promise<void>;
   /** Told once the message is in the agent's queue: the page's `prompt` event. */
   admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string; questionId?: string; at?: string }): void;
   /** An inbox answer names the pending question so stale or another person's item cannot be answered. */
@@ -123,10 +123,17 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
     void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work, onAdmitted, sendNow: input.sendNow === true })
-      // The reply belongs to the same room the interjection went to: read back from the transcript, as the channel path does.
-      .then(() => { if (chatKey !== undefined) { const said = deps.replySince(agentId, before, conversation); if (said !== "") deps.pushToChat(chatKey, said, "console reply"); } })
-      .then(() => deps.settle())
-      .catch((error: unknown) => {
+      .then(async () => {
+        // The page reads the transcript and waits on nothing. A chat's reply belongs to the same room the interjection went
+        // to, read back once this conversation is quiet, as the channel path does: a turn opened here by what arrived
+        // meanwhile is part of it, anybody else's work is not (INV-2674). A wait that runs out is not this turn failing.
+        if (chatKey === undefined) return;
+        try {
+          await deps.settleIn(agentId, conversation);
+          const said = deps.replySince(agentId, before, conversation);
+          if (said !== "") deps.pushToChat(chatKey, said, "console reply");
+        } catch (error) { deps.log(`console reply to ${chatKey} not sent: ${error instanceof Error ? error.message : String(error)}`); }
+      }, (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         deps.log(`turn failed: ${message}`);
         deps.failed(agentId, message);

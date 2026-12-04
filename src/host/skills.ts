@@ -9,6 +9,7 @@ import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from ".
 import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
+import { declaresDesktop } from "./desktop-tools.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
 import { type Urgency, urgencyOf } from "./event-urgency.ts";
@@ -230,6 +231,8 @@ export type SkillScope = "global" | "agent";
  *   live evals found the model ignoring (docs/43, INV-693).
  * - A skill that runs unattended — a schedule, a listener, a webhook — reads nothing of the
  *   conversation it was written in, so a body that points at "the above" points at nothing.
+ * - The same skill has a desktop only when `allowed-tools:` names a desktop tool (borrowed-desktop.ts,
+ *   INV-2684), so a body that speaks of the screen and declares none of it will not find one.
  *
  * Advice only: a hint never stops a skill from loading or a draft from being published.
  */
@@ -243,9 +246,14 @@ export function authoringHints(parsed: ParsedSkill): string[] {
   if (unattended && PRIOR_CONTEXT.test(parsed.body)) {
     hints.push("it runs unattended but its body refers to earlier conversation (\"as above\", \"刚才\"…); a run sees none of it — write out what it needs");
   }
+  if (unattended && DESKTOP_WORDING.test(parsed.body) && !declaresDesktop(allowedToolsFrom(parsed.meta["allowed-tools"] ?? "").tools)) {
+    hints.push("it runs unattended and its body speaks of the desktop, but a routine has a desktop only when it declares one — name the desktop tools it uses " +
+      "(`computer`, the `browser_…` tools) in `allowed-tools:`, beside every other tool it uses; each run then borrows a desktop with the agent's browser logins copied in");
+  }
   return hints;
 }
 
+const DESKTOP_WORDING = /\b(?:desktop|screenshot|on (?:the|your) screen|computer tool)\b|`computer`|桌面|截图|屏幕/i;
 const WHEN_WORDING = /\b(use when|use it when|when (?:someone|the person|you|asked)|for when)\b|何时|什么时候用|当.{0,12}(时|的时候)|用于|适用于/i;
 const PRIOR_CONTEXT = /\bas (?:above|discussed|mentioned)\b|\bearlier in (?:this|the) (?:conversation|chat)\b|\bthe conversation above\b|上文|刚才|前面(?:说|提到)的|如上所述/i;
 

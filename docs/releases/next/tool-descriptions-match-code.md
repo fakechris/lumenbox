@@ -1,3 +1,0 @@
-section: Fixed
-inv: INV-2656
-What an agent is told about its tools now matches what the host does. A goal goes to you after three failed verifications in a row, and the count starts again when you `/goal resume` — before, every failure after a resume paused the goal again at once. An agent that hands work to a fork or a delegated engine is told the result comes back by itself, so it no longer waits on it, guesses it or promises a time. Agents are also told which tasks are never archived or closed by silence (blocked, in review, waiting on someone, goals), and a question to you always names what happens if you do not answer.

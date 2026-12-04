@@ -22,10 +22,53 @@
  * Shell and filesystem access are deliberately not gated. The box has one
  * filesystem and concurrent use of it is normal and useful — only a screen is
  * exclusive, and only to its own second claimant.
+ *
+ * It is also where a desktop *lent* to one of an agent's conversations is written down (INV-2684, docs/120): a routine
+ * that drives a desktop runs beside the main conversation, so it borrows a free one for its run instead of taking the
+ * agent's own. Which display a turn drives is `lentTo(agent, conversation)`, else the agent's own — one answer, here.
  */
+
+/** A desktop lent to one conversation of an agent, on one box, for a routine's run. */
+export interface Loan {
+  agentId: string;
+  conversation: string;
+  boxId: string;
+  index: number;
+}
 
 export class DisplayLease {
   private readonly holders = new Map<number, { agentId: string; acquiredAt: number }>();
+  private readonly lent = new Map<string, Loan>();
+
+  /** Lends `index` to one conversation. False when that desktop is lent already, or the conversation has one. */
+  lend(loan: Loan): boolean {
+    const key = `${loan.agentId}\u0000${loan.conversation}`;
+    if (this.lent.has(key) || this.lentOn(loan.boxId).has(loan.index)) return false;
+    this.lent.set(key, { ...loan });
+    return true;
+  }
+
+  /** The desktop lent to this conversation, if one is. */
+  lentTo(agentId: string, conversation: string): number | undefined {
+    return this.lent.get(`${agentId}\u0000${conversation}`)?.index;
+  }
+
+  /** Every desktop lent on a box now. */
+  lentOn(boxId: string): Set<number> {
+    return new Set(this.loans().filter(loan => loan.boxId === boxId).map(loan => loan.index));
+  }
+
+  /** Every loan out now. */
+  loans(): Loan[] {
+    return [...this.lent.values()].map(loan => ({ ...loan }));
+  }
+
+  /** The loan is over; what it was. */
+  giveBack(agentId: string, conversation: string): Loan | undefined {
+    const key = `${agentId}\u0000${conversation}`, loan = this.lent.get(key);
+    this.lent.delete(key);
+    return loan;
+  }
 
   /**
    * Claims `display` for `agentId`.
