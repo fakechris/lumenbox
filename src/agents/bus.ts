@@ -32,6 +32,7 @@ import {
   type AgentRecord,
   type AgentRegistry,
 } from "./registry.ts";
+import { SYSTEM_SENDER } from "./senders.ts";
 
 export const AGENT_MESSAGE_MAX_LENGTH = 8000;
 /** How long an identical agent-to-agent message counts as a repeat. */
@@ -51,14 +52,7 @@ export function teammateHopBudget(): number {
 /** Prefix that marks a turn as woken by a teammate rather than the user. */
 export const AGENT_WAKE_CUE = "[agent]";
 
-/**
- * The sender of a message the system generates about itself.
- *
- * Its own name so these cannot cascade: a failure notice never produces another one, whatever
- * happens to the turn that receives it.
- */
-export const SYSTEM_SENDER = "system";
-
+export { SYSTEM_SENDER };
 
 /** Ordered: `user` beats `agent` beats `background`, and the drain enforces exactly that. */
 const LANE_ORDER: readonly Lane[] = ["user", "agent", "background"];
