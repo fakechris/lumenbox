@@ -371,7 +371,7 @@ RUN printf '\n%s\n' \
 # a project's virtual environment goes in the work directory by hand (`uv venv /home/box/work/.venv`).
 # pip never installs outside a virtual environment, and Python ignores ~/.local.
 #
-# Set here, once, and after every engine's `npm install -g` above: those belong to the image's
+# Set here, once, and after every engine install above: those belong to the image's
 # /usr/local, which stays first on PATH, so a package of the same name on the volume never
 # shadows a pinned engine. ENV reaches boxd and so every shell, job and delegated engine it starts;
 # a login shell's PATH (Debian's /etc/profile resets it) is put back by /etc/profile.d below.
