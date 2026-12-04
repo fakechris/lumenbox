@@ -2958,8 +2958,9 @@ test("a viewer's composer says they can watch and not act, and takes nothing; no
 test("the work panel's foot says what a person can decide, as buttons that say what they lead to; there is no status to pick (INV-2189)", () => {
   // A status picker (open, doing, blocked, review, done, dropped) was the panel's way to decide, and nobody knew why they would use it.
   const changes: Record<string, unknown>[] = [];
+  let admin = true;
   const stopBlock = pageFunction("stopBlock", {
-    el: fakeEl, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), agentName: () => "Mia", encodeURIComponent, Date,
+    el: fakeEl, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), agentName: () => "Mia", encodeURIComponent, Date, canOperateInstallation: () => admin,
     updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf, getJson: () => new Promise(() => {}), postJson: () => Promise.resolve({}),
   }) as (task: unknown) => Fake;
   const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main" });
@@ -2973,6 +2974,15 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
+  // INV-2679: only an admin can stop a record the host opened for itself; the server refuses anyone else.
+  const hostWork = { id: "t5", status: "blocked", assigneeId: "mia", requester: "host", ask: { kind: "do" } };
+  const actsOf = (node: Fake) => node.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text);
+  assert.ok(actsOf(stopBlock(hostWork)).includes("ui.next.act.stop"), "an admin is offered the stop");
+  admin = false;
+  const member = stopBlock(hostWork);
+  assert.ok(!actsOf(member).includes("ui.next.act.stop"), "a person who is not an admin is not offered a stop the server refuses");
+  assert.ok(member.kids.some(kid => kid.text === "ui.next.panel.stopAdminOnly"), "and is told who can stop it");
+  assert.ok(actsOf(stopBlock({ ...hostWork, requester: "web:other" })).includes("ui.next.act.stop"), "their own work they still stop");
 });
 
 test("this computer in the conversation: two chips then +N, a grey one offline; a command card names where, what and which sites, and \"always\" offers the exact text or the host's pattern (INV-2394)", () => {

@@ -21,4 +21,5 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.fork.step.reported": ["已交回结果", "Reported back"],
   "ui.next.fork.step.merged": ["结果已并入主对话", "Result taken into the conversation"],
   "ui.next.fork.step.dropped": ["重启时中断", "Interrupted by a restart"],
+  "ui.next.panel.stopAdminOnly": ["这是系统自己开的工作，只有管理员能停止它。", "The system opened this work itself; only an administrator can stop it."],
 };
