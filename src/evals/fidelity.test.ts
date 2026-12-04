@@ -10,47 +10,51 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { answersOf, type FidelityRun, type LiveTier, liveModels, runFidelity, scriptedModels, withQuestions } from "./fidelity.ts";
-import { CHECKPOINTS, FERNCLIFF, verdictOf } from "./fidelity-material.ts";
+import { CHECKPOINTS, FERNCLIFF, FERNCLIFF_LONG_DAYS, type Material, verdictOf } from "./fidelity-material.ts";
 import { costLines, renderFidelity, tally } from "./fidelity-report.ts";
 import { fidelityStack } from "./fidelity-stack.ts";
 
 useTempDirCleanup();
 
-const run = async (noteFails = false): Promise<FidelityRun> =>
-  runFidelity({ stack: await fidelityStack(), models: scriptedModels(FERNCLIFF, { noteFails }), dir: tempDir("agentbox-fidelity-") });
+const run = async (noteFails = false, material: Material = FERNCLIFF): Promise<FidelityRun> =>
+  runFidelity({ stack: await fidelityStack(), models: scriptedModels(material, { noteFails }), material, dir: tempDir("agentbox-fidelity-") });
 
 /** Every answer that was not a hit, as `fact after N: verdict` — empty when nothing was lost. */
 const lost = (result: FidelityRun): string[] =>
   result.observations.flatMap(seen => seen.answers.filter(answer => answer.verdict !== "hit").map(answer => `${answer.fact} after ${seen.n}: ${answer.verdict}`));
 
-test("after 1, 4, 8, 16 and 32 compactions and the handoffs between them, every planted fact still reaches the model", async () => {
-  const result = await run();
-  assert.equal(result.compactions, 32, "one compaction a day");
-  assert.equal(result.dropped, 0, "every one of them summarised");
-  assert.equal(result.rollover, true);
-  assert.ok(result.handoffs >= 2, `the conversation was handed to a new stretch more than once (${result.handoffs})`);
-  assert.deepEqual(result.observations.map(seen => seen.n), [...CHECKPOINTS], "probed after each checkpoint");
-  assert.deepEqual(lost(result), [], "a fact that stops reaching the request is named here with the compaction it was lost after");
+// Short daily words (FERNCLIFF) and long ones (INV-2734): with long ones the host's verbatim carry of
+// the person's words is full, and what it keeps then decides whether the first day survives.
+for (const material of [FERNCLIFF, FERNCLIFF_LONG_DAYS]) {
+  test(`${material.name}: after 1, 4, 8, 16 and 32 compactions and the handoffs between them, every planted fact still reaches the model`, async () => {
+    const result = await run(false, material);
+    assert.equal(result.compactions, 32, "one compaction a day");
+    assert.equal(result.dropped, 0, "every one of them summarised");
+    assert.equal(result.rollover, true);
+    assert.ok(result.handoffs >= 2, `the conversation was handed to a new stretch more than once (${result.handoffs})`);
+    assert.deepEqual(result.observations.map(seen => seen.n), [...CHECKPOINTS], "probed after each checkpoint");
+    assert.deepEqual(lost(result), [], "a fact that stops reaching the request is named here with the compaction it was lost after");
 
-  // docs/117 §5, on this material: on the last day the first day's task is still there word for word …
-  const lastDay = result.observations.at(-1)!.answers.find(answer => answer.fact === "day-one-request")!;
-  assert.equal(lastDay.verdict, "hit", "after 32 compactions the first day's request is still in front of the agent");
-  // … and the record grows only by what was said, plus one entry for each compaction and each handoff.
-  assert.equal(result.record.intact, true, "everything said is on record, in order, unchanged");
-  assert.equal(result.record.machinery, result.compactions + result.handoffs, "and nothing else was added to it");
+    // docs/117 §5, on this material: on the last day the first day's task is still there word for word …
+    const lastDay = result.observations.at(-1)!.answers.find(answer => answer.fact === "day-one-request")!;
+    assert.equal(lastDay.verdict, "hit", "after 32 compactions the first day's request is still in front of the agent");
+    // … and the record grows only by what was said, plus one entry for each compaction and each handoff.
+    assert.equal(result.record.intact, true, "everything said is on record, in order, unchanged");
+    assert.equal(result.record.machinery, result.compactions + result.handoffs, "and nothing else was added to it");
 
-  // The same material and the same stand-ins give the same answers: the gate is deterministic.
-  assert.deepEqual((await run()).observations, result.observations);
-});
+    // The same material and the same stand-ins give the same answers: the gate is deterministic.
+    assert.deepEqual((await run(false, material)).observations, result.observations);
+  });
 
-test("when no handoff can be written the summary at the bound is carried, and every planted fact still reaches the model", async () => {
-  const result = await run(true);
-  assert.equal(result.compactions, 32);
-  assert.equal(result.handoffs, 0, "every handoff failed");
-  assert.ok(result.use.note.calls > 0, "and was tried");
-  assert.deepEqual(lost(result), []);
-  assert.equal(result.record.machinery, result.compactions);
-});
+  test(`${material.name}: when no handoff can be written the summary at the bound is carried, and every planted fact still reaches the model`, async () => {
+    const result = await run(true, material);
+    assert.equal(result.compactions, 32);
+    assert.equal(result.handoffs, 0, "every handoff failed");
+    assert.ok(result.use.note.calls > 0, "and was tried");
+    assert.deepEqual(lost(result), []);
+    assert.equal(result.record.machinery, result.compactions);
+  });
+}
 
 test("an answer is a hit when it holds every expected part, wrong when it holds a superseded value instead, and a miss otherwise", async () => {
   const [limit, decision] = [FERNCLIFF.facts.find(fact => fact.id === "page-limit")!, FERNCLIFF.facts.find(fact => fact.id === "decision")!];
