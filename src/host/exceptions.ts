@@ -183,6 +183,11 @@ export class ExceptionLedger {
     return kept.sort((a, b) => Number(a.resolvedAt !== undefined) - Number(b.resolvedAt !== undefined) || b.at.localeCompare(a.at));
   }
 
+  /** Whether this was ever on the list, open or closed and however long ago: what makes a notice a thing said once (INV-2684). */
+  has(failure: Failure): boolean {
+    return this.byKey(exceptionKey(failure)) !== undefined;
+  }
+
   private act(id: string, line: (key: string) => Line): ExceptionEntry | undefined {
     const entry = this.get(id);
     if (entry === undefined || entry.resolvedAt !== undefined) return entry;

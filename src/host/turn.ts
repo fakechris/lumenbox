@@ -485,8 +485,9 @@ export interface TurnDeps {
   registry: AgentRegistry;
   bus: AgentBus;
   box: BoxClient | undefined;
-  /** Which desktop this agent drives. Each agent has its own. */
+  /** Which desktop this agent drives. Each agent has its own; a routine's run may borrow one (`desktopLent`, docs/120). */
   displayIndex?: number;
+  desktopLent?: boolean;
   ensureDesktop?: () => Promise<void>;
   /** Presented on every box call, so the box can refuse another agent's desktop. */
   boxOwner?: string;
@@ -1658,7 +1659,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     : deps.templateSetup === undefined
       ? narrowed
       : TEMPLATE_SETUP_TOOLS.filter(tool => narrowed === undefined || narrowed.includes(tool));
-  const desktopOffered = conversation === MAIN_CONVERSATION && deps.displayIndex !== undefined; // one test for the tool list and for what the prompt says of it (INV-2655)
+  const desktopOffered = (conversation === MAIN_CONVERSATION || deps.desktopLent === true) && deps.displayIndex !== undefined; // one test for the tool list and for what the prompt says of it (INV-2655)
   // The skills this turn's prompt lists — narrowed by the box's bundles, then by who may see each —
   // computed once, so the per-turn reminder never points at a list the prompt does not contain.
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));

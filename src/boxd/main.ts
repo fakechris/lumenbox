@@ -84,6 +84,7 @@ import {
   type TeachDoneRequest,
 } from "../protocol/index.ts";
 import { DisplayManager, DisplayOwnershipError, DisplayGuardError, UserInControlError } from "./displays.ts";
+import { borrowDesktop, returnDesktop } from "./borrowed-desktop.ts";
 import { CdpError } from "./cdp.ts";
 import { TeachService, TeachBindingConflict, defaultInputSpawner } from "./teach-service.ts";
 import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
@@ -859,6 +860,8 @@ const routes: Record<string, Handler> = {
       vnc_path: DisplayManager.vncPath(desktop.index),
     };
   },
+  "POST /displays/borrow": body => borrowDesktop(displays, body),
+  "POST /displays/return": body => returnDesktop(displays, browser, body),
   "POST /fs/download": (body: DownloadFileRequest): Promise<DownloadFileResult> =>
     downloadFile(body),
 

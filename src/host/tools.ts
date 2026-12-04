@@ -29,6 +29,7 @@ import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { MAIN_CONVERSATION, normaliseTags } from "../agents/registry.ts";
 import { type BoxClient, BoxError } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
+import { DESKTOP_TOOLS } from "./desktop-tools.ts";
 import { agentboxHome } from "../config.ts";
 import { encodeCall } from "../egress/call.ts";
 import { afterTimeout, idempotencyOfHttp } from "../protocol/idempotency.ts";
@@ -477,7 +478,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
 
 /** Whether a conversation name is a fork child's. */
 /** The tools that reach the person. Withheld on a turn teammates opened (docs/42 §2). */
-export const DESKTOP_TOOLS = new Set(["computer", "browser_open", "browser_snapshot", "browser_read", "browser_act", "browser_scroll", "browser_wait_for", "browser_pages", "browser_upload", "browser_fill_secret", "RunOperation", "HandOverDesktop"]);
+export { DESKTOP_TOOLS } from "./desktop-tools.ts";
 export const HOST_EXECUTION_UNAVAILABLE = "Host execution is not available on this box.";
 export const PERSON_FACING_TOOLS: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "Tell"]);
 export const PERSON_RESPONSE_TOOLS: ReadonlySet<string> = new Set(["AskUser", "HandOverDesktop"]);
