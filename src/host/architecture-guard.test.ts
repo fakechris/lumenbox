@@ -499,6 +499,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/memory/team-review/setting": { acts: ["memory.team-review-setting"] },
   "POST /api/memory/team-review": { not: "the prefix team-memory-review-routes.ts matches on" },
   "POST /api/diagnostics/heap-snapshot": { acts: ["diagnostics.heap-snapshot"] },
+  "POST /api/browser-sessions/import": { acts: ["box.browser-session.import"] },
+  "POST /api/browser-sessions/revoke": { acts: ["box.browser-session.revoke"] },
   // Work (INV-2366): disposing of other people's work in bulk, and deciding whether a held reply is sent
   "POST /api/work-management/apply": { acts: ["work.dispose", "work.dispose-result"] },
   "POST /api/work-management/preview": { not: "shows what a disposal would do and holds that for ten minutes; nothing is barred or stopped" },
