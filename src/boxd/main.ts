@@ -85,6 +85,7 @@ import {
 } from "../protocol/index.ts";
 import { DisplayManager, DisplayOwnershipError, DisplayGuardError, UserInControlError } from "./displays.ts";
 import { borrowDesktop, returnDesktop } from "./borrowed-desktop.ts";
+import { containerMemory, imageContract } from "./box-facts.ts";
 import { CdpError } from "./cdp.ts";
 import { TeachService, TeachBindingConflict, defaultInputSpawner } from "./teach-service.ts";
 import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
@@ -203,13 +204,6 @@ function recentCrashes(): HealthResult["crashes"] {
   }
 }
 
-function containerMemory(): { memory_bytes?: number } {
-  try {
-    const bytes = Number(readFileSync("/sys/fs/cgroup/memory.current", "utf8").trim());
-    return Number.isSafeInteger(bytes) && bytes >= 0 ? { memory_bytes: bytes } : {};
-  } catch { return {}; }
-}
-
 async function handleHealth(): Promise<HealthResult> {
   // Never block on a desktop coming up: shell and fs work without one, and the
   // container health check must not hang while Xvfb starts.
@@ -243,18 +237,6 @@ async function handleHealth(): Promise<HealthResult> {
   };
 }
 
-/** The image's own statement of what it carries; read once, absent on older images. */
-let contractCache: { contract: number; engines: Record<string, string>; builtAt?: string } | null | undefined;
-function imageContract(): { contract: number; engines: Record<string, string>; builtAt?: string } | undefined {
-  if (contractCache === undefined) {
-    try {
-      contractCache = JSON.parse(readFileSync("/etc/lumenbox/contract.json", "utf8")) as typeof contractCache;
-    } catch {
-      contractCache = null;
-    }
-  }
-  return contractCache ?? undefined;
-}
 
 async function handleComputer(body: ComputerRequest): Promise<ComputerResult> {
   if (!Array.isArray(body.actions) || body.actions.length === 0) {
