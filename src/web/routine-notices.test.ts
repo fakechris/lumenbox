@@ -78,3 +78,20 @@ test("a routine that ended is said in the chat it reports to, or to its agent's 
   assert.deepEqual(mine.told.map(row => [row.to, row.why]), [["chris", { about: "routine ended: nightly", from: "ada" }]]);
   assert.match(mine.told[0]!.text, /^Routine Nightly inbox has ended: the task it was for, t12, is closed\. It will not run again; to keep it going, change the end in its file\.$/);
 });
+
+test("the stall of a routine that says its events are urgent is told to its agent's person as well as its chat; one that says nothing is told as before (INV-2643, from INV-2646)", async () => {
+  const urgent = wired("chris");
+  await urgent.explain(stall({ deliver: "feishu:oc_ops", urgency: "urgent" }));
+  assert.deepEqual(urgent.pushed.map(row => [row.chatKey, row.purpose]), [["feishu:oc_ops", { kind: "notice", about: "routine not running: watch", urgent: true, from: "ada" }]], "its chat, as what cannot wait");
+  assert.deepEqual(urgent.told.map(row => [row.to, row.why]), [["chris", { about: "routine not running: watch", exempt: true, from: "ada" }]], "and its agent's own person: a monitor that went quiet is theirs to know, whoever reads the room");
+  assert.match(urgent.told[0]!.text, /Routine Inbox watch is not running: Ada is waiting on t12/);
+
+  const ordinary = wired("chris");
+  await ordinary.explain(stall({ deliver: "feishu:oc_ops" }));
+  assert.equal(ordinary.pushed.length, 1);
+  assert.deepEqual(ordinary.told, [], "undeclared: the chat is told and nobody else, as it was");
+
+  const noChat = wired("chris");
+  await noChat.explain(stall({ urgency: "urgent" }));
+  assert.deepEqual(noChat.told.map(row => row.to), ["chris"], "with no chat the person is told once, not twice");
+});

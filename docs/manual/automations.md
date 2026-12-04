@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-12-03
+     updated: 2026-12-04
 -->
 # Automations
 
@@ -38,6 +38,16 @@ for: t12               # when task t12 is done or dropped; a goal is a task, so 
 
 An ended routine does not run again. Its row says *Ended* and why, its run history has one line
 for it, and the chat it reports to is told once.
+
+A routine can say that what it is for is urgent — an alert, not a report. One line in its file:
+
+```
+urgency: urgent        # absent, or `normal`, is an ordinary routine
+```
+
+When an urgent routine's URL is called or a message matches it, the agent's background work makes
+way for it, you are told at once, and it is the first thing under *Needs you*. See Limits for
+exactly what makes way and what does not.
 
 ## How to do it
 
@@ -109,6 +119,27 @@ with a valid secret. Turn it on and resend the POST.
   The entry closes by itself when a run starts, saying how long the routine had not run, and that
   run is told how many windows were skipped and why. Windows that passed while LumenBox itself was
   not running are counted in it as one line, and are not run afterwards.
+- An urgent routine (`urgency: urgent`): when its URL is called or a message matches it, the agent's
+  other routines' runs in progress are stopped — each runs again at its next window, its history
+  says it made way, and that is not counted as a failure — and work the agent had taken to the
+  background is held until the urgent run ends, then goes on from where it was. A reply the agent is
+  writing to a person is never stopped: that person is told the agent is also handling something
+  urgent. Nothing waiting on your approval or your answer is stopped either. A second urgent call to
+  the same routine while it runs replaces the run in progress instead of being refused.
+- You are told about an urgent event at once, in the chat the routine reports to — or, with no
+  chat, its agent's own person, else the Admins. That message and the routine's report do not wait
+  for a quiet conversation and are not held for the daily digest when the agent's allowance of
+  unprompted messages is spent. The event stays first under *Needs you* until you dismiss it. If
+  the agent could not take it — it is paused, or one of the routine's own runs is waiting on you —
+  you are told that instead, and it still needs you.
+- A scheduled routine with `urgency: urgent` is urgent in what it reports and in stopping: its
+  report is not held for the digest, and when it stops running its agent's own person is told as
+  well as its chat, and the entry leads *Needs you*. Write a monitor so it reports only when
+  something is wrong (`deliver_when: changed`, or have it say nothing), or every report is urgent.
+- Only a person makes a routine urgent. When an agent writes `urgency: urgent` into a routine that
+  did not have it, LumenBox takes the line out and tells the agent; a line you wrote is kept when
+  the agent rewrites the file. `urgency:` accepts `normal` and `urgent`; anything else refuses the
+  file, with the reason on the Skills page.
 - A routine's own conversation is not in the list of an agent's conversations and adds to no
   unread count; what a run reported is on its line in the routine's history. A routine that reports
   to no chat is seen only there and in the files it writes.

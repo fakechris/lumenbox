@@ -539,7 +539,7 @@ export class Orchestrator {
   readonly turns: TurnLedger | undefined;
   readonly steps: StepLedger | undefined;
   private readonly networkEvents: NetworkEventLog | undefined;
-  readonly pendingWork: PendingWork | undefined;
+  readonly pendingWork: PendingWork | undefined; eventIntake?: import("./event-intake.ts").EventIntake; // the one intake for events, set by whoever owns the doors (INV-2643)
   /** Engines kept alive as sessions (docs/81). */
   readonly acpDelegates: AcpDelegates;
   /** The MCP face (docs/33): per-job routes a delegated engine calls the host's MCP tools through. */
@@ -675,7 +675,7 @@ export class Orchestrator {
     stalled: (stall, over) => noteRoutineStall(this.exceptions, stall, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     // One run, in the routine's own conversation, and what it said to whoever it reports to (routine-run.ts, INV-2641).
-    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin }),
+    run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency }),
     runAndSay: (agent, prompt, toolScope, slug) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug }),
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
@@ -2439,8 +2439,7 @@ export class Orchestrator {
       reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),
       delivery: record => ({
         ledger: this.routineResults, recentChat: (chatKey, count) => this.recentChatLines(record.id, conversationIdFor(chatKey), count),
-        // No door configured is not a delivery: the result stays retryable.
-        deliverToChat: async (chatKey, text, fromAgentId) => this.options.deliverToChat === undefined ? { delivered: false, why: "no chat door is configured" } : this.options.deliverToChat(chatKey, text, fromAgentId),
+        deliverToChat: this.options.deliverToChat,
         attachNext: (chatKey, text) => this.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => this.askCheaply(record, question, "review"), log: line => console.error(`[routine] ${line}`),
       }),
     };

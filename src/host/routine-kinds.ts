@@ -4,6 +4,7 @@
  * skills are stored; `routinesOf` is the one reading of a box's skills into them.
  */
 
+import type { Urgency } from "./event-urgency.ts";
 import type { RoutineEnd } from "./routine-end.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { Schedule } from "./schedule-time.ts";
@@ -46,6 +47,8 @@ export interface Scheduled {
   allowedTools?: readonly string[];
   /** When it is over, if its file says (routine-end.ts, INV-2654). */
   end?: RoutineEnd;
+  /** `urgent`: what it finds, and that it stopped running, take attention (event-intake.ts, INV-2643). */
+  urgency?: Urgency;
 }
 
 /** A skill that fires on a matching message. Same runner rules as a schedule. */
@@ -64,6 +67,8 @@ export interface Hooked {
   because?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
   allowedTools?: readonly string[];
+  /** `urgent`: a call to it takes attention (event-intake.ts, INV-2643). */
+  urgency?: Urgency;
 }
 
 export interface Listening {
@@ -78,6 +83,23 @@ export interface Listening {
   boxId?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
   allowedTools?: readonly string[];
+  /** `urgent`: a message it matches takes attention (event-intake.ts, INV-2643). */
+  urgency?: Urgency;
+}
+
+/**
+ * Something that happened to a routine, as the one intake takes it (event-intake.ts, INV-2643): its URL was called, a
+ * message matched it, a scheduled run found something. `refused`: its agent could not take it. `carried`: its own report
+ * already took the words to `replyTo`.
+ */
+export interface RoutineEvent {
+  source: "webhook" | "listener" | "routine";
+  agent: string;
+  skill: { slug: string; name: string; urgency?: Urgency };
+  subject: string;
+  replyTo?: string;
+  refused?: string;
+  carried?: true;
 }
 
 /** Whether a message matches a listener's `match:` — a /regex/flags, or a phrase, case-insensitively. */
@@ -102,6 +124,7 @@ const shared = (boxId: string, skill: Skill) => ({
   ...(skill.paused === true ? { paused: true } : {}),
   ...(skill.mode !== undefined ? { mode: skill.mode } : {}),
   ...(skill.allowedTools !== undefined ? { allowedTools: skill.allowedTools } : {}),
+  ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}),
 });
 const reported = (skill: Skill) => ({
   ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),

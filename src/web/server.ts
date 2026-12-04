@@ -229,7 +229,7 @@ import {
   presentedSecret,
   liveSecrets,
   presentedSignature,
-  presentedTimestamp,
+  presentedTimestamp, webhookCaller, waitSecondsOf,
   secretMatches,
   signatureMatches,
   withinReplayWindow,
@@ -339,7 +339,7 @@ import { FollowUpBudget } from "../host/follow-up-budget.ts";
 import { sweepTaskAging } from "../host/task-aging-sweep.ts";
 import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
-import { routineNotices } from "./routine-notices.ts";
+import { routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
@@ -1651,7 +1651,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       // later process recover the answer: everything the agent says past `before` in this
       // conversation is the reply to this request, and the transcript is already durable.
       const owed = randomUUID();
-      return replyRecovery.trackOriginal(owed, async () => {
+      const asked = { agentId: agent.id, subject: text, conversation, replyTo: threadKey ?? chatKey, messageId: origin?.messageId };
+      return answerEvent(orchestrator.eventIntake, asked, () => replyRecovery.trackOriginal(owed, async () => {
       deliveries.open({
         id: owed, recoveryVersion: 1, kind: origin?.interaction ? "interaction" : "request", requestTitle: redactText(text.split("\n")[0] ?? "").slice(0, 200),
         ...(origin?.messageId !== undefined ? { messageId: origin.messageId } : {}),
@@ -1767,7 +1768,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         if (silence !== undefined) return silence;
       }
       return reply;
-      });
+      }));
     },
     // Channel requests live on the team board: "t12" means the same thing in the
     // chat's card, the web UI and an agent's prompt. A failure closes as blocked with
@@ -2091,7 +2092,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
         );
       }
     }
-  chats = channels; routineNotices(orchestrator.scheduler, { followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: (draft, chatKey) => channels.tryPushToChat(chatKey, draft.body, { kind: "draft", id: draft.id }).then(result => ({ delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) })), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
+  chats = channels; routineNotices(orchestrator.scheduler, { followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draft => chatTarget(draft, { canSend: key => channels.adapterFor(key)?.sendToChat !== undefined, chatOf: conversation => conversations.chatKeyFor(conversation) }), deliver: (draft, chatKey) => channels.tryPushToChat(chatKey, draft.body, { kind: "draft", id: draft.id }).then(result => ({ delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) })), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log }); // an answered Outbox draft is carried, noted and told (INV-1739)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).
   void outboxSender.resume(chatKey => { const door = channels.adapterFor(chatKey); return door?.sendToChat === undefined ? undefined : { sendToChat: (key, text) => door.sendToChat!(key, text) }; })
@@ -2893,13 +2894,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     // `?wait=20` holds the connection until the routine finishes and hands back what it said, for
     // a caller that can show an answer — a shortcut that wants to display the result rather than
     // trust that something happened. Capped below the timeouts a phone and a proxy impose.
-    const askedWait = Number(query.get("wait") ?? "0");
-    const waitSeconds = Number.isFinite(askedWait) ? Math.min(Math.max(askedWait, 0), 55) : 0;
-
-    const from =
-      String(req.headers["x-github-event"] ?? "") ||
-      String(req.headers["user-agent"] ?? "").slice(0, 80) ||
-      undefined;
+    const waitSeconds = waitSecondsOf(query.get("wait")), from = webhookCaller(req.headers);
     if (waitSeconds > 0) {
       const timeout = new Promise<"timeout">(resolve => setTimeout(() => resolve("timeout"), waitSeconds * 1000));
       const run = orchestrator.scheduler.fireWebhook(record.slug, body, from, { wait: true });

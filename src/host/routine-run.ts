@@ -14,19 +14,21 @@ import { randomUUID } from "node:crypto";
 import type { AgentBus } from "../agents/bus.ts";
 import { type AgentRecord, type AgentRegistry, conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { BoxGenerations } from "./box-generation.ts";
+import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
-import { type DeliverWhen, finishRoutineRun, type RoutineDeliveryDeps } from "./routine-resolve.ts";
+import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, type RoutineDeliveryDeps } from "./routine-resolve.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import { routineNotStarted } from "./routine-start.ts";
 import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
 
-export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string };
+/** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
+export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
 
 /** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
 export interface RoutineRunHost {
   registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints">;
-  bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard">;
+  bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil">>;
   prompt: (agent: string, text: string, options: PromptOptions) => Promise<void>;
   /** Resolves once nothing is running or ready in that conversation. */
   settleIn: (agentId: string, conversation: string) => Promise<void>;
@@ -38,8 +40,13 @@ export interface RoutineRunHost {
   generations?: Pick<BoxGenerations, "stamp" | "stale">;
   /** The chat a routine's conversation reports to, so what its turn tells or asks a person goes there. */
   chatOf?: (conversation: string, chatKey: string) => void;
-  /** The resolve step's doors for one agent; absent, nothing is delivered. */
-  delivery?: (agent: AgentRecord) => Omit<RoutineDeliveryDeps, "reconcile">;
+  /**
+   * The resolve step's doors for one agent; absent, nothing is delivered. The chat door is the host's, and may be
+   * missing: `exempt` is what needs a person — an urgent routine's report — which is never held for a digest.
+   */
+  delivery?: (agent: AgentRecord) => Omit<RoutineDeliveryDeps, "reconcile" | "deliverToChat"> & {
+    deliverToChat: ((chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>) | undefined;
+  };
   /** Checks a report's commitments against what holds them (INV-528); the note for what nothing holds. */
   reconcile?: (slug: string, agent: string, agentId: string, conversation: string, said: string) => Promise<string | undefined>;
   log?: (line: string) => void;
@@ -57,6 +64,8 @@ export interface RoutineRunInput {
   identity?: string | undefined;
   /** A member's reminder: the host's words, said in the chat's own conversation. */
   origin?: string | undefined;
+  /** `urgent`: what the run reports needs a person (event-urgency.ts, INV-2643). */
+  urgency?: Urgency | undefined;
 }
 
 async function execute(host: RoutineRunHost, run: RoutineRunInput) {
@@ -95,6 +104,8 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
 export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Promise<RoutineEnd> {
   const { record, agentId, routine, conversation, before, entries, unstarted, ended, stale } = await execute(host, run);
   if (unstarted !== undefined) return unstarted;
+  // An urgent event took the agent's attention in the middle of this run (INV-2643): nothing is reported for it, and it is not the routine failing.
+  if (host.bus.cutOffUntil?.(agentId, conversation) !== undefined) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   const end: RoutineEnd = { ...ended(), ...(reported !== undefined ? { said: reported } : {}) };
@@ -104,15 +115,20 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   if (run.deliver === undefined || host.delivery === undefined) {
     // No chat to tell, but what it committed to is still written down and opens its next run (INV-528, INV-2641).
     if (run.deliver === undefined) await reconcile?.();
-    return end;
+    return said !== "" && run.deliver === undefined ? { ...end, found: said } : end;
   }
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const slug = run.slug ?? run.identity ?? "ad-hoc", deliver = run.deliver;
-  await finishRoutineRun(
+  const doors = host.delivery(record), door = doors.deliverToChat, urgent = run.urgency === "urgent";
+  const resolved = await finishRoutineRun(
     { slug, result: end.result, agentId, agentName: record.profile.name, deliver, ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
-    { ...host.delivery(record), ...(reconcile !== undefined ? { reconcile } : {}) }
+    {
+      ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
+      // No door configured is not a delivery: the result stays retryable.
+      deliverToChat: async (chatKey, text, fromAgentId) => door === undefined ? { delivered: false, why: "no chat door is configured" } : door(chatKey, text, fromAgentId, urgent),
+    }
   );
-  return end;
+  return "delivered" in resolved && resolved.delivered !== undefined ? { ...end, found: resolved.delivered } : end;
 }
 
 /** A waiting webhook's run: the same turn, and the caller is told what came of it — its own reply (INV-2153). */

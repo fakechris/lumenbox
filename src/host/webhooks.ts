@@ -258,6 +258,17 @@ export const WEBHOOK_AUTH_HEADERS = {
 /** How far from now a signed timestamp may be: Stripe's default, and enough for any clock a phone keeps. */
 export const REPLAY_WINDOW_MS = 5 * 60_000;
 
+/** Who called, as far as the request says: the event a forge names, else the caller's own description of itself, kept short. */
+export function webhookCaller(headers: Record<string, string | string[] | undefined>): string | undefined {
+  return String(headers["x-github-event"] ?? "") || String(headers["user-agent"] ?? "").slice(0, 80) || undefined;
+}
+
+/** How long a caller asked to wait for the routine's answer (`?wait=`), in seconds: capped below the timeouts a phone and a proxy impose. */
+export function waitSecondsOf(asked: string | null): number {
+  const seconds = Number(asked ?? "0");
+  return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), 55) : 0;
+}
+
 /** The timestamp a sender offered beside its signature, as unix seconds (Stripe) or an ISO instant. */
 export function presentedTimestamp(
   headers: Record<string, string | string[] | undefined>

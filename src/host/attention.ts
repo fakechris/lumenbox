@@ -59,6 +59,8 @@ export interface AttentionItem {
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt">;
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
+  /** An urgent event, or an urgent routine's stall (INV-2643): listed before everything else. */
+  urgent?: true;
   /** A record nobody asked for that holds a conversation (INV-2676): which one, and why it waits. The page words it. */
   holds?: { conversation: string; reason?: string };
 }
@@ -102,7 +104,9 @@ export interface AttentionInput {
   /** Routines the host stopped (INV-1665): failing K times in a row is one reason. Everyone's, since a person must turn it back on. */
   routinesHeld?: readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[];
   /** Routines whose windows keep being skipped (INV-2646): the exception list's open entries of that sort, one each however many windows. */
-  routinesStalled?: readonly { id: string; subject: string; agent?: string; skip: StallFacts }[];
+  routinesStalled?: readonly { id: string; subject: string; agent?: string; skip: StallFacts; urgent?: true }[];
+  /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
+  urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -215,7 +219,17 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const entry of input.routinesStalled ?? []) {
     if (heldSlugs.has(entry.subject)) continue;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : "its agent";
-    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}) });
+    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}) });
+  }
+
+  // An urgent event (INV-2643): the host's sentence about it, until a person dismisses it.
+  for (const entry of input.urgentEvents ?? []) {
+    const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
+    mine.push({
+      kind: "exception", ref: entry.id, title: entry.reason, urgent: true,
+      detail: `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
+      ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
+    });
   }
 
   // A failure handed to a person (INV-1741): one decision each, retried or dismissed from where it is listed.
@@ -381,7 +395,9 @@ export function attentionFor(input: AttentionInput): Attention {
     if (b.deadline === undefined) return -1;
     return Date.parse(a.deadline) - Date.parse(b.deadline);
   };
-  return { stages, mine: mine.sort(byDeadline), theirs: theirs.sort(byDeadline) };
+  // What is urgent leads (INV-2643); the rest keep the order above.
+  const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
+  return { stages, mine: mine.sort(urgentFirst), theirs: theirs.sort(byDeadline) };
 }
 
 /** The review item's warning when the submission names files and none was marked as a deliverable (INV-1663). */

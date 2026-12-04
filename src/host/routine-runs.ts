@@ -22,6 +22,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { SUPERSEDED } from "./event-urgency.ts";
 import type { RunResult } from "./run-result.ts";
 
 /** Why a routine did not run, or was stopped. `code` is for machines and tests; `text` is the line a person reads. */
@@ -187,7 +188,7 @@ export class RoutineHolds {
    * routine is not already held — the caller writes it down and says it.
    */
   noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string): RoutineHold | undefined {
-    if (code === NOT_STARTED) return undefined;
+    if (code === NOT_STARTED || code === SUPERSEDED) return undefined;
     if (result !== "failed") {
       this.streaks.delete(slug);
       return undefined;

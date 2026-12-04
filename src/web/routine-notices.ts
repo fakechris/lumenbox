@@ -9,6 +9,10 @@
  * on the agent's day, never held for the digest, never kept waiting for a quiet conversation. It
  * goes to the chat the routine reports to; a routine that reports to none tells its agent's own
  * person, and an agent that is no one person's tells the admins.
+ *
+ * A routine whose file says its events are urgent (`urgency: urgent`, INV-2643) stops as an urgent event: its chat is
+ * told and so is its agent's person, the stall leads "Needs you", and the one intake has it on record. One that says
+ * nothing is told as before. The intake itself is wired here too, because it leaves by the same doors.
  */
 
 import type { AgentRegistry } from "../agents/registry.ts";
@@ -17,11 +21,14 @@ import type { FollowUpBudget } from "../host/follow-up-budget.ts";
 import type { Principals } from "../host/principals.ts";
 import type { PushBudget } from "../host/push-budget.ts";
 import type { PersonReach } from "../host/reach-person.ts";
+import { outboundRedactor } from "../host/redact-outbound.ts";
 import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
+import { routineConversation } from "../host/routine-session.ts";
 import { type Locale, resolveLocale } from "../i18n/locale.ts";
+import { type IntakeHost, wireEventIntake } from "./event-intake-wiring.ts";
 
 export interface RoutineNoticeDeps {
   followUps: FollowUpBudget;
@@ -34,6 +41,10 @@ export interface RoutineNoticeDeps {
   broadcast: (event: { type: "error"; message: string; boxId: string; agentId?: string }) => void;
   localeOfPerson: (principalId: string) => Locale;
   log: (line: string) => void;
+  /** The orchestrator, for the one intake of events (event-intake-wiring.ts); absent, nothing is taken and a stall is still told. */
+  orchestrator?: IntakeHost;
+  /** What scrubs held values from words on their way out (INV-1360). */
+  vault?: { heldValues(): Parameters<typeof outboundRedactor>[0] };
 }
 
 export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stallExplain" | "endExplain">, deps: RoutineNoticeDeps): void {
@@ -45,6 +56,11 @@ export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stall
     const sent = await Promise.all(people.map(id => deps.reach.tell(id, text(deps.localeOfPerson(id)), { about, ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
     return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
   };
+  const intake = deps.orchestrator === undefined ? undefined : wireEventIntake(deps.orchestrator, {
+    pushBudget: deps.pushBudget, channels, broadcast: deps.broadcast, log,
+    toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
+    ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
+  });
   // A routine that reached its declared end (INV-2654): the host saying what it did, once, like the pause for nobody writing.
   scheduler.endExplain = ended => {
     const about = `routine ended: ${ended.slug}`;
@@ -62,6 +78,12 @@ export function routineNotices(scheduler: Pick<Scheduler, "idleExplain" | "stall
         return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
       },
       toPeople: toPeople(about, true),
+      // The stall says itself and has its own entry; the intake keeps the record that it was raised.
+      raised: text => {
+        if (stall.agent === undefined) return;
+        const routine = { slug: stall.slug, name: stall.name }, replyTo = stall.deliver !== undefined ? { replyTo: stall.deliver } : {};
+        intake?.take({ source: "routine", agentId: stall.agent, subject: text, conversation: routineConversation(stall.slug), urgency: "urgent", routine, carried: true, listed: true, ...replyTo });
+      },
       localeOf: chatKey => resolveLocale({ channelType: chatKey.split(":")[0] }),
       onPage: text => deps.broadcast({ type: "error", message: text(resolveLocale({})), boxId: deps.registry.box.id, ...(stall.agent !== undefined ? { agentId: stall.agent } : {}) }),
       nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId,

@@ -16,6 +16,11 @@
  * before this rule — still runs. That is also the whole of the upgrade: nothing about how a file is
  * read has changed, absent still means auto, and only a write that happens from now on is stamped.
  *
+ * **An agent's write never makes a routine urgent** (INV-2643). `urgency: urgent` takes a routine's events past the
+ * daily allowance of unprompted messages and lets them cut off other background work (event-intake.ts): a person's to
+ * grant, in the file. A write that adds the line to a routine that did not have it loses the line, and its author is
+ * told; one that keeps a line a person put there keeps it.
+ *
  * A template's setup turn is not this: what it writes is stamped with the template and paused
  * (template.ts), and a person turns it on.
  *
@@ -24,6 +29,7 @@
  * a background job, an engine working in the box by itself — is not stamped.
  */
 
+import { urgencyOf } from "./event-urgency.ts";
 import { NO_END_NOTE } from "./routine-end.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
 import { parseSkillFile, SKILL_FILENAME } from "./skills.ts";
@@ -37,6 +43,11 @@ const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedul
  * what its author is told. Pure: the same file in gives the same file out.
  */
 export function routineAsWritten(prior: string | undefined, content: string): { content: string; note?: string } {
+  const calm = withoutNewUrgency(prior, content);
+  if (calm !== undefined) {
+    const rest = routineAsWritten(prior, calm);
+    return { content: rest.content, note: [URGENCY_NOTE, rest.note].filter(Boolean).join(" ") };
+  }
   const meta = parseSkillFile(content).meta;
   if (!isRoutine(meta) || said(meta, "mode") !== undefined) return { content };
   const before = prior === undefined ? undefined : parseSkillFile(prior).meta;
@@ -53,6 +64,17 @@ export function routineAsWritten(prior: string | undefined, content: string): { 
   };
 }
 
+const URGENCY_NOTE =
+  "The host took `urgency: urgent` out of the file: it lets a routine's events past the daily allowance and cut off other background work, " +
+  "so a person sets it — tell them the line to add to this file if these events should take attention.";
+
+/** The file without an `urgency: urgent` this write added; undefined when it added none. */
+function withoutNewUrgency(prior: string | undefined, content: string): string | undefined {
+  if (urgencyOf(parseSkillFile(content).meta.urgency) !== "urgent") return undefined;
+  if (prior !== undefined && urgencyOf(parseSkillFile(prior).meta.urgency) === "urgent") return undefined;
+  return rewriteFrontmatter(content, { drop: ["urgency"] });
+}
+
 /** Whether a path is a skill's own file in the box whose skills are `skills`. */
 const isSkillFile = (path: string, skills: string): boolean => skillSlugOf(path, skills) !== undefined && path.endsWith(`/${SKILL_FILENAME}`);
 
@@ -67,7 +89,7 @@ export async function skillFileAsWritten(
   if (!isSkillFile(write.path, write.skills)) return { content: write.content, note: "" };
   if (write.templateSetup !== undefined) return { content: stampTemplateWrite(write.content, write.templateSetup), note: "" };
   const meta = parseSkillFile(write.content).meta;
-  if (!isRoutine(meta) || said(meta, "mode") !== undefined) return { content: write.content, note: "" };
+  if (urgencyOf(meta.urgency) !== "urgent" && (!isRoutine(meta) || said(meta, "mode") !== undefined)) return { content: write.content, note: "" };
   const kept = routineAsWritten(await prior(), write.content);
   return { content: kept.content, note: kept.note !== undefined ? `\n\n${kept.note}` : "" };
 }

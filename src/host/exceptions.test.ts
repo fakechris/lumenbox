@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attentionFor, isDecision } from "./attention.ts";
-import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, retryException, type RetryDeps } from "./exceptions.ts";
+import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUrgentEvent, retryException, type RetryDeps } from "./exceptions.ts";
 import type { NamedStall } from "./routine-stall.ts";
 import { noteDelivery } from "../web/exception-routes.ts";
 
@@ -258,4 +258,23 @@ test("a routine's skipped windows are one entry whatever stood in the way of eac
   } finally {
     f.cleanup();
   }
+});
+
+test("an urgent event is one entry for its routine that only a person closes: a later good run of the routine leaves it, a second event counts on it (INV-2643)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-exceptions-urgent-"));
+  try {
+    const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+    const event = { agentId: "ada", source: "webhook", routine: { slug: "disk-alert" } };
+    noteUrgentEvent(ledger, event, "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.");
+    noteRoutineEnd(ledger, "disk-alert", "ada", "failed", "its turn failed: 529");
+    assert.equal(ledger.list().filter(entry => entry.resolvedAt === undefined).length, 2, "the event and a failed run of the same routine are two things");
+    noteRoutineEnd(ledger, "disk-alert", "ada", "done", undefined);
+    const open = ledger.list().filter(entry => entry.resolvedAt === undefined);
+    assert.deepEqual(open.map(entry => [entry.urgent, entry.subject, entry.attempt]), [[true, "disk-alert", 1]], "the run that then went well closes the failure, and not what a person has yet to see");
+    noteUrgentEvent(ledger, event, "Urgent: Disk alert — db-1 disk at 99%. Ada is on it, and its background work has made way.");
+    const again = new ExceptionLedger(join(dir, "exceptions.jsonl")).list().filter(entry => entry.resolvedAt === undefined);
+    assert.deepEqual(again.map(entry => [entry.urgent, entry.attempt, /99%/.test(entry.reason)]), [[true, 2, true]], "read back from the file: still one entry, with the latest words and the count");
+    ledger.dismiss(again[0]!.id, "chris");
+    assert.deepEqual(ledger.list().filter(entry => entry.resolvedAt === undefined), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

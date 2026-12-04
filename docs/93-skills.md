@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-03
+     updated: 2026-12-04
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -145,6 +145,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `chat` | With `trigger: message`, the one chatKey (or its threads) to listen in. | Every chat. | — (ignored without a listener). |
 | `paused` | `true`: off until a person turns it on. | Not paused. Only the exact word `true` pauses. | — |
 | `when_idle` | `run`: the routine keeps its schedule when nobody has written to the box for days (a weekly report). `pause`: it stops with the rest and resumes when a person writes (docs/04 §14, INV-741). | `pause`. | Any other word. |
+| `urgency` | `urgent`: what fires the routine, what it reports and that it stopped running take attention — background work makes way, the person is told at once past the quiet window and the daily allowance, and it leads "Needs you" (docs/118, INV-2643). Only a person sets it: an agent's write that adds the line loses it. | `normal`. | Any word but `normal` or `urgent`. |
 | `mode` | `off`, `observe` or `auto`: how a routine may act (§4). | `auto`. | Any other word — "observe" misspelt must not mean "run". |
 | `until` | The last day a scheduled routine runs (`2026-12-16`, read in its `timezone`), or an instant (`2026-12-16T18:00+08:00`). After it the routine is ended (§4). | It never ends by date. | Not a day or an instant; set without a `schedule`. |
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |

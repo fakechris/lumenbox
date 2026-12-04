@@ -208,7 +208,7 @@ function statementAround(lines: readonly string[], index: number): string {
 export const HOST_ORIGINS: ReadonlySet<string> = new Set(["audit", "commitments", "fork", "jobs", "orchestrate", "pause", "questions", "reminder", "retry", "superseded-result"]);
 
 /** `<host_notification source="…">` wrappers the host writes into turns. */
-export const NOTIFICATION_SOURCES: ReadonlySet<string> = new Set(["box", "goal", "pause"]);
+export const NOTIFICATION_SOURCES: ReadonlySet<string> = new Set(["box", "goal", "pause", "urgent-event"]);
 
 /**
  * Synthetic prompts that keep the person's voice on purpose, each with why (marked at the call site

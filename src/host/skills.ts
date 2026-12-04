@@ -9,6 +9,7 @@ import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
+import { type Urgency, urgencyOf } from "./event-urgency.ts";
 
 /**
  * Where skills live inside a Docker or attached box: the work volume, for the reasons in docs/93 §1.
@@ -133,6 +134,8 @@ export interface Skill {
   whenIdle?: "run";
   /** How the routine may act (INV-1458); absent means auto. */
   mode?: "off" | "observe" | "auto";
+  /** `urgency: urgent` — what this routine is fired by, finds, or stops for takes attention (event-intake.ts, INV-2643). */
+  urgency?: Urgency;
   /** When a scheduled routine is over: `until:`, `max_runs:`, `for:` (routine-end.ts, INV-2654). */
   end?: RoutineEnd;
   /**
@@ -289,6 +292,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "chat",
   "paused",
   "when_idle",
+  "urgency",
   "until",
   "max_runs",
   "for",
@@ -517,6 +521,10 @@ export function skillFrom(
     return { problem: `${slug}: when_idle must be "run" or "pause", not "${whenIdle}".` };
   }
 
+  // How much its events may take (INV-2643, event-intake.ts). Absent is normal.
+  const urgencyText = parsed.meta.urgency?.trim() ?? "", urgency = urgencyOf(urgencyText);
+  if (urgencyText !== "" && urgency === undefined) return { problem: `${slug}: urgency must be "normal" or "urgent", not "${urgencyText}".` };
+
   const setup = skillSetupFrom(slug, parsed.meta), ending = routineEndFrom(slug, parsed.meta, schedule !== undefined);
   if ("problem" in setup) return { problem: setup.problem };
   if ("problem" in ending) return { problem: ending.problem };
@@ -542,6 +550,7 @@ export function skillFrom(
       ...(parsed.meta.paused?.trim() === "true" ? { paused: true } : {}),
       ...(whenIdle === "run" ? { whenIdle: "run" as const } : {}),
       ...(mode !== undefined ? { mode } : {}),
+      ...(urgency === "urgent" ? { urgency } : {}),
       ...(ending.end !== undefined ? { end: ending.end } : {}),
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
