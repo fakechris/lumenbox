@@ -43,7 +43,11 @@ export async function routineRunsRoute(
   }
   if (route === "POST /api/schedules/check") {
     if (deps.refused()) return { status: 0, body: null };
-    const tried = await scheduler.checks.try(String((await deps.readJson()).slug ?? ""));
+    const slug = String((await deps.readJson()).slug ?? ""), entry = (await scheduler.status()).find(row => row.slug === slug && row.check !== undefined);
+    // The script runs as the routine's agent and its answer comes back: only for a caller who may read that agent.
+    const runner = entry === undefined ? undefined : scheduler.runnerDecision({ slug, ...(entry.agent !== undefined ? { runAs: entry.agent } : {}), ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}) }).agent;
+    if (runner !== undefined && !deps.mayReadAgent(deps.agentOf(runner)?.id ?? runner)) return { status: 403, body: { error: "This routine runs as an agent you cannot read." } };
+    const tried = await scheduler.checks.try(slug);
     return tried.ok ? { status: 200, body: tried } : { status: 409, body: { error: tried.reason } };
   }
   if (route === "GET /api/schedules/pause-after") return { status: 200, body: { pauseAfter: scheduler.holds.pauseAfter } };

@@ -77,6 +77,12 @@ test("the line the box runs keeps the script's own directory between runs, under
   writeFileSync(join(work, "queue"), "a\nb\nc\n");
   assert.deepEqual(once(), { verdict: "changed", said: "1 new" });
   assert.equal(checkCommand("/home/box/work/skills/it's here/SKILL.md", "check.sh", state), undefined, "a folder that would need quoting is not put on a shell line");
+  // A trial's first run empties its directory by the line itself, so the line is the same at every trial.
+  const fresh = checkCommand(join(skillDir, "SKILL.md"), "check.sh", state, true);
+  assert.deepEqual(spawnSync("sh", ["-c", fresh!], { encoding: "utf8" }).stdout.trim(), "run: 3 new", "emptied, it has seen nothing");
+  const dirs = ["a+b", "a_b", ".x", "_x"].map(slug => routineStateDir(undefined, slug));
+  assert.equal(new Set(dirs).size, 4, "two routines whose names differ only in what a shell line cannot carry do not share a directory");
+  assert.ok(dirs.every(dir => /^\/home\/box\/work\/\.lumenbox\/routine-state\/[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(dir)));
 });
 
 test("a check runs in the routine's box as its agent, through that agent's gate, and nowhere it has no right to", async () => {
@@ -112,6 +118,10 @@ test("a check runs in the routine's box as its agent, through that agent's gate,
   assert.equal(calls.length, 1, "none of those reached the box");
   await check({ ...skill, allowedTools: ["bash"] }, "Ada");
   assert.equal(calls.length, 2, "a routine that names bash among its tools may check");
+  await check(skill, "Ada", "fresh"); await check(skill, "Ada", "again"); await check(skill, "Ada", "fresh");
+  const trials = calls.slice(2).map(call => call.command);
+  assert.ok(trials[0]!.startsWith("rm -rf /tmp/routine-check-orders && mkdir -p /tmp/routine-check-orders && ") && trials[1]!.startsWith("mkdir -p /tmp/routine-check-orders && "), "a trial runs in a scratch directory, never the routine's");
+  assert.equal(trials[2], trials[0], "and its lines are the same at every trial, so an approval given always covers the next one");
   const failing = boxCheck({ registry: { resolve: () => { throw new Error("no such agent"); }, boxOwnerTokenFor: () => undefined }, boxFor: () => undefined, boxEntryOf: () => ({ kind: "docker" }), policy });
   assert.equal((await failing(skill, "Nobody")).verdict, "failed", "and it answers, never throws: a check that cannot run must not stop the window");
 });
@@ -166,7 +176,7 @@ test("a check is relied on only once a person has tried it and seen it answer bo
   const tried = await w.scheduler.checks.try("orders");
   assert.ok(tried.ok && tried.check.ready);
   assert.deepEqual(tried.tried.map(answer => answer.verdict), ["changed", "unchanged"]);
-  assert.ok(w.asked.every(trial => trial !== undefined) && w.asked[2] === w.asked[3] && w.asked[0] !== w.asked[2], "each trial has a directory of its own, shared by its two runs");
+  assert.deepEqual(w.asked, ["fresh", "again", "fresh", "again"], "each trial is two runs against the scratch directory: emptied, then as the first left it");
   await w.window();
   assert.equal(w.asked.at(-1), undefined, "now the window asks the real check");
   assert.deepEqual([w.scheduler.runs("orders", 1)[0]?.outcome, w.prompts.length], ["unchanged", 0]);
@@ -180,6 +190,9 @@ test("a check is relied on only once a person has tried it and seen it answer bo
   assert.deepEqual(await door(true, "orders"), { status: 0, body: null });
   assert.equal(w.asked.length, asked);
   assert.equal((await door(false, "nope"))?.status, 409);
+  const stranger = await routineRunsRoute("POST /api/schedules/check", new URL("http://x/api/schedules/check"), w.scheduler,
+    { readJson: async () => ({ slug: "orders" }), refused: () => false, agentOf: () => undefined, mayReadAgent: () => false, conversationOf: () => "main" });
+  assert.deepEqual([stranger?.status, w.asked.length], [403, asked], "nor for a driver who may not read the agent the script would run as");
   const answered = await door(false, "orders");
   assert.ok(answered !== undefined);
   assert.deepEqual([answered.status, (answered.body as { tried: unknown[] }).tried.length, w.asked.length], [200, 2, asked + 2]);
@@ -205,6 +218,7 @@ test("a check that fails runs the turn and says so; failing as often in a row as
   await w.window();
   assert.equal(w.scheduler.runs("orders", 1)[0]?.outcome, "unchanged", "turned back on, it starts from none");
 
+  // (the hold above: see the next test for what is owed)
   const none = world({ answers: [], noRunner: true });
   none.scheduler.checks.note({ slug: "orders", at: "2026-12-07T08:00:00Z", event: "tried", check: "changed" });
   none.scheduler.checks.note({ slug: "orders", at: "2026-12-07T08:00:00Z", event: "tried", check: "unchanged" });
@@ -226,6 +240,13 @@ test("what a check found is owed until a run ends without failing: a turn that n
   assert.equal(w.scheduler.runs("orders", 1)[0]?.check, "owed");
   await w.window();
   assert.deepEqual([w.prompts.length, w.scheduler.runs("orders", 1)[0]?.outcome], [2, "unchanged"], "that run ended well, so nothing is owed and nothing new is nothing to do");
+
+  // Two changes, and neither run finished: the third run is told of both, not only the later one.
+  const failed = async () => ({ result: "failed" as const, code: "turn_not_started", reason: "its turn did not start" });
+  const two = world({ answers: [...TRIED, { verdict: "changed", said: "order 4417 arrived" }, { verdict: "changed", said: "order 4418 arrived" }, { verdict: "unchanged" }], runs: [failed, failed] });
+  await two.scheduler.checks.try("orders");
+  for (let n = 0; n < 3; n++) await two.window();
+  assert.match(two.prompts[2] ?? "", /found something new \(it said: order 4417 arrived; order 4418 arrived\), and that run did not finish/);
 });
 
 test("only a timed window waits on the check: an urgent call, a run by hand and a routine with no check go straight to the turn", async () => {

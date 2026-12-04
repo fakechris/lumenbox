@@ -35,6 +35,7 @@ function orderCheck(files: Map<string, string>, shell: { calls: string[]; broken
     shell.calls.push(command);
     const state = / sh \.\/check\.sh (\S+);/.exec(command)?.[1];
     assert.ok(state !== undefined && command.includes("cd /home/box/work/skills/order-watch "), `the box was asked for the routine's script from its own folder: ${command}`);
+    if (command.startsWith(`rm -rf ${state} `)) for (const path of [...files.keys()]) if (path.startsWith(`${state}/`)) files.delete(path);
     if (shell.broken) return { stdout: "", stderr: "curl: (6) could not resolve host: orders.example", exit_code: 6, timed_out: false };
     const seen = Number(files.get(`${state}/seen`) ?? 0), now = (files.get(QUEUE) ?? "").split("\n").filter(line => line !== "").length;
     files.set(`${state}/seen`, String(now));

@@ -30,7 +30,7 @@
  * It is relied on only once it has been seen to answer both ways. Until a person has tried it and
  * it said `run` once and `skip` once, its windows do not run and say why: a check that always says
  * skip is a routine that silently never runs, and one that always says run saves nothing. Trying it
- * runs the script twice against an empty directory of its own, never the real one — once with
+ * runs the script twice against an emptied scratch directory, never the real one — once with
  * nothing seen, and again straight after — which is both answers for a script that keeps a cursor.
  *
  * It has no more authority than the routine. It runs in the routine's box as the agent the routine
@@ -41,7 +41,6 @@
  * the ends: a restart lands where the process left off.
  */
 
-import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
 import { type BoxPlace, routineStateDir } from "./box-paths.ts";
@@ -98,10 +97,10 @@ export function readVerdict(result: { stdout: string; stderr?: string; exit_code
 }
 
 /** The line the box runs: the script from its skill's folder, its own directory as the first argument. An executable runs itself; anything else is `sh`. */
-export function checkCommand(skillPath: string, check: string, state: string): string | undefined {
+export function checkCommand(skillPath: string, check: string, state: string, emptied = false): string | undefined {
   const dir = posix.dirname(skillPath);
   if (!PLAIN_PATH.test(dir) || !PLAIN_PATH.test(state)) return undefined;
-  return `mkdir -p ${state} && cd ${dir} && if [ -x ./${check} ]; then ./${check} ${state}; else sh ./${check} ${state}; fi`;
+  return `${emptied ? `rm -rf ${state} && ` : ""}mkdir -p ${state} && cd ${dir} && if [ -x ./${check} ]; then ./${check} ${state}; else sh ./${check} ${state}; fi`;
 }
 
 /** What running a check needs from the installation, narrowed so a test can stand in for the orchestrator. */
@@ -112,8 +111,12 @@ export interface CheckBoxHost {
   policy: Pick<PolicyGate, "check">;
 }
 
-/** How the scheduler runs a check; `trial` names a directory of its own instead of the routine's. Never throws. */
-export type RunCheck = (skill: Checked, agent: string, trial?: string) => Promise<CheckVerdict>;
+/**
+ * How the scheduler runs a check. `trial`: against a scratch directory instead of the routine's — `fresh` empties it
+ * first, `again` leaves what the run before wrote. The scratch directory is the routine's and the same at every trial,
+ * so the two lines a trial runs never change: where the agent's shell asks first, approving them always is once. Never throws.
+ */
+export type RunCheck = (skill: Checked, agent: string, trial?: "fresh" | "again") => Promise<CheckVerdict>;
 
 /**
  * Runs a routine's check where its turns run: in its agent's box, as that agent, through the gate its own shell
@@ -127,7 +130,8 @@ export function boxCheck(host: CheckBoxHost): RunCheck {
       const record = host.registry.resolve(agent), place = host.boxEntryOf(record.id), box = host.boxFor(record.id);
       if (place.kind === "host") return { verdict: "failed", said: "its box is the person's own machine, where a check is not run" };
       if (box === undefined) return { verdict: "failed", said: "its box is not connected" };
-      const command = checkCommand(skill.path, skill.check, trial !== undefined ? `/tmp/routine-check-${trial}` : routineStateDir(place, skill.slug));
+      const state = routineStateDir(place, skill.slug);
+      const command = trial === undefined ? checkCommand(skill.path, skill.check, state) : checkCommand(skill.path, skill.check, `/tmp/routine-check-${posix.basename(state)}`, trial === "fresh");
       if (command === undefined) return { verdict: "failed", said: "its skill's folder cannot be named on a shell line" };
       const decision = host.policy.check({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } });
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };
@@ -190,6 +194,13 @@ export type Checkpointed =
 
 interface Folded { owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
 
+/** One more change not yet handled: added to what is owed already, never in its place, and once however often it is noted. */
+function owe(state: Folded, said = ""): void {
+  const before = state.owed;
+  if (before === undefined || before === "") state.owed = said;
+  else if (said !== "" && !before.split("; ").includes(said)) state.owed = `${before}; ${said}`.slice(-2 * CHECK_SAID_CHARS);
+}
+
 /**
  * Every routine's check as the ledger has it — what is owed, its failures in a row, whether it was tried — replayed at
  * start and live after by the same rule, and the three things done with it: before a window, a trial, the page's status.
@@ -219,7 +230,7 @@ export class RoutineChecks {
     } else if (record.event === "started" && record.check !== undefined) {
       const state = this.of(record.slug);
       state.failures = record.check === "failed" ? state.failures + 1 : 0;
-      if (record.check === "changed") state.owed = record.checkSaid ?? "";
+      if (record.check === "changed") owe(state, record.checkSaid);
     } else if (record.event === "finished" && record.result !== "failed") {
       // A run that ended without failing has dealt with what its check found. One that failed, never started or was cut off has not.
       if (this.folded.has(record.slug)) delete this.of(record.slug).owed;
@@ -267,6 +278,8 @@ export class RoutineChecks {
       doors.log(`${skill.name}: its check failed (${answer.said}); running anyway`);
       return { note: owedNote(owed) + failedNote(skill.check, answer.said), started: { check: "failed", checkSaid: answer.said } };
     }
+    // Owed from this moment, not from the run's first line on the ledger: the script's cursor is already past it.
+    if (answer.verdict === "changed") owe(state, answer.said);
     if (answer.verdict === "unchanged") return { note: owedNote(owed), started: { check: "owed", ...(owed !== undefined && owed !== "" ? { checkSaid: owed } : {}) } };
     return { note: owedNote(owed) + changedNote(skill.check, answer.said), started: { check: "changed", ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) } };
   }
@@ -281,8 +294,8 @@ export class RoutineChecks {
     const runner = doors.runner(skill);
     if (runner.agent === undefined) return { ok: false, reason: runner.reason ?? `No agent to run ${skill.name}.` };
     if (doors.run === undefined) return { ok: false, reason: "This host has no way to run a check in the box." };
-    const trial = `${skill.slug.replace(/[^A-Za-z0-9._-]/g, "_")}-${randomBytes(4).toString("hex")}`, tried: CheckVerdict[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const tried: CheckVerdict[] = [];
+    for (const trial of ["fresh", "again"] as const) {
       const answer = await doors.run(skill, runner.agent, trial).catch((error: unknown) => ({ verdict: "failed" as const, said: oneLine(String(error)) }));
       tried.push(answer);
       doors.record(slug, "tried", { agent: runner.agent, check: answer.verdict, ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) });
