@@ -59,6 +59,7 @@ export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Sc
 import { passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 export { passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 import { dirname, join } from "node:path";
+import { decideRunner } from "./routine-runner.ts";
 import { agentboxHome } from "../config.ts";
 export { ONCE_GRACE_MS, describeSchedule, isDue, knownTimezone, nextFire, parseSchedule, wallClock, type Schedule } from "./schedule-time.ts";
 
@@ -827,22 +828,7 @@ export class Scheduler {
    * else's.
    */
   runnerDecision(skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string = id => id): { agent?: string; reason?: string; seen?: string } {
-    const fallback = this.deps.defaultAgent(skill.boxId);
-    if (skill.runAs === undefined) return fallback === undefined ? { reason: "No default agent is available to run this automation." } : { agent: fallback };
-    const named = this.deps.resolveAgent?.(skill.runAs);
-    if (named !== undefined && named === fallback) return { agent: named };
-    if (named === undefined && skill.runAs === fallback) return { agent: fallback };
-    // An agent may schedule its own skill to run as itself: the host saw it write the file, so the
-    // permissions the run carries are its own. Any other name is still borrowing.
-    const writer = this.deps.writerOf?.(skill.slug);
-    if (named !== undefined && writer !== undefined && writer.agentId === named) return { agent: named };
-    const seen =
-      writer === undefined
-        ? "the host has no record of who wrote it"
-        : `the host saw ${writer.agentName} write it`;
-    const options = [...new Set([fallback === undefined ? undefined : display(fallback), writer?.agentName].filter(value => value !== undefined))];
-    return { seen, reason: `${skill.runAs} can't run this automation: a routine runs as this installation's default agent or as the agent that wrote it, ` +
-      `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` };
+    return decideRunner(this.deps, skill, display);
   }
 
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
