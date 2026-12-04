@@ -964,52 +964,49 @@ async function cmdChat(argv: string[]): Promise<number> {
   // After applyConfigEnv, so a key set in config counts as present.
   for (const line of describeAbsences()) out(dim(line));
 
-  const box = await orchestrator.connectBox();
-  out(box.connected ? dim(`box: ${box.detail}`) : dim(`box: unavailable — ${box.detail}`));
-
-  const agent = agentArg
-    ? orchestrator.registry.resolve(agentArg)
-    : orchestrator.ensureDefaultAgent();
-  if (agent === undefined) { err("No agent is here: this installation's boxes run on Kubernetes, so it has no starter team. Name one: agentbox chat <name>."); return 1; }
-  out(dim(`talking to ${agent.profile.name} (${agent.id})`));
-  out("");
-
-  /** Returns true when the turn (and any it woke) completed without error. */
-  const runOne = async (text: string): Promise<boolean> => {
-    let ok = true;
-    try {
-      await orchestrator.prompt(agent.id, text);
-      // Teammates woken during that turn are still working; let them finish so
-      // their messages land before the next prompt.
-      await orchestrator.settle();
-    } catch (error) {
-      renderer.endStream();
-      err(`error: ${error instanceof Error ? error.message : String(error)}`);
-      ok = false;
-    }
-    renderer.endStream();
-    return ok;
-  };
-
-  // One-shot mode is scriptable, so a failed turn has to be a non-zero exit.
-  if (oneShot) {
-    return (await runOne(oneShot)) ? 0 : 1;
-  }
-
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  out(dim("Type a message. Ctrl-C or an empty line with 'exit' to quit."));
   try {
-    for (;;) {
-      const line = (await rl.question(`\n${bold("you")}: `)).trim();
-      if (!line) continue;
-      if (line === "exit" || line === "quit") break;
-      out("");
-      await runOne(line);
+    const box = await orchestrator.connectBox();
+    out(box.connected ? dim(`box: ${box.detail}`) : dim(`box: unavailable — ${box.detail}`));
+    await orchestrator.waitMcpReady();
+
+    const agent = agentArg ? orchestrator.registry.resolve(agentArg) : orchestrator.ensureDefaultAgent();
+    if (agent === undefined) { err("No agent is here: this installation's boxes run on Kubernetes, so it has no starter team. Name one: agentbox chat <name>."); return 1; }
+    out(dim(`talking to ${agent.profile.name} (${agent.id})`));
+    out("");
+
+    const runOne = async (text: string): Promise<boolean> => {
+      let ok = true;
+      try {
+        await orchestrator.prompt(agent.id, text);
+        await orchestrator.settle();
+      } catch (error) {
+        renderer.endStream();
+        err(`error: ${error instanceof Error ? error.message : String(error)}`);
+        ok = false;
+      }
+      renderer.endStream();
+      return ok;
+    };
+
+    if (oneShot) return (await runOne(oneShot)) ? 0 : 1;
+
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    out(dim("Type a message. Ctrl-C or an empty line with 'exit' to quit."));
+    try {
+      for (;;) {
+        const line = (await rl.question(`\n${bold("you")}: `)).trim();
+        if (!line) continue;
+        if (line === "exit" || line === "quit") break;
+        out("");
+        await runOne(line);
+      }
+    } finally {
+      rl.close();
     }
+    return 0;
   } finally {
-    rl.close();
+    orchestrator.close();
   }
-  return 0;
 }
 
 /**

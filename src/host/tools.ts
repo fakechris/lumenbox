@@ -1,6 +1,6 @@
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
-import { executionTarget } from "./tool-roster.ts";
+import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
@@ -346,8 +346,8 @@ export interface ToolContext extends TellContext {
   delegateSessions?: DelegateSessions;
   /** Engines kept alive as sessions (docs/81), for presets with an ACP form. */
   acpDelegates?: AcpDelegates;
-  /** The MCP tool names this turn itself may call — profile ∩ scope ∩ chat scope, as the turn computed them. */
-  allowedMcpTools?: readonly string[];
+  /** MCP tool names this turn may call (static or dynamic getter, INV-2720). */
+  allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
@@ -2995,7 +2995,7 @@ export async function dispatchTool(
             conversation: context.conversation ?? MAIN_CONVERSATION,
             ...(context.workId !== undefined ? { workId: context.workId } : {}),
             requested,
-            allowedMcp: context.allowedMcpTools ?? [],
+            allowedMcp: resolveAllowedMcpTools(context.allowedMcpTools) ?? [],
             ...(wantsPermission ? { permission: true } : {}),
             ...(wantsSubmit ? { submit: true } : {}),
           });
@@ -4973,14 +4973,15 @@ export async function dispatchTool(
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
       if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };
-      const external = context.mcp.describeTools(query);
+      const external = context.mcp.describeTools(query, resolveAllowedMcpTools(context.allowedMcpTools));
       return { text: builtIn === undefined ? external : query.tool !== undefined ? builtIn : `${builtIn}\n\n${external}` };
     }
 
     case "UseMcpTool": {
       const target = executionTarget(name, input);
       if (context.mcp === undefined) return { text: "No external services are connected.", isError: true };
-      if (context.allowedMcpTools !== undefined && !context.allowedMcpTools.includes(target)) {
+      const allowed = resolveAllowedMcpTools(context.allowedMcpTools);
+      if (allowed !== undefined && !allowed.includes(target)) {
         return { text: "This external tool is unavailable in the current execution context.", isError: true };
       }
       if (!context.mcp.owns(target)) {

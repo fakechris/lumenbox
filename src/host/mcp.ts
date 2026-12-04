@@ -727,6 +727,20 @@ export class McpManager {
     await Promise.all(this.servers.map(server => server.ensureStarted()));
   }
 
+  /** Starts everything and waits up to `timeoutMs` for servers to report in; never rejects. */
+  async waitReady(timeoutMs = 5_000): Promise<void> {
+    if (this.servers.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.ready().catch(() => undefined),
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
   /**
    * Kicks every server off and returns immediately.
    *
@@ -791,8 +805,9 @@ export class McpManager {
    * `pattern` filters by a plain substring over name and description, because a
    * regular expression from a model is a way to get an error instead of an answer.
    */
-  describeTools(input: { server?: string; tool?: string; pattern?: string } = {}): string {
-    const all = this.tools();
+  describeTools(input: { server?: string; tool?: string; pattern?: string } = {}, allowed?: readonly string[]): string {
+    const allowSet = allowed === undefined ? undefined : new Set(allowed);
+    const all = allowSet === undefined ? this.tools() : this.tools().filter(tool => allowSet.has(tool.name));
     if (all.length === 0) return "No MCP servers are connected.";
 
     // One named tool: the whole thing, schema included, which is what a caller needs.

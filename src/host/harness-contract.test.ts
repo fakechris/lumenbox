@@ -1,0 +1,305 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import type Anthropic from "@anthropic-ai/sdk";
+import { AgentBus } from "../agents/bus.ts";
+import { AgentRegistry } from "../agents/registry.ts";
+import { AttachedBoxProvisioner } from "../box/provisioner.ts";
+import { BoxClient } from "../box/client.ts";
+import { McpManager } from "./mcp.ts";
+import { Orchestrator } from "./orchestrator.ts";
+import { dispatchTool } from "./tools.ts";
+import { runTurn } from "./turn.ts";
+import { TaskStore } from "./tasks.ts";
+
+function tempDir(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function writeDelayedMcpServer(dir: string, delayMs: number): string {
+  const script = join(dir, "delayed-mcp.mjs");
+  writeFileSync(
+    script,
+    `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", line => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.id === undefined) return;
+  const reply = result => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }) + "\\n");
+  if (req.method === "initialize") {
+    setTimeout(() => reply({ protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "delayed", version: "1.0" } }), ${delayMs});
+  } else if (req.method === "tools/list") {
+    reply({
+      tools: [
+        { name: "echo", description: "Echoes text back.", inputSchema: { type: "object", properties: { text: { type: "string" } } } },
+        { name: "secret", description: "Restricted tool.", inputSchema: { type: "object", properties: {} } },
+      ],
+    });
+  } else if (req.method === "tools/call") {
+    reply({ content: [{ type: "text", text: "echo:" + String(req.params?.arguments?.text ?? "") }] });
+  }
+});
+`
+  );
+  return script;
+}
+
+function makeStream(getMsg: () => Promise<Anthropic.Message>) {
+  return {
+    on() { return this; },
+    async finalMessage() { return getMsg(); },
+  };
+}
+
+function stubClient(responses: Anthropic.Message[]): Anthropic {
+  let i = 0;
+  const next = async () => responses[Math.min(i++, responses.length - 1)]!;
+  return {
+    messages: {
+      create: next,
+      stream: () => makeStream(next),
+    },
+  } as unknown as Anthropic;
+}
+
+function msg(content: unknown[], stop_reason: Anthropic.Message["stop_reason"] = "end_turn"): Anthropic.Message {
+  return {
+    id: `m-${Math.random().toString(36).slice(2)}`,
+    type: "message",
+    role: "assistant",
+    model: "stub",
+    content,
+    stop_reason,
+    stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+  } as Anthropic.Message;
+}
+
+test("INV-2720: McpManager.waitReady waits for delayed stdio MCP server and mid-turn discovery matches execution", async t => {
+  const dir = tempDir("mcp-contract-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = writeDelayedMcpServer(dir, 120);
+
+  // 1) Bounded startup barrier: waitReady waits for delayed server
+  const warmMgr = new McpManager([{ name: "stub", command: process.execPath, args: [script] }]);
+  t.after(() => warmMgr.stop());
+  await warmMgr.waitReady(3_000);
+  assert.ok(warmMgr.tools().some(tool => tool.name === "stub__echo"), "waitReady should resolve after tools/list");
+
+  // 2) Single-view authorization: FindMcpTool hides tools withheld by allowedMcpTools, and UseMcpTool refuses them
+  const ctx = {
+    agent: { id: "a1", profile: { name: "Ada" } },
+    mcp: warmMgr,
+    allowedMcpTools: ["stub__echo"],
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const catalog = await dispatchTool("FindMcpTool", {}, ctx);
+  assert.match(catalog.text, /stub__echo/);
+  assert.doesNotMatch(catalog.text, /stub__secret/, "FindMcpTool must not expose tools outside allowedMcpTools");
+  const denied = await dispatchTool("UseMcpTool", { tool: "stub__secret", arguments: {} }, ctx);
+  assert.equal(denied.isError, true);
+  assert.match(denied.text, /unavailable in the current execution context/);
+
+  // 3) Mid-turn connection race: MCP starts connecting AFTER turn begins; FindMcpTool & UseMcpTool both succeed
+  const lateMgr = new McpManager([{ name: "stub", command: process.execPath, args: [script] }]);
+  t.after(() => lateMgr.stop());
+  const registry = new AgentRegistry(join(dir, "agents"));
+  const agent = registry.create({ name: "Ada", description: "tester" });
+  const bus = new AgentBus(registry, async () => {});
+
+  // Kick off MCP startup asynchronously, then immediately enter runTurn while lateMgr.tools() is still []
+  lateMgr.warm();
+  assert.equal(lateMgr.tools().length, 0, "precondition: MCP has not finished tools/list at turn start");
+
+  const captured: unknown[] = [];
+  const handle = async (params: { messages: unknown[] }) => {
+    captured.push(params.messages);
+    if (captured.length === 1) {
+      // Wait for delayed MCP to finish connecting mid-turn before model calls FindMcpTool + UseMcpTool
+      await lateMgr.waitReady(3_000);
+      return msg(
+        [{ type: "tool_use", id: "t1", name: "FindMcpTool", input: {} }],
+        "tool_use"
+      );
+    }
+    if (captured.length === 2) {
+      return msg(
+        [{ type: "tool_use", id: "t2", name: "UseMcpTool", input: { tool: "stub__echo", arguments: { text: "hello" } } }],
+        "tool_use"
+      );
+    }
+    return msg([{ type: "text", text: "Done: echo:hello" }]);
+  };
+  const client = {
+    messages: {
+      create: handle,
+      stream: (params: { messages: unknown[] }) => makeStream(() => handle(params)),
+    },
+  } as unknown as Anthropic;
+
+  await runTurn(
+    agent,
+    [{ id: "u1", fromId: "user", fromName: "user", text: "call echo", priority: false, receivedAt: "" }],
+    new AbortController().signal,
+    { client, registry, bus, box: undefined, resolution: undefined, mcp: lateMgr }
+  );
+
+  const transcript = JSON.stringify(captured[2]);
+  assert.match(transcript, /stub__echo/, "FindMcpTool should see mid-turn connected tool");
+  assert.match(transcript, /echo:hello/, "UseMcpTool should execute mid-turn connected tool without stale snapshot refusal");
+  assert.doesNotMatch(transcript, /unavailable in the current execution context/);
+});
+
+test("INV-2723: boxd /health reports custom AGENTBOX_WORK_DIR and Orchestrator + DeliverFile honor it end-to-end", async t => {
+  const dir = tempDir("boxd-workdir-");
+  const customWorkDir = join(dir, "custom-workspace");
+  mkdirSync(customWorkDir, { recursive: true });
+  writeFileSync(join(customWorkDir, "report.md"), "# Quarterly Report\nAll good.\n");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const port = 24000 + Math.floor(Math.random() * 10000);
+  const token = "test-boxd-token-1234567890";
+  const boxd = spawn(process.execPath, ["--experimental-transform-types", "src/boxd/main.ts"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      BOXD_PORT: String(port),
+      BOXD_TOKEN: token,
+      HEADLESS: "1",
+      AGENTBOX_WORK_DIR: customWorkDir,
+      BOXD_STATE_DIR: join(dir, "state"),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => { boxd.kill("SIGTERM"); });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const client = new BoxClient({ baseUrl, token });
+  const deadline = Date.now() + 8_000;
+  let health: Awaited<ReturnType<BoxClient["health"]>> | undefined;
+  while (Date.now() < deadline) {
+    try {
+      health = await client.health(500);
+      break;
+    } catch {
+      await new Promise(r => setTimeout(r, 80));
+    }
+  }
+  assert.ok(health?.ok, "boxd should become healthy");
+  assert.equal(health?.work_dir, customWorkDir, "boxd /health must report its configured AGENTBOX_WORK_DIR");
+
+  // Connect Orchestrator to this real boxd via AttachedBoxProvisioner and deliver a file in customWorkDir
+  const home = join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  const prevHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = prevHome;
+  });
+
+  let deliverResult = "";
+  const handleDeliver = async (params: { messages: unknown[]; tools?: Array<{ name: string; input_schema?: unknown }> }) => {
+    if (deliverResult === "") {
+      // Verify DeliverFile schema description was rewritten to customWorkDir
+      const df = params.tools?.find(tool => tool.name === "DeliverFile");
+      if (df) assert.match(JSON.stringify(df.input_schema), new RegExp(customWorkDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      deliverResult = "called";
+      return msg(
+        [{ type: "tool_use", id: "df1", name: "DeliverFile", input: { path: join(customWorkDir, "report.md"), note: "Final report" } }],
+        "tool_use"
+      );
+    }
+    deliverResult = JSON.stringify(params.messages);
+    return msg([{ type: "text", text: "Delivered the report." }]);
+  };
+  const llm = {
+    messages: {
+      create: handleDeliver,
+      stream: (params: { messages: unknown[]; tools?: Array<{ name: string; input_schema?: unknown }> }) => makeStream(() => handleDeliver(params)),
+    },
+  } as unknown as Anthropic;
+
+  const orch = new Orchestrator({
+    client: llm,
+    boxProvisioner: new AttachedBoxProvisioner({ baseUrl, token }),
+    mcp: new McpManager([]),
+    tasks: new TaskStore(join(home, "tasks.jsonl")),
+    starterTeam: false,
+  });
+  t.after(() => orch.close());
+
+  const connected = await orch.connectBox();
+  assert.equal(connected.connected, true, connected.detail);
+
+  const agent = orch.registry.create({ name: "Ada", description: "analyst" });
+  const task = orch.tasks!.create({ title: "Write report", requester: "user", assigneeId: agent.id });
+  orch.tasks!.update(task!.id, { status: "doing" }, "user");
+  await orch.prompt(agent.id, "deliver report.md");
+  await orch.settle();
+
+  assert.doesNotMatch(deliverResult, /path must be a file under \/home\/box\/work\//);
+  assert.match(deliverResult, /report\.md/, "DeliverFile should succeed under custom AGENTBOX_WORK_DIR");
+  const deliverables = orch.tasks!.list()[0]?.deliverables ?? [];
+  assert.equal(deliverables.length, 1, "Deliverable snapshot should be recorded on the task");
+  assert.equal(deliverables[0]?.name, "report.md");
+});
+
+test("INV-2722: Orchestrator.close() aborts in-flight JobWatch waits and suppresses late host:jobs wakes", async t => {
+  const dir = tempDir("orch-close-");
+  const prevHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  let aborted = false;
+  let waitStarted!: () => void;
+  const waitReady = new Promise<void>(resolve => { waitStarted = resolve; });
+
+  const fakeBox = {
+    waitForJob: (_req: unknown, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        waitStarted();
+        signal?.addEventListener("abort", () => {
+          aborted = true;
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+        }, { once: true });
+      }),
+    killJob: async () => ({}),
+  } as unknown as BoxClient;
+
+  let turns = 0;
+  const orch = new Orchestrator({
+    client: stubClient([msg([{ type: "text", text: "ok" }])]),
+    boxClient: fakeBox,
+    mcp: new McpManager([]),
+    starterTeam: false,
+    onTurnEvent: ev => { if (ev.type === "round") turns++; },
+  });
+  await orch.connectBox();
+  const agent = orch.registry.create({ name: "Ada", description: "worker" });
+
+  orch.jobWatch.watch({
+    agentId: agent.id,
+    conversation: "main",
+    jobId: "job-sleep-300",
+    command: "sleep 300",
+    onEnd: "wake",
+  });
+  await waitReady;
+  assert.equal(orch.jobWatch.snapshot().length, 1);
+
+  orch.close();
+  assert.equal(aborted, true, "Orchestrator.close() must abort in-flight waitForJob requests");
+  assert.equal(orch.jobWatch.snapshot().length, 0, "Orchestrator.close() must clear watched jobs");
+  assert.equal(turns, 0, "no synthetic host:jobs turn should fire after close()");
+});

@@ -54,7 +54,7 @@ export interface WatchedJob {
 }
 
 export interface JobWatchBox {
-  waitForJob(request: { job_id: string; timeout_ms?: number }): Promise<{ running: boolean; exit_code?: number; interrupted?: boolean; log_path: string; tail: string; reason: string }>;
+  waitForJob(request: { job_id: string; timeout_ms?: number }, signal?: AbortSignal): Promise<{ running: boolean; exit_code?: number; interrupted?: boolean; log_path: string; tail: string; reason: string }>;
   killJob(jobId: string): Promise<unknown>;
 }
 
@@ -152,17 +152,31 @@ export class JobWatch {
   private readonly unconfirmedStops = new Map<string, string[]>();
   private readonly suppressedWakeConversations = new Set<string>();
   private readonly held = new Map<string, { notes: string[]; jobs: WatchedJob[]; timer: ReturnType<typeof setTimeout> }>();
+  private readonly controllers = new Set<AbortController>();
+  private stopped = false;
 
   constructor(private readonly deps: JobWatchDeps) {}
 
+  /** Stops all active watches, aborts in-flight waits, and cancels pending wake timers (INV-2722). */
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    for (const controller of this.controllers) controller.abort();
+    this.controllers.clear();
+    for (const entry of this.held.values()) clearTimeout(entry.timer);
+    this.held.clear();
+    this.open.clear();
+  }
+
   /** Starts watching; a job already watched is left alone. `recovered` is a watch taken up again after a restart, from its ledger record. */
   watch(job: Omit<WatchedJob, "startedAt"> & { startedAt?: number }, recovered = false): void {
-    if (this.open.has(job.jobId)) return;
+    if (this.stopped || this.open.has(job.jobId)) return;
     const watched: WatchedJob = { ...job, startedAt: job.startedAt ?? (this.deps.now ?? Date.now)(), ...(this.deps.generation !== undefined ? { generation: this.deps.generation(job.agentId) } : {}) };
     this.open.set(job.jobId, watched);
     if (!recovered) this.owe(watched);
     if (watched.work && watched.onEnd === "wake") this.deps.started?.(watched);
     void this.follow(watched).catch(async error => {
+      if (this.stopped) return;
       const detail = error instanceof Error ? error.message : String(error);
       this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
       this.deps.log(`job watch ${job.jobId}: ${detail}`);
@@ -281,6 +295,7 @@ export class JobWatch {
 
   /** The end is judged under the job's policy: a wake joins the held window, anything else goes on the record. */
   private async settle(job: WatchedJob, ended: Ended, killed: boolean): Promise<void> {
+    if (this.stopped) return;
     const observation: JobEnd = {exit_code:ended.exit_code,interrupted:ended.interrupted,killed,tail:ended.tail};
     this.deps.observed?.(job,observation);
     if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(job, "gone"); return; }
@@ -311,7 +326,7 @@ export class JobWatch {
       const timer = setTimeout(() => {
         const batch = this.held.get(key);
         this.held.delete(key);
-        if (batch === undefined) { resolve(); return; }
+        if (this.stopped || batch === undefined) { resolve(); return; }
         for (const done of batch.jobs) this.deps.released?.(done);
         if (!this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
           // Settled only once the agent has the message: a wake that could not be sent is still owed after a restart.
@@ -330,6 +345,7 @@ export class JobWatch {
     const cap = this.deps.capMs ?? JOB_WATCH_CAP_MS;
     const now = this.deps.now ?? Date.now;
     for (;;) {
+      if (this.stopped) return;
       if (job.work && this.deps.isCancelled?.(job.work.id)) { await this.stopWorkJob(job.jobId, job.work.id); return; }
       const box = this.deps.box(job.agentId);
       if (box === undefined) {
@@ -341,6 +357,7 @@ export class JobWatch {
       if (job.capped !== false && elapsed >= cap) {
         await box.killJob(job.jobId).catch(() => undefined);
         const ended = await box.waitForJob({ job_id: job.jobId, timeout_ms: 3_000 }).catch(() => undefined);
+        if (this.stopped) return;
         this.deps.log(`job watch ${job.jobId}: killed at the ${Math.round(cap / 60_000)}-minute cap`);
         if (this.staleNow(job)) return;
         if (ended === undefined || ended.interrupted === true || ended.reason !== "exited") {
@@ -349,7 +366,15 @@ export class JobWatch {
         await this.settle(job, ended ?? { log_path: "(unknown)", tail: "" }, true);
         return;
       }
-      const waited = await box.waitForJob({ job_id: job.jobId, timeout_ms: job.capped === false ? (this.deps.pollMs ?? POLL_MS) : Math.min(this.deps.pollMs ?? POLL_MS, cap - elapsed) });
+      const controller = new AbortController();
+      this.controllers.add(controller);
+      let waited: Awaited<ReturnType<JobWatchBox["waitForJob"]>>;
+      try {
+        waited = await box.waitForJob({ job_id: job.jobId, timeout_ms: job.capped === false ? (this.deps.pollMs ?? POLL_MS) : Math.min(this.deps.pollMs ?? POLL_MS, cap - elapsed) }, controller.signal);
+      } finally {
+        this.controllers.delete(controller);
+      }
+      if (this.stopped) return;
       if (waited.running) continue;
       if (waited.interrupted === true || waited.reason !== "exited") {
         this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} ended without a recorded exit`);

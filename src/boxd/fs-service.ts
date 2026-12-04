@@ -51,7 +51,7 @@ const DEFAULT_LINE_LIMIT = 2000;
  * `/home/box/work` is also the directory that survives a rebuild, so "downloadable" and "durable"
  * are the same set, which is one fewer thing to explain.
  */
-const DOWNLOAD_ROOT = process.env.AGENTBOX_WORK_DIR ?? "/home/box/work";
+export const DOWNLOAD_ROOT = process.env.AGENTBOX_WORK_DIR ?? "/home/box/work";
 
 /**
  * Files above this are refused for download rather than served.

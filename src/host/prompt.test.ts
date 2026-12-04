@@ -884,9 +884,10 @@ test("the work directory the prompt names is the box's: a host box's own, the im
     standing: { "AGENTS.md": "", "SOUL.md": "Warm.", "USER.md": "", "HEARTBEAT.md": "" },
   });
   const image = buildSystemPromptParts(context());
-  for (const box of [{ kind: "docker" as const }, { kind: "attached" as const, workDir: "/elsewhere" }]) {
+  for (const box of [{ kind: "docker" as const }, { kind: "attached" as const }]) {
     assert.deepEqual(buildSystemPromptParts(context(box)), image, box.kind);
   }
+  assert.ok(buildSystemPromptParts(context({ kind: "attached", workDir: "/workspace" })).stable.includes("must outlive this box under `/workspace`"), "attached box with custom AGENTBOX_WORK_DIR (INV-2723)");
   assert.match(image.stable, /must outlive this box under `\/home\/box\/work`/);
   assert.ok((image.stable + image.volatile).includes("your copy is under `/home/box/work/standing/a1/`"), "the image's standing mirror");
   assert.ok(image.stable.includes("a file under /home/box/work so it outlives"), "the role as it was written");

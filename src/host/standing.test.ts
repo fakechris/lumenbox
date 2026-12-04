@@ -141,7 +141,8 @@ test("a box path names a standing file only under this agent's own mirror direct
   assert.equal(standingFileOf("/Users/ada/lumenbox/standing/ada-id/USER.md", "ada-id", root), "USER.md");
   for (const path of ["/home/box/work/standing/ada-id/USER.md", "~/work/standing/ada-id/USER.md"]) assert.equal(standingFileOf(path, "ada-id", root), undefined, path);
   assert.equal(standingRoot({ kind: "docker" }), standingRoot(undefined));
-  assert.equal(standingBoxDir("ada-id", standingRoot({ kind: "attached", workDir: "/x" })), standingBoxDir("ada-id"));
+  assert.equal(standingBoxDir("ada-id", standingRoot({ kind: "attached" })), standingBoxDir("ada-id"));
+  assert.equal(standingBoxDir("ada-id", standingRoot({ kind: "attached", workDir: "/workspace" })), "/workspace/standing/ada-id");
 });
 
 test("the heartbeat runs on unchecked items only: an empty or fully checked list starts no turn", () => {
