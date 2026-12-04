@@ -107,6 +107,21 @@ export const LEDGER_KIND: LedgerKind = "feed";
 const KEEP_FORKS = 500;
 const COMPACT_AT = 4000;
 
+/** How much of a worktree's status the record keeps, and how much of that is its beginning. */
+const WORKTREE_STATUS_CHARS = 400;
+const WORKTREE_STATUS_HEAD = 100;
+
+/**
+ * A worktree's status reads `<branch> @ <path> — <what is in it> (<cleaned | not cleaned: why>)`, and
+ * the end is the part a person needs: whether their work is still there, and why it was kept. The
+ * path is as long as the machine makes it, so a status over the bound loses its middle — the path,
+ * which the record holds whole in `worktreePath` — and never its end (INV-2691).
+ */
+function boundWorktreeStatus(status: string): string {
+  if (status.length <= WORKTREE_STATUS_CHARS) return status;
+  return `${status.slice(0, WORKTREE_STATUS_HEAD)}…${status.slice(status.length - (WORKTREE_STATUS_CHARS - WORKTREE_STATUS_HEAD - 1))}`;
+}
+
 /** Beside the fork ledger, so whatever moves the ledger (a test's home, an override) moves this with it. */
 export function forkEventsPath(ledgerPath = pendingWorkPath()): string {
   return join(dirname(ledgerPath), "fork-events.jsonl");
@@ -298,7 +313,7 @@ export class ForkEvents {
       id,
       status,
       ...(reason !== undefined ? { detail: reason } : {}),
-      ...(worktreeStatus !== undefined && worktreeStatus !== "" ? { worktreeStatus: worktreeStatus.slice(0, 240) } : {}),
+      ...(worktreeStatus !== undefined && worktreeStatus !== "" ? { worktreeStatus: boundWorktreeStatus(worktreeStatus) } : {}),
       at: now.toISOString(),
     });
   }

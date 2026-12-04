@@ -679,6 +679,9 @@ export class AgentBus {
   }
 
   currentTurn(agentId: string, conversation: string): CurrentTurn | null { return currentTurnOf(this.active, agentId, conversation); }
+  private readonly failures = new Map<string, string>();
+  /** Why a conversation's last turn failed, once, until its next one starts: a caller queued behind a turn it did not run is thrown nothing (INV-2692). */
+  takeFailure(agentId: string, conversation: string): string | undefined { const key = workerKey(agentId, conversation), why = this.failures.get(key); this.failures.delete(key); return why; }
 
   /** Says an agent's command reached for this machine's credentials or past the box (INV-1553); the host decides what follows. */
   reportProbe(agentId: string, probe: { kind: string; detail: string }): void {
@@ -861,7 +864,7 @@ export class AgentBus {
         if (!this.deferredStart) acknowledge();
         this.heard?.note(agentId, executionConversation, inbound, id => this.registry.has(id));
         this.onEvent({ type: "turn_started", agentId, conversation: executionConversation, turnId, inboundCount: inbound.length });
-        started = true;
+        started = true; this.failures.delete(key);
         await this.runTurn(agent, inbound, controller.signal, executionConversation, acknowledge);
         // A rejected goal wake may return without opening a turn. It is consumed too.
         acknowledge();
@@ -874,7 +877,7 @@ export class AgentBus {
           if (spent.length > 0) this.notifySenders(agent, spent, error); // only what will not be tried again
           return;
         }
-        failed = true;
+        failed = true; this.failures.set(key, error instanceof Error ? error.message : String(error));
         const activeTurn = this.active.get(key);
         options.onFailure?.({ conversation: executionConversation, ...(activeTurn?.turnId ? { turnId: activeTurn.turnId } : {}) });
         // The senders are told. Their acknowledgement said the message would be delivered, and it

@@ -558,6 +558,56 @@ test("parent can steer a running background fork idempotently and cancel it to a
   }
 });
 
+test("a steer that lands while a fork's report is being handed over is not lost: the same fork starts again and reports that too (INV-2644)", async () => {
+  const root = tempDir("agentbox-fork-late-steer-");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const { runForkTool } = await import("./fork-tool.ts");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Ada" });
+  const ledger = new PendingWork(join(root, "pending-work.jsonl"));
+  const forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  ledger.forks = forks;
+  /** What the parent conversation was handed, oldest first. */
+  const parentNotes: string[] = [];
+  const bus = new AgentBus(registry, async (record, inbound: readonly InboundMessage[], _signal, conversation) => {
+    const text = inbound.map(message => message.text).join(" ");
+    if (!conversation.startsWith(FORK_PREFIX)) { parentNotes.push(text); return; }
+    const reply = text.includes("Now take blue")
+      ? 'took blue\nHANDOFF: {"status":"done"}'
+      : text.includes("Take red")
+        ? 'took red\nHANDOFF: {"status":"partial","reason":"shade undecided"}'
+        : 'Red or blue?\nHANDOFF: {"status":"blocked","reason":"needs a choice"}';
+    registry.appendTranscript(record.id, { role: "assistant", text: reply, at: new Date().toISOString() }, conversation);
+  });
+  const context = { agent, registry, bus, box: undefined, pendingWork: ledger } as unknown as Parameters<typeof dispatchTool>[2];
+  const reports = () => forks.children(agent.id)[0]?.steps.filter(step => step.event === "fork.reported").map(step => step.status) ?? [];
+
+  await dispatchTool("Fork", { briefs: ["pick a colour"], background: true }, context);
+  await until(() => reports().length === 1, "the fork's first, blocked report");
+  const id = forks.children(agent.id)[0]!.id;
+
+  // The parent steers again at the one moment the reader has stopped looking: the child's words are read and its report is on its way out.
+  const reported = forks.reported.bind(forks);
+  let late: ReturnType<typeof runForkTool> | undefined;
+  forks.reported = (...args: Parameters<typeof forks.reported>) => {
+    if (args[1] === "partial" && late === undefined) late = runForkTool({ action: "steer", fork_id: id, message: "Now take blue." }, context);
+    reported(...args);
+  };
+  const first = await dispatchTool("Fork", { action: "steer", fork_id: id, message: "Take red." }, context);
+  assert.match(first.text, /resumed the same fork session/);
+
+  await until(() => reports().length === 3 && ledger.open().length === 0, "the late steer's own report");
+  await bus.idle();
+  assert.match((await late!).text, /resumed the same fork session/, "the late steer was accepted, not refused");
+  assert.deepEqual(reports(), ["blocked", "partial", "done"], "the fork ran once more for the late steer, and reported it");
+  assert.equal(forks.children(agent.id).length, 1, "the same fork, not a new one");
+  assert.equal(forks.get(id)?.status, "done");
+  const told = parentNotes.join("\n");
+  assert.equal(told.split(`[fork ${id}] A fork you started has finished`).length - 1, 3, "one note for each report — no more");
+  assert.match(parentNotes.at(-1)!, /took blue/, "and what the late steer led to reached the parent");
+});
+
 test("a foreground job adopted after cancellation is stopped and its exit is confirmed", async () => {
   const root = tempDir("agentbox-fork-adoption-race-");
   try {

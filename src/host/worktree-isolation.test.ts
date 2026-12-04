@@ -263,8 +263,10 @@ test("a reloaded paused fork restores worktree metadata and applies the same pre
     reloadedForks.reported("pw-reloaded-dirty", "done", undefined, new Date(), dirtyResult);
     reloadedForks.reported("pw-reloaded-clean", "done", undefined, new Date(), cleanResult);
     assert.equal(reloadedForks.get("pw-reloaded-dirty")?.status, "done");
-    assert.equal(reloadedForks.get("pw-reloaded-dirty")?.worktreeStatus, dirtyResult);
-    assert.equal(reloadedForks.get("pw-reloaded-clean")?.worktreeStatus, cleanResult);
+    // The record may shorten the path, which is as long as this machine's temp directory; what was found and whether it was cleaned is kept whole.
+    const found = (status: string | undefined) => status?.slice(status.indexOf(" — "));
+    assert.ok(reloadedForks.get("pw-reloaded-dirty")?.worktreeStatus?.endsWith(found(dirtyResult)!), "the record says why the dirty worktree was kept");
+    assert.ok(reloadedForks.get("pw-reloaded-clean")?.worktreeStatus?.endsWith(found(cleanResult)!), "and that the clean one was removed");
     assert.match(dirtyResult ?? "", /not cleaned: 1 unmerged commit/);
     assert.ok(existsSync(dirty.worktree.path), "unmerged work remains after reloading fork state");
     assert.match(readFileSync(join(dirty.worktree.path, "app.txt"), "utf8"), /saved/);

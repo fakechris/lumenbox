@@ -137,6 +137,48 @@ function readChildAssistantText(context: Pick<ToolContext, "agent" | "registry">
     .join("\n\n");
 }
 
+/** How much of what a fork had said is handed over when it did not finish: its end, which is where it had got to. */
+const SAID_CHARS = 4000;
+
+/**
+ * Everything the child had said, oldest first: its replies, and what it wrote beside its tool calls
+ * in rounds that never reached a reply — after an interruption or a failure that is often all there is.
+ */
+export function saidSoFar(registry: Pick<ToolContext["registry"], "readTranscript">, agentId: string, conversation: string): string {
+  const entries = registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string; blocks?: { type?: string; text?: string }[] }[];
+  const said = entries
+    .filter(entry => entry.role === "assistant")
+    .flatMap(entry => (entry.kind === undefined ? [entry.text] : entry.kind === "blocks" ? (entry.blocks ?? []).filter(block => block.type === "text").map(block => block.text) : []))
+    .filter((text): text is string => typeof text === "string" && text.trim() !== "")
+    .join("\n\n")
+    .trim();
+  return said.length > SAID_CHARS ? `…${said.slice(-SAID_CHARS)}` : said;
+}
+
+/**
+ * A child's turn is not always run by whoever waits for it: after a pause, a steer or a restart the
+ * bus's own wake often runs it first, and a failure there is thrown to nobody who reads the fork. The
+ * waiter's call then returns as if the turn had gone well, and the child read as a fork that "said
+ * nothing". So before the child is read, a failure of its last turn is thrown here, to be reported
+ * the way a failure of the waiter's own call is (INV-2692).
+ */
+function throwIfTurnFailed(context: Pick<ToolContext, "agent" | "bus">, conversation: string): void {
+  const why = context.bus.takeFailure?.(context.agent.id, conversation);
+  if (why !== undefined) throw new Error(why);
+}
+
+/** What a parent reads of a fork that failed: why, and what it had said before then. */
+function failureText(context: Pick<ToolContext, "agent" | "bus" | "registry">, conversation: string, error: unknown): string {
+  context.bus.takeFailure?.(context.agent.id, conversation); // said here, so no later wait says it again
+  const detail = error instanceof Error ? error.message : String(error);
+  const said = saidSoFar(context.registry, context.agent.id, conversation);
+  if (said === "") return detail;
+  return (
+    `${detail}\nWhat it had said before it failed is below. It is where the fork had got to, not a finished result, and a ` +
+    `step that was running then may or may not have happened.\n\n${said}`
+  );
+}
+
 function managedWorktreeForFork(context: Pick<ToolContext, "pendingWork">, forkId: string): ManagedWorktree | undefined {
   const cached = FORK_WORKTREES.get(forkId);
   if (cached !== undefined) return cached;
@@ -325,8 +367,9 @@ export function reportWhenDone(
       }
       if (cancelled()) return;
       waiting.set(target.id, false); // whatever was steered in before this point is in what is read now
-      const handoff = readHandoff(readChildAssistantText(context, target.child));
       read += 1;
+      throwIfTurnFailed(context, target.child);
+      const handoff = readHandoff(readChildAssistantText(context, target.child));
       const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
       context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus);
       const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
@@ -338,7 +381,7 @@ export function reportWhenDone(
       const detail = error instanceof Error ? error.message : String(error);
       const wtStatus = await settleChildWorktree(context, target.id, "failed");
       context.pendingWork?.forks?.reported(target.id, "failed", detail.slice(0, 200), new Date(), wtStatus);
-      tell("failed", `--- fork ${target.id} FAILED ---\n${detail}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}`);
+      tell("failed", `--- fork ${target.id} FAILED ---\n${failureText(context, target.child, error)}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}`);
     })
     .finally(() => {
       const steeredSince = read > 0 && waiting.get(target.id) === true;
@@ -750,6 +793,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         landed[index] = result;
         return result;
       }
+      throwIfTurnFailed(context, conversation);
       const said = readChildAssistantText(context, conversation);
       const handoff = readHandoff(said);
       handoffs[index] = handoff.status;
@@ -780,7 +824,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         );
       }
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-      result = `--- fork ${index + 1} FAILED ---\n${error instanceof Error ? error.message : String(error)}${wtLine}`;
+      result = `--- fork ${index + 1} FAILED ---\n${failureText(context, conversation, error)}${wtLine}`;
     }
     if (forkId !== undefined) SEEN_STEERS.delete(forkId);
     landed[index] = result;
@@ -900,7 +944,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.work
       );
       if (forkId !== undefined && (seq !== undefined || context.bus.inboxless)) {
-        context.pendingWork?.commit([{ id: forkId, how: "late" }]);
+        context.pendingWork?.commit([{ id: forkId, how: hows[index] === "failed" ? "failed" : "late" }]);
       }
     });
   }
