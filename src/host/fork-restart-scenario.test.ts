@@ -13,18 +13,22 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { AgentPauses } from "./agent-pause.ts";
+import type { ForkChild } from "./fork-events.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { MAX_RESUMES } from "./resume.ts";
 import { type FakeCall, fakeModel } from "./testing/fake-model.ts";
 import { wakeSources } from "./wake-sources.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function reply(content: unknown[], stop: Anthropic.Message["stop_reason"] = "end_turn"): Anthropic.Message {
   return {
@@ -62,7 +66,7 @@ const box = new Proxy({
 }) as unknown as BoxClient;
 
 function home() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-restart-"));
+  const root = tempDir("agentbox-fork-restart-");
   const before = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents"));
@@ -121,6 +125,24 @@ function kill(orch: Orchestrator): void {
 
 const forksOf = (orch: Orchestrator, agentId: string) => orch.pendingWork!.forks!.children(agentId);
 const finishedNotes = (text: string, id: string) => count(text, `[fork ${id}] A fork you started has finished`);
+
+/**
+ * A fork's turn that somebody else ran — the bus, after a restart, a steer or a resume — failed: the
+ * parent hears that it failed, why, and what the fork had said, in one note, and the record says the same.
+ */
+function toldOfFailure(parentSaw: readonly string[], record: ForkChild, id: string, error: string, said: string): void {
+  const told = parentSaw.at(-1) ?? "";
+  assert.equal(count(told, `fork ${id} FAILED`), 1, `the parent is told it failed, once: ${told.slice(-600)}`);
+  assert.equal(count(told, error), 1, "with the error");
+  assert.ok(told.includes(said), "and with what the fork had said before it failed");
+  assert.equal(count(parentSaw.join("\n"), "(unstated)"), 0, "never as a fork that finished without a verdict");
+  assert.equal(count(parentSaw.join("\n"), "(said nothing)"), 0, "nor as one that said nothing");
+  assert.equal(record.status, "stuck", "its record shows it stopped");
+  assert.equal(record.reason, `failed: ${error}`);
+  assert.equal(record.steps.filter(step => step.event === "fork.reported").at(-1)?.status, "failed");
+  assert.equal(record.steps.at(-1)?.event, "fork.merged", "and the ledger closed it");
+  assert.equal(record.steps.at(-1)?.status, "failed", "as failed");
+}
 
 test("a background fork in the middle of its work when the host restarts goes on, and its parent receives the result exactly once (INV-2644)", async () => {
   const f = home();
@@ -223,6 +245,39 @@ test("a background fork that keeps taking the host down ends as partial with wha
   }
 });
 
+test("a background fork whose turn fails after the host restarts is reported to its parent as failed, with the error and what it had said, once (INV-2692)", async () => {
+  const f = home();
+  try {
+    let forkRounds = 0;
+    const first = await f.start(request => {
+      if (isFork(request)) {
+        forkRounds += 1;
+        return forkRounds === 1 ? call("bash", { command: "grep -r delta ." }, "Delta is set in the build script; reading it.") : never();
+      }
+      return /Started 1 fork in the background/.test(seen(request)) ? say("On it.") : call("Fork", { briefs: ["look up delta"], background: true });
+    });
+    void first.prompt(f.ada.id, "Look up delta.");
+    await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
+    const fork = forksOf(first, f.ada.id)[0]!;
+
+    // The turn the restart continues fails: nobody who waits for the fork ran it, so nobody is thrown the error.
+    const second = await f.start(request => {
+      if (isFork(request)) throw new Error("the build index is unreadable");
+      return say("Delta could not be looked up; I will say so.");
+    });
+    await settled(() => second.pendingWork!.open().length === 0, "the fork settled after the restart");
+    await second.settle(5_000);
+    toldOfFailure(f.parentSaw, forksOf(second, f.ada.id)[0]!, fork.id, "the build index is unreadable", "Delta is set in the build script; reading it.");
+
+    const turns = f.parentSaw.length;
+    const third = await f.start(() => say("Nothing new."));
+    await third.settle(5_000);
+    assert.equal(f.parentSaw.length, turns, "and the next start does not say it again");
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a fork a steer started again survives a restart: it goes on and reports once, instead of vanishing while its record reads running (INV-2644)", async () => {
   const f = home();
   try {
@@ -262,6 +317,40 @@ test("a fork a steer started again survives a restart: it goes on and reports on
     assert.equal(record.status, "done", "its record does not go on reading running");
     assert.equal(count(f.parentSaw.at(-1)!, "Took B; it works."), 1, "its result reached the parent");
     assert.equal(finishedNotes(f.parentSaw.at(-1)!, fork.id), 2, "one note for its first, blocked report and one for this — no more");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a fork a steer started again whose turn then fails is reported to its parent as failed, with the error, once (INV-2692)", async () => {
+  const f = home();
+  try {
+    let forkRounds = 0;
+    let steered = false;
+    const orch = await f.start(request => {
+      const text = seen(request);
+      if (isFork(request)) {
+        forkRounds += 1;
+        if (forkRounds === 1) return say('Two readings, C and D; which one?\nHANDOFF: {"status":"blocked","reason":"needs a choice"}');
+        throw new Error("the readings file is unreadable");
+      }
+      const id = /\[fork (pw-[0-9a-f-]+)\] A fork you started has finished/.exec(text)?.[1];
+      if (id !== undefined && !steered) {
+        steered = true;
+        return call("Fork", { action: "steer", fork_id: id, message: "Take reading D." });
+      }
+      if (steered) return say("Reading D could not be taken; I will say so.");
+      return /Started 1 fork in the background/.test(text) ? say("On it.") : call("Fork", { briefs: ["pick a reading"], background: true });
+    });
+    void orch.prompt(f.ada.id, "Pick a reading.");
+    const reports = () => forksOf(orch, f.ada.id)[0]?.steps.filter(step => step.event === "fork.reported").length ?? 0;
+    await settled(() => reports() === 2 && orch.pendingWork!.open().length === 0, "the steered fork reported a second time");
+    await orch.settle(5_000);
+
+    assert.equal(forkRounds, 2, "the steered turn ran once and was not tried again");
+    const record = forksOf(orch, f.ada.id)[0]!;
+    toldOfFailure(f.parentSaw, record, record.id, "the readings file is unreadable", "Two readings, C and D; which one?");
+    assert.equal(finishedNotes(f.parentSaw.at(-1)!, record.id), 2, "one note for its blocked report and one for the failure — no more");
   } finally {
     f.cleanup();
   }

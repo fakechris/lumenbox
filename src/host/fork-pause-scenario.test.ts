@@ -146,3 +146,73 @@ for (const background of [false, true]) {
     });
   }
 }
+
+test("a background fork whose turn fails once its agent is resumed is reported as failed, with the error and what it had said, once (INV-2692)", async () => {
+  const dir = tempDir("agentbox-fork-pause-ep-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const parentSaw: string[] = [];
+  let forked = false;
+  let forkRounds = 0;
+  let release = (): void => {};
+  const released = new Promise<void>(resolve => { release = resolve; });
+
+  const script: Script = async ({ system, messages }) => {
+    const seen = JSON.stringify(messages);
+    if (/You are a fork/.test(system)) {
+      // The turn the resume starts fails. The bus's own wake runs it, so whoever waits for the fork is thrown nothing.
+      if (/has been resumed/.test(seen)) throw new Error("the config store is unreadable");
+      forkRounds += 1;
+      if (forkRounds === 1) return { call: "bash", input: { command: "echo looking up epsilon" }, saying: "Epsilon is set in the config; reading it." };
+      await released; // at work when the pause lands
+      return { call: "bash", input: { command: "echo still looking" } };
+    }
+    parentSaw.push(seen);
+    if (forked) return { say: "Noted." };
+    forked = true;
+    return { call: "Fork", input: { briefs: ["look up epsilon"], background: true } };
+  };
+
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    pendingWork,
+    script,
+    drive: async ({ bus, registry, frontId }) => {
+      const pauses = new AgentPauses({
+        dirFor: id => registry.dirFor(id),
+        interrupt: (ids, why) => bus.interruptAgents(ids, why),
+        box: () => undefined,
+        tell: async (id, text) => { bus.sendFromUser(id, text, { synthetic: true, steerable: false }); },
+        wake: id => { void bus.wake(id); },
+        receipt: () => {},
+        log: () => {},
+      });
+      const fork = () => pendingWork.forks!.children(frontId)[0];
+
+      bus.sendFromUser(frontId, "Look up epsilon.");
+      void bus.wake(frontId);
+      await settled(() => forkRounds === 2, "the fork is at work");
+      await pauses.pause(frontId, "Chris", "hold on");
+      release();
+      await settled(() => fork()?.status === "waiting", "the fork is held by the pause");
+
+      assert.equal(await pauses.resume(frontId, "Chris"), true);
+      await settled(() => pendingWork.open().length === 0, "the fork settled after the resume");
+      await bus.idle();
+
+      const told = parentSaw.at(-1)!;
+      assert.equal(count(told, `[fork ${fork()!.id}] A fork you started has finished`), 1, "the parent is told once");
+      assert.equal(count(told, "--- fork 1 FAILED ---"), 1, "and that it failed");
+      assert.equal(count(told, "the config store is unreadable"), 1, "with the error");
+      assert.match(told, /Epsilon is set in the config; reading it\./, "and with what the fork had said before it failed");
+      assert.equal(count(parentSaw.join("\n"), "(unstated)"), 0, "never as a fork that finished without a verdict");
+      assert.equal(count(parentSaw.join("\n"), "(said nothing)"), 0, "nor as one that said nothing");
+      assert.equal(fork()!.status, "stuck", "its record shows it stopped");
+      assert.equal(fork()!.reason, "failed: the config store is unreadable");
+      assert.deepEqual(fork()!.steps.filter(step => step.event === "fork.reported").map(step => step.status), ["failed"]);
+      assert.deepEqual([fork()!.steps.at(-1)?.event, fork()!.steps.at(-1)?.status], ["fork.merged", "failed"], "and the ledger closed it as failed");
+    },
+  });
+  episode.cleanup();
+});

@@ -165,3 +165,28 @@ test("managed worktree recovery metadata survives fork-event compaction", () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const pathChars of [300, 3000]) {
+  test(`a worktree at a ${pathChars}-character path still says whether it was cleaned and why not (INV-2691)`, () => {
+    const dir = tempDir("agentbox-fork-events-");
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    const worktreePath = `/${"deep/".repeat(pathChars / 5 - 2)}pw-long`.padEnd(pathChars, "x");
+    assert.equal(worktreePath.length, pathChars);
+    const kept = "(not cleaned: 1 unmerged commit on worker/pw-long)";
+    const removed = "(cleaned)";
+    for (const [id, conclusion] of [["pw-long", kept], ["pw-long-clean", removed]] as const) {
+      forks.spawned({ id, agentId: "a1", parent: "main", child: `fork/main-${id}`, brief: "work in a deep folder" });
+      forks.reported(id, "partial", "stopped short", at(1), `worker/pw-long @ ${worktreePath} — clean; 1 unique commit on worker/pw-long ${conclusion}`);
+    }
+
+    // Read back by the next host: what the fork inspector shows after a restart.
+    const reread = new ForkEvents(path);
+    for (const [id, conclusion] of [["pw-long", kept], ["pw-long-clean", removed]] as const) {
+      const status = reread.get(id)?.worktreeStatus ?? "";
+      assert.ok(status.endsWith(`1 unique commit on worker/pw-long ${conclusion}`), `the end is whole: ${status.slice(-80)}`);
+      assert.ok(status.startsWith("worker/pw-long @ /deep/"), "and it still says which branch, and where it begins");
+      assert.ok(status.length <= 400, `the record stays bounded (${status.length})`);
+    }
+  });
+}
