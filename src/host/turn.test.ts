@@ -304,6 +304,56 @@ test("without breakpoints the volatile tier rides the newest message and the sys
   }
 });
 
+test("the computer section says of the screen and the web what the conversation's tool list holds, and a narrowed turn does not move the cached prefix (INV-2655)", async () => {
+  // The part about screenshots, coordinates and batching was sent to every agent with a box, and so was read by turns
+  // that held no desktop tool. It now follows the list — the conversation's, because the section is ahead of the cache
+  // breakpoint: a routine that names two tools narrows that turn's list and must leave the prefix as it was.
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    const { box } = stubBox();
+    const sent = async (deps: { conversation?: string; displayIndex?: number; provider?: Record<string, unknown> }, toolScope?: string[]) => {
+      const capture: Capture = { params: [] };
+      const { client } = stubClient([message([textBlock("ok")])], capture);
+      await runTurn(ada, [{ id: `m-${Math.random()}`, fromId: "user", fromName: "user", text: "hi", priority: false, receivedAt: "", ...(toolScope ? { toolScope } : {}) }], new AbortController().signal, { client, registry, bus, box, resolution: undefined, ...deps } as never);
+      const params = capture.params[0]!;
+      return { stable: (params.system as Anthropic.TextBlockParam[])[0]!.text, tools: (params.tools ?? []).map(tool => ("name" in tool ? tool.name : "")) };
+    };
+    const aboutScreen = /Screenshots you receive are scaled|batch several actions|Never state what is on the screen/;
+    const aboutWeb = /For the web, reach for the cheapest thing/;
+    const handingOver = /give its full path in your message/;
+
+    const withDesktop = await sent({ displayIndex: 1 });
+    assert.ok(withDesktop.tools.includes("computer") && withDesktop.tools.includes("browser_open"));
+    assert.match(withDesktop.stable, aboutScreen, "the desktop tool comes with how to use a screen");
+    assert.match(withDesktop.stable, aboutWeb);
+
+    // A side conversation works headless: the same agent and box, no desktop tool.
+    const side = await sent({ displayIndex: 1, conversation: "side-chat" });
+    assert.ok(!side.tools.includes("computer") && side.tools.includes("browser_open"));
+    assert.doesNotMatch(side.stable, aboutScreen, "no desktop tool, nothing about operating a screen");
+    assert.doesNotMatch(side.stable, /`computer`/, "and no mention of a tool it does not hold");
+    assert.match(side.stable, aboutWeb, "the browser tools still come with the web");
+    assert.match(side.stable, handingOver, "and what every agent with a box needs stays");
+
+    // Without vision there is no desktop tool either, and the browser works by handle.
+    const blind = await sent({ displayIndex: 1, provider: { label: "test", model: "test-model", maxTokens: 32_000, vision: false, adaptiveThinking: false, effort: false, promptCaching: true, auth: "bearer", keyEnv: "TEST_KEY" } });
+    assert.ok(!blind.tools.includes("computer") && blind.tools.includes("browser_open"));
+    assert.doesNotMatch(blind.stable, aboutScreen);
+    assert.match(blind.stable, /You do \*\*not\*\* have vision/);
+    assert.match(blind.stable, aboutWeb);
+    assert.match(blind.stable, handingOver, "an agent without vision writes files a person has to open too");
+
+    // The same conversation, a turn whose routine declared its tools: the list shrinks, the prefix holds.
+    const narrowed = await sent({ displayIndex: 1 }, ["bash", "read_file"]);
+    assert.ok(!narrowed.tools.includes("computer"), "this turn was offered less");
+    assert.equal(narrowed.stable, withDesktop.stable, "and the cached prefix of the conversation is the same bytes");
+  } finally {
+    cleanup();
+  }
+});
+
 test("a turn caches the system prompt and sends the tool set", async () => {
   const { registry, cleanup } = fixture();
   try {

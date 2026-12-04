@@ -11,7 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -94,6 +94,7 @@ test("the prompt keeps the facts the model cannot work out for itself", () => {
   // these is unknowable from the outside, and getting each one wrong costs an agent real time.
   assert.match(prompt, /box-chrome/, "a bare chromium fails here for reasons unrelated to the task");
   assert.match(prompt, /\/home\/box\/work/, "the only directory that survives a rebuild");
+  // Named here, explained in the box's own note (INV-2655): that these exist is not guessable; how they work is read when needed.
   assert.match(prompt, /box-clip/, "xclip behaves differently in this container");
   assert.match(prompt, /box-doctor/, "there is a self-check, and it is not guessable");
   // INV-400: the verdict vocabulary and the rung that catches "painted but not taken".
@@ -610,6 +611,11 @@ test("the box section names the reference notes, and the first-run cue is marked
   assert.match(withBox, /~\/reference\//);
   assert.match(withBox, /debugging-the-box\.md/);
   assert.match(withBox, /app-ui\.md/);
+  // What left the prompt for the note (INV-2655) is in the note: a pointer to a page that does not say it is a lost rule.
+  const note = readFileSync(new URL("../../docker/box/reference/debugging-the-box.md", import.meta.url), "utf8");
+  assert.match(note, /`box-clip copy`[\s\S]*process group/, "why a bare xclip copy is empty a second later");
+  assert.match(note, /run `box-doctor` before guessing/);
+  assert.match(note, /`sudo` without a password/);
   const withoutBox = buildSystemPrompt({
     agent: { id: "a1", profile: { name: "Ada", description: "" } } as never,
     teammates: [],
