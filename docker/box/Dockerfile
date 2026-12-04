@@ -82,6 +82,21 @@ RUN dpkgArch="$(dpkg --print-architecture)" \
     && node --version | grep -q "^v22\." \
     && node -e "if (typeof WebSocket !== \"function\") { throw new Error(\"no WebSocket global\") }"
 
+# 3b. uv (Python package & virtual-env manager) for fast, isolated Python installs.
+#     Debian's system Python is PEP 668 externally-managed without global pip; uv lets agents
+#     create /home/box/work/.venv or run `uv run --with ...` cleanly on both amd64 and arm64.
+ARG UV_VERSION=0.7.12
+RUN dpkgArch="$(dpkg --print-architecture)" \
+    && case "${dpkgArch}" in \
+        arm64) uvArch="aarch64" ;; \
+        amd64) uvArch="x86_64" ;; \
+        *) echo "unsupported arch: ${dpkgArch}"; exit 1 ;; \
+    esac \
+    && curl -fsSL --connect-timeout 15 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uvArch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz \
+    && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
+    && rm -f /tmp/uv.tar.gz \
+    && uv --version | grep -q "^uv ${UV_VERSION}"
+
 # 4. Chromium for browser work. Installed from Debian rather than Google's repo so
 #    the image builds on both amd64 and arm64.
 RUN apt-get update && apt-get install -y --no-install-recommends \
