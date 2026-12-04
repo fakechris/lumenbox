@@ -27,8 +27,8 @@ export const SERVER_ERRORS = {
   "err.fork-cancel-forbidden": ["你无权停止这个智能体的后台运行。", "You cannot stop background runs for this agent."],
   "err.fork-cancel-failed": ["未能停止该后台运行：{reason}", "Could not stop that background run: {reason}"],
   "err.browser-session-domain-invalid": ["站点域名无效，请填写单个主机名（例如 app.example.com）。", "Invalid site domain. Provide a single hostname such as app.example.com."],
-  "err.browser-session-origin-invalid": ["站点 Origin 必须是 http(s) 且与域名 {domain} 匹配。", "Origin must be http(s) and match domain {domain}."],
-  "err.browser-session-empty": ["没有匹配域名 {domain} 的有效 Cookie 或存储项。", "No valid cookies or storage entries matched domain {domain}."],
+  "err.browser-session-origin-invalid": ["站点 Origin 必须是 http(s) 且与域名{domain}匹配。", "Origin must be http(s) and match domain {domain}."],
+  "err.browser-session-empty": ["没有匹配域名{domain}的有效 Cookie 或存储项。", "No valid cookies or storage entries matched domain {domain}."],
   // ── hooks and webhooks ───────────────────────────────────────────────────────────────────────
   "err.hook-refused": ["没有这个 hook，或者密钥不对。", "Unknown hook, or the secret is wrong."],
   "err.hook-post-only": ["请用 POST 把内容发到这个地址。", "POST the content to this URL."],
