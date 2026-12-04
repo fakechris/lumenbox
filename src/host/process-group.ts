@@ -13,6 +13,10 @@
  * stopping it signals the group: SIGTERM, then SIGKILL for whatever is left when the grace period
  * ends. SIGKILL is not optional politeness: the first process of a process namespace ignores a
  * SIGTERM from outside it, and killing that process is what ends everything inside.
+ *
+ * A group of its own is also out of reach of the terminal's Ctrl-C, which used to end these
+ * programs along with the host. So a group that is still there when this process exits is killed
+ * then (`ownGroup`): a host that leaves without stopping its servers does not leave them behind.
  */
 
 import type { ChildProcess } from "node:child_process";
@@ -22,6 +26,29 @@ export const STOP_GRACE_MS = 500;
 /** How long after SIGKILL the group is still watched before the wait is given up. */
 const KILLED_WAIT_MS = 2_000;
 const POLL_MS = 20;
+
+/** Groups this process started and has not yet seen end. */
+const owned = new Set<number>();
+let sweepInstalled = false;
+
+/** Records that `child` (spawned with `detached: true`) leads a group this process must not outlive. */
+export function ownGroup(child: ChildProcess): void {
+  const pid = child.pid;
+  if (process.platform === "win32" || pid === undefined || !Number.isInteger(pid) || pid <= 1) return;
+  owned.add(pid);
+  if (sweepInstalled) return;
+  sweepInstalled = true;
+  // Synchronous, as an exit handler must be: there is no grace period left to give.
+  process.on("exit", () => {
+    for (const leader of owned) {
+      try {
+        process.kill(-leader, "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    }
+  });
+}
 
 /** Whether any process is left in the group `pid` leads. */
 export function groupAlive(pid: number): boolean {
@@ -64,14 +91,22 @@ export function stopProcessGroup(child: ChildProcess, graceMs = STOP_GRACE_MS): 
   return new Promise(resolve => {
     const started = Date.now();
     let killed = false;
+    // Either way the group is no longer this process's to end at exit: its number may be given to another.
+    const done = (gone: boolean): void => {
+      owned.delete(pid);
+      resolve(gone);
+    };
     const check = (): void => {
-      if (!groupAlive(pid)) return resolve(true);
       const waited = Date.now() - started;
-      if (!killed && waited >= graceMs) {
-        killed = true;
-        signal("SIGKILL");
-      } else if (killed && waited >= graceMs + KILLED_WAIT_MS) return resolve(false);
-      setTimeout(check, POLL_MS);
+      if (!groupAlive(pid)) done(true);
+      else if (killed && waited >= graceMs + KILLED_WAIT_MS) done(false);
+      else {
+        if (!killed && waited >= graceMs) {
+          killed = true;
+          signal("SIGKILL");
+        }
+        setTimeout(check, POLL_MS);
+      }
     };
     check();
   });

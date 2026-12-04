@@ -31,7 +31,7 @@ import { type HostProcessDeps, proxyEnvironment } from "./host-runner.ts";
 import { minimalEnv } from "./minimal-env.ts";
 import type { CapabilityLedger } from "./mcp-capabilities.ts";
 import { expandEnv, pinnedPackage } from "./mcp-connectors.ts";
-import { stopProcessGroup } from "./process-group.ts";
+import { ownGroup, stopProcessGroup } from "./process-group.ts";
 
 /** A description's first sentence, clamped — enough to choose by, not to call by. */
 function firstSentence(text: string): string {
@@ -241,6 +241,7 @@ class McpServer {
       env: { ...minimalEnv(parent), ...confined.env, ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, expandEnv(value, parent)])) },
     });
     this.child = child;
+    ownGroup(child);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", chunk => this.onData(chunk as string));
     child.stderr.setEncoding("utf8");
