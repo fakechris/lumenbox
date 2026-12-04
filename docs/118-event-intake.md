@@ -101,9 +101,60 @@ else to the agent's own person, else the admins; counted as what needs a person 
 routine's own report is exempt the same way. The event is one entry under "Needs you", first in the
 list, open until a person dismisses it; a second event of the same routine updates that entry.
 An agent that could not take the event (paused, or the routine's own conversation is waiting on a
-person) leaves it refused, and the person is told that.
+person) leaves it refused, and the person is told that. (Since INV-2694 once per cause, and so for
+a routine that cannot fire: §5.)
 
-## 5. Left out
+## 5. An event its routine could not take
+
+2026-12-04 (INV-2694). As first built, only an agent that could not take an event (paused, or the
+routine's own conversation waiting on a person) reached the intake as `refused`. The scheduler's
+earlier answers did not: a routine switched off, held by the host, or with `mode: off` gave its
+caller a 409 and wrote nothing, and one in observe mode wrote its "would run" row and no event. An
+urgent alert was most likely to be lost exactly when its agent or its routine was stopped. The
+rule and the fold are `src/host/event-undelivered.ts`.
+
+**Every such event is on the ledger**, `refused`, with the cause as a word (`cause`) and a
+sentence (`detail`): `routine_off`, the hold's own code (`consecutive_failures`, a missing
+credential, nobody writing), `mode_off`, `mode_observe`, `member_paused`, `member_busy`. Nothing
+starts and nothing makes way. This is so for a routine that is not urgent too, and nobody is told
+of that one.
+
+**An urgent one is told once per cause.** The urgent events a routine could not take since it
+last ran are one thing, as a stall's windows are (docs/117 §3.5): the person is told at the first
+event of a cause — by the door every urgent event uses, so past the quiet window and the daily
+allowance — with the way out in the stall's own words (`wayOut`). Each later event is recorded
+with no `raised` step, updates the one entry under "Needs you" with its words and the count, and
+is said to nobody. A different cause is said once more, and so is the same cause begun again
+where the host knows since when it stands (a hold, an agent's pause). The count is folded from
+the ledger's own lines and kept when the ledger is compacted, so a restart neither loses it nor
+says it twice.
+
+**Observe and off stay what they are.** An urgent event never makes a routine that is off or
+observing run. INV-2694 proposed only recording an event that finds its routine in observe mode;
+it is told once like the others instead, because a routine an agent creates starts in observe
+mode (INV-2654) and a person who then marks it urgent has a monitor
+that silently does nothing until somebody reads the Automations page. One message per cause is
+the smaller cost.
+
+**The caller is told its call was recorded.** The status is still 409 — the stable surface is
+unchanged — and the body says the call was recorded and is not run later (`"recorded": true`
+beside `error`). A call to a routine in observe mode keeps the answer it had; it never was a
+conflict.
+
+**Nothing is replayed when the cause clears.** Resuming the agent or turning the routine on
+starts no run for the events recorded meanwhile: an alert acted on hours late can be wrong, and
+nothing says which of them would still be worth acting on — the trade the scheduler already
+makes for missed windows. The entry under "Needs you" stays until a person dismisses it. The
+routine's next run, whatever starts it, is told once and in the host's words how many urgent
+events it missed, since when and why (`undeliveredNote`); what the missed calls said is not
+repeated to it.
+
+Not covered: a call refused because the operator disabled the automation entry, or because no
+agent may run the routine, is still a 409 with no event — there is no agent to record it under.
+A routine switched off or set to `mode: off` twice, with no event delivered in between, is one
+cause: the host does not know when a person changed the file.
+
+## 6. Left out
 
 - A model's judgment of urgency, administrators' rules, and urgency stated per call.
 - A switch for urgency on the Automations page: it is a line in the file.

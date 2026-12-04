@@ -1163,7 +1163,7 @@ test("an urgent call to a routine that is still running takes its place instead 
       }),
       finished: skill => { ended.push(skill.slug); },
     });
-    scheduler.intake = (event, work) => { events.push({ source: event.source, slug: event.skill.slug, subject: event.subject, ...(event.refused !== undefined ? { refused: event.refused } : {}), work: work !== undefined }); };
+    scheduler.intake = (event, work) => { events.push({ source: event.source, slug: event.skill.slug, subject: event.subject, ...(event.refused !== undefined ? { refused: event.refused.text } : {}), work: work !== undefined }); };
     scheduler.makeWay = (_agent, slug) => { stops.get(slug)?.(); };
 
     assert.deepEqual(await scheduler.fireWebhook("intake", "first"), { ok: true });

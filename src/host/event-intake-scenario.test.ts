@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentBus, BusEvent } from "../agents/bus.ts";
 import { conversationIdle } from "../agents/conversation-idle.ts";
+import { clearPause, writePause } from "../agents/pause.ts";
 import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { type IntakeHost, wireEventIntake } from "../web/event-intake-wiring.ts";
@@ -24,6 +25,7 @@ import { isForkChild, PendingWork } from "./pending-work.ts";
 import { PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
 import { replyForMessage } from "./reply.ts";
 import { routineConversation } from "./routine-session.ts";
+import { routineBusy } from "./routine-start.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -91,6 +93,8 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
         pending.push(run.catch(() => {}));
         return run;
       },
+      // Why the agent cannot take a routine's turn now — paused, or its own conversation waiting — as the orchestrator asks.
+      busy: routineBusy(bus, registry, () => undefined),
       defaultAgent: () => frontId,
       path: join(dir, "schedules.jsonl"),
     });
@@ -361,4 +365,87 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
     },
   });
   try { assert.ok(episode); } finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── 2026-12-04: an agent paused at its spend line, and the alerts that arrived meanwhile (INV-2694) ───────────────
+//
+// The situation unattended work started from: the agent is stopped, and that is when its monitor fires. Each call got a
+// conflict; with the routine itself switched off or held, not even a line on the record. Nothing told the routine's next
+// run that it had missed anything.
+
+test("urgent alerts while the agent is paused at its spend line: each is on the record and its caller is told so, the group is told once past the spent allowance, resuming replays nothing — from a host that restarted in between — and the next alert's run is told what it missed (INV-2694)", { timeout: 60_000 }, async () => {
+  const dir = tempDir("agentbox-intake-paused-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const alertRuns: string[] = [];
+  const script: Script = async ({ opened, messages }) => {
+    // What the run was sent: the newest thing in its conversation, which keeps the runs before it.
+    const sent = messages.findLast(message => message.role === "user")?.content ?? "";
+    if (opened.includes("Disk alert")) { alertRuns.push(typeof sent === "string" ? sent : JSON.stringify(sent)); return { say: "db-1 is at 61% now. Nothing to clear." }; }
+    return { say: "?" };
+  };
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: [], script, pendingWork,
+    drive: async ({ bus, registry, frontId }) => {
+      const disk = { slug: "disk-alert", name: "Disk alert", path: `${SKILLS}/disk-alert/SKILL.md`, deliver: GROUP, deliverWhen: "always", urgency: "urgent" };
+      const world = await hostOver({ bus, registry, frontId }, dir, pendingWork, () => ({ scheduled: [], hooked: [disk] }));
+      let host = world.process(pendingWork);
+      const inGroup = () => world.sent.filter(row => row.chat === GROUP);
+
+      // The day's allowance is spent, and the agent is stopped at its spend line.
+      for (let n = 0; n < PUSHES_PER_DAY; n++) world.pushBudget.admit({ agentId: frontId, chatKey: GROUP, text: "report" });
+      writePause(registry.dirFor(frontId), { by: "LumenBox (spend limit)", at: new Date().toISOString(), reason: "reached its daily spend line" });
+
+      const calls = [await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 97%", "monitor"), await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 98%", "monitor")];
+      for (const call of calls) {
+        assert.deepEqual([call.ok, "recorded" in call && call.recorded], [false, true], "a conflict still, and one that says the call is on the record");
+        assert.match(!call.ok ? call.reason : "", /^Disk alert did not run: its agent is paused; send it again later\. This call was recorded and nothing ran; it is not run later\.$/);
+      }
+      await until(() => inGroup().length >= 1, "the group was told");
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(inGroup().length, 1, "once for the two alerts");
+      assert.match(inGroup()[0]!.text, /^紧急：Disk alert——db-1 disk at 97%。这件事已经记录，但没有运行；.*怎样恢复： ?Nova is paused by LumenBox \(spend limit\)\. Resume Nova and it takes the next event\.$/);
+      assert.deepEqual(inGroup()[0]!.purpose, { kind: "notice", about: "urgent event: disk-alert", urgent: true, from: frontId }, "as what needs a person: not kept waiting for a quiet conversation");
+      assert.deepEqual([world.pushBudget.counts(frontId).exempt, world.pushBudget.counts(frontId).held], [1, 0], "past the spent allowance, and not put aside for the digest");
+      const listed = () => world.exceptions.list().filter(entry => entry.urgent === true && entry.resolvedAt === undefined);
+      assert.deepEqual(listed().map(entry => [entry.subject, entry.agent, entry.attempt]), [["disk-alert", frontId, 2]], "one entry under Needs you for both");
+      assert.equal(alertRuns.length, 0, "nothing ran");
+
+      // The host restarts, and a person resumes the agent. Nothing is replayed, and the new process says nothing again.
+      host.die();
+      host = world.process(pendingWork);
+      clearPause(registry.dirFor(frontId));
+      await host.scheduler.tick();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(alertRuns.length, 0, "the alerts it missed start no run: what they said hours ago may not be true now");
+      assert.equal(inGroup().length, 1);
+      assert.equal(listed().length, 1, "the entry stays until a person dismisses it");
+
+      // The next alert runs, and its run is told — in the host's words, once — how many it missed and why.
+      assert.deepEqual(await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 61%", "monitor"), { ok: true });
+      await world.settled();
+      await bus.idle();
+      const runFor = (body: string) => alertRuns.find(opened => opened.includes(body)) ?? "";
+      assert.equal(alertRuns.length > 0 && alertRuns.every(opened => opened.includes("db-1 disk at 61%")), true, "the one run is the new alert's");
+      assert.match(runFor("61%"), /\[host\] While this routine could not run, 2 urgent events for it arrived, the first at \d{4}-\d\d-\d\d \d\d:\d\dZ: 2 because you were paused by LumenBox \(spend limit\)\./);
+      assert.match(runFor("61%"), /none was run then and none is replayed now/);
+      assert.doesNotMatch(runFor("61%"), /9[78]%/, "what the missed calls said is not in the run's prompt");
+      assert.match(inGroup().at(-1)!.text, /db-1 is at 61% now/);
+      assert.deepEqual(await host.scheduler.fireWebhook("disk-alert", "db-1 disk at 60%", "monitor"), { ok: true });
+      await world.settled();
+      await bus.idle();
+      assert.match(runFor("60%"), /db-1 disk at 60%/);
+      assert.doesNotMatch(runFor("60%"), /While this routine could not run/, "a run that follows a run is told nothing");
+
+      // The ledger, as another process reads it.
+      const events = world.ledger().filter(event => event.source === "webhook");
+      assert.deepEqual(events.map(event => [event.subject, event.steps.map(step => step.how), event.steps.at(-1)!.cause, event.open]), [
+        ["db-1 disk at 97%", ["raised", "refused"], "member_paused", false], ["db-1 disk at 98%", ["refused"], "member_paused", false],
+        ["db-1 disk at 61%", ["raised", "answered"], undefined, false], ["db-1 disk at 60%", ["raised", "answered"], undefined, false],
+      ]);
+    },
+  });
+  try {
+    assert.equal(episode.score.refusals.length, 0, episode.score.refusals.join("; "));
+  } finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });

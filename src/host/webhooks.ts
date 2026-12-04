@@ -269,6 +269,15 @@ export function waitSecondsOf(asked: string | null): number {
   return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), 55) : 0;
 }
 
+/**
+ * What a caller is told, with a 409, when its call started nothing. 409 rather than 500: "already running" and "paused"
+ * are states the caller can act on, and a shortcut that retries into a 500 forever is worse than one that is told why.
+ * `recorded`: the call is on the event record all the same, and is not run later (event-undelivered.ts, INV-2694).
+ */
+export function notStarted(fired: { reason: string; recorded?: true }): { error: string; recorded?: true } {
+  return { error: fired.reason, ...(fired.recorded === true ? { recorded: true as const } : {}) };
+}
+
 /** The timestamp a sender offered beside its signature, as unix seconds (Stripe) or an ISO instant. */
 export function presentedTimestamp(
   headers: Record<string, string | string[] | undefined>

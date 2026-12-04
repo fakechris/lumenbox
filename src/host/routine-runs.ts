@@ -32,7 +32,7 @@ export interface RoutineReason {
   /** What is in the way, when a skip can name it (INV-2646): the card the chat waits on, or who paused the agent. */
   card?: { id: string; title?: string };
   by?: string;
-  /** On a skip that stands for several windows (the host was not running): how many, and the first of them. */
+  /** On a skip that stands for several windows (the host was not running): how many, and the first of them. Without `windows`, `since` is when the cause began, where the host knows (event-undelivered.ts). */
   windows?: number;
   since?: string;
 }

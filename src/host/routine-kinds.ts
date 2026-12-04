@@ -4,13 +4,14 @@
  * skills are stored; `routinesOf` is the one reading of a box's skills into them.
  */
 
+import type { Refused } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import type { RoutineEnd } from "./routine-end.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { Schedule } from "./schedule-time.ts";
 import type { Skill } from "./skills.ts";
 
-/** How a routine is allowed to act (INV-1458): off = never evaluated; observe = the trigger is recorded as "would run", nothing runs; auto = runs. */
+/** How a routine is allowed to act (INV-1458): off = never runs; observe = the trigger is recorded as "would run", nothing runs; auto = runs. A trigger of either is on the event record, refused (INV-2694). */
 export type RoutineMode = "off" | "observe" | "auto";
 
 /** Just enough of a skill for the runner. Keeps this module unaware of how skills are stored. */
@@ -89,8 +90,8 @@ export interface Listening {
 
 /**
  * Something that happened to a routine, as the one intake takes it (event-intake.ts, INV-2643): its URL was called, a
- * message matched it, a scheduled run found something. `refused`: its agent could not take it. `carried`: its own report
- * already took the words to `replyTo`.
+ * message matched it, a scheduled run found something. `refused`: it could not be taken, and why — the routine was off or
+ * held, or its agent could not (event-undelivered.ts). `carried`: its own report already took the words to `replyTo`.
  */
 export interface RoutineEvent {
   source: "webhook" | "listener" | "routine";
@@ -98,7 +99,7 @@ export interface RoutineEvent {
   skill: { slug: string; name: string; urgency?: Urgency };
   subject: string;
   replyTo?: string;
-  refused?: string;
+  refused?: Refused;
   carried?: true;
 }
 
