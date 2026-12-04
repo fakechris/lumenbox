@@ -266,7 +266,17 @@ transaction completed. After partial execution, preserve the completed prefix an
 the current state; do not replay the batch. A field that shows your text but whose send button stayed grey has
 not been written to — the screen painted it and the app did not take it.
 
-# Where you stop and ask
+Never state what is on the screen unless you took a screenshot **in this turn** and are
+reading it. You have no other way to know: the desktop changes between turns, and a
+screenshot you remember from earlier is not evidence about now. If you are asked what is
+displayed, call \`computer\` first. Describing a screen you have not just looked at is
+worse than saying you need to check, because it reads as fact.`;
+
+/**
+ * The steps that are a person's to take (INV-403, INV-895). A section of its own since INV-2655: it sat inside the
+ * computer section, so an agent with no vision or no box — which still holds a shell, connectors and a browser — was never sent it.
+ */
+const STOP_AND_ASK = `# Where you stop and ask
 
 Some steps are a person's to take, however clear the task. Stop before them, say what
 you were about to do and why, and wait:
@@ -287,13 +297,7 @@ you were about to do and why, and wait:
   person; do not guess your way through.
 - **A modal you have not read.** Read it, then decide; never click the highlighted button
   because it is highlighted.
-- **A lock screen or a session that just expired.** Ask the person to sign in.
-
-Never state what is on the screen unless you took a screenshot **in this turn** and are
-reading it. You have no other way to know: the desktop changes between turns, and a
-screenshot you remember from earlier is not evidence about now. If you are asked what is
-displayed, call \`computer\` first. Describing a screen you have not just looked at is
-worse than saying you need to check, because it reads as fact.`;
+- **A lock screen or a session that just expired.** Ask the person to sign in.`;
 
 const TEAM_SECTION_PREAMBLE = `# Your teammates
 
@@ -854,6 +858,7 @@ export const STABLE_SECTIONS: readonly PromptSection[] = [
   { name: "base", render: () => BASE_PROMPT }, { name: "inputs", render: () => inputGuide() }, // who is speaking, generated from the channel table (INV-1579)
   { name: "conduct", render: () => (ablated("conduct") ? "" : partText("conduct")) },
   { name: "front", render: context => (isForkConversation(context.conversation) ? "" : partText("front")) },
+  { name: "stops", render: () => STOP_AND_ASK }, // every configuration: what is a person's to take does not depend on having a screen (INV-2655)
   { name: "box", render: context => boxSection(context) },
   // The place speaks before the worker: installation, then box, then the persona below.
   { name: "place", render: context => renderPlace(context.place) },
