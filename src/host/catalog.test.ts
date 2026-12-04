@@ -154,3 +154,10 @@ test("installing a crew creates each member once, on the crew's team, with catal
     rmSync(home, { recursive: true, force: true });
   }
 });
+test("all built-in tool tiers include Fork and DeliverFile by default", async () => {
+  const { CODE_TOOLS, DESK_TOOLS, TEAM_TOOLS, WEB_TOOLS } = await import("./catalog.ts");
+  for (const [name, tier] of Object.entries({ desk: DESK_TOOLS, web: WEB_TOOLS, code: CODE_TOOLS, team: TEAM_TOOLS })) {
+    assert.ok(tier.includes("Fork"), `${name} tier must include Fork`);
+    assert.ok(tier.includes("DeliverFile"), `${name} tier must include DeliverFile`);
+  }
+});

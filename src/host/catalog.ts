@@ -192,6 +192,8 @@ export const DESK_TOOLS: readonly string[] = [
   "ShowUI",
   "OtherThreads",
   "Tasks",
+  "DeliverFile",
+  "Fork",
   "ClaimWork",
   // The MCP services the box carries (INV-759); without it a connected Notion or Linear is invisible.
   ALL_MCP_TOOLS,

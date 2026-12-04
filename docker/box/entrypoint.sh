@@ -68,11 +68,16 @@ for dir in /home/box/work /home/box/.config /home/box/Desktop /home/box/.local /
   chown box:box "${dir}" 2>/dev/null || true
 done
 
+# Keep pip inside a virtual environment; system Python is Debian-managed (PEP 668).
+export PIP_REQUIRE_VIRTUALENV=1
+
 # Region-specific defaults belong to this container, not the person's persisted config.
 if [[ "${BOX_REGION:-}" == "cn" ]]; then
   sed -i -E '/^URIs: /s|https?://deb\.debian\.org/|https://mirrors.tuna.tsinghua.edu.cn/|g' /etc/apt/sources.list.d/debian.sources
   export npm_config_registry=https://registry.npmmirror.com npm_config_prefer_offline=true
   export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+  export UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple
+  export UV_PYTHON_INSTALL_MIRROR=https://registry.npmmirror.com/-/binary/python-build-standalone
   log "region cn: using mainland package mirrors"
 fi
 

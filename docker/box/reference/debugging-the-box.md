@@ -71,6 +71,17 @@ outside the box, so this is also how you hand them a value they need.
 You have `sudo` without a password. Installing a package you need is expected, not a
 last resort.
 
+For Python packages, system `python3` is Debian-managed (PEP 668) with no global `pip`
+(`PIP_REQUIRE_VIRTUALENV=1` is set). Use `uv` (on your PATH) or a virtual environment
+under `/home/box/work/.venv` so installed packages also survive a box rebuild:
+
+- One-off script with dependencies: `uv run --with pandas,scikit-learn python3 script.py`
+- Persistent virtual environment: `uv venv /home/box/work/.venv && uv pip install --python /home/box/work/.venv <pkg>`
+  (or `python3 -m venv /home/box/work/.venv && /home/box/work/.venv/bin/pip install <pkg>`)
+
+Node.js (`node`, `npm`, `npx`) is preinstalled. When `BOX_REGION=cn`, `apt`, `npm`, `pip`,
+and `uv` automatically use mainland China mirrors; otherwise they use upstream registries.
+
 ## What you cannot do
 
 You cannot rebuild or recreate the box. If it is wedged, say so plainly with the failing

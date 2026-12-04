@@ -337,6 +337,21 @@ RUN python3 -m venv /tmp/document-deps \
       --target="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
       -r /opt/box-checks/requirements.txt \
     && rm -rf /tmp/document-deps
+# uv (Python package & virtual-env manager) for fast, isolated Python installs.
+# Placed after the heavy apt/Chromium layers so bumping UV_VERSION does not bust their cache.
+# Debian's system Python is PEP 668 externally-managed without global pip; uv lets agents
+# create /home/box/work/.venv or run `uv run --with ...` cleanly on both amd64 and arm64.
+ARG UV_VERSION=0.7.12
+RUN dpkgArch="$(dpkg --print-architecture)" \
+    && case "${dpkgArch}" in \
+        arm64) uvArch="aarch64" ;; \
+        amd64) uvArch="x86_64" ;; \
+        *) echo "unsupported arch: ${dpkgArch}"; exit 1 ;; \
+    esac \
+    && curl -fsSL --connect-timeout 15 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uvArch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz \
+    && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
+    && rm -f /tmp/uv.tar.gz \
+    && uv --version | grep -q "^uv ${UV_VERSION}"
 
 RUN printf '\n%s\n' \
       'shopt -s histappend' \
