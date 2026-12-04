@@ -1,5 +1,7 @@
 import { AGENT_MESSAGE_MAX_LENGTH, type AgentBus } from "../agents/bus.ts";
 import { type AgentRegistry, clampMessage } from "../agents/registry.ts";
+import type { DisplayLease } from "../box/display-lease.ts";
+import { desktopBusy } from "./routine-desktop.ts";
 import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
 import { routineConversation } from "./routine-session.ts";
 
@@ -25,12 +27,13 @@ export function routineBlocked(bus: Attention, agentId: string, conversation: st
 /**
  * The scheduler's `busy` for an installation: the routine's own conversation (routine-session.ts), its agent by name,
  * and the board for the title of what is in the way. A request waiting in the agent's main conversation or in the chat
- * the routine reports to is not in its way any more (INV-2641): only what one of its own runs left waiting is.
+ * the routine reports to is not in its way any more (INV-2641): only what one of its own runs left waiting is — and,
+ * for a routine that declares the desktop, another conversation of its agent having the screen (routine-desktop.ts, INV-2684).
  */
-export function routineBusy(bus: Attention, registry: Pick<AgentRegistry, "resolve">, titleOf: (taskId: string) => string | undefined) {
-  return (skill: { slug: string }, agent: string): RoutineReason | undefined => {
-    const record = registry.resolve(agent);
-    return routineBlocked(bus, record.id, routineConversation(skill.slug), record.profile.name, titleOf);
+export function routineBusy(bus: Attention, registry: Pick<AgentRegistry, "resolve">, titleOf: (taskId: string) => string | undefined, display?: Pick<DisplayLease, "seatOf">) {
+  return (skill: { slug: string; allowedTools?: readonly string[] }, agent: string): RoutineReason | undefined => {
+    const record = registry.resolve(agent), conversation = routineConversation(skill.slug);
+    return routineBlocked(bus, record.id, conversation, record.profile.name, titleOf) ?? desktopBusy(display, record.id, conversation, skill.allowedTools);
   };
 }
 

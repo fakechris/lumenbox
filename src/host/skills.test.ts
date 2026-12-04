@@ -538,6 +538,12 @@ test("authoring hints: a description without when, and an unattended body pointi
   assert.match(hint("---\ndescription: Use when asked.\nschedule: \"0 9 * * 1\"\n---\nSend the report as above to the team.").join(" "), /refers to earlier conversation/);
   assert.deepEqual(hint("---\ndescription: Use when asked.\n---\nSend the report as above."), [], "a skill a person runs can point at the chat it is run in");
   assert.match(hint("---\ndescription: Use when asked.\ntrigger: message\nmatch: deploy\n---\n按刚才说的格式回复。").join(" "), /refers to earlier conversation/);
+  // A routine has the desktop only when it declares it (INV-2684): a body that speaks of the screen and declares none is told.
+  const onScreen = (lines: string) => hint(`---\ndescription: Use when asked.\n${lines}---\nOpen the portal on the desktop and take a screenshot.`).join(" ");
+  assert.match(onScreen('schedule: "0 9 * * 1"\n'), /offered the desktop only when it declares it.*`allowed-tools:`/);
+  assert.match(onScreen('schedule: "0 9 * * 1"\nallowed-tools: bash, read_file\n'), /offered the desktop only when it declares it/, "tools that name no desktop tool declare none");
+  assert.equal(onScreen('schedule: "0 9 * * 1"\nallowed-tools: computer, read_file\n'), "", "one that declares it is told nothing");
+  assert.equal(onScreen(""), "", "nor is a skill a person runs, in the main conversation where the desktop is");
 
   const agentWritten = skillFrom("x", parseSkillFile("---\ndescription: Summarise the inbox.\nauthored_by: Ada\n---\nbody"));
   assert.ok("skill" in agentWritten);

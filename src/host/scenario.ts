@@ -33,6 +33,7 @@ import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { settleDelivered } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
+import type { DisplayLease } from "../box/display-lease.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { ConversationRollover } from "./conversation-rollover.ts";
@@ -393,6 +394,8 @@ export interface EpisodeOptions {
   wrote?: (path: string, content: string) => void;
   /** A desktop index, so browser tools are offered and reach the scripted box rather than refusing for want of a display. */
   display?: number;
+  /** Who has each desktop, as the orchestrator keeps it: so two of an agent's conversations are held to one screen (INV-2684). */
+  displayLease?: DisplayLease;
   /** A credential vault, so `browser_fill_secret` and host secrets resolve (INV-1309). */
   vault?: Vault;
   /** The person's authenticated principal on what they say, as a door or the page stamps it (INV-2222). */
@@ -580,7 +583,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       box,
       resolution: undefined,
       ...(options.selectMemory !== undefined ? { selectMemory: options.selectMemory } : {}),
-      ...(options.display !== undefined ? { displayIndex: options.display } : {}),
+      ...(options.display !== undefined ? { displayIndex: options.display } : {}), ...(options.displayLease !== undefined ? { display: options.displayLease } : {}),
       ...(options.vault !== undefined ? { vault: options.vault } : {}), ...(options.askSecret !== undefined ? { askSecret: options.askSecret } : {}),
       ...(options.skills !== undefined ? { skills: typeof options.skills === "function" ? options.skills() : options.skills } : {}),
       conversation,

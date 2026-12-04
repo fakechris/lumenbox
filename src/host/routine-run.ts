@@ -13,11 +13,14 @@
 import { randomUUID } from "node:crypto";
 import type { AgentBus } from "../agents/bus.ts";
 import { type AgentRecord, type AgentRegistry, conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
+import type { DisplayLease } from "../box/display-lease.ts";
 import type { BoxGenerations } from "./box-generation.ts";
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
+import { desktopForRun } from "./routine-desktop.ts";
 import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, type RoutineDeliveryDeps } from "./routine-resolve.ts";
+import { NOT_STARTED } from "./routine-runs.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import { routineNotStarted } from "./routine-start.ts";
 import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
@@ -49,6 +52,8 @@ export interface RoutineRunHost {
   };
   /** Checks a report's commitments against what holds them (INV-528); the note for what nothing holds. */
   reconcile?: (slug: string, agent: string, agentId: string, conversation: string, said: string) => Promise<string | undefined>;
+  /** Who has each agent's desktop: a routine that declares it holds it for its run (routine-desktop.ts, INV-2684). */
+  display?: Pick<DisplayLease, "reserve" | "vacate">;
   log?: (line: string) => void;
 }
 
@@ -72,6 +77,17 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
   const record = host.registry.resolve(run.agent), agentId = record.id;
   const routine = run.origin === undefined ? run.slug ?? run.identity : undefined;
   const conversation = routine !== undefined ? routineConversation(routine) : run.deliver !== undefined ? conversationIdFor(run.deliver) : MAIN_CONVERSATION;
+  // Taken before anything is awaited, so two routines due together cannot both have the screen; given back when the run's turns are over.
+  const desktop = desktopForRun(host.display, agentId, conversation, run.toolScope);
+  if (desktop.elsewhere !== undefined) {
+    const unstarted: ReturnType<typeof routineNotStarted> = { result: "failed", code: NOT_STARTED, reason: `its turn did not start: ${desktop.elsewhere}` };
+    return { record, agentId, routine, conversation, messageId: "", before: 0, entries: [], unstarted, ended: (): RoutineEnd => ({ result: "failed" }), stale: () => false };
+  }
+  try { return await during(host, run, record, routine, conversation); } finally { desktop.over(); }
+}
+
+async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentRecord, routine: string | undefined, conversation: string) {
+  const agentId = record.id;
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);

@@ -27,6 +27,7 @@ import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
 import { closedAs } from "./routine-end.ts";
 import { routinesOf } from "./routine-kinds.ts";
+import { desktopLostNote } from "./routine-desktop.ts";
 import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteJobEnd, noteRoutineEnd, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
@@ -675,7 +676,9 @@ export class Orchestrator {
     ended: ended => noteRoutineEnded(this.exceptions, ended),
     taskOver: id => closedAs(this.tasks?.get(id)),
     observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason) => noteRoutineEnd(this.exceptions, skill.slug, agent, result, reason), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
-    busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent),
+    busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title, this.display)(skill, agent),
+    lostDesktop: (skill, agent, before) =>
+      desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, stall, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     // One run, in the routine's own conversation, and what it said to whoever it reports to (routine-run.ts, INV-2641).
@@ -2442,7 +2445,8 @@ export class Orchestrator {
 
   private routineHost(): RoutineRunHost {
     return {
-      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, log: line => console.error(`[routine] ${line}`),
+      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, display: this.display,
+      log: line => console.error(`[routine] ${line}`),
       prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),

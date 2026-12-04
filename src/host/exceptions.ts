@@ -87,6 +87,8 @@ export interface Failure {
   ended?: true;
   /** An urgent event (INV-2643): an entry of its own, which only a person closes; on a stall, the routine's own urgency. */
   urgent?: true;
+  /** Something the host says once about a change it made (routine-desktop.ts, INV-2684): an entry of its own, never counted on a failure's. */
+  notice?: true;
 }
 
 type Line =
@@ -99,7 +101,7 @@ const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0,
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
-  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : classifyFailure(failure.reason);
+  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.notice === true ? "notice" : failure.urgent === true ? "urgent" : classifyFailure(failure.reason);
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
 
@@ -178,6 +180,11 @@ export class ExceptionLedger {
     const since = this.now().getTime() - KEEP_RESOLVED_MS;
     const kept = this.replay().episodes.filter(entry => entry.resolvedAt === undefined || Date.parse(entry.resolvedAt) >= since);
     return kept.sort((a, b) => Number(a.resolvedAt !== undefined) - Number(b.resolvedAt !== undefined) || b.at.localeCompare(a.at));
+  }
+
+  /** Whether this was ever on the list, open or closed and however long ago: what makes a notice a thing said once. */
+  has(failure: Failure): boolean {
+    return this.byKey(exceptionKey(failure)) !== undefined;
   }
 
   private act(id: string, line: (key: string) => Line): ExceptionEntry | undefined {

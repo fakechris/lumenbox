@@ -35,6 +35,7 @@ import type { BoxClient } from "../box/client.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
+import { desktopIn, routineScopeOf } from "./routine-desktop.ts";
 import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
 import type { FileVersions } from "./files.ts";
@@ -1658,7 +1659,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     : deps.templateSetup === undefined
       ? narrowed
       : TEMPLATE_SETUP_TOOLS.filter(tool => narrowed === undefined || narrowed.includes(tool));
-  const desktopOffered = conversation === MAIN_CONVERSATION && deps.displayIndex !== undefined; // one test for the tool list and for what the prompt says of it (INV-2655)
+  const routineTools = routineScopeOf(inbound), desktopOffered = desktopIn(conversation, routineTools) && deps.displayIndex !== undefined; // one test for the tool list and for what the prompt says of it (INV-2655)
   // The skills this turn's prompt lists — narrowed by the box's bundles, then by who may see each —
   // computed once, so the per-turn reminder never points at a list the prompt does not contain.
   const offeredSkills = isolated ? [] : narrowSkills(deps.skills ?? [], deps.bundles?.forBox(registry.boxOf(agent.id)));
@@ -2043,12 +2044,8 @@ ${outcome.text}`;
       }));
   const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred);
 
-  // Narrowed only when every message opening this turn came from a routine that declared its
-  // tools. A person's message carries no scope, so a turn a person drives is never narrowed, and
-  // two routines batched into one turn get only what both named.
-  const routineScope = inbound.every(message => message.toolScope !== undefined)
-    ? new Set(inbound.map(message => message.toolScope!).reduce((kept, scope) => kept.filter(name => scope.includes(name))))
-    : undefined;
+  // Narrowed only when every message opening this turn came from a routine that declared its tools (routine-desktop.ts).
+  const routineScope = routineTools === undefined ? undefined : new Set(routineTools);
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
   }
@@ -2302,7 +2299,7 @@ ${outcome.text}`;
     // Release the desktop however the turn ends — normally, by abort, or by
     // throwing. A lease leaked here would lock every other agent out of the
     // screen for the lifetime of the process.
-    deps.display?.releaseAll(agent.id);
+    deps.display?.releaseAll(agent.id, conversation);
   }
 
   /** Only completed rounds are rebuilt; full tool results retain their durable references. */

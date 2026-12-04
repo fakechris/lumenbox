@@ -71,3 +71,27 @@ test("hold duration is reported for diagnostics and reset on release", async () 
   lease.releaseAll("ada");
   assert.equal(lease.heldForMs(1), 0, "reset once free");
 });
+
+test("one of an agent's conversations has its desktop at a time: a turn's seat ends with the turn, a run's reservation with the run (INV-2684)", () => {
+  const lease = new DisplayLease();
+  assert.equal(lease.enter("ada", "main"), undefined, "the first conversation to use the desktop has it");
+  assert.equal(lease.enter("ada", "main"), undefined, "and keeps it call after call");
+  assert.equal(lease.enter("ada", "routine/portal"), "main", "another of her conversations is told which one has it");
+  assert.equal(lease.reserve("ada", "routine/portal"), "main", "and a run cannot reserve it either");
+  assert.equal(lease.enter("bob", "routine/portal"), undefined, "a colleague's desktop is his own");
+
+  lease.acquire(1, "ada");
+  lease.releaseAll("ada", "routine/portal");
+  assert.deepEqual([lease.seatOf("ada"), lease.heldBy(1)], ["main", "ada"], "a turn ending in a conversation that does not have the desktop releases nothing of the one that does");
+  lease.releaseAll("ada", "main");
+  assert.deepEqual([lease.seatOf("ada"), lease.heldBy(1)], [undefined, undefined], "the turn that had it gives it back when it ends");
+
+  assert.equal(lease.reserve("ada", "routine/portal"), undefined);
+  lease.releaseAll("ada", "routine/portal");
+  assert.equal(lease.seatOf("ada"), "routine/portal", "a run's reservation outlives the turns in it");
+  assert.equal(lease.enter("ada", "main"), "routine/portal", "so the main conversation is refused between them too");
+  lease.vacate("ada", "main");
+  assert.equal(lease.seatOf("ada"), "routine/portal", "only the conversation that has it can give it up");
+  lease.vacate("ada", "routine/portal");
+  assert.equal(lease.enter("ada", "main"), undefined, "and once the run is over the desktop is free again");
+});

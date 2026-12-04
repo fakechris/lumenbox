@@ -155,7 +155,15 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   unread count; what a run reported is on its line in the routine's history. A routine that reports
   to no chat is seen only there and in the files it writes.
 - A routine does not see the agent's main conversation or the chat it reports to, so its file has
-  to say what it needs to know. It works without the desktop, as a conversation in a chat does.
+  to say what it needs to know.
+- A routine has the agent's desktop only when its file declares it: `allowed-tools:` naming the
+  desktop tools it uses (`computer`, the `browser_…` tools) beside every other tool it uses. The
+  desktop is one conversation's at a time. A routine that declares it does not start while a turn
+  of yours in the main conversation is using the desktop, or while another such routine runs: that
+  window is skipped, with the reason in its history. While it runs, the agent cannot use the desktop
+  for you in the main conversation; it says so, and can once the run is over. A routine that had the
+  desktop before routines had their own conversation is told once what to add, and the same is one
+  closed line in the list of what went wrong.
 - A routine that lists its tools (`allowed-tools:`) still has `Checkpoint`, for its notes to the
   next run.
 - A request waiting on you in the agent's main conversation or in a chat no longer stops a routine

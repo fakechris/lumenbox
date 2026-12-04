@@ -114,6 +114,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [116-implicit-worker-sessions](116-implicit-worker-sessions.md) | Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure | current | 2026-12-03 |
 | [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
 | [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-04 |
+| [120-routines-and-the-desktop](120-routines-and-the-desktop.md) | Routines and the desktop: declared, and one conversation on the screen at a time | current | 2026-12-04 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |

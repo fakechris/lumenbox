@@ -1,0 +1,3 @@
+section: Automations
+inv: INV-2684
+A routine can use its agent's desktop again when its file declares it: name the desktop tools it uses in `allowed-tools:` (`computer`, the `browser_…` tools) beside every other tool it uses. The desktop is one conversation's at a time: a routine that declares it skips its window, with the reason in its history, while a turn of yours in the main conversation is using the desktop or another such routine is running; and while it runs, the agent tells you the desktop is busy instead of using it in the main conversation. A routine that does not declare the desktop works without it, as before. One that had the desktop before routines got their own conversation is told once, at its next run and in the list of what went wrong, what to add.
