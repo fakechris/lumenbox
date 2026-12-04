@@ -27,6 +27,8 @@ import { envNumber } from "../config.ts";
 import { AGENT_WAKE_CUE } from "../agents/bus.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isHostAuthored } from "./legacy-host-prompts.ts";
+import { chooseGoverning, renderPersonWords } from "./governing-words.ts";
+export { renderPersonWords };
 import { entryChannel } from "./model-text.ts";
 import { atGenerationBound, carriedSummaries, MAX_SUMMARY_GENERATIONS, shedToFit } from "./summary-carry.ts";
 
@@ -619,6 +621,8 @@ export interface PersonWord {
   source: string;
   text: string;
   at: string;
+  /** Not the whole message: cut to what governs, or a superseded sentence replaced (governing-words.ts). */
+  shortened?: true;
 }
 
 /** One message of the person's is kept up to this; ReadHistory around its anchor has the rest. */
@@ -631,16 +635,6 @@ export const PERSON_WORD_CHARS = 800;
  */
 export const SURVIVOR_TOKEN_CAP = 4_000;
 
-const PERSON_WORDS_HEADING =
-  "[What the person said in the part summarised above, word for word, oldest first. A later message of theirs overrides an earlier one. ReadHistory around an anchor shows the whole message.]";
-
-/** The block the person's words are sent as. */
-export function renderPersonWords(words: readonly PersonWord[], omitted = 0): string {
-  const lines = words.map(word => `[${word.source} · ${word.at.slice(0, 16).replace("T", " ")}] ${word.text}`);
-  const more = omitted > 0 ? [`(${omitted} earlier message${omitted === 1 ? "" : "s"} from the person are not shown; ReadHistory finds them.)`] : [];
-  return [PERSON_WORDS_HEADING, ...more, ...lines].join("\n");
-}
-
 /**
  * The person's words from a range about to be summarised, carried forward (INV-1187).
  *
@@ -648,8 +642,8 @@ export function renderPersonWords(words: readonly PersonWord[], omitted = 0): st
  * webhook's prompt, a fork delivery, a host note and every tool result share the user role
  * and none of them is the person (INV-799). A previous summary's words ride forward first,
  * then this range's own; one entry is one source, so the same message is never carried
- * twice across passes. Newest are kept first within the budget, because the newest word
- * on a subject is the one that holds.
+ * twice across passes. Which of them the budget keeps is governing-words.ts's: the first
+ * request, the rules and corrections, then the newest (INV-2734).
  */
 export function choosePersonWords(
   older: readonly HistoryEntry[],
@@ -679,24 +673,14 @@ export function choosePersonWords(
       at: entry.at,
     });
   }
-  // One source, one entry: the later copy wins, in the position of the later one.
+  // One source, one entry: the first copy — the message itself when the record has it — in the
+  // order it was said, so the oldest is the request the work began with wherever it was carried.
   const seen = new Set<string>();
-  const unique: PersonWord[] = [];
-  for (let index = all.length - 1; index >= 0; index--) {
-    const word = all[index]!;
+  const unique = all.filter(word => {
     const key = /^(?:e\d+)?#\d+$/.test(word.source) ? word.source : `${word.source}\u0000${word.text}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(word);
-  }
-  // `unique` is newest first: fill the budget from the newest end.
-  const kept: PersonWord[] = [];
-  for (const word of unique) {
-    const next = [word, ...kept];
-    if (Math.ceil(renderPersonWords(next).length / CHARS_PER_TOKEN) > budgetTokens) break;
-    kept.unshift(word);
-  }
-  return { words: kept, omitted: unique.length - kept.length };
+    return !seen.has(key) && seen.add(key);
+  }).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return chooseGoverning(unique, (words, omitted) => Math.ceil(renderPersonWords(words, omitted).length / CHARS_PER_TOKEN), budgetTokens);
 }
 
 /**
