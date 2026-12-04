@@ -15,6 +15,7 @@ import {
 } from "../protocol/browser-session.ts";
 import type { BrowserRequest, BrowserResponse } from "../protocol/index.ts";
 import { unrecorded } from "./admin-act.ts";
+import { apiError } from "./api-error.ts";
 
 export function createSiteSessions(
   home: string,
@@ -64,11 +65,11 @@ export async function browserSessionsRoute(
   const body = await deps.readJson();
   const domain = normalizeSiteDomain(body.domain);
   if (domain === undefined) {
-    return { status: 400, body: { error: "Invalid site domain. Provide a single hostname such as app.example.com." } };
+    return { status: 400, body: apiError("browser-session-domain-invalid") };
   }
   const origin = normalizeSiteOrigin(domain, body.origin);
   if (origin === undefined) {
-    return { status: 400, body: { error: `Origin must be http(s) and match domain ${domain}.` } };
+    return { status: 400, body: apiError("browser-session-origin-invalid", { domain }) };
   }
   const boxId = typeof body.boxId === "string" && body.boxId.trim() !== "" ? body.boxId.trim() : undefined;
   const display = typeof body.display === "number" && Number.isInteger(body.display) && body.display >= 1 ? body.display : 1;
@@ -81,7 +82,7 @@ export async function browserSessionsRoute(
     if (allowed.length === 0 && storageKeys === 0) {
       return {
         status: 400,
-        body: { error: `No valid cookies or storage entries matched domain ${domain}.` },
+        body: apiError("browser-session-empty", { domain }),
       };
     }
     const source = typeof body.source === "string" && body.source.trim() !== "" ? body.source.trim().slice(0, 64) : "desktop-ui";

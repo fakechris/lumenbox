@@ -6,6 +6,8 @@
  * cookie values are never stored in metadata, logs, audit records, or transcripts.
  */
 
+import { isLoopbackHost } from "../egress/loopback.ts";
+
 export const MAX_SESSION_COOKIES = 200;
 export const MAX_SESSION_STORAGE_KEYS = 100;
 
@@ -57,7 +59,7 @@ export function normalizeSiteDomain(raw: unknown): string | undefined {
   } else {
     candidate = candidate.replace(/^\.+/, "").split("/")[0]!.split(":")[0]!;
   }
-  if (candidate === "localhost") return "localhost";
+  if (isLoopbackHost(candidate)) return candidate;
   if (!HOSTNAME_RE.test(candidate)) return undefined;
   return candidate;
 }
@@ -65,7 +67,7 @@ export function normalizeSiteDomain(raw: unknown): string | undefined {
 /** Validates an optional origin against the normalized target domain. */
 export function normalizeSiteOrigin(domain: string, rawOrigin?: unknown): string | undefined {
   if (rawOrigin === undefined || rawOrigin === null || rawOrigin === "") {
-    return domain === "localhost" ? "http://localhost" : `https://${domain}`;
+    return isLoopbackHost(domain) ? `http://${domain}` : `https://${domain}`;
   }
   if (typeof rawOrigin !== "string") return undefined;
   try {
@@ -92,7 +94,7 @@ export function cookieMatchesDomain(cookieDomain: string | undefined, targetDoma
   const clean = cookieDomain.trim().toLowerCase().replace(/^\.+/, "");
   if (clean === "") return false;
   if (clean === targetDomain) return true;
-  if (targetDomain === "localhost") return false;
+  if (isLoopbackHost(targetDomain)) return false;
   if (!clean.includes(".")) return false;
   return targetDomain.endsWith(`.${clean}`);
 }
