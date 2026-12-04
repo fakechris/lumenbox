@@ -16,7 +16,7 @@ function fixture(answer: "question-not-waiting" | "question-not-for-you" | undef
     turn: async (_agent, _text, _context, options) => { turns++; options.onAdmitted?.(acceptedAt); },
     transcriptLength: () => 0,
     replySince: () => "",
-    settle: async () => {},
+    settleIn: async () => {},
     admitted: event => events.push(event),
     questionAnswer: () => answer,
     failed: () => {},
