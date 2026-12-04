@@ -35,6 +35,11 @@ import { nextFire, type Schedule } from "./schedule-time.ts";
 /** A skip that stands for the windows that passed while the host was not running. */
 export const HOST_DOWN = "host_down";
 const OVERLAP = "overlap_in_flight";
+/**
+ * What stands in the way of an event and never of a window (event-undelivered.ts, INV-2694): the routine is switched off,
+ * or its file says `mode: off` or `mode: observe`. A window of such a routine is not due; a call to its URL still arrives.
+ */
+export const ROUTINE_OFF = "routine_off", MODE_OFF = "mode_off", MODE_OBSERVE = "mode_observe";
 /** Windows counted one by one for a cron schedule before the count says "at least". */
 export const MISSED_WINDOWS_CAP = 500;
 
@@ -168,18 +173,24 @@ export function hostDown(gap: { count: number; since: Date; capped?: true }): { 
   return { code: HOST_DOWN, text: `the host was not running: ${n} passed since ${minute(gap.since.toISOString())} and ${gap.count === 1 ? "was" : "were"} not run`, windows: gap.count, since: gap.since.toISOString() };
 }
 
-const minute = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")}Z`;
+export const minute = (iso: string): string => `${iso.slice(0, 16).replace("T", " ")}Z`;
 const windowsOf = (count: number): string => `${count} window${count === 1 ? "" : "s"}`;
 const cardOf = (card: { id: string; title?: string }): string => (card.title !== undefined && card.title !== "" ? `${card.id} "${card.title.slice(0, 80)}"` : card.id);
 
 const sentence = (text: string): string => `${text.slice(0, 1).toUpperCase()}${text.slice(1).replace(/[.。]\s*$/, "")}.`;
 
-/** What ends a stall, by its cause: the sentence a person can act on. `who` is the routine's agent, by name. */
-export function wayOut(stall: Pick<StallFacts, "code" | "reason" | "card" | "by" | "held">, who: string): string {
+/**
+ * What ends a stall, by its cause: the sentence a person can act on. `who` is the routine's agent, by name. `next` is what
+ * the routine then does: a stalled one runs at its next window, one an event could not reach takes the next event.
+ */
+export function wayOut(stall: Pick<StallFacts, "code" | "reason" | "card" | "by" | "held">, who: string, next = "runs at its next window"): string {
   if (stall.code === IDLE_OWNER) return `${sentence(stall.reason)} Turning it on in Automations resumes it too, and \`when_idle: run\` in its file keeps it running with nobody writing.`;
   if (stall.held === true) return `${sentence(stall.reason)} Fix the cause, then turn the routine on again in Automations.`;
-  if (stall.code === "member_paused") return `${who} is paused${stall.by !== undefined ? ` by ${stall.by}` : ""}. Resume ${who} and it runs at its next window.`;
-  if (stall.code === "member_busy") return `${who} is waiting on ${stall.card !== undefined ? cardOf(stall.card) : "an earlier request"} in the routine's chat. Answer it or stop it, and the routine runs at its next window.`;
+  if (stall.code === "member_paused") return `${who} is paused${stall.by !== undefined ? ` by ${stall.by}` : ""}. Resume ${who} and it ${next}.`;
+  if (stall.code === "member_busy") return `${who} is waiting on ${stall.card !== undefined ? cardOf(stall.card) : "an earlier request"} in the routine's chat. Answer it or stop it, and the routine ${next}.`;
+  if (stall.code === ROUTINE_OFF) return `It is turned off. Turn it on in Automations and it ${next}.`;
+  if (stall.code === MODE_OFF) return `Its file says \`mode: off\`. Set \`mode: auto\` there and it ${next}.`;
+  if (stall.code === MODE_OBSERVE) return `It is in observe mode, which records what it would do and runs nothing. Set \`mode: auto\` in its file and it ${next}.`;
   if (stall.code === OVERLAP) return "Its previous run has not finished. Stop that run if it is stuck; it runs again at the first window after it ends.";
   if (stall.code === HOST_DOWN) return "The host was not running. Nothing to do: it runs at its next window.";
   return sentence(stall.reason);
@@ -205,7 +216,11 @@ export function stoppedFor(since: string, until: string): string {
   return [days > 0 ? `${days} d` : "", hours > 0 ? `${hours} h` : "", rest > 0 && days === 0 ? `${rest} min` : ""].filter(part => part !== "").join(" ");
 }
 
-function causeForAgent(code: string, cause: StallCause): string {
+/** A cause as the routine's own agent is told it. */
+export function causeForAgent(code: string, cause: Pick<StallCause, "reason" | "card" | "by">): string {
+  if (code === ROUTINE_OFF) return "this routine was turned off";
+  if (code === MODE_OFF) return "its file said `mode: off`";
+  if (code === MODE_OBSERVE) return "it was in observe mode";
   if (code === "member_paused") return `you were paused${cause.by !== undefined ? ` by ${cause.by}` : ""}`;
   if (code === "member_busy") return `this chat was waiting on an earlier request${cause.card !== undefined ? ` (${cardOf(cause.card)})` : ""}`;
   if (code === OVERLAP) return "the previous run had not finished";

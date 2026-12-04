@@ -10,9 +10,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
+import { type IntakeHost, wireEventIntake } from "../web/event-intake-wiring.ts";
 import { EventIntake, type EventIntakeDeps, type ForkSeen, urgencyOf } from "./event-intake.ts";
+import { ExceptionLedger } from "./exceptions.ts";
 import { forkTag } from "./pending-work.ts";
+import { PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
+import type { RoutineReason } from "./routine-runs.ts";
 import { routineConversation } from "./routine-session.ts";
+import { Scheduler } from "./schedule.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -114,22 +119,222 @@ test("the bus stops only what was selected, and never a turn a person opened wha
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("an urgent event the agent could not take cuts nothing off, and the person is told it needs them; one that is not urgent is only written down", async () => {
+test("an urgent event the agent could not take cuts nothing off; the person is told at the first of a cause with the way out, and not at each one after; one that is not urgent is only written down", async () => {
   const { intake, world } = intakeOver();
   world.active = new Set([routineConversation("queue-check")]);
   const routine = { slug: "disk-alert", name: "Disk alert" }, conversation = routineConversation("disk-alert");
-  const refused = intake.take({ source: "webhook", agentId: "nova", subject: "db-1 disk at 97%", conversation, routine, urgency: "urgent", refused: "Nova is paused; resume them, then run this again" });
+  const alert = { source: "webhook" as const, agentId: "nova", conversation, routine, urgency: "urgent" as const };
+  const paused = { code: "member_paused", text: "Nova is paused; resume them, then run this again", by: "LumenBox (spend limit)", since: "2026-12-04T02:00:00.000Z" };
+  const refused = intake.take({ ...alert, subject: "db-1 disk at 97%", refused: paused });
   await tick();
   assert.deepEqual(world.supersedes, [], "no work started, so nothing makes way");
-  assert.deepEqual(world.people.map(row => row.text), ["Urgent: Disk alert — db-1 disk at 97%. Nova cannot take it now: Nova is paused; resume them, then run this again. This needs you."]);
+  assert.deepEqual(world.people.map(row => row.text), ["Urgent: Disk alert — db-1 disk at 97%. This was recorded and nothing ran. Nova is paused by LumenBox (spend limit). Resume Nova and it takes the next event. " +
+    "Until then, further urgent events for it are recorded and you are not told of each; none is run afterwards."]);
   assert.equal(world.listed.length, 1, "and it is under Needs you");
-  assert.deepEqual(intake.get(refused.id)!.steps.map(step => step.how), ["raised", "refused"]);
+  assert.deepEqual(intake.get(refused.id)!.steps.map(step => [step.how, step.cause]), [["raised", undefined], ["refused", "member_paused"]]);
   assert.equal(intake.get(refused.id)!.open, false);
 
-  const ordinary = intake.take({ source: "listener", agentId: "nova", subject: "deploy failed", conversation, routine, replyTo: "feishu:oc_ops", refused: "busy" });
+  // An alert a minute while the agent stays paused: each is on the record, the entry under "Needs you" has the latest, and nobody is told again.
+  const later = [0, 1, 2].map(n => intake.take({ ...alert, subject: `db-1 disk at 9${n + 7}%`, refused: paused }));
   await tick();
-  assert.deepEqual(intake.get(ordinary.id)!.steps.map(step => step.how), ["refused"]);
-  assert.equal(world.people.length + world.chat.length, 1, "nobody is told anything more");
+  assert.deepEqual(later.map(event => intake.get(event.id)!.steps.map(step => step.how)), [["refused"], ["refused"], ["refused"]]);
+  assert.equal(world.people.length, 1, "said once for four events");
+  assert.match(world.listed.at(-1)!, /db-1 disk at 99%/, "the one entry carries the latest");
+  assert.equal(world.listed.length, 4);
+
+  // What is in the way changes — the same pause begun again counts — and so does the way out: said once more.
+  intake.take({ ...alert, subject: "db-1 disk at 99%", refused: { ...paused, since: "2026-12-04T09:00:00.000Z" } });
+  intake.take({ ...alert, subject: "db-1 is full", refused: { code: "consecutive_failures", text: "3 runs in a row failed: no route to db-1", held: true, since: "2026-12-04T09:30:00.000Z" } });
+  await tick();
+  assert.equal(world.people.length, 3);
+  assert.match(world.people[2]!.text, /db-1 is full\. This was recorded and nothing ran\. 3 runs in a row failed: no route to db-1\. Fix the cause, then turn the routine on again in Automations\./);
+
+  const ordinary = intake.take({ source: "listener", agentId: "nova", subject: "deploy failed", conversation, routine: { slug: "deploys", name: "Deploys" }, replyTo: "feishu:oc_ops", refused: { code: "routine_off", text: "the routine is turned off" } });
+  await tick();
+  assert.deepEqual(intake.get(ordinary.id)!.steps.map(step => [step.how, step.detail]), [["refused", "the routine is turned off"]]);
+  assert.equal(world.people.length + world.chat.length, 3, "nobody is told anything more");
+  assert.equal(intake.caughtUp("deploys"), "", "and its next run is told nothing: only urgent events are counted");
+
+  // The routine's next run is told what it missed, once, and the count starts from nothing.
+  const note = intake.caughtUp("disk-alert");
+  assert.match(note, /^\n\n\[host\] While this routine could not run, 6 urgent events for it arrived, the first at \d{4}-\d\d-\d\d \d\d:\d\dZ: 5 because you were paused by LumenBox \(spend limit\); 1 because 3 runs in a row failed: no route to db-1\./);
+  assert.match(note, /none is replayed now/);
+  assert.equal(intake.caughtUp("disk-alert"), "", "a run that follows a run is told nothing");
+  intake.take({ ...alert, subject: "db-1 is full again", refused: paused });
+  await tick();
+  assert.equal(world.people.length, 4, "after a run, the first event it cannot take is said again");
+});
+
+test("what a routine could not take is counted across a restart and across the ledger being compacted, and a restart tells nobody twice", async () => {
+  const dir = tempDir("agentbox-events-undelivered-");
+  try {
+    const path = join(dir, "events.jsonl"), first = intakeOver(path);
+    const alert = { source: "webhook" as const, agentId: "nova", conversation: routineConversation("disk-alert"), routine: { slug: "disk-alert", name: "Disk alert" }, urgency: "urgent" as const, replyTo: "feishu:oc_ops" };
+    const off = { code: "routine_off", text: "the routine is turned off" };
+    for (let n = 0; n < 3; n++) first.intake.take({ ...alert, subject: `alert ${n}`, refused: off });
+    await tick();
+    assert.deepEqual(first.world.chat.map(row => [row.chat, row.how.urgent]), [["feishu:oc_ops", true]], "to the chat the routine reports to, as what needs a person");
+
+    const second = intakeOver(path);
+    await second.intake.recover();
+    second.intake.take({ ...alert, subject: "alert 3", refused: off });
+    await tick();
+    assert.deepEqual(second.world.chat, [], "the cause was already said by the process before");
+
+    // An alert storm: far more events than the ledger keeps closed. The count is not what happens to be kept.
+    for (let n = 4; n < 1800; n++) second.intake.take({ ...alert, subject: `alert ${n}`, refused: off });
+    assert.ok(second.intake.list().length < 1800, "the oldest closed events fell off");
+    const third = intakeOver(path);
+    third.intake.take({ ...alert, subject: "alert 1800", refused: off });
+    await tick();
+    assert.deepEqual(third.world.chat, []);
+    assert.match(third.intake.caughtUp("disk-alert"), /1801 urgent events for it arrived.*1801 because this routine was turned off/);
+    assert.equal(intakeOver(path).intake.caughtUp("disk-alert"), "", "and once its run was told, a fourth process starts from nothing");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/**
+ * The scheduler, the intake as the host wires it (web/event-intake-wiring.ts), the push allowance and the exception
+ * list, over stand-in doors: what a call to a routine's URL or a matching message comes to when the routine cannot fire.
+ */
+function routinesOver(dir: string, routines: { hooked?: Record<string, unknown>[]; listening?: Record<string, unknown>[] }, check: { busy?: () => RoutineReason | undefined; precheck?: () => RoutineReason | undefined } = {}) {
+  const said: { to: string; text: string; urgent?: boolean }[] = [], prompts: string[] = [];
+  const pushBudget = new PushBudget(join(dir, "push-budget.jsonl")), exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+  const scheduler = new Scheduler({
+    due: async () => [], hooked: async () => (routines.hooked ?? []) as never, listeners: async () => (routines.listening ?? []) as never,
+    defaultAgent: () => "nova", path: join(dir, "schedules.jsonl"), log: () => {},
+    run: async (_agent, prompt) => { prompts.push(prompt); },
+    busy: () => check.busy?.(), precheck: async () => check.precheck?.(),
+  });
+  const host = {
+    bus: { supersede: () => [], isActive: () => false, personTurnsOf: () => [] },
+    registry: { readTranscript: () => [], resolve: (id: string) => ({ id, profile: { name: "Nova" } }), tryGet: (id: string) => ({ id, profile: { name: "Nova" } }), box: { id: "box" } },
+    exceptions, scheduler, settleIn: async () => {}, replyForMessage: () => "",
+  } as unknown as IntakeHost;
+  const intake = wireEventIntake(host, {
+    path: join(dir, "events.jsonl"), pushBudget, log: () => {}, broadcast: () => {},
+    channels: { tryPushToChat: async (chat: string, text: string, purpose: { urgent?: boolean }) => { said.push({ to: chat, text, ...(purpose.urgent === true ? { urgent: true } : {}) }); return { delivered: true }; } } as never,
+    toPeople: async (agentId, text) => { said.push({ to: `person of ${agentId}`, text: text("en") }); return { delivered: true }; },
+  });
+  const needsYou = () => exceptions.list().filter(entry => entry.urgent === true && entry.resolvedAt === undefined);
+  return { scheduler, intake, said, prompts, pushBudget, needsYou };
+}
+
+const GROUP = "feishu:oc_ops";
+const diskAlert = (more: Record<string, unknown> = {}) => ({ slug: "disk-alert", name: "Disk alert", path: "/home/box/work/skills/disk-alert/SKILL.md", urgency: "urgent", deliver: GROUP, ...more });
+
+// ── 2026-12-04: an urgent alert that arrived while its routine could not fire was a conflict to its caller and nothing else ──
+//
+// The scheduler answered before the intake was reached: no line on the event record, nobody told, nothing for the routine's
+// next run to learn. Each state below is one of those answers.
+for (const state of [
+  { name: "switched off by a person", routine: () => diskAlert({ paused: true }), way: /It is turned off\. Turn it on in Automations and it takes the next event\./, caller: /Disk alert is paused\. In Automations, select Turn on/, cause: "routine_off", agent: /because this routine was turned off/ },
+  { name: "held by the host", routine: () => diskAlert(), hold: true, way: /3 runs in a row failed: no route to db-1\. Fix the cause, then turn the routine on again in Automations\./, caller: /Disk alert is paused \(3 runs in a row failed: no route to db-1\); resume it first\./, cause: "consecutive_failures", agent: /because 3 runs in a row failed: no route to db-1/ },
+  { name: "`mode: off`", routine: () => diskAlert({ mode: "off" }), way: /Its file says `mode: off`\. Set `mode: auto` there and it takes the next event\./, caller: /Disk alert is switched off \(mode: off\)\./, cause: "mode_off", agent: /because its file said `mode: off`/ },
+  { name: "in observe mode", routine: () => diskAlert({ mode: "observe" }), way: /It is in observe mode, which records what it would do and runs nothing\. Set `mode: auto` in its file and it takes the next event\./, caller: undefined, cause: "mode_observe", agent: /because it was in observe mode/ },
+  { name: "its agent paused", routine: () => diskAlert(), busy: { code: "member_paused", text: "Nova is paused; resume them, then run this again", by: "LumenBox (spend limit)", since: "2026-12-04T02:00:00.000Z" }, way: /Nova is paused by LumenBox \(spend limit\)\. Resume Nova and it takes the next event\./, caller: /Disk alert did not run: its agent is paused; send it again later\./, cause: "member_paused", agent: /because you were paused by LumenBox \(spend limit\)/ },
+] as const) {
+  test(`an urgent call to a routine that cannot fire — ${state.name} — is on the event record with why, its person is told once with the way out, the caller is told it was recorded, nothing is replayed when the cause clears, and its next run is told what it missed (INV-2694)`, async () => {
+    const dir = tempDir("agentbox-undelivered-");
+    try {
+      let routine: Record<string, unknown> = state.routine(), busy: RoutineReason | undefined = "busy" in state ? state.busy : undefined;
+      const world = routinesOver(dir, { hooked: [] }, { busy: () => busy });
+      const { scheduler, intake } = world;
+      (scheduler as unknown as { deps: { hooked: () => Promise<unknown[]> } }).deps.hooked = async () => [routine];
+      if ("hold" in state) scheduler.hold({ slug: "disk-alert", name: "Disk alert" }, { code: "consecutive_failures", text: "3 runs in a row failed: no route to db-1" });
+      // The day's allowance of unprompted messages is already spent: the situation an agent paused at its spend line is in.
+      for (let n = 0; n < PUSHES_PER_DAY; n++) world.pushBudget.admit({ agentId: "nova", chatKey: GROUP, text: "report" });
+
+      const answers = [];
+      for (const body of ["db-1 disk at 97%", "db-1 disk at 98%", "db-1 disk at 99%"]) answers.push(await scheduler.fireWebhook("disk-alert", body, "monitor"));
+      await tick();
+
+      // The record: every call, refused, with the cause as a word and as a sentence.
+      const events = intake.list();
+      assert.deepEqual(events.map(event => [event.source, event.subject, event.urgency, event.routine?.slug, event.open]), [97, 98, 99].map(n => ["webhook", `db-1 disk at ${n}%`, "urgent", "disk-alert", false]));
+      assert.deepEqual(events.map(event => event.steps.map(step => step.how)), [["raised", "refused"], ["refused"], ["refused"]]);
+      assert.deepEqual(events.map(event => event.steps.at(-1)!.cause), [state.cause, state.cause, state.cause]);
+      // The person: once, in the routine's chat, past the spent allowance, with what ends it — and one entry under "Needs you".
+      assert.equal(world.said.length, 1, `told once for three events, not ${world.said.length} times`);
+      assert.deepEqual([world.said[0]!.to, world.said[0]!.urgent], [GROUP, true]);
+      assert.match(world.said[0]!.text, /^紧急：Disk alert——db-1 disk at 97%。这件事已经记录，但没有运行；.*恢复之后也不会补跑。怎样恢复：/);
+      assert.match(world.said[0]!.text, state.way);
+      assert.deepEqual([world.pushBudget.counts("nova").exempt, world.pushBudget.counts("nova").held], [1, 0], "counted as what needs a person, and not put aside for the digest");
+      assert.deepEqual(world.needsYou().map(entry => [entry.subject, entry.attempt]), [["disk-alert", 3]]);
+      assert.match(world.needsYou()[0]!.reason, /db-1 disk at 99%/);
+      // The caller: its call was recorded and nothing ran. Observe mode keeps the answer it had: it never was a conflict.
+      if (state.caller !== undefined) {
+        for (const answer of answers) {
+          assert.deepEqual([answer.ok, "recorded" in answer && answer.recorded], [false, true]);
+          assert.match(!answer.ok ? answer.reason : "", state.caller);
+          assert.match(!answer.ok ? answer.reason : "", /This call was recorded and nothing ran; it is not run later\.$/);
+        }
+      } else assert.deepEqual(answers.map(answer => answer.ok && answer.said), Array(3).fill("Disk alert is in observe mode: recorded what it would have done, nothing ran."));
+      assert.deepEqual(world.prompts, [], "nothing ran: an urgent event does not make a routine that is off, held or observing one that acts");
+
+      // The cause clears. Nothing is replayed: an alert acted on hours late can be wrong.
+      routine = diskAlert();
+      busy = undefined;
+      scheduler.resume("disk-alert", "Lin");
+      await scheduler.tick();
+      await tick();
+      assert.deepEqual(world.prompts, [], "no run starts for the events it missed");
+      assert.equal(world.said.length, 1);
+
+      // The next call runs, and that run is told — once — how many it missed and why.
+      assert.deepEqual(await scheduler.fireWebhook("disk-alert", "db-1 disk at 61%", "monitor"), { ok: true });
+      await tick();
+      assert.match(world.prompts[0]!, /\[host\] While this routine could not run, 3 urgent events for it arrived, the first at /);
+      assert.match(world.prompts[0]!, state.agent);
+      assert.doesNotMatch(world.prompts[0]!, /db-1 disk at 9[789]%/, "what the missed calls said is not repeated in the host's voice");
+      assert.deepEqual(await scheduler.fireWebhook("disk-alert", "db-1 disk at 60%", "monitor"), { ok: true });
+      await tick();
+      assert.doesNotMatch(world.prompts[1]!, /While this routine could not run/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+}
+
+test("a call that finds a credential missing holds the routine: that call and the ones after it are one cause, said once; a routine that is not urgent is recorded and nobody is told (INV-2694)", async () => {
+  const dir = tempDir("agentbox-undelivered-held-");
+  try {
+    const missing = { code: "credential_missing", text: "the secret PAGER_TOKEN is not in the vault" };
+    const world = routinesOver(dir, { hooked: [diskAlert(), { slug: "intake", name: "Intake", path: "/p", paused: true }] }, { precheck: () => missing });
+    const first = await world.scheduler.fireWebhook("disk-alert", "db-1 disk at 97%"), second = await world.scheduler.fireWebhook("disk-alert", "db-1 disk at 98%");
+    await tick();
+    assert.match(!first.ok ? first.reason : "", /Disk alert is paused \(the secret PAGER_TOKEN is not in the vault\); resume it first\. This call was recorded/);
+    assert.deepEqual([second.ok, "recorded" in second && second.recorded], [false, true]);
+    assert.deepEqual(world.intake.list().map(event => event.steps.map(step => step.how)), [["raised", "refused"], ["refused"]]);
+    assert.equal(world.said.length, 1, "the call that caused the hold and the one that found it standing are one cause");
+    assert.match(world.said[0]!.text, /the secret PAGER_TOKEN is not in the vault\. Fix the cause, then turn the routine on again in Automations\./i);
+
+    const quiet = await world.scheduler.fireWebhook("intake", "a form was filed");
+    await tick();
+    assert.deepEqual([quiet.ok, "recorded" in quiet && quiet.recorded], [false, true]);
+    assert.deepEqual(world.intake.list().at(-1)!.steps.map(step => [step.how, step.detail]), [["refused", "the routine is turned off"]]);
+    assert.equal(world.said.length, 1, "nobody is told of an event that is not urgent");
+    assert.deepEqual(world.needsYou().map(entry => entry.subject), ["disk-alert"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a message that matches an urgent listener which cannot fire is on the record and said once in that chat; a different cause is said once more (INV-2694)", async () => {
+  const dir = tempDir("agentbox-undelivered-heard-");
+  try {
+    let listener: Record<string, unknown> = { slug: "outage-watch", name: "Outage watch", path: "/p", match: "outage", urgency: "urgent", mode: "off" };
+    const world = routinesOver(dir, { listening: [] });
+    (world.scheduler as unknown as { deps: { listeners: () => Promise<unknown[]> } }).deps.listeners = async () => [listener];
+    for (const [id, text] of [["m1", "outage in eu-1"], ["m2", "the outage is spreading"], ["m3", "lunch?"]] as const) assert.deepEqual(await world.scheduler.heard({ text, chatKey: GROUP, messageId: id }), []);
+    await tick();
+    assert.deepEqual(world.intake.list().map(event => [event.source, event.subject, event.replyTo, event.steps.at(-1)!.how, event.steps.at(-1)!.cause]), [
+      ["listener", "outage in eu-1", GROUP, "refused", "mode_off"], ["listener", "the outage is spreading", GROUP, "refused", "mode_off"],
+    ], "the two that matched, and not the one that did not");
+    assert.equal(world.said.length, 1);
+    listener = { ...listener, mode: "auto", paused: true };
+    await world.scheduler.heard({ text: "outage in us-2", chatKey: GROUP, messageId: "m4" });
+    await tick();
+    assert.deepEqual(world.said.map(row => row.to), [GROUP, GROUP]);
+    assert.match(world.said[1]!.text, /It is turned off\. Turn it on in Automations/);
+    assert.deepEqual(world.prompts, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("an urgent event that starts work is said to its chat before that work ends, and background work makes way until it does", async () => {

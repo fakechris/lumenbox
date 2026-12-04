@@ -229,7 +229,7 @@ import {
   presentedSecret,
   liveSecrets,
   presentedSignature,
-  presentedTimestamp, webhookCaller, waitSecondsOf,
+  presentedTimestamp, webhookCaller, waitSecondsOf, notStarted,
   secretMatches,
   signatureMatches,
   withinReplayWindow,
@@ -2908,7 +2908,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       }
       webhooks.record(id, outcome.ok ? "ran" : "refused");
       if (!outcome.ok) {
-        send(res, 409, { error: outcome.reason });
+        send(res, 409, notStarted(outcome));
         return;
       }
       log(`webhook ${id}: ${record.slug} finished`);
@@ -2919,10 +2919,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     const fired = await orchestrator.scheduler.fireWebhook(record.slug, body, from);
     webhooks.record(id, fired.ok ? "ran" : "refused");
     if (!fired.ok) {
-      // 409 rather than 500: "already running" and "paused" are states the caller can act on,
-      // and a shortcut that retries into a 500 forever is worse than one that is told why.
       log(`webhook ${id} (${record.slug}): ${fired.reason}`);
-      send(res, 409, { error: fired.reason });
+      send(res, 409, notStarted(fired));
       return;
     }
     log(`webhook ${id}: ${record.slug} started`);

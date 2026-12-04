@@ -11,7 +11,8 @@ type Attention = Pick<AgentBus, "workAttention" | "pauseOf">;
  */
 export function routineBlocked(bus: Attention, agentId: string, conversation: string, name: string, titleOf?: (taskId: string) => string | undefined): RoutineReason | undefined {
   const pause = bus.pauseOf(agentId);
-  if (pause !== undefined) return { code: "member_paused", text: `${name} is paused; resume them, then run this again`, by: pause.by };
+  // `since`: when this pause began, so a later pause is a new cause and not the old one still standing (event-undelivered.ts).
+  if (pause !== undefined) return { code: "member_paused", text: `${name} is paused; resume them, then run this again`, by: pause.by, ...(pause.at !== "" ? { since: pause.at } : {}) };
   const current = bus.workAttention?.get(agentId, conversation);
   if (current?.status !== "waiting") return undefined;
   const why = current.reason !== undefined ? ` (${current.reason})` : "";

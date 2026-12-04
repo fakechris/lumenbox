@@ -31,7 +31,11 @@
  *
  * A fork that was cut off goes on when the urgent work ends (urgent-hold.ts); a routine's run that was
  * cut off is written down as having made way (`SUPERSEDED`), is not counted as the routine failing, and
- * runs at its next window. docs/118 is the long form.
+ * runs at its next window.
+ *
+ * An event its routine could not take — switched off, held, `mode: off` or observe, its agent paused — is `refused`
+ * with why, and starts nothing. An urgent one is said to a person at the first of a cause and counted after that
+ * (`undeliverable`; event-undelivered.ts has the rule and the fold). docs/118 is the long form.
  */
 
 import { randomUUID } from "node:crypto";
@@ -39,11 +43,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
+import { type Refused, UndeliveredEvents, type Undelivered, undeliveredNote } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { forkTag, isForkChild } from "./pending-work.ts";
 import { isRoutineConversation } from "./routine-session.ts";
+import { wayOut } from "./routine-stall.ts";
 
 export { SUPERSEDED, type Urgency, urgencyOf } from "./event-urgency.ts";
 
@@ -53,7 +59,7 @@ export type EventSource = "channel" | "webhook" | "listener" | "routine";
  * How an event was handled. `accepted` and `raised` are on the way; the rest close it.
  * `answered` in its own conversation; `silent` when that turn chose to say nothing; `accepted` to the background;
  * `delivered` when the background result reached where it was asked; `lost` when a restart dropped that work and the
- * asker was told; `raised` when it took attention; `refused` when the agent could not take it; `reported` when a
+ * asker was told; `raised` when it took attention; `refused` when it could not be taken, by its routine or by its agent; `reported` when a
  * routine's own report carried it; `failed` when its turn or run failed.
  */
 export type Disposition = "answered" | "silent" | "accepted" | "delivered" | "lost" | "raised" | "refused" | "reported" | "failed";
@@ -73,8 +79,8 @@ export interface EventInput {
   messageId?: string;
   /** The routine it belongs to. */
   routine?: { slug: string; name: string };
-  /** Why the agent could not take it, when it could not. */
-  refused?: string;
+  /** Why it could not be taken, when it could not: nothing started for it (event-undelivered.ts). */
+  refused?: Refused;
   /** Its words already go to `replyTo` by the source's own path (a routine's report, a stall's notice): raising it does not say them twice. */
   carried?: true;
   /** It is under "Needs you" by an entry of its own (a stall): raising it does not list it twice. */
@@ -88,7 +94,11 @@ export interface IntakeEvent extends Omit<EventInput, "refused" | "carried" | "l
 }
 
 /** One thing done about an event. `closes`: nothing more is owed for it. */
-export interface EventStep { how: Disposition; at: string; detail?: string; forks?: string[]; closes?: true }
+export interface EventStep {
+  how: Disposition; at: string; detail?: string; forks?: string[]; closes?: true;
+  /** On `refused`: the cause as a machine word, since when it stands if the host knows, and who is behind it. */
+  cause?: string; from?: string; by?: string;
+}
 
 /** An event as the ledger has it: what arrived, every step of how it was handled, and whether it is still open. */
 export interface EventRecord extends IntakeEvent {
@@ -98,7 +108,12 @@ export interface EventRecord extends IntakeEvent {
   open: boolean;
 }
 
-type Line = ({ e: "received" } & IntakeEvent) | ({ e: "step"; id: string } & EventStep) | { e: "fork"; id: string; fork: string; state: "pending" | "settled"; at: string };
+type Line = ({ e: "received" } & IntakeEvent) | ({ e: "step"; id: string } & EventStep) | { e: "fork"; id: string; fork: string; state: "pending" | "settled"; at: string }
+  // A routine's undelivered urgent events (event-undelivered.ts): its next run was told of them, or — in a compacted file — where the count stands.
+  | { e: "caught-up"; key: string; at: string } | { e: "undelivered"; fold: Undelivered };
+
+/** What an undelivered urgent event is counted under: its routine. */
+const routineKey = (event: Pick<IntakeEvent, "routine" | "source">): string => event.routine?.slug ?? event.source;
 
 /** The newest events are kept whole and the oldest closed ones fall off; an open event is never dropped. */
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -157,6 +172,8 @@ export class EventIntake {
   private readonly answering = new Set<string>();
   /** One settle at a time per event, so a result is delivered once. */
   private readonly settling = new Map<string, Promise<void>>();
+  /** The urgent events each routine could not take since it last ran, folded from the ledger's own lines. */
+  private readonly undelivered = new UndeliveredEvents();
   private lines = 0;
 
   constructor(private readonly deps: EventIntakeDeps) {
@@ -179,12 +196,12 @@ export class EventIntake {
     const { refused, carried, listed, ...rest } = input;
     const event: IntakeEvent = { ...rest, id: `ev-${randomUUID().slice(0, 12)}`, at: this.now(), subject: cut(input.subject), urgency: input.urgency ?? "normal" };
     this.write({ e: "received", ...event });
+    if (refused !== undefined) { this.undeliverable(event, refused); return event; }
     if (event.urgency === "urgent") {
-      void this.raise(event, { ...(work !== undefined ? { work } : {}), ...(refused !== undefined ? { refused } : {}), ...(carried === true ? { carried } : {}), ...(listed === true ? { listed } : {}) })
+      void this.raise(event, { ...(work !== undefined ? { work } : {}), ...(carried === true ? { carried } : {}), ...(listed === true ? { listed } : {}) })
         .catch(error => this.deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`));
     }
-    if (refused !== undefined) this.step(event.id, "refused", { detail: refused });
-    else if (carried === true) this.step(event.id, "reported");
+    if (carried === true) this.step(event.id, "reported");
     else if (work !== undefined) void work.then(() => this.step(event.id, "answered"), error => this.step(event.id, "failed", { detail: error instanceof Error ? error.message : String(error) }));
     // What a routine found and reports to no chat is on its own run list, as it was: recorded here, said to nobody.
     else if (event.source !== "channel" && event.urgency !== "urgent") this.step(event.id, "reported", { detail: "on the routine's run list; it reports to no chat" });
@@ -250,6 +267,44 @@ export class EventIntake {
     }
   }
 
+  /**
+   * An event that could not be taken (event-undelivered.ts): written down as refused with why, and nothing starts or makes
+   * way for it. An urgent one is one of the events its routine could not take since it last ran: a person is told at the
+   * first of a cause, with the way out, and each one after updates the entry under "Needs you" and is said to nobody.
+   */
+  private undeliverable(event: IntakeEvent, why: Refused): void {
+    const { deps } = this, urgent = event.urgency === "urgent", key = routineKey(event);
+    const first = urgent && !this.undelivered.standing(key, why.code, why.since);
+    if (first) this.step(event.id, "raised", {}, false);
+    const cause = { cause: why.code, ...(why.since !== undefined ? { from: why.since } : {}), ...(why.by !== undefined ? { by: why.by } : {}) };
+    // No `raised` before it: one of a run of them, and a person was told at the first.
+    this.step(event.id, "refused", { detail: why.text, ...cause });
+    if (!urgent) return;
+    const who = deps.nameOf(event.agentId), what = event.routine?.name ?? who, about = `urgent event: ${key}`;
+    const way = wayOut({ code: why.code, reason: why.text, ...(why.card !== undefined ? { card: why.card } : {}), ...(why.by !== undefined ? { by: why.by } : {}), ...(why.held === true ? { held: true } : {}) }, who, "takes the next event");
+    const text = (locale: Locale): string => tr("event.urgent.undelivered", locale, { what, subject: event.subject, way });
+    try { deps.needsPerson?.(event, text("en")); if (first) deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    if (first) void this.say(event, text, about);
+  }
+
+  /**
+   * What a routine's run is told of the urgent events it could not take, as that run starts: once, and they are counted
+   * from nothing again. Empty when there were none.
+   */
+  caughtUp(slug: string): string {
+    const fold = this.undelivered.of(slug);
+    if (fold !== undefined) this.write({ e: "caught-up", key: slug, at: this.now() });
+    return undeliveredNote(fold);
+  }
+
+  /** An urgent event, said now: to its chat, else its agent's own person or the admins — as what needs a person, never held. */
+  private async say(event: IntakeEvent, text: (locale: Locale) => string, about: string): Promise<void> {
+    const { deps } = this;
+    const sent = await (event.replyTo !== undefined ? deps.toChat(event.replyTo, text(deps.localeOf(event.replyTo)), { agentId: event.agentId, urgent: true, about }) : deps.toPeople(event.agentId, text, about))
+      .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
+    if (!sent.delivered) deps.log?.(`event ${event.id}: urgent, and nobody was told (${sent.why ?? "no reason given"})`);
+  }
+
   /** The ledger: every event still known and how it was handled, newest last. */
   list(): EventRecord[] { return [...this.events.values()]; }
   get(id: string): EventRecord | undefined { return this.events.get(id); }
@@ -275,25 +330,20 @@ export class EventIntake {
    * you" — unless the source says it and lists it itself (`carried`, `listed`). A person the agent is answering
    * elsewhere keeps their turn and is told why the agent is also busy.
    */
-  private async raise(event: IntakeEvent, with_: { work?: Promise<unknown>; refused?: string; carried?: true; listed?: true }): Promise<void> {
+  private async raise(event: IntakeEvent, with_: { work?: Promise<unknown>; carried?: true; listed?: true }): Promise<void> {
     const { deps } = this, who = deps.nameOf(event.agentId), what = event.routine?.name ?? who;
     // Nothing is cut off for an event the agent starts no work on: there is nothing to make way for.
     const stopped = with_.work === undefined ? [] : deps.bus.supersede(event.agentId, conversation => this.mayCutOff(event, conversation), with_.work.catch(() => {}));
     const answering = with_.work === undefined ? [] : deps.bus.personTurnsOf(event.agentId).filter(conversation => conversation !== event.conversation);
     const detail = [stopped.length > 0 ? `cut off: ${stopped.join(", ")}` : "", answering.length > 0 ? `left running for a person: ${answering.join(", ")}` : ""].filter(Boolean).join("; ");
-    // An event nothing else will close — nothing started, refused or reported for it — is over once it is said.
-    this.step(event.id, "raised", { detail }, with_.work === undefined && with_.refused === undefined && with_.carried !== true);
-    const key = with_.refused !== undefined ? "event.urgent.refused" : with_.work !== undefined ? "event.urgent" : "event.urgent.said";
-    const text = (locale: Locale): string => tr(key, locale, { what, agent: who, subject: event.subject, reason: with_.refused ?? "" });
+    // An event nothing else will close — nothing started or reported for it — is over once it is said.
+    this.step(event.id, "raised", { detail }, with_.work === undefined && with_.carried !== true);
+    const text = (locale: Locale): string => tr(with_.work !== undefined ? "event.urgent" : "event.urgent.said", locale, { what, agent: who, subject: event.subject });
     const about = `urgent event: ${event.routine?.slug ?? event.source}`;
     if (with_.listed !== true) {
       try { deps.needsPerson?.(event, text("en")); deps.onPage?.(event, text("en")); } catch (error) { deps.log?.(`event ${event.id}: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    if (with_.carried !== true) {
-      const sent = await (event.replyTo !== undefined ? deps.toChat(event.replyTo, text(deps.localeOf(event.replyTo)), { agentId: event.agentId, urgent: true, about }) : deps.toPeople(event.agentId, text, about))
-        .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
-      if (!sent.delivered) deps.log?.(`event ${event.id}: urgent, and nobody was told (${sent.why ?? "no reason given"})`);
-    }
+    if (with_.carried !== true) await this.say(event, text, about);
     for (const chat of new Set(answering.map(conversation => this.chatOf(event.agentId, conversation)))) {
       if (chat === undefined || chat === event.replyTo) continue;
       const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { what, agent: who, subject: event.subject });
@@ -377,14 +427,16 @@ export class EventIntake {
     }
   }
 
-  private step(id: string, how: Disposition, more: { detail?: string; forks?: string[] } = {}, closes = CLOSING.includes(how)): void {
+  private step(id: string, how: Disposition, more: Pick<EventStep, "detail" | "forks" | "cause" | "from" | "by"> = {}, closes = CLOSING.includes(how)): void {
     const event = this.events.get(id);
     if (event === undefined || !event.open) return;
-    const detail = more.detail !== undefined && more.detail !== "" ? { detail: cut(more.detail) } : {};
-    this.write({ e: "step", id, how, at: this.now(), ...detail, ...(more.forks !== undefined ? { forks: more.forks } : {}), ...(closes ? { closes: true as const } : {}) });
+    const { detail: said, ...rest } = more, detail = said !== undefined && said !== "" ? { detail: cut(said) } : {};
+    this.write({ e: "step", id, how, at: this.now(), ...detail, ...rest, ...(closes ? { closes: true as const } : {}) });
   }
 
   private apply(line: Line): void {
+    if (line.e === "caught-up") { this.undelivered.end(line.key); return; }
+    if (line.e === "undelivered") { this.undelivered.restore(line.fold); return; }
     if (line.e === "received") { const { e: _e, ...event } = line; this.events.set(event.id, { ...event, steps: [], forks: {}, open: true }); return; }
     const event = this.events.get(line.id);
     if (event === undefined) return;
@@ -392,6 +444,9 @@ export class EventIntake {
     const { e: _e, id: _id, ...step } = line;
     event.steps.push(step);
     if (step.closes === true) event.open = false;
+    if (step.how === "refused" && step.cause !== undefined && event.urgency === "urgent") {
+      this.undelivered.note(routineKey(event), { at: step.at, code: step.cause, reason: step.detail ?? "", ...(step.from !== undefined ? { from: step.from } : {}), ...(step.by !== undefined ? { by: step.by } : {}) });
+    }
   }
 
   private write(line: Line): void {
@@ -419,6 +474,10 @@ export class EventIntake {
       for (const [fork, state] of Object.entries(forks)) lines.push(JSON.stringify({ e: "fork", id: event.id, fork, state, at: event.at }));
       for (const step of steps) lines.push(JSON.stringify({ e: "step", id: event.id, ...step }));
     }
+    // The count of what each routine could not take is its own line: the events it was folded from may have fallen off,
+    // and the ones kept must not be counted a second time when this file is read back.
+    for (const key of new Set(kept.filter(event => event.urgency === "urgent" && event.steps.some(step => step.cause !== undefined)).map(routineKey))) lines.push(JSON.stringify({ e: "caught-up", key, at: this.now() }));
+    for (const fold of this.undelivered.all()) lines.push(JSON.stringify({ e: "undelivered", fold }));
     const temp = `${this.deps.path!}.${process.pid}.tmp`;
     writeFileSync(temp, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");
     renameSync(temp, this.deps.path!);

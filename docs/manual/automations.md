@@ -87,7 +87,9 @@ agentbox routines runs <name> [--limit N]   # a routine's last runs, and whether
 
 First select *Turn on* beside the webhook routine in the Automations tab. Then send an HTTP
 POST to its URL with `Authorization: Bearer <secret>`. A paused routine returns HTTP 409 even
-with a valid secret. Turn it on and resend the POST.
+with a valid secret. Turn it on and resend the POST. A call that finds the routine unable to run
+— paused, switched off, or its agent paused — is still written down: the 409 says so
+(`"recorded": true`), and the call is not run later.
 
 ## Where to see the result
 
@@ -129,9 +131,18 @@ with a valid secret. Turn it on and resend the POST.
 - You are told about an urgent event at once, in the chat the routine reports to — or, with no
   chat, its agent's own person, else the Admins. That message and the routine's report do not wait
   for a quiet conversation and are not held for the daily digest when the agent's allowance of
-  unprompted messages is spent. The event stays first under *Needs you* until you dismiss it. If
-  the agent could not take it — it is paused, or one of the routine's own runs is waiting on you —
-  you are told that instead, and it still needs you.
+  unprompted messages is spent. The event stays first under *Needs you* until you dismiss it.
+- An urgent event that arrives while its routine cannot run is recorded, and nothing runs. That is
+  the case when the routine is paused (by you, or by LumenBox after failures or for a missing
+  secret), when its file says `mode: off` or `mode: observe`, when its agent is paused, or when one
+  of the routine's own runs is waiting on you. You are told once, the same way, with what ends it:
+  turn the routine on, change its mode, resume the agent, or answer the card. Further events that
+  arrive before you do are recorded too and counted on the one entry under *Needs you*; you are not
+  told of each. You are told again only when what is in the way changes. An urgent event never
+  makes a routine that is off or observing run.
+- Events recorded this way are not run when the routine can run again: an alert acted on hours
+  late can be wrong. The routine's next run is told how many urgent events it missed and why. An
+  event of a routine that is not urgent is recorded and nobody is told.
 - A scheduled routine with `urgency: urgent` is urgent in what it reports and in stopping: its
   report is not held for the digest, and when it stops running its agent's own person is told as
   well as its chat, and the entry leads *Needs you*. Write a monitor so it reports only when

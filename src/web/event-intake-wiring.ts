@@ -26,7 +26,7 @@ export interface IntakeHost {
   registry: Pick<AgentRegistry, "readTranscript" | "resolve" | "tryGet" | "box">;
   pendingWork?: Pick<PendingWork, "forks"> | undefined;
   exceptions: ExceptionLedger;
-  scheduler: Pick<Scheduler, "intake" | "makeWay">;
+  scheduler: Pick<Scheduler, "intake" | "makeWay" | "missed">;
   /** Approvals waiting on a person, by the agent that asked. */
   policy?: { pending(): readonly { agentId: string }[] };
   settleIn(agentId: string, conversation?: string): Promise<void>;
@@ -87,6 +87,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
       ...(event.refused !== undefined ? { refused: event.refused } : {}), ...(event.carried === true ? { carried: true as const } : {}),
     }, work);
   };
+  host.scheduler.missed = slug => intake.caughtUp(slug);
   host.scheduler.makeWay = (agent, slug, until) => { host.bus.supersede(host.registry.resolve(agent).id, conversation => conversation === routineConversation(slug), until); };
   host.pendingWork?.forks?.onEvent((event, fork) => intake.forkEvent(event, fork));
   host.eventIntake = intake;
