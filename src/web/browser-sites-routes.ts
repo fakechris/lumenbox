@@ -16,6 +16,8 @@ import type { InstallationMode } from "../host/installation.ts";
 import { browserSiteEntry, MAX_BROWSER_SITES } from "../egress/browser-sites.ts";
 import { unrecorded } from "./admin-act.ts";
 import { apiError } from "./api-error.ts";
+import { browserSessionsRoute, createSiteSessions, type BrowserSessionsDeps } from "./browser-sessions-routes.ts";
+export { createSiteSessions };
 
 export interface BrowserSitesDeps {
   store: BrowserSitesStore;
@@ -30,6 +32,7 @@ export interface BrowserSitesDeps {
   /** After a change: carry it to the platform's network rules (PersonalBoxDriver `allowBrowserSites`). */
   changed: (sites: readonly string[]) => Promise<void>;
   log: (line: string) => void;
+  sessions?: Pick<BrowserSessionsDeps, "store" | "dispatch">;
 }
 
 type Reply = { status: number; body: unknown };
@@ -40,6 +43,10 @@ function view(deps: BrowserSitesDeps): Record<string, unknown> {
 }
 
 export async function browserSitesRoute(route: string, deps: BrowserSitesDeps): Promise<Reply | undefined> {
+  if (deps.sessions !== undefined) {
+    const sess = await browserSessionsRoute(route, { ...deps.sessions, record: deps.record, refusedAdmin: deps.refusedAdmin, readJson: deps.readJson, log: deps.log });
+    if (sess !== undefined) return sess;
+  }
   if (route !== "GET /api/browser-sites" && route !== "POST /api/browser-sites") return undefined;
   if (deps.refusedAdmin()) return { status: 0, body: null };
   if (route === "GET /api/browser-sites") return { status: 200, body: view(deps) };
