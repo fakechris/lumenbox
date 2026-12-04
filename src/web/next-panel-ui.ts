@@ -207,6 +207,11 @@ function stopBlock(task) {
     snooze.replaceWith(pick);
   });
   if (!asked) acts.appendChild(snooze);
+  // The host's own record is stopped by an admin and nobody else (the server refuses the rest): say who, not a dead button.
+  if (task.requester === "host" && !canOperateInstallation()) {
+    [acts, el("div", "why", t("ui.next.panel.stopAdminOnly")), links].forEach(function (part) { foot.appendChild(part); });
+    return foot;
+  }
   var stop = el("button", "act-danger", t("ui.next.act.stop"));
   stop.addEventListener("click", function () {
     getJson("/api/work-control/preview?taskId=" + encodeURIComponent(task.id)).then(function (preview) {
