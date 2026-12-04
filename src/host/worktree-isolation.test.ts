@@ -276,7 +276,7 @@ test("a reloaded paused fork restores worktree metadata and applies the same pre
 });
 
 test("a kept worktree nobody came back for: an empty one is removed and its fork closed, one holding work stays and its parent is told once (INV-2644)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2644-kept-"));
+  const root = tempDir("inv2644-kept-");
   try {
     const repo = await initTempRepo(root);
     const adapter = localBoxAdapter(root);
