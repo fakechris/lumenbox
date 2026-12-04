@@ -14,6 +14,7 @@
  * one definition: boxd builds the environment from it, and this file builds the paths from it.
  */
 
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 /** The image's home and work volume (docker/box). */
@@ -191,6 +192,16 @@ export function templatesDir(box: BoxPlace): string {
 /** Where a day package is delivered for the skill that reads it, `<digest>/<run key>/package` (docs/61 §6.2, INV-1737). */
 export function digestDir(box: BoxPlace): string {
   return `${workDir(box)}/digest`;
+}
+
+/**
+ * A routine's own directory for what its check saw last time (routine-check.ts, INV-2653): under the work directory, so
+ * it outlives a rebuild of the box, and beside nothing an agent lists. The name is the routine's when that is safe on a
+ * shell line; any other name is made safe and given a digest of the real one, so two routines never share a directory.
+ */
+export function routineStateDir(box: BoxPlace, slug: string): string {
+  const safe = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(slug) ? slug : `${slug.replace(/[^A-Za-z0-9_-]/g, "_")}-${createHash("sha256").update(slug).digest("hex").slice(0, 8)}`;
+  return `${workDir(box)}/.lumenbox/routine-state/${safe}`;
 }
 
 /**

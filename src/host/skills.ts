@@ -6,6 +6,7 @@ import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
 import { parseDeliverWhen } from "./routine-resolve.ts";
 import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from "./skill-authoring-skill.ts";
+import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
 import { engineToolNames } from "./engine-tools.ts";
@@ -139,6 +140,8 @@ export interface Skill {
   urgency?: Urgency;
   /** When a scheduled routine is over: `until:`, `max_runs:`, `for:` (routine-end.ts, INV-2654). */
   end?: RoutineEnd;
+  /** `check: check.sh` — a script in this skill's folder the host runs before each timed window; nothing new, no turn (routine-check.ts, INV-2653). */
+  check?: string;
   /**
    * The tools this skill says it needs (`allowed-tools:`), in this installation's names (INV-691).
    *
@@ -297,6 +300,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "until",
   "max_runs",
   "for",
+  "check",
   "allowed-tools",
   "connectors",
   "secrets",
@@ -529,6 +533,8 @@ export function skillFrom(
   const setup = skillSetupFrom(slug, parsed.meta), ending = routineEndFrom(slug, parsed.meta, schedule !== undefined);
   if ("problem" in setup) return { problem: setup.problem };
   if ("problem" in ending) return { problem: ending.problem };
+  const checking = routineCheckFrom(slug, parsed.meta, schedule !== undefined);
+  if ("problem" in checking) return { problem: checking.problem };
 
   return {
     skill: {
@@ -553,6 +559,7 @@ export function skillFrom(
       ...(mode !== undefined ? { mode } : {}),
       ...(urgency === "urgent" ? { urgency } : {}),
       ...(ending.end !== undefined ? { end: ending.end } : {}),
+      ...(checking.check !== undefined ? { check: checking.check } : {}),
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),

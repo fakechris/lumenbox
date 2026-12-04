@@ -50,6 +50,8 @@ export interface Scheduled {
   end?: RoutineEnd;
   /** `urgent`: what it finds, and that it stopped running, take attention (event-intake.ts, INV-2643). */
   urgency?: Urgency;
+  /** The script asked before each timed window whether anything changed (routine-check.ts, INV-2653). */
+  check?: string;
 }
 
 /** A skill that fires on a matching message. Same runner rules as a schedule. */
@@ -142,6 +144,7 @@ export function routinesOf(boxId: string, skills: readonly Skill[]): { scheduled
       ...(skill.timezone !== undefined ? { timezone: skill.timezone } : {}),
       ...(skill.whenIdle !== undefined ? { whenIdle: skill.whenIdle } : {}),
       ...(skill.end !== undefined ? { end: skill.end } : {}),
+      ...(skill.check !== undefined ? { check: skill.check } : {}),
     })),
     hooked: skills.filter(skill => skill.webhook === true).map(skill => ({ ...shared(boxId, skill), ...reported(skill) })),
     listening: skills.filter(skill => skill.listener !== undefined).map(skill => ({

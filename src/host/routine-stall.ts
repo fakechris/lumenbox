@@ -89,7 +89,8 @@ export class RoutineStalls {
   note(record: RunRecord): RoutineStall | undefined {
     const at = new Date(record.at);
     if (this.aliveAt === undefined || at > this.aliveAt) this.aliveAt = at;
-    if (record.event === "held" || record.event === "resumed" || record.event === "pause-after") return undefined;
+    // A trial of a routine's check (routine-check.ts) is not a window either.
+    if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "tried") return undefined;
     this.windowAt.set(record.slug, at);
     const was = this.open.get(record.slug);
     if (record.event !== "skipped") {

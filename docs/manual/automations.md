@@ -39,6 +39,19 @@ for: t12               # when task t12 is done or dropped; a goal is a task, so 
 An ended routine does not run again. Its row says *Ended* and why, its run history has one line
 for it, and the chat it reports to is told once.
 
+A routine on a schedule can name a **check**: a small script that answers "is there anything
+new?" before each window, so that a window with nothing new starts no turn and costs nothing.
+
+```
+check: check.sh        # a script in the routine's own folder
+```
+
+LumenBox runs the script in the routine's sandbox before each timed window and reads its last
+line: `skip` starts nothing and leaves one line in the history, *Nothing new*; `run: 2 new orders`
+starts the turn and tells the agent what the script said. The script is given a folder of its own
+to remember what it saw last time. If the script fails — it exits with an error, takes more than
+30 seconds, or prints something else — the routine runs anyway, and the run says the check failed.
+
 A routine can say that what it is for is urgent — an alert, not a report. One line in its file:
 
 ```
@@ -61,9 +74,15 @@ exactly what makes way and what does not.
   routine → edit), or ask the agent to. To have an ended routine back, change that line.
 - **Try it safely:** press the routine's row to open it, press *Observe* to watch what it would
   do, then *Let it run* when you trust it. *Run now* runs it once at once, in any mode.
+- **Try its check:** a routine with a `check:` does not run its timed windows until you have
+  seen the check answer both ways. Press the routine's row, then *Try the check*: LumenBox runs
+  the script twice in a scratch folder — once with nothing seen, once straight after — and shows
+  both answers. A script that remembers what it saw says *run*, then *skip*, and the row says
+  *Relied on*. If it gave the same answer twice, the row says which answer is missing; try again
+  when there is something new (or nothing new) for it to find.
 - **Pause or resume it:** *Pause* and *Turn on*.
 - **Read its history:** press the routine's row. You see its mode and the last runs with their
-  outcome — done, partial, failed, skipped, observed, running or interrupted — and, for a run
+  outcome — done, partial, failed, skipped, nothing new, observed, running or interrupted — and, for a run
   that ended, the first line of what it reported. A routine with an end shows it above the runs:
   "Ends: until 2026-12-16 · after 10 runs (3 so far)", or "Ended: …" once it is over.
 - **Webhook routines:** press the routine's row to see the address to call; a routine you have
@@ -174,6 +193,17 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   keeps its count, and raising `max_runs` on one that ended lets it run the difference. A file put
   in the sandbox any other way is not seen being created, and keeps the count its name had. A
   `for:` naming a task that is not on the board ends nothing.
+- `check:` needs a `schedule:` and must name a file inside the routine's own folder. Only timed
+  windows ask it: a call to the routine's URL, a matching message and *Run now* always run. A
+  window where the check found nothing new is not a run of `max_runs`, not a failure and not a
+  skipped window. A check that fails as many times in a row as *Pause after failures in a row*
+  pauses the routine, and the pause says why. If a run that the check started did not finish, the
+  next window runs whatever the check says, so the change is not lost.
+- A check runs with the routine's own permissions and no more: as the routine's agent, in its
+  sandbox, and only if the agent's shell is allowed there — a routine whose `allowed-tools:` leave
+  out `bash`, or an agent that works on your own computer, has its check treated as failed, so
+  every window runs. It cannot use the agent's tools or secrets. *Try the check* is tried once per
+  routine name: if the agent rewrites the script later, try it again yourself.
 - An ended routine refuses *Run now*, is not listed under *Needs you*, and is not paused: it is
   over. It is one closed line in the list of what went wrong, as a record. A routine an agent
   creates on a recurring schedule with no end is told once, when it writes the file, how to give it one.

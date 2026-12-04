@@ -150,6 +150,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `until` | The last day a scheduled routine runs (`2026-12-16`, read in its `timezone`), or an instant (`2026-12-16T18:00+08:00`). After it the routine is ended (§4). | It never ends by date. | Not a day or an instant; set without a `schedule`. |
 | `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
 | `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
+| `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
 | `authored_by` | Who wrote it, when an agent did. Provenance, not a permission; turns on the authoring hints. | — | — |
 | `because` | Why it exists, in the author's words. Shown wherever the routine is listed. | — | — |
 | `allowed-tools` | The tools the skill needs, comma- or space-separated, optionally in `[…]`. Claude Code names map through `engine-tools.ts`; `mcp__server__tool` is our `server__tool`. When the skill runs unattended, the turn is offered only tools the agent already had **and** the skill named — a narrowing, never a grant. A turn a person drives is not narrowed. | No narrowing. | — (an unknown name is reported in a note and contributes nothing). |
@@ -276,6 +277,50 @@ Two switches, for two different reasons:
   ended routine is not held and not paused: changing the line in its file has it back at its
   next window. "Run now" refuses it. A recurring routine an agent creates with none of the three
   is reminded once in the write's result, and not refused.
+- **`check`** is the routine's own answer to "is there anything new" (`routine-check.ts`,
+  INV-2653), asked before a timed window and without a model call. The host runs the script in
+  the routine's box as `sh <script> <dir>` (an executable file runs itself), from the skill's
+  folder, with 30 seconds to finish. `<dir>` is `<work>/.lumenbox/routine-state/<slug>`: the
+  script's own, under the work directory, so what it saw last time outlives a rebuild of the
+  box. Its last line of output is the answer:
+  - `skip`, or `skip: <note>` — nothing changed. One `unchanged` line on the run ledger and no
+    turn. It is not a skip, so it is no stall; not a failure, so it is not in the failure streak;
+    and not a run, so it is not one of `max_runs`.
+  - `run`, or `run: <what is new>` — the turn starts, and its opening carries the line as the
+    host's note, cut to one line of 300 characters and marked as the script's output, not an
+    instruction.
+  - anything else — a non-zero exit, a timeout, another last line, a box that is not connected, a
+    refusal by the gate — is the check failing. **A failing check runs the turn**, and both the
+    turn and its line on the run list say the check failed and why: a broken script is never the
+    reason a routine went quiet. Failing as many times in a row as pause a routine (§4, K) skips
+    that window and holds the routine with `check_failing`, said like any other hold, because a
+    broken check costs the whole turn at every window again.
+
+  What a check found is owed until a run of the routine ends without failing. A turn that never
+  started, was cut off by an urgent event or failed has not handled the change, and the script's
+  cursor is already past it: the next run, whatever starts it, is told, and the next window runs
+  whatever the check answers then.
+
+  The check stands before a timed window only. A call to the routine's URL, a matching message,
+  "Run now" and the host's retry are each their own reason to run, so an urgent event (docs/118)
+  never waits on a script.
+
+  It is relied on only once it has been tried and seen to answer both ways. Until then a window
+  is skipped with `check_untried` — an ordinary stall, told once, with the way out — and the
+  script is not run against the routine's own directory. `POST /api/schedules/check` (the
+  Automations row's *Try the check*, a driver's call) runs it twice against an empty directory
+  under `/tmp`: with nothing seen, and again straight after. A script that keeps a cursor says
+  `run` and then `skip`; one that keeps nothing is tried again when the world differs. Each
+  answer is a `tried` line on the run ledger, which is what makes the check relied on, across a
+  restart too. The proof belongs to the routine's name, not to the script's bytes: a script
+  rewritten afterwards is not tried again by the host.
+
+  It has the routine's authority and no more. It runs as the agent the routine runs as, in that
+  agent's box and under its sandbox, after the policy gate has been asked for that agent's `bash`
+  with the exact line (so a rule that refuses or asks for the agent's shell refuses or asks here,
+  and each check is a row on the policy ledger); only where the routine's `allowed-tools` name
+  `bash` or name nothing; and never on a box that is the person's own machine. It has no tools,
+  no model and none of the turn's granted secrets. A host that cannot run it treats it as failing.
 
 What a webhook URL is and how its secret is kept is docs/44; the secret is never in the skill
 file, because skill files travel. What may and may not travel with a routine in a template —

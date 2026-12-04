@@ -56,6 +56,32 @@ export const ROUTINE_GUIDE = [
   "pocket: if a routine of yours is what is exhausting it, that is the one to stop.",
 ].join("\n");
 
+/**
+ * How a routine names a check of its own (routine-check.ts, INV-2653). In the skill's body only, not in `ROUTINE_GUIDE`:
+ * that one is in every prompt of a box without this skill, and a check is something an agent looks up when it writes one.
+ */
+const ROUTINE_CHECK_GUIDE = [
+  "If most windows will find nothing to do — watching a queue, an inbox, a page — give it a check, so those",
+  "windows cost no turn: `check: check.sh` names a script in the skill's own folder. The host runs it in the",
+  "box before each timed window, as `sh check.sh <dir>`, where `<dir>` is a directory of the routine's own",
+  "that survives a rebuild: keep what you saw last time there, not in your turns. Its last line of output is",
+  "the answer — `run: <what is new, in one line>` starts the turn and you are told that line; `skip` starts",
+  "nothing. Anything else (a non-zero exit, more than 30 seconds, another last line) is the check failing: the",
+  "turn runs anyway and is told so, so exit non-zero when you cannot tell rather than guessing `skip`. Example:",
+  "",
+  "```sh",
+  "seen=$(cat \"$1/seen\" 2>/dev/null || echo 0)",
+  "page=$(curl -fsS https://example.com/orders.txt) || exit 1",
+  "now=$(printf '%s\\n' \"$page\" | wc -l | tr -d ' ')",
+  "echo \"$now\" > \"$1/seen\"",
+  "if [ \"$now\" -gt \"$seen\" ]; then echo \"run: $((now - seen)) new orders\"; else echo skip; fi",
+  "```",
+  "",
+  "The check only says whether to wake you: do the work in the turn, with your tools. It is not relied on",
+  "until a person has pressed Try the check on the automations page and seen it say run and say skip — until",
+  "then its windows do not run — so tell them it is there to try. A webhook, a message or Run now never waits on it.",
+].join("\n");
+
 /** What the index says instead of the guide where the skill that carries it is listed. */
 export const ROUTINE_POINTER =
   "Before you write one, `read_file` the **skill-authoring** skill listed above: its \"Writing a routine\" part has every\n" +
@@ -110,6 +136,8 @@ A scheduled, listening or webhook run starts cold: it gets the skill and nothing
 ## Writing a routine
 
 ${ROUTINE_GUIDE}
+
+${ROUTINE_CHECK_GUIDE}
 
 ## Before you save it
 

@@ -1,0 +1,25 @@
+/** Which agent a routine runs as (audit 2026-09-01, #2): the reasoning is on `Scheduler.runnerDecision`. */
+export interface RunnerDeps {
+  defaultAgent: (boxId?: string) => string | undefined;
+  resolveAgent?: (nameOrId: string) => string | undefined;
+  writerOf?: (slug: string) => { agentId: string; agentName: string } | undefined;
+}
+
+export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; seen?: string } {
+  const fallback = deps.defaultAgent(skill.boxId);
+  if (skill.runAs === undefined) return fallback === undefined ? { reason: "No default agent is available to run this automation." } : { agent: fallback };
+  const named = deps.resolveAgent?.(skill.runAs);
+  if (named !== undefined && named === fallback) return { agent: named };
+  if (named === undefined && skill.runAs === fallback) return { agent: fallback };
+  // An agent may schedule its own skill to run as itself: the host saw it write the file, so the
+  // permissions the run carries are its own. Any other name is still borrowing.
+  const writer = deps.writerOf?.(skill.slug);
+  if (named !== undefined && writer !== undefined && writer.agentId === named) return { agent: named };
+  const seen =
+    writer === undefined
+      ? "the host has no record of who wrote it"
+      : `the host saw ${writer.agentName} write it`;
+  const options = [...new Set([fallback === undefined ? undefined : display(fallback), writer?.agentName].filter(value => value !== undefined))];
+  return { seen, reason: `${skill.runAs} can't run this automation: a routine runs as this installation's default agent or as the agent that wrote it, ` +
+    `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` };
+}
