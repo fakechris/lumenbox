@@ -25,6 +25,7 @@ import { readPause } from "./pause.ts";
 import { SEND_NOW, TurnInterrupt } from "./step-interrupt.ts";
 import type { BusEvent, PausedChain } from "./bus-event.ts";
 export type { BusEvent, PausedChain } from "./bus-event.ts";
+import { chooseLane, laneOf, SYSTEM_SENDER } from "./lanes.ts";
 import {
   AgentNotFoundError,
   clampMessage,
@@ -51,30 +52,7 @@ export function teammateHopBudget(): number {
 /** Prefix that marks a turn as woken by a teammate rather than the user. */
 export const AGENT_WAKE_CUE = "[agent]";
 
-/**
- * The sender of a message the system generates about itself.
- *
- * Its own name so these cannot cascade: a failure notice never produces another one, whatever
- * happens to the turn that receives it.
- */
-export const SYSTEM_SENDER = "system";
-
-
-/** Ordered: `user` beats `agent` beats `background`, and the drain enforces exactly that. */
-const LANE_ORDER: readonly Lane[] = ["user", "agent", "background"];
-
-/** The lane a message belongs to, from what it declared or what it is. */
-export function laneOf(message: InboundMessage): Lane {
-  if (message.lane !== undefined) return message.lane;
-  if (message.fromId === "user") return "user";
-  if (message.fromId === SYSTEM_SENDER) return "background";
-  return "agent";
-}
-
-/** User work wins regardless of how long background has waited. Fairness never grants authority. */
-export function chooseLane(messages: readonly InboundMessage[], _now: number, _legacyWindow?: number): Lane | undefined {
-  return LANE_ORDER.find(lane => messages.some(message => laneOf(message) === lane));
-}
+export { chooseLane, laneOf, SYSTEM_SENDER } from "./lanes.ts";
 
 /** Runs one turn for an agent. Returns when the agent's turn is finished. */
 export type TurnRunner = (
