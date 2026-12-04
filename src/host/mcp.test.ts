@@ -375,3 +375,18 @@ test("a stdio server starts and answers under the live sandbox", { skip: liveSan
     cleanup();
   }
 });
+
+test("a server stopped while its start was still being prepared is never started", async () => {
+  // A stop used to find no process yet and do nothing; the start then went on and nothing ever stopped what it started (INV-2626).
+  const { path, cleanup } = withStub();
+  const manager = new McpManager([{ name: "stub", command: process.execPath, args: [path] }]);
+  try {
+    manager.warm();
+    manager.stop();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(manager.statuses()[0]?.running, false, "a process was started after the stop");
+  } finally {
+    manager.stop();
+    cleanup();
+  }
+});
