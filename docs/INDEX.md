@@ -79,6 +79,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
 | [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-11-29 |
+| [119-personal-agent-benchmark](119-personal-agent-benchmark.md) | LumenBox on a personal-assistant Harbor benchmark: MCP bridge, L5 eval mode, and 14-task baseline | current | 2026-12-04 |
 | [12-upgrades](12-upgrades.md) | Upgrading somebody's box | current | 2026-11-24 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
