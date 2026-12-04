@@ -540,7 +540,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
-  if(options.tasks)focus.attach(options.tasks.workRoots);
+  if(options.tasks){if(options.evalMode)options.tasks.evalMode=true;focus.attach(options.tasks.workRoots);}
   const bus: AgentBus = new AgentBus(registry, async (record, inbound, signal, conversation) => {
     if (goalLoop !== undefined && !goalLoop.turnStarting(record.id, conversation, inbound)) return;
     await options.turnOpening?.(record.id, inbound);

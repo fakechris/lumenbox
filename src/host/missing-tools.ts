@@ -12,6 +12,16 @@
  * work is still marked as lacking the tool, so the record says what was missing.
  */
 
+/** Host-UI confirmation/handoff tools withheld in unattended eval runs (AGENTBOX_EVAL=1). */
+export const EVAL_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
+  "AskUser",
+  "AskSecret",
+  "ShowUI",
+  "Outbox",
+  "HandOverDesktop",
+  "WaitForControl",
+]);
+
 export class MissingTools {
   private readonly why = new Map<string, string>();
 
