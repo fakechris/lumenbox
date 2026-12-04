@@ -1,4 +1,0 @@
-section: Conversations
-inv: INV-2644
-
-- **Background work survives a restart.** A sub-session an agent started in the background — or one it was guiding on after a first report — used to be dropped when LumenBox restarted: the agent was told it was gone and decided whether to start over, and one it had guided on vanished without a word while still showing as running. It now goes on from where it was, through a pause of the agent as well, and reports once. When it cannot go on — it has been picked up after three restarts, it keeps ending the process, or it was started more than a day ago — it ends as partial: the agent gets what it had found so far and can guide the same sub-session on. An agent may have twelve background sub-sessions out at once, and a worktree kept for one that stopped short is removed after seven days when nothing is in it; one that holds work is kept, and the agent is told.
