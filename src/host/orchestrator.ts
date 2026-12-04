@@ -807,6 +807,7 @@ export class Orchestrator {
       options.tasks === null
         ? undefined
         : (options.tasks ?? new TaskStore(undefined, line => console.error(`[tasks] ${line}`), this.receipts));
+    if (this.tasks !== undefined && (options.evalMode ?? evalMode())) this.tasks.evalMode = true;
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeAudit(task));
     if (this.tasks !== undefined) this.tasks.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(this.tasks!, task.id, this.settleWorld())); }); // INV-1904
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeLearnFrom(task));
@@ -821,7 +822,7 @@ export class Orchestrator {
         ? new McpManager(
             options.mcp === null ? [] : mcpServersFrom(loadConfig()),
             line => console.error(`[mcp] ${line}`),
-            // What each server offered, by version, over time (INV-813), and how each is confined (INV-1344).
+            // Capability ledger (INV-813) and confinement (INV-1344).
             options.mcp === null ? undefined : { ledger: new CapabilityLedger(join(agentboxHome(), "mcp-capabilities.jsonl")), ...(options.hostProcess !== undefined ? { host: options.hostProcess } : {}) }
           )
         : options.mcp;

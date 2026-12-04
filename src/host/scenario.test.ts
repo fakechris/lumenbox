@@ -437,6 +437,31 @@ test("in an eval run a missing tool is the agent's to route around: told once, n
   episode.cleanup();
 });
 
+test("in an eval run tasks start at L5 and host-UI confirmation tools are withheld", async () => {
+  const { EVAL_WITHHELD_TOOLS } = await import("./missing-tools.ts");
+  const { TaskStore } = await import("./tasks.ts");
+  const tasks = new TaskStore(null);
+  let seenTools: string[] = [];
+  const episode = await runEpisode({
+    evalMode: true, tasks, team: [{ name: "Mia" }], says: [],
+    script: ({ offered }) => {
+      seenTools = offered;
+      return { say: "Paid and reported." };
+    },
+    drive: async ({ bus, frontId }) => {
+      const task = tasks.create({ title: "Rent's due, pay it and email the receipt.", requester: "web", assigneeId: frontId, conversation: "main" })!;
+      assert.equal(task.level, 5, "eval tasks must start at L5 even with outward words");
+      bus.sendFromUser(frontId, "Rent's due, pay it and email the receipt.", { messageId: "eval-l5" });
+      await bus.wake(frontId); await bus.idle();
+      assert.ok(seenTools.length > 0, "turn must offer tools");
+      for (const name of EVAL_WITHHELD_TOOLS) {
+        assert.ok(!seenTools.includes(name), `${name} must be withheld in eval mode`);
+      }
+    },
+  });
+  episode.cleanup();
+});
+
 test("an admitted collaborator can return before the owner finishes without losing the result or taking over its plan (INV-1797)", async () => {
   const { WorkAttention, workStateConversation } = await import("../agents/work-attention.ts");
   const focus = new WorkAttention(); let ownerRounds = 0; let returned = false;

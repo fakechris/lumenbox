@@ -237,14 +237,8 @@ export class TaskStore {
   private lines = 0;
   /** Who may be named assignee or reviewer, set by the orchestrator; unset takes any id (INV-1542). */
   agents: TaskAgents | undefined;
-  /**
-   * Called after every recorded change with the task as it now stands. The auto-audit
-   * listens here for tasks landing in review; the channel wiring listens for blocked
-   * landings. Methods rather than constructor arguments because subscribers are wired
-   * after the store exists — and additive, because an assignable field would have the
-   * second subscriber silently unseat the first.
-   */
-  private readonly listeners: ((task: Task) => void)[] = []; private readonly created: ((task: Task) => void)[] = []; // created: told of a new task, apart from changes (INV-1740)
+  private readonly listeners: ((task: Task) => void)[] = []; private readonly created: ((task: Task) => void)[] = [];
+  evalMode = false;
 
   /**
    * A person commits a proposed task: from then on it is ordinary work anyone may take.
@@ -331,7 +325,8 @@ export class TaskStore {
     const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200);
     if (title === "") return undefined;
     refuseUnknownAgents(this.agents, input); if (input.blockedBy !== undefined) refuseBlockers(this.tasks, undefined, input.blockedBy);
-    const at = (input.now ?? new Date()).toISOString(); const inferred = inferLevel({ title, ...(input.description !== undefined ? { description: input.description } : {}), hasContract: input.contract !== undefined, isPursuit: input.pursuit !== undefined, requesterIsAgent: this.agents?.has(input.requester) ?? false }); // INV-1650
+    const at = (input.now ?? new Date()).toISOString();
+    const inferred = inferLevel({ title, ...(input.description !== undefined ? { description: input.description } : {}), hasContract: input.contract !== undefined, isPursuit: input.pursuit !== undefined, requesterIsAgent: this.agents?.has(input.requester) ?? false, ...(this.evalMode ? { evalMode: true } : {}) });
     this.counter += 1;
     const task: Task = {
       id: `t${this.counter}`,
