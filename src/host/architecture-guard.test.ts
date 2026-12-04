@@ -683,3 +683,33 @@ test("a number, a list or a must in a tool's description is the one the code hol
   assert.match(tasks.reason!.description!, /except a goal/, "silence does not close a goal");
   assert.match(tool("Goal").description, new RegExp(`${MAX_VERIFY_REJECTIONS} rejections in a row`));
 });
+test("the image work directory (/home/box/work) is defined in box-paths.ts and never hardcoded in host runtime logic (INV-2723)", () => {
+  // Custom AGENTBOX_WORK_DIR broke DeliverFile and host path helpers whenever runtime code
+  // hardcoded "/home/box/work" instead of reading DOCKER_WORK or workDir(box) from box-paths.ts.
+  // Prompt/template prose rewritten by inBox() and test/eval fixtures are explicitly listed below.
+  const literal = /\/home\/box\/work\b/;
+  assert.ok(literal.test('const p = "/home/box/work/report.md";'), "the pattern catches a hardcoded work dir");
+  const allowed = new Set([
+    "host/box-paths.ts", // canonical DOCKER_WORK definition and inBox() rewriter
+    // Prompt and standing-order templates rewritten at render time by inBox()
+    "host/prompt.ts",
+    "host/prompt-computer.ts",
+    "host/memory.ts",
+    "host/standing.ts",
+    "host/starter-team.ts",
+    // Eval harnesses, fixtures, and scenarios
+    "host/crash-sweep.sweep.ts",
+    "host/golden.ts",
+    "host/journeys.ts",
+    "host/memory-fixtures.ts",
+    "host/scenario.ts",
+    "host/starter-skills.ts",
+    "host/teach-evals.ts",
+    "host/testing/six-identities.ts",
+  ]);
+  const offenders = sources()
+    .filter(file => file.path.startsWith("host/") && !allowed.has(file.path))
+    .filter(file => literal.test(withoutComments(file.text)))
+    .map(file => file.path);
+  assert.deepEqual(offenders, [], "use DOCKER_WORK or workDir(box) from src/host/box-paths.ts instead of hardcoding /home/box/work");
+});

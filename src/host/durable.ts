@@ -29,6 +29,8 @@
  *     over the id union, so a new id is a type error until it is rendered.
  */
 
+import { DOCKER_WORK } from "./box-paths.ts";
+
 /** One item of work. Deliberately small: a status and a line of text. */
 export interface TodoItem {
   /**
@@ -96,7 +98,7 @@ export function validateCheckpoint(name: string, value: string): Rejection | und
     return {
       reason:
         `A checkpoint may hold ${MAX_CHECKPOINT_CHARS} characters and this is ${value.length}. Put the full ` +
-        `result in a file under /home/box/work and checkpoint its path and a summary.`,
+        `result in a file under ${DOCKER_WORK} and checkpoint its path and a summary.`,
     };
   }
   return undefined;
@@ -230,7 +232,7 @@ export function validatePlan(plan: string): Rejection | undefined {
       reason:
         `A plan may be up to ${MAX_PLAN_CHARS} characters and this is ${plan.length}. It is in every ` +
         `request from now on, so length here is paid for repeatedly. Keep the intent and the shape ` +
-        `here, and put detail in a file under /home/box/work that this plan points at.`,
+        `here, and put detail in a file under ${DOCKER_WORK} that this plan points at.`,
     };
   }
   return undefined;
