@@ -361,7 +361,30 @@ RUN printf '\n%s\n' \
       'HISTCONTROL=ignoreboth' \
       'PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" "history -a; history -n")' \
       >> /etc/bash.bashrc \
-    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc
+    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc \
+    # A search of the workspace does not walk the installed packages below either (INV-1558).
+    && printf '%s\n' '**/.lumenbox/tools/' >> /etc/ripgrep-ignore
+
+# What an agent installs, on the work volume (INV-2732): the box is a container, and everything
+# outside /home/box/work and /home/box/.config is the image layer, gone at the next rebuild. So
+# npm's global prefix and cache, and uv's cache, tools and Pythons, live in one directory there;
+# a project's virtual environment goes in the work directory by hand (`uv venv /home/box/work/.venv`).
+# pip never installs outside a virtual environment, and Python ignores ~/.local.
+#
+# Set here, once, and after every engine install above: those belong to the image's
+# /usr/local, which stays first on PATH, so a package of the same name on the volume never
+# shadows a pinned engine. ENV reaches boxd and so every shell, job and delegated engine it starts;
+# a login shell's PATH (Debian's /etc/profile resets it) is put back by /etc/profile.d below.
+ENV LUMENBOX_TOOLS=/home/box/work/.lumenbox/tools
+ENV PIP_REQUIRE_VIRTUALENV=1 \
+    PYTHONNOUSERSITE=1 \
+    npm_config_prefix=${LUMENBOX_TOOLS}/npm \
+    npm_config_cache=${LUMENBOX_TOOLS}/npm-cache \
+    UV_CACHE_DIR=${LUMENBOX_TOOLS}/uv/cache \
+    UV_TOOL_DIR=${LUMENBOX_TOOLS}/uv/tools \
+    UV_TOOL_BIN_DIR=${LUMENBOX_TOOLS}/bin \
+    UV_PYTHON_INSTALL_DIR=${LUMENBOX_TOOLS}/uv/python \
+    PATH=${PATH}:${LUMENBOX_TOOLS}/npm/bin:${LUMENBOX_TOOLS}/bin
 
 # ── build-context payloads ───────────────────────────────────────────────────────────
 #
@@ -402,6 +425,8 @@ COPY box-healthcheck /usr/local/bin/box-healthcheck
 COPY wait-compositor /usr/local/bin/wait-compositor
 COPY vnc-probe /usr/local/bin/vnc-probe
 COPY box-keepalive /usr/local/bin/box-keepalive
+COPY no-system-pip /usr/local/bin/pip
+COPY tools-path.sh /etc/profile.d/lumenbox-tools.sh
 ARG TARGETARCH
 COPY xwatchdog-${TARGETARCH} /usr/local/bin/xwatchdog
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/local/bin/desktop-processes \
@@ -411,7 +436,9 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/loca
       /usr/local/bin/wait-compositor \
       /usr/local/bin/vnc-probe \
       /usr/local/bin/box-keepalive \
-      /usr/local/bin/xwatchdog
+      /usr/local/bin/xwatchdog \
+      /usr/local/bin/pip \
+    && ln -sf pip /usr/local/bin/pip3
 
 # The image is sealed here, last: every file the image ships is older than this stamp, so what an
 # update's pre-check reports as "would be lost" is only what the box wrote after it started (INV-1538).

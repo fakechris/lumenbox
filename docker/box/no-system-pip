@@ -1,0 +1,19 @@
+#!/bin/sh
+# `pip` and `pip3` outside a virtual environment. The system Python has no pip on purpose: Debian
+# manages it (PEP 668), and anything installed there is in the image layer, gone at the next rebuild.
+# Instead of "command not found", which reads as "Python packages are not possible here", say where
+# they go. A virtual environment's own pip comes first on PATH once it is activated and never reaches this.
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+  echo "pip: the virtual environment ${VIRTUAL_ENV} has no pip of its own (uv makes them without one)." >&2
+  echo "  Install into it with:  uv pip install <package>" >&2
+  exit 1
+fi
+cat >&2 <<'EOF'
+pip: the system Python takes no packages here. Use a virtual environment on the work volume,
+which survives a rebuild of the box:
+  uv venv /home/box/work/.venv && uv pip install --python /home/box/work/.venv <package>
+  /home/box/work/.venv/bin/python script.py
+or, for one script:
+  uv run --with <package> python3 script.py
+EOF
+exit 1
