@@ -32,3 +32,20 @@
 
 Comparison:
 Gate:
+
+## If this changes compaction or a conversation's handoff
+
+<!-- Delete this section if it does not: src/host/compaction.ts, summary-input.ts, summary-carry.ts,
+     context-steward.ts, conversation-rollover.ts, or how a summary or handoff reaches the request.
+
+     npm test already holds the line on the machinery: src/evals/fidelity.test.ts fails when a
+     planted fact stops reaching the model. What a real model keeps is measured, not gated
+     (docs/100-evaluation.md, "Compaction fidelity"):
+
+       npm run eval -- fidelity plan --compare origin/main HEAD    # what it will cost; makes no call
+       npm run eval -- fidelity --compare origin/main HEAD
+
+     Commit the page it writes (docs/evals/FIDELITY-COMPARE-<date>-<base>-<candidate>.md) and link it
+     here. If you did not run it, say so in "What was not verified". -->
+
+Fidelity comparison:
