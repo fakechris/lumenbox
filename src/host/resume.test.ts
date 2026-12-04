@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   changedPromptSegments,
@@ -22,7 +21,7 @@ import {
 } from "./resume.ts";
 
 function ledgerPath(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   return { path: join(dir, "turns.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -243,7 +242,7 @@ test("a ledger written before workId existed still replays", () => {
 });
 
 test("a begin record says which model, which build and which prompt produced the turn (R24)", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-resume-stamp-"));
+  const root = tempDir("agentbox-resume-stamp-");
   try {
     const path = join(root, "turns.jsonl");
     const memoryProjection = {
@@ -278,6 +277,10 @@ test("a begin record says which model, which build and which prompt produced the
 
 // ── custody is per conversation (INV-435) ─────────────────────────────────────────
 import { openTurnFor } from "./resume.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("an open turn is matched by agent and conversation, and the main conversation is the ledger's absent one", () => {
   const open = [

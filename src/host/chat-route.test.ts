@@ -8,8 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { DingTalkChannel, TOPIC } from "../channels/dingtalk.ts";
@@ -19,11 +18,15 @@ import { tr } from "../i18n/messages.ts";
 import { ChatRoute } from "./chat-route.ts";
 import { Principals, roleAtLeast } from "./principals.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 type Handler = (message: InboundMessage) => Promise<string | undefined>;
 
 /** An organisation: two members with a box and an agent each — the agents carry one name — and a shared box. */
 function organisation(options: { defaultAgent?: string; installation?: unknown } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-chat-route-"));
+  const home = tempDir("inv2221-chat-route-");
   const people = ["ana", "bob", "cat", "dan"].map(id => ({ id, name: id, role: "driver" as const, identities: [`feishu:ou_${id}`, `dingtalk:${id}`] }));
   const roster = [...people, { id: "vic", name: "vic", role: "viewer" as const, identities: ["feishu:ou_vic", "dingtalk:vic"] }];
   if (options.installation !== undefined) writeFileSync(join(home, "principals.json"), JSON.stringify({ installation: options.installation, principals: [] }));

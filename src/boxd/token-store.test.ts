@@ -3,15 +3,18 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { BoxdTokens, TOKEN_OVERLAP_MS } from "./token-store.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const OLD = "old-token-0123456789", NEXT = "next-token-0123456789", THIRD = "third-token-012345678";
 
 test("a rotation is named with the current token, confirmed with the new one; the old one works for the overlap and then never", () => {
-  const dir = mkdtempSync(join(tmpdir(), "boxd-tokens-"));
+  const dir = tempDir("boxd-tokens-");
   try {
     let now = 1_000_000;
     const state = join(dir, "config", "boxd-token.json");

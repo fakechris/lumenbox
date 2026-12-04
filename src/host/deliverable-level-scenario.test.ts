@@ -11,13 +11,16 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PolicyGate } from "./policy.ts";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const LOG = "/home/box/work/app.log";
 const CSV = "/home/box/work/severity.csv";
@@ -36,7 +39,7 @@ const LINES = [
 
 /** Read the log, count what was read, write the CSV, report: what a model that does the asked work would do. */
 async function walk(title: string, csv = CSV) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-deliverable-level-"));
+  const dir = tempDir("agentbox-deliverable-level-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let taskId = "";

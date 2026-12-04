@@ -8,8 +8,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentBus, BusEvent } from "../agents/bus.ts";
@@ -26,6 +25,10 @@ import { PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
 import { replyForMessage } from "./reply.ts";
 import { routineConversation } from "./routine-session.ts";
 import { runEpisode, type Script } from "./scenario.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const GROUP = "feishu:oc_ops", OTHER = "feishu:oc_finance";
 
@@ -129,7 +132,7 @@ const SKILLS = "/home/box/work/skills";
 // alert was a routine like any other, queued and counted against the day's allowance.
 
 test("while a routine is mid-run a simple group question is answered at once; a long one is acknowledged at once and its result arrives in the same group — from a host that restarted in between (INV-2643)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-intake-"));
+  const dir = tempDir("agentbox-intake-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
   const routine = gate(), fork = gate();
@@ -200,7 +203,7 @@ test("while a routine is mid-run a simple group question is answered at once; a 
 });
 
 test("work taken to the background that a restart dropped is said to the group that asked, by the host, and what the agent then says of it follows (INV-2643)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-intake-lost-"));
+  const dir = tempDir("agentbox-intake-lost-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
   const fork = gate();
@@ -253,7 +256,7 @@ test("work taken to the background that a restart dropped is said to the group t
 });
 
 test("an urgent call while a routine is mid-run: the run makes way within one round, the person is told at once past a spent allowance, a person being answered keeps their turn and is told, and the work cut off goes on afterwards (INV-2643)", { timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-intake-urgent-"));
+  const dir = tempDir("agentbox-intake-urgent-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
   const routine = gate(), person = gate(), alert = gate(), fork = gate();

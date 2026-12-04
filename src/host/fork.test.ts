@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -19,12 +18,16 @@ import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { SEND_NOW } from "../agents/step-interrupt.ts";
 import { extractForwardedRequest } from "./fork-handoff.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /**
  * A bus whose turns answer with whatever the brief asked for, recording the
  * conversation each ran in — which is where isolation is visible.
  */
 function harness() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-"));
+  const root = tempDir("agentbox-fork-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Ada" });
   const seen: { conversation: string; text: string }[] = [];
@@ -222,7 +225,7 @@ test("the background receipt forbids polling, predicting and narrating the deleg
 
 test("every fork is recorded before its message is queued, admitted with its inbox seq, and committed only by the engine", async () => {
   const { context, cleanup } = harness();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-ledger-"));
+  const root = tempDir("agentbox-fork-ledger-");
   try {
     const { PendingWork } = await import("./pending-work.ts");
     const ledger = new PendingWork(join(root, "pending-work.jsonl"));
@@ -246,7 +249,7 @@ test("every fork is recorded before its message is queued, admitted with its inb
 
 test("a ledger that cannot be written stops the fork before any message is queued", async () => {
   const { context, seen, cleanup } = harness();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-noledger-"));
+  const root = tempDir("agentbox-fork-noledger-");
   try {
     const { PendingWork } = await import("./pending-work.ts");
     // The path is a directory: no record can be appended.
@@ -306,7 +309,7 @@ test("a fork's handoff line is read, not guessed: status reaches the parent, a m
   assert.equal(readHandoff(`${HANDOFF_PREFIX}{"status":"done"}\nmore text`).status, "unstated");
 
   // End to end: the parent's join header carries what the child said.
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-handoff-"));
+  const root = tempDir("agentbox-fork-handoff-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
@@ -339,7 +342,7 @@ test("a fork's handoff line is read, not guessed: status reaches the parent, a m
 
 test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch, and done_when while preserving string compatibility (INV-2603)", async () => {
   const { context, seen, cleanup } = harness();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-contract-"));
+  const root = tempDir("agentbox-fork-contract-");
   try {
     const { PendingWork } = await import("./pending-work.ts");
     const { ForkEvents } = await import("./fork-events.ts");
@@ -394,7 +397,7 @@ test("structured handoff injects verbatim forwardedRequest, scope, do_not_touch,
 });
 
 test("parent can steer a running background fork idempotently and cancel it to aborted (INV-2603)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-control-"));
+  const root = tempDir("agentbox-fork-control-");
   let releaseGate: () => void = () => {};
   const gate = new Promise<void>(resolve => {
     releaseGate = resolve;
@@ -522,7 +525,7 @@ test("parent can steer a running background fork idempotently and cancel it to a
 });
 
 test("a foreground job adopted after cancellation is stopped and its exit is confirmed", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-adoption-race-"));
+  const root = tempDir("agentbox-fork-adoption-race-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
@@ -557,7 +560,7 @@ test("a foreground job adopted after cancellation is stopped and its exit is con
 });
 
 test("fork tool call hitting PolicyGate bubbles approval to parent Needs you, waits, and resumes on grant or reports blocked on deny (INV-2603)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-consent-"));
+  const root = tempDir("agentbox-fork-consent-");
   try {
     const { PolicyGate } = await import("./policy.ts");
     const { PendingWork } = await import("./pending-work.ts");

@@ -12,6 +12,10 @@ import type { MemoryJudge } from "./memory-judge.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { exchangesOf, NOT_THE_PERSON, payerOf, personWordsOf, Rememberer, readsExternalContent, summariseExchange, touchesExternalContent } from "./remember.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** One extracted item as the extractor writes it since INV-733: a new line resting on their words. */
 const create = (text: string, quote: string) => JSON.stringify({ op: "create", text, quote });
 
@@ -345,7 +349,7 @@ for (const moved of ["chat-a", "chat-b"] as const) test(`a batch spanning conver
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { AgentRegistry } = await import("../agents/registry.ts");
-  const root = mkdtempSync(join(tmpdir(), "remember-mixed-"));
+  const root = tempDir("remember-mixed-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada", boxId: registry.box.id });

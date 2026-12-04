@@ -2,16 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { connect } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("web startup and state reads leave 12 desktops dormant; authenticated page demand starts only its desktop", async () => {
-  const home = mkdtempSync(join(tmpdir(), "desktop-demand-"));
+  const home = tempDir("desktop-demand-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const starts: { index: number; owner: string }[] = [];

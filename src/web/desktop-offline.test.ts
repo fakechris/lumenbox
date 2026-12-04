@@ -10,11 +10,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type AddressInfo } from "node:net";
 import { startWebServer } from "./server.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PORT = 7934;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -26,7 +29,7 @@ test("a desktop on an unreachable attached box becomes the waiting page within s
   await new Promise<void>(resolve => silent.listen(0, "127.0.0.1", resolve));
   const silentPort = (silent.address() as AddressInfo).port;
 
-  const home = mkdtempSync(join(tmpdir(), "agentbox-desktop-offline-"));
+  const home = tempDir("agentbox-desktop-offline-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   // A personal installation, whose own VM joins by a code; an organisation takes none (INV-1697).

@@ -6,16 +6,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { recordedEndsNote } from "./job-end.ts";
 import { JobWatch, type JobWatchBox } from "./job-watch.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("twenty jobs, two failures: the agent is woken at most three times, and the next turn sees the rest as one note", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-jobwatch-"));
+  const root = tempDir("agentbox-jobwatch-");
   try {
     const registry = new AgentRegistry(root);
     const vic = registry.create({ name: "Vic" });

@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Webhooks,
@@ -27,8 +26,12 @@ import {
 } from "./webhooks.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function store(): { hooks: Webhooks; path: string; cleanup: () => void } {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webhooks-"));
+  const home = tempDir("agentbox-webhooks-");
   const path = webhooksPath(home);
   return { hooks: new Webhooks(path), path, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
@@ -85,7 +88,7 @@ test("a rotated secret keeps working through the overlap, then stops; a leak can
 });
 
 test("the store survives a restart, reloads same-time secret changes, and forgets gone routines", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webhooks-"));
+  const home = tempDir("agentbox-webhooks-");
   try {
     const path = webhooksPath(home);
     const first = new Webhooks(path);
@@ -183,7 +186,7 @@ test("trigger: webhook parses, and its mistakes are named", () => {
 // ── the door itself ────────────────────────────────────────────────────────────────────────
 
 test("the endpoint refuses a wrong secret and an unknown id the same way, and runs on the right one", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webhook-http-"));
+  const home = tempDir("agentbox-webhook-http-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   // Its own port: two test files on one port fail whichever loses the race, which is a

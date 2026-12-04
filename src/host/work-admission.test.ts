@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync, mkdirSync,writeFileSync } from "node:fs";
+import { rmSync, mkdirSync,writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Inbox } from "../agents/inbox.ts";
@@ -11,6 +10,10 @@ import { TaskStore } from "./tasks.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
 import { currentTaskOf } from "./autonomy-level.ts";
 import { admittedTaskBinding } from "./execution-binding.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const human = (id: string): InboundMessage => ({
 	id,
@@ -22,7 +25,7 @@ const human = (id: string): InboundMessage => ({
 	receivedAt: new Date().toISOString(),
 });
 function fixture() {
-	const dir = mkdtempSync(join(tmpdir(), "work-admission-"));
+	const dir = tempDir("work-admission-");
 	const registry = new AgentRegistry(join(dir, "agents")),
 		agent = registry.create({ name: "Mia" });
 	const path = join(dir, "tasks.jsonl"),
@@ -406,7 +409,7 @@ test("explicit continuation cannot acknowledge a request under another person's 
 });
 
 test("a plan the host left waiting with no request behind it is released at load; a person's waiting plan is not", () => {
-	const dir = mkdtempSync(join(tmpdir(), "work-stranded-"));
+	const dir = tempDir("work-stranded-");
 	try {
 		const path = join(dir, "tasks.jsonl");
 		const before = new TaskStore(path);

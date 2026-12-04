@@ -1,14 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PendingWork } from "./pending-work.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { TurnLedger } from "./resume.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): { root: string; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-pending-"));
+  const root = tempDir("agentbox-pending-");
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 

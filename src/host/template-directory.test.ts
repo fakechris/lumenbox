@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -27,13 +26,17 @@ import {
 } from "./template-directory.ts";
 import { legacyTemplatePaths, shelfTemplates } from "./catalog.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** Every template that ships: the ones on the list, and the ported ones kept in `legacy/` (INV-2371). */
 function shipped(): { slug: string; path: string }[] {
   return [...shelfTemplates().map(({ slug, path }) => ({ slug, path })), ...legacyTemplatePaths().map(path => ({ slug: `legacy/${path.split("/").pop()!.replace(/\.lumenbox-template\.json$/, "")}`, path }))];
 }
 
 function tmpDir(): string {
-  return mkdtempSync(join(tmpdir(), "tpl-dir-test-"));
+  return tempDir("tpl-dir-test-");
 }
 
 const MINIMAL_TEMPLATE: BotTemplate = {

@@ -14,8 +14,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import {
@@ -25,6 +24,10 @@ import {
   MEMORY_COMPACT_AT,
   type MemoryRecord,
 } from "./memory.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const line = (record: object): string => JSON.stringify(record);
 const at = (n: number) => `2026-08-${String(Math.floor(n / 100) + 1).padStart(2, "0")}T${String(n % 100).padStart(2, "0")}:00:00Z`;
@@ -177,7 +180,7 @@ test("a fact re-recorded after its retraction stays live through compaction", ()
 // ── through the registry ─────────────────────────────────────────────────────────────
 
 test("past the threshold, the file shrinks and the agent's view does not move", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memcompact-"));
+  const root = tempDir("agentbox-memcompact-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });
@@ -209,7 +212,7 @@ test("past the threshold, the file shrinks and the agent's view does not move", 
 });
 
 test("a file that cannot shrink is not rewritten on every append", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memfloor-"));
+  const root = tempDir("agentbox-memfloor-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });

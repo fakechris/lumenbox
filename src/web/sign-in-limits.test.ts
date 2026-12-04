@@ -5,10 +5,13 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT_BACKOFF, ADDRESS_BACKOFF, SignInLimiter, clientAddress, signInGuard, signInLedger, trustedProxies, type SignInRecord } from "./sign-in-limits.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("wrong tries are free at first, then each doubles the wait up to a ceiling; an address and an account are counted apart, and success clears only the account", () => {
   let now = 1_000_000;
@@ -78,7 +81,7 @@ test("a person's address is what the adjacent proxy wrote, never what the client
 });
 
 test("a refused try is recorded with who and from where and never with what was presented; local records and limits nothing", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sign-ins-"));
+  const dir = tempDir("agentbox-sign-ins-");
   try {
     const path = join(dir, "sign-ins.jsonl");
     const logs: string[] = [];

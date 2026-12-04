@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HookRunner, parseHooksConfig, refuseHooksFile } from "./hooks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a Claude Code settings file and a bare hooks object read the same", () => {
   const bare = parseHooksConfig({
@@ -19,7 +22,7 @@ test("a Claude Code settings file and a bare hooks object read the same", () => 
 });
 
 test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches by tool name", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-"));
+  const root = tempDir("agentbox-hooks-");
   try {
     const seen = join(root, "seen.jsonl");
     const script = join(root, "guard.sh");
@@ -83,7 +86,7 @@ test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches 
 });
 
 test("a hook runs with minimalEnv of the server's, its passEnv names and CLAUDE_PROJECT_DIR: a key it did not name is not in what reaches the model (INV-2408)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-"));
+  const root = tempDir("agentbox-hooks-");
   try {
     const command = 'echo "secret=${FAKE_SECRET:-absent} named=${FAKE_NAMED:-absent} dir=$CLAUDE_PROJECT_DIR" >&2; exit 2';
     const config = parseHooksConfig({ PreToolUse: [{ hooks: [{ type: "command", command, passEnv: ["FAKE_NAMED", "not a name", 7] }] }] });
@@ -114,7 +117,7 @@ test("a hook that cannot run or times out is a log line, never a block", async (
 });
 
 test("a hooks file somebody else could write is refused, not loaded (docs/10 S-9)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-perm-"));
+  const root = tempDir("agentbox-hooks-perm-");
   try {
     const path = join(root, "hooks.json");
     const marker = join(root, "ran");

@@ -11,14 +11,17 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
 import { conversationIdOf } from "./conversations.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
 import { capture } from "./testing/contract-world.test.ts";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_PUBLIC_URL", "ANTHROPIC_API_KEY", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY", "AGENTBOX_PROVIDER", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN"] as const;
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
@@ -28,7 +31,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   const { AgentRegistry } = await import("../../agents/registry.ts");
   const { AttachedBoxProvisioner } = await import("../../box/provisioner.ts");
   const { startWebServer } = await import("../server.ts");
-  const home = mkdtempSync(join(tmpdir(), "client-api-chat-"));
+  const home = tempDir("client-api-chat-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   // A model credential that is never used (the agents are paused): ready as far as a send is concerned. Or the scripted model.

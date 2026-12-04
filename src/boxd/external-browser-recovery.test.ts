@@ -1,17 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { writeFileSync, renameSync, rmSync } from "node:fs";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DisplayManager, DisplayGuardError } from "./displays.ts";
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const endpoint = { index: 3, host: "renderer.test", port: 9333, generation: 1, browserInstanceId: "A", endpointEpoch: 12 };
 
 test("a crash after the durable rename cannot expose a complete file missing the registered target", t => {
-  const dir = mkdtempSync(join(tmpdir(), "endpoint-commit-"));
+  const dir = tempDir("endpoint-commit-");
   writeFileSync(join(dir, "endpoints.json"), JSON.stringify({ displays: {}, partial: true }));
   const registry = new BrowserEndpointRegistry(() => {}, dir, {});
   const originalRename = fs.renameSync;
@@ -38,7 +41,7 @@ test("a crash after the durable rename cannot expose a complete file missing the
 
 test("scope recovery write failures keep targets closed and allow a successful retry", () => {
   for (const operation of ["arm", "revoke", "register"] as const) {
-    const dir = mkdtempSync(join(tmpdir(), "scope-retry-"));
+    const dir = tempDir("scope-retry-");
     writeFileSync(join(dir, "guard.json"), JSON.stringify({ displays: {}, partial: true }));
     writeFileSync(join(dir, "endpoints.json"), JSON.stringify({ displays: {}, partial: true }));
     const guard = new DisplayManager(() => {}, dir);
@@ -79,7 +82,7 @@ test("scope recovery write failures keep targets closed and allow a successful r
 
 test("guard recovery rejects malformed partial markers and wrong scope credentials", () => {
   for (const partial of ["true", 1, null]) {
-    const dir = mkdtempSync(join(tmpdir(), "guard-corrupt-"));
+    const dir = tempDir("guard-corrupt-");
     try {
       writeFileSync(join(dir, "guard.json"), JSON.stringify({ displays: {}, partial }));
       const guard = new DisplayManager(() => {}, dir);
@@ -103,7 +106,7 @@ test("corrupt partial flags and mixed valid/invalid records remain recoverable a
     ...["true", 1, null].map(partial => ({ displays: {}, partial })),
     { displays: { "3": { ...endpoint, highWaterEpoch: 12, terminated: false }, "4": null } },
   ]) {
-    const dir = mkdtempSync(join(tmpdir(), "endpoint-corrupt-"));
+    const dir = tempDir("endpoint-corrupt-");
     try {
       writeFileSync(join(dir, "endpoints.json"), JSON.stringify(state));
       const registry = new BrowserEndpointRegistry(() => {}, dir, {});
@@ -119,7 +122,7 @@ test("corrupt partial flags and mixed valid/invalid records remain recoverable a
 });
 
 test("a refused endpoint change cannot complete recovery for unknown desktops", () => {
-  const dir = mkdtempSync(join(tmpdir(), "endpoint-scope-"));
+  const dir = tempDir("endpoint-scope-");
   try {
     writeFileSync(join(dir, "endpoints.json"), JSON.stringify({ displays: {}, partial: true }));
     const registry = new BrowserEndpointRegistry(() => {}, dir, {});
@@ -136,7 +139,7 @@ test("a refused endpoint change cannot complete recovery for unknown desktops", 
 });
 
 test("scope confirmation on an old revocation preserves every standing guard", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-scope-"));
+  const dir = tempDir("guard-scope-");
   try {
     const manager = new DisplayManager(() => {}, dir);
     manager.armControl(3, 14, "synthetic-3");

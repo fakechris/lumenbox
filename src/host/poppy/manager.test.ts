@@ -1,12 +1,15 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { PoppyManager } from "./manager.ts";
 
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tmpHome(): string {
-  return mkdtempSync(join(tmpdir(), "poppy-mgr-"));
+  return tempDir("poppy-mgr-");
 }
 
 describe("PoppyManager", () => {

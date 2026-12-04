@@ -5,11 +5,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendLearning } from "./learnings.ts";
 import { boxLearningsDir, noteSiteLearning, readSiteLearnings, siteLearningsNote, type SiteLearningsContext } from "./site-learnings.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const BOXES: Record<string, { id: string; members: "everyone" | string[] }> = {
   "box-a": { id: "box-a", members: "everyone" },
@@ -26,7 +29,7 @@ function contextFor(root: string, agentId: string, boxId: string, userId?: strin
 }
 
 test("a new note is seen by agents of its box and by no agent of another box", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-site-learnings-"));
+  const root = tempDir("agentbox-site-learnings-");
   try {
     const line = noteSiteLearning("shop.test", { at: new Date("2026-11-07T00:00:00Z"), worked: false, text: "Export from the list view downloads nothing." }, contextFor(root, "ada", "box-a"));
     assert.equal(line, "- 2026-11-07 ❌ Export from the list view downloads nothing. (ada)");
@@ -42,7 +45,7 @@ test("a new note is seen by agents of its box and by no agent of another box", (
 });
 
 test("the box's notes are read only for a principal who may enter the box", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-site-learnings-"));
+  const root = tempDir("agentbox-site-learnings-");
   try {
     noteSiteLearning("shop.test", { at: new Date(), worked: true, text: "Pick the country before the postcode." }, contextFor(root, "bea", "box-b", "u-bea"));
     assert.equal(readSiteLearnings("shop.test", contextFor(root, "bea", "box-b", "u-bea")).box.length, 1);
@@ -54,7 +57,7 @@ test("the box's notes are read only for a principal who may enter the box", () =
 });
 
 test("historical installation-wide notes are untouched, read by every box, and labelled as such", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-site-learnings-"));
+  const root = tempDir("agentbox-site-learnings-");
   try {
     const old = appendLearning("shop.test", { at: new Date("2026-09-01T00:00:00Z"), worked: true, text: "The coupon field is under Order summary.", by: "Ada" }, root);
     const before = readFileSync(join(root, "shop.test.md"), "utf8");

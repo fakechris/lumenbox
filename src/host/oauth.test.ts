@@ -6,14 +6,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Vault } from "./vault.ts";
 import { OAuthGate, scrubToken, type FetchLike } from "./oauth.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function harness() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-oauth-"));
+  const root = tempDir("agentbox-oauth-");
   const vault = new Vault(join(root, "vault.json"), join(root, "audit.jsonl"));
   const calls: { url: string; body: string }[] = [];
   const clock = { now: 1_800_000_000_000 };

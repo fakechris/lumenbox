@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
 import { MESSAGES_SCHEMA, type MessageRecord } from "../channels/messages.ts";
 import { retryLastAnswer } from "./retry-recovery.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-retry-"));
+  const root = tempDir("agentbox-retry-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Nova" });
   const conversation = "private-user";

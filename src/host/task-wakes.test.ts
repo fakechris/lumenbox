@@ -2,19 +2,22 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { PendingWork } from "./pending-work.ts";
 import { pendingReminders } from "./reminders.ts";
 import { sweepTaskWakes, TaskWakeMarks, waitingNeedsReview } from "./task-wakes.ts";
 import type { Task } from "./tasks.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const NOW = new Date("2026-12-05T09:00:00Z");
 const task = (more: Partial<Task>): Task => ({ id: "t1", title: "Renew the supplier contract", status: "doing", requester: "user", assigneeId: "a1", conversation: "feishu-oc_1", history: [], createdAt: "", updatedAt: "", ...more }) as Task;
 
 test("a due date or a snooze that has come is written down for the assignee once per date, across a restart; a moved date arms it again; a person's task, a finished one and one in review are left alone", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-task-wakes-"));
+  const dir = tempDir("agentbox-task-wakes-");
   try {
     const ledgerPath = join(dir, "pending-work.jsonl"), marksPath = join(dir, "task-wakes.json");
     const pass = (tasks: Task[], now = NOW) => sweepTaskWakes({ tasks, ledger: new PendingWork(ledgerPath), marks: new TaskWakeMarks(marksPath), isAgent: id => id.startsWith("a") }, now);

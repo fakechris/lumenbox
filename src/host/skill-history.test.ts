@@ -1,16 +1,19 @@
 /** Skill history (INV-1376): drafts and publishes are commits, publishes are tags, rollback appends. */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { SkillHistory } from "./skill-history.ts";
 import { TeachDrafts } from "./teach-drafts.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const SKILL = (step: string) => `---\nname: Weekly report\ndescription: Use when asked for the weekly report\nscope: global\n---\n\n1. ${step}\n`;
 
 test("a draft and three publishes leave a tagged history, a card per version, and files that round-trip", () => {
-  const root = mkdtempSync(join(tmpdir(), "skill-history-"));
+  const root = tempDir("skill-history-");
   try {
     const history = new SkillHistory(join(root, "h"));
     history.recordDraft({ id: "d1", agentName: "Ada", source: "/teach/s1/events.jsonl", files: { "SKILL.md": SKILL("draft") } });
@@ -37,7 +40,7 @@ test("a draft and three publishes leave a tagged history, a card per version, an
 });
 
 test("publishing a draft records it with a card in the box, and rollback republishes an old version", async () => {
-  const root = mkdtempSync(join(tmpdir(), "skill-history-drafts-"));
+  const root = tempDir("skill-history-drafts-");
   try {
     const drafts = new TeachDrafts(join(root, "drafts"), new SkillHistory(join(root, "history")));
     const writes: Record<string, string> = {};

@@ -7,8 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ACCESS_TTL_MS, DeviceStore, REFRESH_OVERLAP_MS, REFRESH_TTL_MS } from "./device-credentials.ts";
 import { DeviceSignIns, CODE_TTL_MS, PAIRING_TTL_MS, START_TTL_MS, isAppRedirect } from "./device-sign-in.ts";
@@ -16,10 +15,14 @@ import { parseAppRedirects } from "./app-redirects.ts";
 import { deviceRoute } from "./device-routes.ts";
 import type { TokenRecord } from "./token-ledger.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const holds = () => true;
 
 test("a refresh token is spent by its use; within 30 seconds it ends nothing, after that it ends the device for both holders; access lasts fifteen minutes, refresh thirty idle days", t => {
-  const home = mkdtempSync(join(tmpdir(), "devices-"));
+  const home = tempDir("devices-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const clock = { ms: Date.parse("2026-11-28T10:00:00Z") }, records: TokenRecord[] = [];
   const store = new DeviceStore(join(home, "devices.json"), () => {}, record => records.push(record), () => new Date(clock.ms));
@@ -100,7 +103,7 @@ test("a refresh token is spent by its use; within 30 seconds it ends nothing, af
 });
 
 test("devices paired before v1.9 get desktop clipboard without desktop control when the store is reopened", t => {
-  const home = mkdtempSync(join(tmpdir(), "devices-"));
+  const home = tempDir("devices-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const path = join(home, "devices.json"), store = new DeviceStore(path);
   const pair = (scopes: ("desktop:view" | "work:read")[]) =>

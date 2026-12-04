@@ -6,18 +6,21 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Vault } from "../host/vault.ts";
 import type { SecretAsk } from "../host/ask-secret-tool.ts";
 import type { SecretRequest } from "./secret-requests.ts";
 import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const FAKE = "FAKE-KEY-0123456789abcdef";
 
 function world() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-secret-routes-"));
+  const dir = tempDir("agentbox-secret-routes-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, SecretRequest>();
   const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string; group: string }[] = [];

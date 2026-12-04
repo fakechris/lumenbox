@@ -13,14 +13,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { NodeRunner, type NodeBox } from "../box/node-runner.ts";
 import { missingBoxd } from "../box/headless-boxd.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const load = createRequire(import.meta.url);
 const orgs = load("../../electron/organisations.cjs") as { sessionTokenIn(cookies: { name: string; value: string }[]): string | undefined };
@@ -42,8 +45,8 @@ async function fakeBoxd(health: () => Record<string, unknown>): Promise<{ url: s
 }
 
 test("an Admin's sign-in on the node enrols it; a member's cannot; its Docker box and native environment register, open to members by the rules, and revoking the node cuts both off (INV-1697)", async t => {
-  const home = mkdtempSync(join(tmpdir(), "inv1697-org-"));
-  const userData = mkdtempSync(join(tmpdir(), "inv1697-node-"));
+  const home = tempDir("inv1697-org-");
+  const userData = tempDir("inv1697-node-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = "https://org.example";
   const closers: (() => void)[] = [];

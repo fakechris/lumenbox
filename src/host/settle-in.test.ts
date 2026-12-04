@@ -8,8 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { clearPause, writePause } from "../agents/pause.ts";
@@ -18,6 +17,10 @@ import { Orchestrator } from "./orchestrator.ts";
 import { PendingWork } from "./pending-work.ts";
 import { reminderTool } from "./reminders.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const LONG = "Reconcile the whole quarter.";
 const CHAT = "feishu:oc_ops";
@@ -43,7 +46,7 @@ async function within<T>(event: Promise<T>, why: string, ms = 5_000): Promise<T>
 
 /** A member whose main conversation is mid-turn until `finish()`; `respond` scripts every other turn. */
 async function busyElsewhere(respond: (text: string) => Anthropic.Message | Promise<Anthropic.Message>) {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-settle-in-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("agentbox-settle-in-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   const registry = new AgentRegistry(join(root, "agents")), ada = registry.create({ name: "Ada" });
   const started = gate(), release = gate(), sent: string[] = [], delivered = gate();

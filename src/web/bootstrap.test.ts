@@ -1,14 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { bootstrapPage, type BootstrapPageInput } from "./server-pages.ts";
 import { Principals } from "../host/principals.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("bootstrap HTTP flow uses only vendor identity, never leaks the code and admits one concurrent callback", async () => {
-  const home = mkdtempSync(join(tmpdir(), "bootstrap-http-"));
+  const home = tempDir("bootstrap-http-");
   const previousHome = process.env.AGENTBOX_HOME, previousUrl = process.env.AGENTBOX_PUBLIC_URL;
   process.env.AGENTBOX_HOME = home; process.env.AGENTBOX_PUBLIC_URL = "http://127.0.0.1:7890";
   let stop: (() => void) | undefined;
@@ -134,7 +137,7 @@ test("at the private level the first Admin needs no token anywhere: the environm
   // A fresh organisation home, and only what the manifest's Secret would put in the environment.
   const fresh = async (env: Partial<Record<(typeof KEYS)[number], string>>, loginFetch?: typeof fetch) => {
     stop?.();
-    const home = mkdtempSync(join(tmpdir(), "bootstrap-private-")); homes.push(home);
+    const home = tempDir("bootstrap-private-"); homes.push(home);
     for (const key of KEYS) delete process.env[key];
     Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_EXPOSURE: "private", AGENTBOX_PUBLIC_URL: "https://org.example.test" }, env);
     writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
@@ -208,7 +211,7 @@ test("local port-forward bootstrap breaks the 401 loop: operator unlock opens Se
     for (const home of homes) rmSync(home, { recursive: true, force: true });
   });
 
-  const home = mkdtempSync(join(tmpdir(), "bootstrap-local-pf-")); homes.push(home);
+  const home = tempDir("bootstrap-local-pf-"); homes.push(home);
   for (const key of KEYS) delete process.env[key];
   resetConfigEnvForTests();
   Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_EXPOSURE: "local" });
@@ -319,7 +322,7 @@ test("local port-forward bootstrap breaks the 401 loop: operator unlock opens Se
 
   // 6. On private exposure, POST /api/operator-session is strictly refused (403 token-not-here) and /api/channels/public-url refuses plain http://.
   stop(); stop = undefined;
-  const privHome = mkdtempSync(join(tmpdir(), "bootstrap-priv-lock-")); homes.push(privHome);
+  const privHome = tempDir("bootstrap-priv-lock-"); homes.push(privHome);
   for (const key of KEYS) delete process.env[key];
   resetConfigEnvForTests();
   Object.assign(process.env, { AGENTBOX_HOME: privHome, AGENTBOX_EXPOSURE: "private", AGENTBOX_PUBLIC_URL: "https://org.example.test" });

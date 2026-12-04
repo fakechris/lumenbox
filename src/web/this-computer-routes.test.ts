@@ -5,8 +5,7 @@
  * a report that stops coming reads as "not online" with when it last was.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { BoxEntry } from "../box/boxes.ts";
@@ -18,10 +17,14 @@ import { ThisComputer } from "../host/this-computer.ts";
 import { answerFolderRequest } from "./approval-answer.ts";
 import { shellTokenFrom, thisComputerRoute, ThisComputerPresence, type ThisComputerDeps } from "./this-computer-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const SHELL = "s".repeat(64);
 
 function server(mode: "single-machine" | "organisation" = "single-machine") {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "this-computer-routes-")));
+  const root = realpathSync(tempDir("this-computer-routes-"));
   const project = join(root, "Projects", "projectA");
   mkdirSync(project, { recursive: true });
   let clock = Date.parse("2026-11-30T10:00:00Z");

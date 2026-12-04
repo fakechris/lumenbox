@@ -11,8 +11,7 @@
 
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -25,6 +24,10 @@ import { parseSkillFile } from "./skills.ts";
 import { notConnectedCue, routineNeeds, routinesWaiting } from "./template-needs.ts";
 import { describeTemplate } from "./template.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SKILLS = "/home/box/work/skills";
 const CHAT = "feishu:oc_sales_team";
@@ -80,7 +83,7 @@ function salesBrief() {
 
 /** A host over a fake box and a scripted model; `crm` says whether an MCP server answers for the CRM connector. */
 function host(crm: boolean, script: (call: { index: number; params: Anthropic.MessageCreateParams }) => Anthropic.Message) {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-sales-desk-"));
+  const root = tempDir("agentbox-sales-desk-");
   const previous = { home: process.env.AGENTBOX_HOME, key: process.env.ANTHROPIC_API_KEY };
   process.env.AGENTBOX_HOME = root;
   process.env.ANTHROPIC_API_KEY = "test-key"; // the fake model still needs a provider profile to exist

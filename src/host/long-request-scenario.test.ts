@@ -7,14 +7,17 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** The real loop on the episode's bus, its delays shortened: they are for people, not for a test. */
 function loop(told: string[]) {
@@ -45,7 +48,7 @@ async function settled(predicate: () => boolean, ms: number): Promise<void> {
 const parts = (files: Map<string, string>): number => [...files.keys()].filter(path => /part-\d+\.txt$/.test(path)).length;
 
 test("a plain request that needs 245 tool calls finishes without /goal and without the person saying continue", { timeout: 20_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "long-request-"));
+  const dir = tempDir("long-request-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;
@@ -82,7 +85,7 @@ test("a plain request that needs 245 tool calls finishes without /goal and witho
 });
 
 test("a request that stops making progress is not continued for ever, and its ceiling is the configured one", { timeout: 20_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "long-request-ceiling-"));
+  const dir = tempDir("long-request-ceiling-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;

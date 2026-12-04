@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { accountedGoalCost, ModelRetries } from "./model-retries.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("recovered rounds reset consecutive failures while turn and durable work allowances remain spent", () => {
-  const dir = mkdtempSync(join(tmpdir(), "model-retries-"));
+  const dir = tempDir("model-retries-");
   try {
     const first = new ModelRetries(dir, "goal-1", 2, 3);
     const handedOff = new ModelRetries(dir, "goal-1", 2, 3);
@@ -30,7 +33,7 @@ test("recovered rounds reset consecutive failures while turn and durable work al
 
 
 test("known response costs survive restart, retain the prior reported floor and cannot be charged twice", () => {
-  const dir = mkdtempSync(join(tmpdir(), "model-cost-recovery-"));
+  const dir = tempDir("model-cost-recovery-");
   try {
     const first = new ModelRetries(dir, "goal");
     first.seedCost(100); first.recordCost("response-1", 18);
@@ -46,7 +49,7 @@ test("known response costs survive restart, retain the prior reported floor and 
 });
 
 test("the work allowance is counted over a day: long work is not paused for ever by its hundred-and-twentieth blip (INV-1823)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "model-retries-window-"));
+  const dir = tempDir("model-retries-window-");
   try {
     let now = Date.parse("2026-11-12T00:00:00Z");
     const hour = 3_600_000;
@@ -63,7 +66,7 @@ test("the work allowance is counted over a day: long work is not paused for ever
     assert.equal(later.exhausted, false);
     now += 25 * hour;
     // A ledger written before times were kept: its reservations take the file's last write, so they age out too.
-    const legacyDir = mkdtempSync(join(tmpdir(), "model-retries-legacy-"));
+    const legacyDir = tempDir("model-retries-legacy-");
     const old = new ModelRetries(legacyDir, "old-goal", 100, 2, 24 * hour, () => Date.now());
     old.reserve(); old.reserve();
     const file = join(legacyDir, "model-retries", readdirSync(join(legacyDir, "model-retries"))[0]!);

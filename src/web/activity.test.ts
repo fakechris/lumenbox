@@ -8,13 +8,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ActivityLog } from "./activity.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function logPath(): string {
-  return join(mkdtempSync(join(tmpdir(), "agentbox-activity-")), "activity.jsonl");
+  return join(tempDir("agentbox-activity-"), "activity.jsonl");
 }
 
 /** Fixed clock: Date.now() in a test makes the assertions depend on the machine. */

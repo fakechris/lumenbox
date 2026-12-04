@@ -8,19 +8,22 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri, startRelayServer } from "../mobile-relay/index.ts";
 import { pairingRelay, relayAddressOf } from "./phone-relay.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { fakeBox } from "./client-api/testing/fakes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE", "AGENTBOX_MOBILE_RELAY"] as const;
 
 async function installation(t: TestContext) {
   const relay = await startRelayServer(0, "127.0.0.1");
-  const home = mkdtempSync(join(tmpdir(), "phone-relay-"));
+  const home = tempDir("phone-relay-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_MOBILE_RELAY: relay.url });

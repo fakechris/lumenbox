@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TurnLedger } from "../host/resume.ts";
 import { TaskStore } from "../host/tasks.ts";
@@ -12,8 +11,12 @@ import { TaskExecutions, ExecutionReset, type ExecutionAccess } from "./task-exe
 import { exportRedaction } from "./task-export-policy.ts";
 import { TaskExports, TASK_EXPORT_TTL } from "./task-export.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(count = 1) {
-  const home = mkdtempSync(join(tmpdir(), "task-export-")), tasks = new TaskStore(null);
+  const home = tempDir("task-export-"), tasks = new TaskStore(null);
   const task = tasks.create({ title: "Inspect retained objects", requester: "p", assigneeId: "a", contract: { acceptance: "Person reviews the evidence" } })!;
   const turns = new TurnLedger(join(home, "turns.jsonl"));
   const entries: any[] = [];

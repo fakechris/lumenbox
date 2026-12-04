@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -23,6 +22,10 @@ import { SkillProvenance } from "./skill-provenance.ts";
 import { parseSkillFile } from "./skills.ts";
 import { TOOL_TIERS, recipeDirFor } from "./template.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SKILLS = "/home/box/work/skills";
 const ROUTINE = "morning-sales-brief";
@@ -74,7 +77,7 @@ function briefWrites() {
 
 /** A host over a fake box and a scripted model: the builder asks for the sales team each time a person speaks to it. */
 function host() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-create-team-"));
+  const root = tempDir("agentbox-create-team-");
   const previous = { home: process.env.AGENTBOX_HOME, key: process.env.ANTHROPIC_API_KEY };
   process.env.AGENTBOX_HOME = root;
   process.env.ANTHROPIC_API_KEY = "test-key"; // the fake model still needs a provider profile to exist
@@ -203,7 +206,7 @@ test("CreateAgent rejects a later team recipe conflict without leaving a partial
 });
 
 test("a turn with no template import says a team template cannot be installed from it, and creates nobody", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-create-team-"));
+  const root = tempDir("agentbox-create-team-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const creator = registry.create({ name: "Builder", description: "builds the team" });
@@ -217,7 +220,7 @@ test("a turn with no template import says a team template cannot be installed fr
 });
 
 test("a built-in agent and a team of built-in agents are still made from their personas", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-create-team-"));
+  const root = tempDir("agentbox-create-team-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const creator = registry.create({ name: "Builder", description: "builds the team", tools: ["bash", "CreateAgent"], tags: ["home"] });

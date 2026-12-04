@@ -1,16 +1,19 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { TokenStore } from "./token-store.ts";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ISSUER = "https://auth.shop.example";
 const key = TokenStore.key("ada", "shop.example");
 const token = (accessToken: string, ms: number, refreshToken?: string) => ({ accessToken, tokenType: "Bearer", expiresAt: Date.now() + ms, ...(refreshToken ? { refreshToken } : {}) });
 
 function withStore(run: (store: TokenStore, dir: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), "poppy-tokens-"));
+  const dir = tempDir("poppy-tokens-");
   try {
     run(new TokenStore(dir), dir);
   } finally {

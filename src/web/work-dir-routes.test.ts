@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
@@ -20,13 +19,17 @@ import { OWNER_ID } from "../host/installation.ts";
 import { makeSession, SESSION_COOKIE, sessionKey } from "./session.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** A port the OS hands out; one per server, so the second never races the first one's close. */
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer().listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port")))); });
 });
 
 test("Files lists and downloads from the requested box for its members only", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-scoped-files-"));
+  const home = tempDir("agentbox-scoped-files-");
   const previous = { home: process.env.AGENTBOX_HOME, gateway: process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY };
   process.env.AGENTBOX_HOME = home;
   process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
@@ -138,7 +141,7 @@ test("Files lists and downloads from the requested box for its members only", as
 });
 
 test("a personal installation's Owner lists every sandbox's files, signed in or not; a stopped one says so (INV-2493)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-owner-files-")), previous = process.env.AGENTBOX_HOME;
+  const home = tempDir("agentbox-owner-files-"), previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const boxd = createHttpServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
@@ -184,7 +187,7 @@ test("a personal installation's Owner lists every sandbox's files, signed in or 
 });
 
 test("the file routes refuse what is outside the default box's own work directory, and name it", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-work-dir-routes-"));
+  const home = tempDir("agentbox-work-dir-routes-");
   const previous = { home: process.env.AGENTBOX_HOME, work: process.env.AGENTBOX_WORK_DIR };
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_WORK_DIR;
@@ -238,7 +241,7 @@ test("the file routes refuse what is outside the default box's own work director
 });
 
 test("Files without a boxId cannot follow a link out of the default box's work folder (INV-2094)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-files-link-")), outside = mkdtempSync(join(tmpdir(), "agentbox-files-outside-"));
+  const home = tempDir("agentbox-files-link-"), outside = tempDir("agentbox-files-outside-");
   const work = join(home, "work"), previous = { home: process.env.AGENTBOX_HOME, work: process.env.AGENTBOX_WORK_DIR };
   mkdirSync(work);
   writeFileSync(join(outside, "secret-name.txt"), "x");

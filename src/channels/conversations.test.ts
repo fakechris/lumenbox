@@ -10,13 +10,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, appendFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ConversationDirectory, conversationsPath } from "./conversations.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("the flattened id finds its way back to the chat", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-conv-"));
+  const home = tempDir("lumen-conv-");
   try {
     const directory = new ConversationDirectory(conversationsPath(home));
     directory.record("feishu-oc_room-om_topic", "feishu:oc_room:om_topic");
@@ -29,7 +32,7 @@ test("the flattened id finds its way back to the chat", () => {
 });
 
 test("the record survives the process that wrote it", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-conv-"));
+  const home = tempDir("lumen-conv-");
   try {
     const path = conversationsPath(home);
     new ConversationDirectory(path).record("feishu-oc_a-om_b", "feishu:oc_a:om_b");
@@ -44,7 +47,7 @@ test("the record survives the process that wrote it", () => {
 });
 
 test("re-recording the same pair writes nothing", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-conv-"));
+  const home = tempDir("lumen-conv-");
   try {
     const path = conversationsPath(home);
     const directory = new ConversationDirectory(path);
@@ -59,7 +62,7 @@ test("re-recording the same pair writes nothing", () => {
 });
 
 test("many conversations stay one line each after compaction", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-conv-"));
+  const home = tempDir("lumen-conv-");
   try {
     const path = conversationsPath(home);
     const directory = new ConversationDirectory(path);
@@ -80,7 +83,7 @@ test("many conversations stay one line each after compaction", () => {
 test("an address recorded under a replaced channel stops resolving, loudly", () => {
   // docs/22 §4: the same vendor chat id under a new tenant is a different room with
   // different people. String equality must not route a reply there.
-  const home = mkdtempSync(join(tmpdir(), "lumen-conv-"));
+  const home = tempDir("lumen-conv-");
   try {
     const path = conversationsPath(home);
     new ConversationDirectory(path).record("feishu-oc_room", "feishu:oc_room");

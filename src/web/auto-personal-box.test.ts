@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { Principals } from "../host/principals.ts";
@@ -13,6 +12,10 @@ import { STARTER_TEAM } from "../host/orchestrator.ts";
 import { directorySource } from "../host/directory.ts";
 import { Activations } from "../host/activations.ts";
 import { enrolStandingActivations } from "../host/enrolment.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // These requests carry identity the way the hosted gateway sends it (INV-1543).
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
@@ -28,7 +31,7 @@ const staff = Array.from({ length: 30 }, (_, index) => `p${String(index + 1).pad
 
 /** An organisation server on a temporary home, with a fake box backend that counts what it was asked to start. */
 async function organisation(t: { after(fn: () => void): void }, options: { config?: Record<string, unknown>; start?: (name: string) => Promise<string>; withDoor?: boolean } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "auto-personal-box-"));
+  const home = tempDir("auto-personal-box-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const stops: Array<() => void> = [];

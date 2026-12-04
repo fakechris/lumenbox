@@ -5,11 +5,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { firstRunPage, MACHINE_JS } from "./machine-use-ui.ts";
 import { localizeScript } from "./page-locale.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 type Use = "personal" | "personal-organisation" | "organisation-node";
 type Record_ = { use: Use; how: string; at: string };
@@ -32,7 +35,7 @@ const { memoryKeychain } = load("../../electron/keychain.cjs") as { memoryKeycha
 
 /** A machine on its first start: the shell's userData and an AGENTBOX_HOME, both empty, and the app's connections. */
 function freshMachine(t: { after(fn: () => void): void }, connections: string[] = []) {
-  const root = mkdtempSync(join(tmpdir(), "machine-use-"));
+  const root = tempDir("machine-use-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const userData = join(root, "userData");
   const home = join(root, ".agentbox");

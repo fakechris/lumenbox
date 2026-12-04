@@ -1,7 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtempSync,rmSync} from "node:fs";
-import {tmpdir} from "node:os";
+import {rmSync} from "node:fs";
 import {join} from "node:path";
 import {AgentRegistry} from "../agents/registry.ts";
 import {AgentBus} from "../agents/bus.ts";
@@ -9,8 +8,12 @@ import {WorkAttention} from "../agents/work-attention.ts";
 import {PendingWork} from "./pending-work.ts";
 import {workBox} from "./work-executor.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a command returning after cancellation is stopped and recorded without reviving the work", async()=>{
-  const dir=mkdtempSync(join(tmpdir(),"late-command-"));
+  const dir=tempDir("late-command-");
   try{
     const registry=new AgentRegistry(dir),agent=registry.create({name:"Mia"}),focus=new WorkAttention(join(dir,"attention.json")),pending=new PendingWork(join(dir,"pending.jsonl"));
     const root=focus.begin(agent.id,"main",[{id:"request",fromId:"user",fromName:"Chris",text:"Build the package",priority:false,receivedAt:""}])!;
@@ -29,7 +32,7 @@ test("a command returning after cancellation is stopped and recorded without rev
 });
 
 test("revocation still permits native ACP cleanup, including a session opening after cancellation", async()=>{
-  const dir=mkdtempSync(join(tmpdir(),"cancel-acp-"));
+  const dir=tempDir("cancel-acp-");
   const {AcpDelegates}=await import("./acp-delegate.ts");
   try{
     const registry=new AgentRegistry(dir),agent=registry.create({name:"Mia"}),focus=new WorkAttention(join(dir,"attention.json")),pending=new PendingWork(join(dir,"pending.jsonl"));

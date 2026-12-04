@@ -5,11 +5,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const findings = [
   { title: "Reply to the vendor's quote", discovery_kind: "todo", source: "feishu:oc_vendor", evidence: "\"can you confirm by Friday?\" — unanswered for 2 days", why_now: "the Friday deadline is tomorrow" },
@@ -26,7 +28,7 @@ function script({ messages }: { messages: unknown[] }): { call: string; input: R
 }
 
 test("three findings become three proposals once; a person commits one; the next round repeats none", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-sense-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-sense-"), "tasks.jsonl"));
   const first = await runEpisode({ team: [{ name: "Scout" }], says: ["Look around and propose what needs attention."], tasks, script });
   assert.ok(first.observations.some(o => o.kind === "turn"));
   const proposed = tasks.list().filter(task => task.proposedBy !== undefined).sort((a, b) => a.id.localeCompare(b.id));

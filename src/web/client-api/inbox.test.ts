@@ -7,9 +7,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IdempotencyStore } from "../idempotency.ts";
 import type { ClientCredential } from "../mcp-tokens.ts";
@@ -22,12 +21,16 @@ import { personActions } from "../person-actions.ts";
 import { inboxChanges } from "./inbox.ts";
 import type { Task } from "../../host/tasks.ts";
 
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 // Ann answers from her phone, a device with a step-up key (docs/110 §4); Dee with a personal token.
 const deviceKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const credential = (id: string): ClientCredential => ({ id, kind: id === "dev_ann" ? "device" : "personal", principalId: id === "dev_ann" ? "ann" : "dee", label: "t", scopes: ["work:decide"], createdAt: "2026-11-28T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" });
 
 async function api(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "inbox-secret-"));
+  const home = tempDir("inbox-secret-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const pending = new Map<string, SecretRequest>([["GITHUB_TOKEN", { id: "GITHUB_TOKEN", agentId: "a1", agentName: "Writer", description: "to push the site", at: "2026-11-28T00:00:00.000Z" }]]);
   const vault: { id: string; value?: string; grants?: { holder: string }[] }[] = [], told: string[] = [], logs: string[] = [];

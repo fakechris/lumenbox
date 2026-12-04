@@ -1,15 +1,18 @@
 /** Side-door tokens survive a restart, as hashes only (INV-1520). */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Principals } from "../host/principals.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a token issued before a restart is still accepted after it; the file holds its hash, never the secret, and is 0600", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mcp-tokens-"));
+  const dir = tempDir("mcp-tokens-");
   try {
     const path = join(dir, "mcp-tokens.json");
     const before = new McpTokenStore(path);
@@ -30,7 +33,7 @@ test("a token issued before a restart is still accepted after it; the file holds
 });
 
 test("a revocation holds across a restart, and only what the rule allows is revoked", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mcp-tokens-"));
+  const dir = tempDir("mcp-tokens-");
   try {
     const path = join(dir, "mcp-tokens.json");
     const store = new McpTokenStore(path);
@@ -47,7 +50,7 @@ test("a revocation holds across a restart, and only what the rule allows is revo
 });
 
 test("an unreadable file accepts no token and is not overwritten, and the reason is said", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mcp-tokens-"));
+  const dir = tempDir("mcp-tokens-");
   try {
     const path = join(dir, "mcp-tokens.json");
     writeFileSync(path, "{ not json");
@@ -63,7 +66,7 @@ test("an unreadable file accepts no token and is not overwritten, and the reason
 });
 
 test("a token from a sign-in is whoever holds the sign-in now, never the roster id it also names (INV-2074)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mcp-tokens-"));
+  const dir = tempDir("mcp-tokens-");
   try {
     const principals = new Principals(join(dir, "principals.json"));
     // Alice joined by invite, so her roster id is her first sign-in; Carol likewise.
@@ -95,7 +98,7 @@ test("a token from a sign-in is whoever holds the sign-in now, never the roster 
 });
 
 test("a client API token is kept apart from the side door's: hashed, prefixed, expiring, its use noted once a minute, and ended with its person (INV-2213)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mcp-tokens-"));
+  const dir = tempDir("mcp-tokens-");
   try {
     const path = join(dir, "mcp-tokens.json");
     const records: Record<string, unknown>[] = [];

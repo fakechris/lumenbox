@@ -9,9 +9,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { delegateEndedNote, judgeDelegate, parseEngineReport, readLogEnd, settleDelegate } from "./engine-report.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { PendingWork } from "./pending-work.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const fixture = (name: string) =>
   readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "fixtures", "engine-report", `${name}.jsonl`), "utf8");
@@ -133,7 +136,7 @@ test("readLogEnd reads the last lines through the box, and says why when it cann
 });
 
 test("settleDelegate: an engine that failed with exit 0 is recorded failed, with why and no invented usage", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-settle-"));
+  const dir = tempDir("agentbox-settle-");
   try {
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
     ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-1", brief: "pi: fix it", data: { engine: "pi" } });
@@ -154,7 +157,7 @@ test("settleDelegate: an engine that failed with exit 0 is recorded failed, with
 });
 
 test("settleDelegate: a thread the engine could not resume is dropped with the engine's reason", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-settle-"));
+  const dir = tempDir("agentbox-settle-");
   try {
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
     ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-2", brief: "claude: continue", data: { engine: "claude" } });
@@ -183,7 +186,7 @@ test("the orchestrator's job-end note is the engine's outcome, one wording each,
   const { Orchestrator } = await import("./orchestrator.ts");
   const { SkillProvenance } = await import("./skill-provenance.ts");
   const { fakeModel } = await import("./testing/fake-model.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-note-"));
+  const dir = tempDir("agentbox-note-");
   // The orchestrator builds its default stores under the home; this test's home is the temp dir.
   process.env.AGENTBOX_HOME = dir;
   try {
@@ -269,7 +272,7 @@ test("a log too big for the file read is read by its last bytes", async () => {
 
 test("a delegated job stopped with Jobs kill is recorded aborted, though the kill returns before the close", async () => {
   const { dispatchTool } = await import("./tools.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-kill-"));
+  const dir = tempDir("agentbox-kill-");
   try {
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
     ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-k", brief: "claude: long work", data: { engine: "claude" } });
@@ -322,7 +325,7 @@ test("mcode 0.6.12's real output: a succeeded run and a relay it could not reach
 });
 
 test("a delegation that recorded its cwd ends with the repository's state beside the outcome, which the engine's word still decides (INV-1258)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-worktree-"));
+  const dir = tempDir("agentbox-worktree-");
   try {
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
     const id = ledger.prepare({ agentId: "a", kind: "delegate", parent: "main", child: "job-1", brief: "claude: fix", data: { engine: "claude", cwd: "/home/box/work/repo" } });
@@ -362,7 +365,7 @@ test("a delegation that recorded its cwd ends with the repository's state beside
 });
 
 test("settling reads the engine's report first: from the face, else the file; a done event with none is unknown; a clash is unknown with both named (INV-1261)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-report-"));
+  const dir = tempDir("agentbox-report-");
   try {
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
     const prepare = (child: string, engine: string) => { const id = ledger.prepare({ agentId: "a", kind: "delegate", parent: "main", child, brief: `${engine}: fix`, data: { engine } }); ledger.admitted(id, undefined); };

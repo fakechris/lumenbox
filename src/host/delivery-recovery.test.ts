@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeliveryRecovery } from "./delivery-recovery.ts";
 import { Deliveries, type Delivery } from "./deliveries.ts";
@@ -13,9 +12,13 @@ import { describePurpose } from "./outbound.ts";
 import type { AdminAct } from "./admin-ledger.ts";
 import { deliveryRecoveryRoute } from "../web/delivery-recovery-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const NOW = new Date("2026-11-11T12:00:00Z");
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "reply-recovery-")), queuePath = join(dir, "deliveries.jsonl"), decisionsPath = join(dir, "decisions.jsonl");
+  const dir = tempDir("reply-recovery-"), queuePath = join(dir, "deliveries.jsonl"), decisionsPath = join(dir, "decisions.jsonl");
   const deliveries = new Deliveries(queuePath), outbox = new Outbox(join(dir, "outbox.jsonl")), tasks = new TaskStore(null);
   const task = tasks.create({ title: "Explain the speech models", requester: "person", assigneeId: "agent", sourceMessageId: "source", workRoot: { state: { id: "work", owner: "agent", conversation: "main", generation: 1, epoch: 0, status: "answered", messages: ["source"], peers: [], awaiting: [] } } })!;
   let current: Task | undefined = task, content = "The recovered answer", working = false, reads = 0;

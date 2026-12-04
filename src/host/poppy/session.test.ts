@@ -7,9 +7,12 @@ import {
   createSession,
 } from "./session.ts";
 import { loadOrCreateIdentity } from "./identity.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function testCompany(domain = "example.com") {
   return {
@@ -41,7 +44,7 @@ describe("User IDs", () => {
 
 describe("DelegatedKeyManager", () => {
   it("issues a delegation and reuses it within its lifetime", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "poppy-test-"));
+    const tmp = tempDir("poppy-test-");
     try {
       const identity = await loadOrCreateIdentity(tmp, "https://test.example");
       const mgr = new DelegatedKeyManager(identity);
@@ -61,7 +64,7 @@ describe("DelegatedKeyManager", () => {
 
 describe("Session", () => {
   it("signs a Session JWT with the right structure", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "poppy-test-"));
+    const tmp = tempDir("poppy-test-");
     try {
       const identity = await loadOrCreateIdentity(tmp, "https://test.example");
       const company = testCompany();
@@ -100,7 +103,7 @@ describe("Session", () => {
   });
 
   it("includes ath when an access token is given", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "poppy-test-"));
+    const tmp = tempDir("poppy-test-");
     try {
       const identity = await loadOrCreateIdentity(tmp, "https://test.example");
       const company = testCompany();
@@ -119,7 +122,7 @@ describe("Session", () => {
   });
 
   it("headers() returns the right header names", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "poppy-test-"));
+    const tmp = tempDir("poppy-test-");
     try {
       const identity = await loadOrCreateIdentity(tmp, "https://test.example");
       const company = testCompany();

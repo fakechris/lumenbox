@@ -12,13 +12,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { buildInfo } from "./build-info.ts";
 import { withModelSession, sessionIdOf } from "./model-session.ts";
 import { clientUserAgent, createClient, defaultUserAgent, PRESET_MODELS, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "./provider.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const MESSAGE = { id: "msg_1", type: "message", role: "assistant", model: "m", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
 const ANTHROPIC_STREAM = [
@@ -141,7 +144,7 @@ test("only Go is sent a session: the same for a conversation's every request and
 });
 
 test("a turn's context is its model session: what runs inside AgentRegistry.withContext, a summary or a memory pass included, carries that conversation's id", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-model-session-"));
+  const dir = tempDir("agentbox-model-session-");
   const server = await endpoint();
   try {
     const registry = new AgentRegistry(dir);

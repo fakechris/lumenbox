@@ -1,13 +1,16 @@
 /** The corpus: what a task must say, what keeps dev and test apart, and that the files match their sources (INV-1772). */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type Corpus, corpusProblems, corpusVersion, type EvalTask, loadCorpus, serializeCorpus, taskProblem, taskVersion } from "./corpus.ts";
 import { buildCorpus, DERIVED_KINDS } from "./corpus-build.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const task = (id: string, more: Partial<EvalTask> = {}): EvalTask => ({
@@ -34,7 +37,7 @@ test("dev and test stay apart: the same id, the same input or one group on both 
   assert.match(sameInput[0]!, /same input as a \(dev\)/, "the same question under another id is still the same question");
   assert.match(corpusProblems(corpus([task("a", { group: "g" })], [task("b", { group: "g" })]))[0]!, /group g is split/);
 
-  const dir = mkdtempSync(join(tmpdir(), "inv1772-corpus-"));
+  const dir = tempDir("inv1772-corpus-");
   try {
     writeFileSync(join(dir, "dev.jsonl"), serializeCorpus([task("a")]));
     writeFileSync(join(dir, "test.jsonl"), serializeCorpus([task("a")]));

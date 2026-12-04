@@ -10,8 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -24,10 +23,14 @@ import { fakeModel } from "./testing/fake-model.ts";
 import { dispatchTool } from "./tools.ts";
 import { runTurn } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const NOW = new Date("2026-11-07T12:00:00.000Z");
 
 function fixture(mode: InstallationMode = "organisation") {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-org-knowledge-"));
+  const root = tempDir("agentbox-org-knowledge-");
   const registry = new AgentRegistry(join(root, "agents"));
   registry.attachBox({ id: "box-sales", name: "sales", kind: "attached", displayFloor: 10, workDir: "/home/box/work", members: ["p-ann"], createdAt: NOW.toISOString() } as never);
   const path = join(root, "org-knowledge.jsonl");

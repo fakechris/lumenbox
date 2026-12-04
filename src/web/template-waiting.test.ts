@@ -6,9 +6,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { BoxProvisioner } from "../box/provisioner.ts";
@@ -16,11 +15,15 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { catalogMembers } from "../host/catalog-install.ts";
 import { recipeDirFor } from "../host/template.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 type Reply = { created: { id: string; name: string }[]; waiting: { id: string; name: string; connectors: string[]; routines: string[] }[] };
 type RawReply = { status: number; body: Record<string, unknown> };
 
 async function served(config: Record<string, unknown>, run: (post: (path: string, body: unknown) => Promise<Reply>, raw: (path: string, body: unknown) => Promise<RawReply>, files: Map<string, string>) => Promise<void>): Promise<void> {
-  const home = mkdtempSync(join(tmpdir(), "template-waiting-"));
+  const home = tempDir("template-waiting-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   writeFileSync(join(home, "config.json"), JSON.stringify(config));

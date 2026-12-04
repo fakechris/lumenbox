@@ -9,8 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { SqliteControlStore } from "./store.ts";
@@ -18,6 +17,10 @@ import { StaticAllocator, type BoxAllocator, type BoxHandle, type BoxSpec } from
 import { signIdentity, verifyIdentity } from "../web/gateway-identity.ts";
 import { forwardableCookies, Gateway, PasswordListIdentity, routeOf, SESSION_COOKIE, SessionSigner, stripIdentityHeaders } from "./gateway.ts";
 import { safeNext } from "../web/auth.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** A stand-in box UI: reports back exactly what it was sent, so leaks are visible. */
 async function fakeBoxUi(expectedToken: string): Promise<{ url: string; close: () => void }> {
@@ -64,7 +67,7 @@ async function serve(gateway: Gateway): Promise<{ url: string; close: () => void
 }
 
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-gateway-"));
+  const dir = tempDir("agentbox-gateway-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   return {
     store,

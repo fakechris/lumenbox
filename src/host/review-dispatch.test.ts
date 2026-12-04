@@ -2,11 +2,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { citationFor, evidenceDigest, pickReviewers, planRound, recordLines, reviewRound, VerificationLedger, verdictOf } from "./review-dispatch.ts";
 import { TaskStore, type Task } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PASS = "Status: complete\nIntegrity: clean\nContract audit: aligned\nItem acceptance: proven — ran it\nNext action: none";
 const FAIL = "Status: incomplete\nIntegrity: clean\nContract audit: aligned\nItem acceptance: contradicted — the file is empty\nNext action: write it";
@@ -32,7 +35,7 @@ test("dispatch goes to K reviewers only: the named one first, never the assignee
 });
 
 test("records dedupe by (claim, digest, reviewer); K agreeing records settle; a 'none' counts for neither side; the file is append-only JSONL", () => {
-  const dir = mkdtempSync(join(tmpdir(), "verif-"));
+  const dir = tempDir("verif-");
   try {
     const path = join(dir, "verifications.jsonl");
     const ledger = new VerificationLedger(path);

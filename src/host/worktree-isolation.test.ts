@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -24,6 +24,10 @@ import {
   settleForkWorktree,
   summariseForkUsage,
 } from "./worktree-isolation.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const execFileAsync = promisify(execFile);
 
@@ -72,7 +76,7 @@ async function initTempRepo(root: string): Promise<string> {
 }
 
 test("provisionForkWorktree isolates 2 concurrent execute forks, reports in-flight occupancy, and never deletes dirty or unmerged worktrees (INV-2605)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2605-wt-"));
+  const root = tempDir("inv2605-wt-");
   try {
     const repo = await initTempRepo(root);
     const box = localBoxAdapter(root);
@@ -149,7 +153,7 @@ test("provisionForkWorktree isolates 2 concurrent execute forks, reports in-flig
 });
 
 test("worktree removal failures are reported without dropping the disposable worktree", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2612-cleanup-refusal-"));
+  const root = tempDir("inv2612-cleanup-refusal-");
   try {
     const repo = await initTempRepo(root);
     const adapter = localBoxAdapter(root);
@@ -205,7 +209,7 @@ test("worktree removal failures are reported without dropping the disposable wor
 });
 
 test("a reloaded paused fork restores worktree metadata and applies the same preservation rules", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2612-reloaded-fork-"));
+  const root = tempDir("inv2612-reloaded-fork-");
   try {
     const repo = await initTempRepo(root);
     const adapter = localBoxAdapter(root);
@@ -273,7 +277,7 @@ test("a reloaded paused fork restores worktree metadata and applies the same pre
 
 test("blocked and partial forks resume across processes in the same cwd and preserve unmerged work", async () => {
   for (const pausedStatus of ["blocked", "partial"] as const) {
-    const root = mkdtempSync(join(tmpdir(), `inv2612-restart-${pausedStatus}-`));
+    const root = tempDir(`inv2612-restart-${pausedStatus}-`);
     try {
       const repo = await initTempRepo(root);
       const registry = new AgentRegistry(join(root, "agents"));
@@ -564,7 +568,7 @@ function streamClient(handler: (req: { model: string; tools?: Array<{ name: stri
 }
 
 test("blocked fork wakes parent with self-decision guidance and resumes the same session & worktree via Fork steer (INV-2605)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2605-resume-"));
+  const root = tempDir("inv2605-resume-");
   try {
     const repo = await initTempRepo(root);
     const registry = new AgentRegistry(join(root, "agents"));
@@ -709,7 +713,7 @@ test("blocked fork wakes parent with self-decision guidance and resumes the same
 });
 
 test("explore fork withholds bash and refuses its use without shell side effects (INV-2612)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2605-explore-"));
+  const root = tempDir("inv2605-explore-");
   try {
     const repo = await initTempRepo(root);
     const registry = new AgentRegistry(join(root, "agents"));

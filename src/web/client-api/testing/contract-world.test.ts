@@ -7,9 +7,8 @@
  */
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemsOf } from "../routes.ts";
 import { fakeBox, scriptedModel } from "../testing/fakes.ts";
@@ -18,6 +17,10 @@ import { deliverableIdOf } from "../deliverables.ts";
 import { ERRORS, OPERATIONS, SCHEMAS, SCOPE_NAMES, type ApiErrorCode, type Operation, type Schema } from "../schema.ts";
 import { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+
+import { tempDir, useTempDirCleanup } from "../../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 
 export const KEYS = [
@@ -62,7 +65,7 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   const { Principals } = await import("../../../host/principals.ts");
   const { McpTokenStore } = await import("../../mcp-tokens.ts");
   const { startWebServer } = await import("../../server.ts");
-  const home = mkdtempSync(join(tmpdir(), "client-api-contract-"));
+  const home = tempDir("client-api-contract-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   // The agents' model and sandbox, on loopback (testing/fakes.ts): a turn a message starts runs and ends, and a file has somewhere to go.

@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { WebError } from "./web.ts";
 import {
@@ -27,6 +26,10 @@ import {
   XResolversUnavailable,
   type XStatusRef,
 } from "./x-post.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const corpusDir = new URL("./fixtures/x-corpus/", import.meta.url);
 const corpusIds = [...new Set(readdirSync(corpusDir).map(name => name.split(".")[0]!))].sort();
@@ -226,7 +229,7 @@ function transportFrom(answers: Record<string, unknown | Error | { status: numbe
 
 test("FxTwitter is asked first, and the answer is kept on disk with matching hashes", async () => {
   const id = "2101146387736142138";
-  const dir = mkdtempSync(join(tmpdir(), "x-post-"));
+  const dir = tempDir("x-post-");
   try {
     const transport = transportFrom({ "https://fx.test/2/thread/": readJson(`${id}.fx2.json`) });
     const result = await fetchXPost(`https://x.com/shao__meng/status/${id}`, {

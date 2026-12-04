@@ -14,8 +14,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { conversationIdFor } from "../agents/registry.ts";
 import { ChannelManager, type InboundMessage as ChannelMessage } from "../channels/manager.ts";
@@ -28,6 +27,10 @@ import { StepLedger, TurnLedger } from "./resume.ts";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 async function settled(predicate: () => boolean, what: string, ms = 5_000): Promise<void> {
   const until = Date.now() + ms;
   while (!predicate()) {
@@ -37,7 +40,7 @@ async function settled(predicate: () => boolean, what: string, ms = 5_000): Prom
 }
 
 test("a goal keeps moving while another conversation's approval waits, and a continuation the wake gate refused starts by itself once the gate opens", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-goal-held-scenario-"));
+  const dir = tempDir("agentbox-goal-held-scenario-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const turns = new TurnLedger(join(dir, "turns.jsonl"));
   const steps = new StepLedger(join(dir, "steps.jsonl"));

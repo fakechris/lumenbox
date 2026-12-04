@@ -11,8 +11,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { writePause } from "../agents/pause.ts";
@@ -20,6 +19,10 @@ import { AgentPauses } from "./agent-pause.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import { runEpisode, type Script } from "./scenario.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 async function settled(done: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -35,7 +38,7 @@ for (const background of [false, true]) {
   for (const pausedWhen of ["before either fork starts", "in the middle of both forks"] as const) {
     const how = background ? "background forks" : "joined forks";
     test(`${how}, agent paused ${pausedWhen}: neither is reported while it is paused, and each reports once after the resume (INV-2639)`, async () => {
-      const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-pause-ep-"));
+      const dir = tempDir("agentbox-fork-pause-ep-");
       const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
       pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
       const midTurn = pausedWhen === "in the middle of both forks";

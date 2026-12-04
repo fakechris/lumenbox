@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { buildTools } from "./tools.ts";
 import { SEARCH_PROVIDERS } from "./web.ts";
 import { declaredTools, sideEffectOf, tierAsks, tierGateMode } from "./side-effects.ts";
 import { lookupPair } from "./tool-roster.ts";
 import { PolicyGate, type PolicyLimits } from "./policy.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** Every tool this installation can offer, with every optional one switched on. */
 function everyTool(): string[] {
@@ -75,7 +78,7 @@ test("the gate mode is shadow unless somebody says otherwise", () => {
 });
 
 function gate(tierGate: PolicyLimits["tierGate"], path?: string) {
-  const dir = path === undefined ? mkdtempSync(join(tmpdir(), "agentbox-tier-")) : undefined;
+  const dir = path === undefined ? tempDir("agentbox-tier-") : undefined;
   const file = path ?? join(dir!, "policy.jsonl");
   const made = new PolicyGate({
     path: file,

@@ -16,6 +16,10 @@ import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
 import type { Task } from "../host/tasks.ts";
 import { personWordLine } from "../host/person-word.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const inbound = (from: string, text: string, priority = false) => ({
   id: "m-test", fromId: `id-${from}`,
   fromName: from,
@@ -580,7 +584,7 @@ test("a long conversation is drawn from its newest entries, led by one line coun
 test("where the host recorded who said a message, that decides; the text's opening does not", async () => {
   const { HeardRecord } = await import("../agents/heard-record.ts");
   const { mkdtempSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "heard-"));
+  const dir = tempDir("heard-");
   try {
     const heard = new HeardRecord(dir), at = "2026-11-13T00:00:00.000Z";
     const message = (id: string, extra: Record<string, unknown>) => ({ id, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: at, ...extra }) as never;
@@ -625,7 +629,7 @@ test("where the host recorded who said a message, that decides; the text's openi
 test("where the host recorded what the agent said in a turn, that record decides what was said — for the page and for the chat's reply", async () => {
   const { HeardRecord } = await import("../agents/heard-record.ts"), { replyForMessage } = await import("../host/reply.ts");
   const { mkdtempSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "said-"));
+  const dir = tempDir("said-");
   try {
     const heard = new HeardRecord(dir), at = "t";
     heard.said("ada", "main", "turn-1", "Checking both.", "opening");

@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PolicyGate, type PolicyRequest } from "../host/policy.ts";
 import { answerApproval, answerFromChat, expireApproval } from "./approval-answer.ts";
@@ -9,9 +8,13 @@ import { consentsIn } from "./consent-in-thread.ts";
 import { withSent } from "./sent-in-thread.ts";
 import type { DisplayEntry } from "./transcript.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 // INV-2385: a consent card answered left a toast and nothing else, so "the step you approved earlier" could not be found.
 test("an answered or ended consent is one line in the conversation that asked it, by time, read from the gate's record", () => {
-  const dir = mkdtempSync(join(tmpdir(), "consent-lines-")), path = join(dir, "policy.jsonl");
+  const dir = tempDir("consent-lines-"), path = join(dir, "policy.jsonl");
   let clock = Date.parse("2026-11-29T10:00:00Z");
   const at = (minutes: number) => new Date(Date.parse("2026-11-29T10:00:00Z") + minutes * 60_000).toISOString();
   const gate = new PolicyGate({ path, now: () => new Date(clock), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: ["rm "] } });
@@ -62,7 +65,7 @@ test("an answered or ended consent is one line in the conversation that asked it
 });
 
 test("a request for a folder on this computer is never \"allowed\" from a phone or a chat — that would connect nothing; put aside, the agent is told (INV-2394)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "consent-folder-"));
+  const dir = tempDir("consent-folder-");
   try {
     const gate = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
     const told: string[] = [];

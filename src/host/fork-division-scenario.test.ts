@@ -7,8 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -20,6 +19,10 @@ import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const script: Script = ({ system, messages }) => {
   const results = JSON.stringify(messages).split('"tool_result"').length - 1;
@@ -36,7 +39,7 @@ const script: Script = ({ system, messages }) => {
 };
 
 test("two forks of one task, one done and one fenced: the task's division of work shows both, each with its whole chain", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-division-ep-"));
+  const dir = tempDir("agentbox-division-ep-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   tasks.create({ title: "Price check on Acme, then tell the team", requester: "p-chris", conversation: "main" });
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
@@ -85,7 +88,7 @@ test("two forks of one task, one done and one fenced: the task's division of wor
 });
 
 test("real stack: compound directive spawns structured background forks with verbatim context, mid-run steer, and upward consent bubbling (INV-2603)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-implicit-worker-ep-"));
+  const dir = tempDir("agentbox-implicit-worker-ep-");
   const { PolicyGate } = await import("./policy.ts");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
@@ -198,7 +201,7 @@ test("real stack: compound directive spawns structured background forks with ver
 });
 
 test("real stack forwards and replays a complete request beyond the former cap (INV-2616)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-long-handoff-"));
+  const dir = tempDir("agentbox-fork-long-handoff-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
   const attachmentPath = "/home/box/work/ios-acceptance.png";

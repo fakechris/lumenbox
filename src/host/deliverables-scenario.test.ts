@@ -5,10 +5,8 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -18,6 +16,10 @@ import { localizeScript } from "../web/page-locale.ts";
 const DELIVERABLES_JS = localizeScript(DELIVERABLES_JS_TEMPLATE, "en");
 import { runEpisode, type Script } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const REPORT = "# Q3 summary\n\nRevenue grew 12%; churn fell to 3%.\n";
 const PATH = "/home/box/work/reports/q3-summary.md";
@@ -35,7 +37,7 @@ const script: Script = ({ messages }) => {
 };
 
 test("an agent delivers the file its task was for; the card lists it and the download is the delivered bytes", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-deliver-ep-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-deliver-ep-"), "tasks.jsonl"));
   tasks.create({ title: "Write the Q3 summary", requester: "p-chris", conversation: "main" });
   const episode = await runEpisode({ team: [{ name: "Ada" }], says: ["Please do t1, the Q3 summary."], tasks, script });
   try {

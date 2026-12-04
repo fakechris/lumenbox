@@ -2,13 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { heldSection, PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function scratch() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-push-budget-"));
+  const dir = tempDir("agentbox-push-budget-");
   return { path: join(dir, "push-budget.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 const at = (day: number, hour: number) => () => new Date(2026, 10, day, hour, 0, 0);

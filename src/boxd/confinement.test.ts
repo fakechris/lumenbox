@@ -7,8 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { HostSandbox } from "../host/host-sandbox.ts";
@@ -19,8 +18,12 @@ import { AcpService } from "./acp-service.ts";
 import { JobService } from "./job-service.ts";
 import { runShell } from "./shell-service.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function machine() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "boxd-confinement-")));
+  const root = realpathSync(tempDir("boxd-confinement-"));
   const dirs = { home: join(root, "home"), work: join(root, "home", "work"), docs: join(root, "home", "docs"), vendor: join(root, "home", "work", "vendor"), outside: join(root, "home", "elsewhere"), tmp: join(root, "tmp") };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
   mkdirSync(join(dirs.home, ".ssh"), { recursive: true });

@@ -6,10 +6,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { auditTimeline, type TimelineNames } from "./audit-timeline.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PASSWORD = "payroll-password-value-123";
 const PRIVATE = "the salary table for March";
@@ -22,7 +25,7 @@ const NAMES: TimelineNames = {
 };
 
 function home(): string {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-audit-timeline-"));
+  const root = tempDir("agentbox-audit-timeline-");
   writeFileSync(join(root, "administration.jsonl"), line({ at: "2026-09-08T10:00:00Z", act: "people.role", by: "p-admin", role: "admin", person: "p-ann", before: "viewer", after: "driver", address: "10.0.0.5", door: "dingtalk" })
     + line({ at: "2026-09-08T11:00:00Z", act: "personal-box.keep", by: "p-admin", box: "box-bo" }));
   writeFileSync(join(root, "desktop-sessions.jsonl"), line({ at: "2026-09-08T12:00:00Z", event: "opened", stream: "s1", person: "p-admin", box: "box-ann", display: 1, agent: "a-ann", mode: "control", by: "session" })

@@ -9,12 +9,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { resetConfigEnvForTests } from "../config.ts";
 import { resolveProvider } from "../host/provider.ts";
 import { startWebServer } from "./server.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PORT = 7989;
 /** Whatever variable the MiniMax preset reads: the test needs it absent, whatever this machine exports. */
@@ -22,7 +25,7 @@ const MINIMAX_KEY = resolveProvider("minimax").keyEnv;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("a saved model is in force without a restart; a file that cannot be applied leaves the old one", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-switch-"));
+  const home = tempDir("agentbox-switch-");
   const saved = {
     home: process.env.AGENTBOX_HOME,
     model: process.env.AGENTBOX_MODEL,
@@ -166,7 +169,7 @@ test("a saved model is in force without a restart; a file that cannot be applied
 });
 
 test("a search key is saved under its provider's variable, applied live, and clearable", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-search-"));
+  const home = tempDir("agentbox-search-");
   const saved = {
     home: process.env.AGENTBOX_HOME,
     key: process.env.ANTHROPIC_API_KEY,

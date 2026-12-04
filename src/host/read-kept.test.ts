@@ -11,8 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -21,8 +20,12 @@ import { parseReadOutcome } from "./read-outcome.ts";
 import { keepToolResult } from "./results.ts";
 import { storableResult } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-readkept-"));
+  const root = tempDir("agentbox-readkept-");
   const registry = new AgentRegistry(join(root, "agents"));
   const nova = registry.create({ name: "Nova" });
   const ada = registry.create({ name: "Ada" });

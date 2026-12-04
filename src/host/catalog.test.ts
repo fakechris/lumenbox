@@ -7,8 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { catalogMembers } from "./catalog-install.ts";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
@@ -27,6 +26,10 @@ import {
   intersectTools,
   profilesFor,
 } from "./catalog.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("catalog experts are small, distinct, and standing identity", () => {
   assert.ok(CATALOG_EXPERTS.length >= 4 && CATALOG_EXPERTS.length <= 12);
@@ -105,7 +108,7 @@ test("the CreateAgent menu names every slug", () => {
 // Through the route the New agent dialog calls, not a copy of its loop: the copy passed while
 // the route forgot the team, and a crew landed under NO TEAM (INV-1680).
 test("installing a crew creates each member once, on the crew's team, with catalog tools", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-catalog-"));
+  const home = tempDir("agentbox-catalog-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

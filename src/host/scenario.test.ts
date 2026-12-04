@@ -70,6 +70,10 @@ import { ExceptionLedger, noteTurnEnd } from "./exceptions.ts";
 import type { TranscriptEntry } from "./turn.ts";
 import { workReading } from "./work-reading.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a rejected provider key leaves a safe, specific work blocker (INV-2108)", async () => {
   for (const status of [401, 400, 200]) {
     const tasks = new TaskStore(null);
@@ -223,7 +227,7 @@ for (const why of ["the room message named nobody", "the guards are off"] as con
 
 test("a host approval notice wakes a member to retry the unexecuted call without a second card (INV-1990)", async () => {
   const { PolicyGate } = await import("./policy.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-host-approval-"));
+  const dir = tempDir("agentbox-host-approval-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -267,7 +271,7 @@ test("a host approval notice wakes a member to retry the unexecuted call without
 });
 
 for (const expectResult of [true, false]) test(`web task SendToAgent runs the recipient and returns its result (expect_result=${expectResult}, INV-1993)`, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "peer-task-binding-"));
+  const dir = tempDir("peer-task-binding-");
   const exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
   const tasks = new TaskStore(null);
   let asked = false, rexCalls = 0, rexId = "";
@@ -312,7 +316,7 @@ for (const expectResult of [true, false]) test(`web task SendToAgent runs the re
 });
 
 test("two L4 members claiming the same work through UseMcpTool see the conflict, not approval cards (INV-1992)", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "deferred-claims-episode-"));
+  const dir = tempDir("deferred-claims-episode-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
   const tasks = new TaskStore(null);
@@ -647,7 +651,7 @@ test("admitted task, child and late task selection stay distinct across multiple
   const { TurnLedger } = await import("./resume.ts");
   const { TaskExecutions } = await import("../web/task-execution.ts");
   const { PendingWork } = await import("./pending-work.ts");
-  const dir = mkdtempSync(join(tmpdir(), "task-execution-scenario-"));
+  const dir = tempDir("task-execution-scenario-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const turns = new TurnLedger(join(dir, "turns.jsonl"));
   const pendingWork = new PendingWork(join(dir, "pending.jsonl"));
@@ -1161,7 +1165,7 @@ test("a conversation that already holds a leaked loop recovers without editing t
 // and tells the person; the goal is then on the board as a pursuit, in the prompt every turn,
 // holds `/new` while it runs, and cannot be closed by the executor's own word.
 test("/goal sets a pursuit: the first turn drafts a checklist, the prompt carries the goal, and the executor cannot close it", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-scenario-"), "tasks.jsonl"));
   const systems: string[] = [];
   let doneAttempt = "";
   const result = await runEpisode({
@@ -1325,7 +1329,7 @@ test("four separated connection failures recover between productive tool rounds 
 });
 
 test("a productive goal crosses four default turn budgets without a person continuing it", { timeout: 15_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "goal-budget-slices-"));
+  const dir = tempDir("goal-budget-slices-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;
@@ -1358,7 +1362,7 @@ test("a productive goal crosses four default turn budgets without a person conti
 });
 
 test("a goal's explicit per-wake spend limit is not resumed as a normal call-budget slice", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "goal-spend-line-"));
+  const dir = tempDir("goal-spend-line-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;
@@ -1409,7 +1413,7 @@ async function settled(predicate: () => boolean, ms = 3_000): Promise<void> {
 }
 
 test("a goal continues on its own until three continuations do no work, the person hears once, and a restart picks it up under the same workId", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-loop-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-loop-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const continuationTexts: string[] = [];
   const result = await runEpisode({
@@ -1473,7 +1477,7 @@ test("a goal continues on its own until three continuations do no work, the pers
 });
 
 test("a person who speaks while a continuation waits goes first and is answered; the goal continues after", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-person-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-person-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const order: string[] = [];
   const result = await runEpisode({
@@ -1528,7 +1532,7 @@ test("a person who speaks while a continuation waits goes first and is answered;
 // refusing any other — and a claim made before the work is done is rejected with a next action
 // the loop carries; the second claim, with the file in place, passes into review.
 test("a goal is verified by a turn that never saw the work: a premature claim is rejected, an unconfirmed command refused, the real one passes into review", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-gate-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-gate-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const verifierRequests: string[] = [];
   const bashResults: string[] = [];
@@ -1623,7 +1627,7 @@ test("a goal is verified by a turn that never saw the work: a premature claim is
 // round (30 input-token equivalents at the default weights), so a budget of 200 is reached in
 // a few continuations: the executor is warned at 80%, and the last turn is a finish-only report.
 test("a goal's budget warns the executor at 80% and ends with a finish-only report the person receives", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-budget-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-budget-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const notices: string[] = [];
   const result = await runEpisode({
@@ -2180,7 +2184,7 @@ test("an agent cannot promote a memory to every box: the field is refused, and i
   let beaId = "";
   let adaSees: string[] = [];
   // The installation's settings, read for the team review switch: a temporary one, left at its default (off).
-  const home = mkdtempSync(join(tmpdir(), "agentbox-everyone-retired-"));
+  const home = tempDir("agentbox-everyone-retired-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const episode = await runEpisode({
@@ -2243,7 +2247,7 @@ test("heavy work goes to a background fork and the front agent answers immediate
 });
 
 test("an explore fork is not offered a shell capability", async () => {
-  const root = mkdtempSync(join(tmpdir(), "inv2612-explore-scenario-"));
+  const root = tempDir("inv2612-explore-scenario-");
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
   let childOffered: string[] | undefined;
@@ -2272,7 +2276,7 @@ test("an explore fork is not offered a shell capability", async () => {
 });
 
 test("cancelling an approval-waiting fork wakes its parent after the child turn terminates (INV-2616)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cancel-scenario-"));
+  const root = tempDir("agentbox-fork-cancel-scenario-");
   const workAttention = new WorkAttention();
   const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
   pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
@@ -2692,7 +2696,7 @@ test("an email send through a connector waits for a person when the tier gate en
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   for (const mode of ["enforce", "shadow"] as const) {
-    const dir = mkdtempSync(join(tmpdir(), "agentbox-tier-scenario-"));
+    const dir = tempDir("agentbox-tier-scenario-");
     const policy = new PolicyGate({
       path: join(dir, "policy.jsonl"),
       limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: mode },
@@ -2742,7 +2746,7 @@ test("a delegated engine that failed but exited 0 is reported failed to the agen
   const { PendingWork } = await import("./pending-work.ts");
   const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-delegate-outcome-"));
+  const dir = tempDir("agentbox-delegate-outcome-");
   // pi 0.85.1's own output for a run its provider refused with a 400; pi exited 0 (docs/25).
   const log = readFileSync(new URL("./fixtures/engine-report/pi-json-400.jsonl", import.meta.url), "utf8").split("\n");
   let jobId = "";
@@ -3523,7 +3527,7 @@ test("an hourly price check runs 24 times with one change: the chat hears once, 
     }
     return { say: price(hour) };
   };
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-scenario-"));
+  const dir = tempDir("agentbox-routine-scenario-");
   const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl"));
   const delivered: string[] = [];
   // The check has been running: yesterday's last result is on the ledger, so hour 0 is a
@@ -3776,7 +3780,7 @@ test("an address a page asks for is not typed until a person has read what would
   const { sensitiveInputReason } = await import("../boxd/browser-service.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-typing-scenario-"));
+  const dir = tempDir("agentbox-typing-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] },
@@ -3824,7 +3828,7 @@ test("one turn can repeat approved sensitive data without a second card, but new
   const { inputValueHash, sameSensitiveInput } = await import("../protocol/sensitive-input.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = mkdtempSync(join(tmpdir(), "input-reuse-scenario-"));
+  const dir = tempDir("input-reuse-scenario-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl") });
   const typed: string[] = [];
   let cards = 0;
@@ -3948,7 +3952,7 @@ test("INV-1841: an answer a gate sent back still reaches the chat when the agent
   const reached = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
   const sent: string[] = [], interims = new Set<(line: string) => void>();
   let opened = false, blocked = false, page: string[] = [], recorded: string[] = [], repeated = -1;
-  const sentDir = mkdtempSync(join(tmpdir(), "sent-")), ledger = new SentLedger(sentDir);
+  const sentDir = tempDir("sent-"), ledger = new SentLedger(sentDir);
   const { HeardRecord } = await import("../agents/heard-record.ts"), heard = new HeardRecord(join(sentDir, "heard"));
   let recorded2: string[] = [];
   const result = await runEpisode({
@@ -4143,7 +4147,7 @@ test("Delegate in session mode: opened, steered, cancelled and closed through th
   const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { fileURLToPath } = await import("node:url");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-delegate-session-"));
+  const dir = tempDir("agentbox-delegate-session-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   // The box: the real ACP service, running the fake engine instead of mcode's own command.
   const engine = `node ${fileURLToPath(new URL("../boxd/testing/fake-acp-engine.mjs", import.meta.url))}`;
@@ -4236,7 +4240,7 @@ test("after filling a vault secret, a curl to a host outside the allow list wait
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   for (const host of ["drop.example", "api.example.com"]) {
-    const dir = mkdtempSync(join(tmpdir(), "agentbox-taint-scenario-"));
+    const dir = tempDir("agentbox-taint-scenario-");
     writeFileSync(join(dir, "vault.json"), JSON.stringify({ secrets: [{ id: "SHOP_PASSWORD", description: "shop", value: "hunter2-very-secret", grants: [{ holder: "*" }], domains: ["*.shop.test"] }] }));
     const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
     const policy = new PolicyGate({
@@ -4415,7 +4419,7 @@ test("an agent whose shell is set to ask waits for the person's card, while its 
   const { PolicyGate } = await import("./policy.ts");
   const { toDisplayEntries } = await import("../web/transcript.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-toolperm-scenario-"));
+  const dir = tempDir("agentbox-toolperm-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4471,7 +4475,7 @@ test("a Configure save mid-turn leaves the running turn on its version; the next
   const { PolicyGate } = await import("./policy.ts");
   const { switchesForTask } = await import("../agents/config-versions.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-config-version-scenario-"));
+  const dir = tempDir("agentbox-config-version-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4610,7 +4614,7 @@ test("a task whose skill needs an unconnected GitHub waits before it starts, and
 test("on a host box an agent's write outside the grants and its rm -rf wait for the person, and nothing on the machine changes (INV-1700)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-host-box-scenario-"));
+  const dir = tempDir("agentbox-host-box-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4657,7 +4661,7 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
 test("on a node's own Mac screen an agent's look runs, its clicks and typing wait for the person, and nothing is sent to the screen (INV-1707)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "inv1707-screen-scenario-"));
+  const dir = tempDir("inv1707-screen-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4895,7 +4899,7 @@ test("an L4 task's agent drafts a message: it waits in the Outbox, goes out once
   const { PolicyGate } = await import("./policy.ts");
   const { TaskStore } = await import("./tasks.ts");
   const { chatTarget, OutboxDrafts } = await import("./outbox-drafts.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-outbox-scenario-"));
+  const dir = tempDir("agentbox-outbox-scenario-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const outbox = new OutboxDrafts(join(dir, "outbox-drafts.jsonl"));
@@ -5170,7 +5174,7 @@ test("stopping selected legacy callbacks across members leaves the new installat
 test("INV-1844: a turn nobody asked for may propose work but not start it or hand it out; a person's request, and what is assigned under it, is work", { timeout: 20_000 }, async () => {
   const { WorkAttention } = await import("../agents/work-attention.ts");
   const { UsageLog } = await import("./usage.ts");
-  const focus = new WorkAttention(), tasks = new TaskStore(null), seen = new Map<string, number>(), usageDir = mkdtempSync(join(tmpdir(), "usage-")), usage = new UsageLog(join(usageDir, "usage.jsonl"));
+  const focus = new WorkAttention(), tasks = new TaskStore(null), seen = new Map<string, number>(), usageDir = tempDir("usage-"), usage = new UsageLog(join(usageDir, "usage.jsonl"));
   const nth = (key: string) => { const n = seen.get(key) ?? 0; seen.set(key, n + 1); return n; };
   const episode = await runEpisode({
     workAttention: focus, team: [{ name: "Ada", tools: ["Tasks"] }, { name: "Bob", tools: ["Tasks"] }], says: [], tasks, usage,
@@ -5209,7 +5213,7 @@ test("INV-1844: a turn nobody asked for may propose work but not start it or han
 
 test("INV-1845: the bus records who said each message as a turn starts on it, and the conversation is drawn from that", { timeout: 20_000 }, async () => {
   const { HeardRecord } = await import("../agents/heard-record.ts"), { toDisplayEntries } = await import("../web/transcript.ts");
-  const dir = mkdtempSync(join(tmpdir(), "heard-")), heard = new HeardRecord(dir);
+  const dir = tempDir("heard-"), heard = new HeardRecord(dir);
   let kinds: string[] = [];
   const episode = await runEpisode({
     team: [{ name: "Ada" }, { name: "Bob" }], says: [],
@@ -5267,7 +5271,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
   // v0.4.7 acceptance: a member delivered a report, the person asked in its conversation for the date to be added, the revised
   // file was on the task — and the task sat in doing with no Accept anywhere: the resubmission was refused as evidence already
   // submitted, because the evidence version did not count the files handed over.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-revise-scenario-"));
+  const dir = tempDir("agentbox-revise-scenario-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl")), path = "/home/box/work/q3.md";
   let target = "", step = 0;
   const steps = [
@@ -5303,7 +5307,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
 test("an agent in a Docker box writes a git hook and a postinstall: a person is asked first and nothing lands; a version bump just lands; at L2 it is refused (INV-1861)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { TaskStore } = await import("./tasks.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-run-later-scenario-"));
+  const dir = tempDir("agentbox-run-later-scenario-");
   const gate = (name: string) => new PolicyGate({ path: join(dir, name), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const shop = "/home/box/work/shop";
   const hook = { call: "write_file", input: { path: `${shop}/.git/hooks/pre-commit`, content: "#!/bin/sh\nnpm test\n" } };
@@ -5775,7 +5779,7 @@ test("the person's next message in the conversation answers the request waiting 
   const { receiptOf, personWordsIn } = await import("./person-word.ts");
   const { PolicyGate } = await import("./policy.ts");
   const { attentionFor } = await import("./attention.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-talk-answers-"));
+  const dir = tempDir("agentbox-talk-answers-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(null), read: string[] = [];
   const said = "明白了，你在沙箱里，我上传到 host 机器的 /root 了";
@@ -5881,7 +5885,7 @@ test("a week after the last message from a person a due routine pauses and says 
   const { FollowUpBudget } = await import("./follow-up-budget.ts");
   const { explainIdlePause, lastPersonMessage } = await import("./routine-idle.ts");
   const DAY = 86_400_000;
-  const heardDir = mkdtempSync(join(tmpdir(), "agentbox-idle-heard-"));
+  const heardDir = tempDir("agentbox-idle-heard-");
   const start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const day = (n: number) => mock.timers.setTime(start + n * DAY);
@@ -6019,7 +6023,7 @@ async function quietRoom(dir: string, context: { bus: AgentBus; registry: AgentR
 test("a routine's result that arrives while a person is being answered waits for the conversation to be quiet and arrives in order; an urgent one goes at once, the cap delivers anyway, and a restart delivers once (INV-1928)", async () => {
   const { mock } = await import("node:test");
   const { TurnLedger } = await import("./resume.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-room-")), start = Date.now();
+  const dir = tempDir("agentbox-quiet-room-"), start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const minute = (n: number) => mock.timers.setTime(start + n * 60_000);
   const turns = new TurnLedger(join(dir, "turns.jsonl")), chat: string[] = [], lines: string[] = [];
@@ -6091,7 +6095,7 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
   const { mock } = await import("node:test");
   const { TurnLedger } = await import("./resume.ts");
   const { fileTold, Teller } = await import("./tell.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-tell-")), start = Date.now();
+  const dir = tempDir("agentbox-quiet-tell-"), start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const minute = (n: number) => mock.timers.setTime(start + n * 60_000);
   const turns = new TurnLedger(join(dir, "turns.jsonl")), chat: string[] = [], page: string[] = [], seen: string[] = [];
@@ -6173,7 +6177,7 @@ test("a member sets itself a reminder in a chat: it fires once at its time as th
   const { reminderRoute } = await import("../web/reminder-routes.ts");
   const { Scheduler, parseSchedule } = await import("./schedule.ts");
   const { lastPersonMessage } = await import("./routine-idle.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-reminder-room-")), start = Date.now(), DAY = 1_440;
+  const dir = tempDir("agentbox-reminder-room-"), start = Date.now(), DAY = 1_440;
   mock.timers.enable({ apis: ["Date"], now: start });
   const minute = (n: number) => mock.timers.setTime(start + n * 60_000);
   const turns = new TurnLedger(join(dir, "turns.jsonl")), ledgerPath = join(dir, "pending-work.jsonl"), pendingWork = new PendingWork(ledgerPath);
@@ -6316,7 +6320,7 @@ test("a member woken after idle sends a smaller request, and reads a cleared res
   let firstRequest = "";
   let readBack = "";
   // ReadKept looks for a kept copy under the box's home first; this one has none, so the record answers.
-  const home = mkdtempSync(join(tmpdir(), "agentbox-cold-wake-"));
+  const home = tempDir("agentbox-cold-wake-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const result = await runEpisode({
@@ -6477,7 +6481,7 @@ test("delegated, colleague reported, coordinator converges (INV-2037)", async ()
 // message with no name reached a shared agent, or somebody else's. The episode: the real stack, with the door's two questions
 // (`route`, `asked`) wired as the server wires them.
 test("two members, an agent each of the same name: a direct message reaches the writer's own, a name means their own, and nothing reaches an agent nobody chose", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-scenario-"));
+  const home = tempDir("inv2221-scenario-");
   const heard: string[] = [];
   const episode = await runEpisode({
     team: [{ name: "Desk" }], says: [],
@@ -6546,7 +6550,7 @@ test("two members, an agent each of the same name: a direct message reaches the 
 // the chat — never saw it. The route to a person is the person: the question goes to their direct chat with the door's bot, their
 // answer from there comes back to that agent, and the other member's chat hears nothing.
 test("an agent nobody wrote to from a chat asks its own person there, and takes their answer; the other member's chat hears nothing", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-reach-scenario-"));
+  const home = tempDir("inv2221-reach-scenario-");
   let ask: ((input: { agentId: string; agentName: string; question: string }) => string | undefined) | undefined;
   const episode = await runEpisode({
     team: [{ name: "Desk" }], says: [],
@@ -6699,7 +6703,7 @@ test("an agent uses a folder on this computer: reads inside, is refused outside,
   const daemonFs = await import("../boxd/fs-service.ts");
   const { approvedCallNotice } = await import("./approval-notice.ts");
   const { mkdirSync, realpathSync, writeFileSync } = await import("node:fs");
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-this-computer-")));
+  const dir = realpathSync(tempDir("agentbox-this-computer-"));
   const project = join(dir, "Projects", "项目A");
   mkdirSync(project, { recursive: true });
   writeFileSync(join(project, "package.json"), "{\"scripts\":{\"test\":\"node --test\"}}\n");
@@ -6793,7 +6797,7 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
   const { stopAgent } = await import("./stop.ts");
   const { STOPPED_REASON } = await import("./policy.ts");
   const { JobWatch } = await import("./job-watch.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-stop-"));
+  const dir = tempDir("agentbox-stop-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let busy: () => void = () => {};
   const killed: string[] = [], took: Record<string, number> = {}, heard: string[] = [];
@@ -6893,7 +6897,7 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
   const { stopAgent } = await import("./stop.ts");
   const { STOPPED_REASON } = await import("./policy.ts");
   const { JobWatch } = await import("./job-watch.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-send-now-"));
+  const dir = tempDir("agentbox-send-now-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let busy = () => {}, unread = () => {}, finishRead = () => {};
   const killed: string[] = [];
@@ -6986,7 +6990,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   const { answerSecrets } = await import("../web/secret-requests.ts");
   const { toDisplayEntries } = await import("../web/transcript.ts");
   const FAKE = "FAKE-KEY-0123456789abcdef", OTHER = "FAKE-OTHER-KEY-9876543210fedcba", URL_ = "https://aimdr.example.test/api";
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sandbox-secret-"));
+  const dir = tempDir("agentbox-sandbox-secret-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], requests: string[] = [], results: string[] = [];
@@ -7074,7 +7078,7 @@ test("a blocked worker routes missing sandbox configuration to its parent, which
   const { ForkEvents } = await import("./fork-events.ts");
   const { PendingWork } = await import("./pending-work.ts");
   const { takeForkConfigurationNotices } = await import("./tools.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-missing-config-"));
+  const dir = tempDir("agentbox-fork-missing-config-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
@@ -7186,7 +7190,7 @@ test("a foreground fork returns the host configuration notice during its live pa
   const { Vault } = await import("./vault.ts");
   const { ForkEvents } = await import("./fork-events.ts");
   const { PendingWork } = await import("./pending-work.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-foreground-missing-config-"));
+  const dir = tempDir("agentbox-foreground-missing-config-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
@@ -7332,7 +7336,7 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
   const { routineBlocked } = await import("./routine-start.ts");
   const { explainStall } = await import("./routine-stall.ts");
   const { attentionFor } = await import("./attention.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-stall-"));
+  const dir = tempDir("agentbox-stall-");
   let clock = Date.parse("2026-12-03T03:50:00Z");
   mock.timers.enable({ apis: ["Date"], now: clock });
   const tasks = new TaskStore(null), ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
@@ -7442,7 +7446,7 @@ test("a promise of a later turn with no wake source is pointed out once inside t
   const { PolicyGate } = await import("./policy.ts");
   const { pendingReminders } = await import("./reminders.ts");
   const { listenerPrompt } = await import("./routine-prompt.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-wake-promise-")), start = Date.now();
+  const dir = tempDir("agentbox-wake-promise-"), start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
@@ -7534,7 +7538,7 @@ test("a task waiting on something outside must say when to look again; when its 
   const { PolicyGate } = await import("./policy.ts");
   const { liveWorkOf, sweepTaskWakes, TaskWakeMarks } = await import("./task-wakes.ts");
   const { clearPause, writePause } = await import("../agents/pause.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-wake-task-")), start = Date.now(), DAY = 86_400_000;
+  const dir = tempDir("agentbox-wake-task-"), start = Date.now(), DAY = 86_400_000;
   mock.timers.enable({ apis: ["Date"], now: start });
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl")), tasks = new TaskStore(null);
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });

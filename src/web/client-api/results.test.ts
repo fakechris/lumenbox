@@ -7,14 +7,17 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
 import { deliverableIdOf } from "./deliverables.ts";
 import { fakeBox } from "./testing/fakes.ts";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_PUBLIC_URL", "ANTHROPIC_API_KEY", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN"] as const;
 const REPORT = Buffer.from("The December issue, final.\n");
@@ -26,7 +29,7 @@ async function server(t: TestContext) {
   const { writeSnapshot, digestOf } = await import("../../host/task-deliverables.ts");
   const { AttachedBoxProvisioner } = await import("../../box/provisioner.ts");
   const { startWebServer } = await import("../server.ts");
-  const home = mkdtempSync(join(tmpdir(), "client-api-results-"));
+  const home = tempDir("client-api-results-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, { AGENTBOX_HOME: home, AGENTBOX_PUBLIC_URL: "https://box.example.test" });

@@ -4,8 +4,7 @@
  * exactly what a Company — honest or not — answers.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { clearDiscoveryCache } from "./discovery.ts";
@@ -13,6 +12,10 @@ import { PoppyRefused, poppyGetFollowing, poppyRequest, usePoppyTransport, type 
 import { PoppyManager } from "./manager.ts";
 import { clearAuthServerCache } from "./oauth.ts";
 import { dispatchPoppyTool } from "../poppy-tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 interface Call { url: string; method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }
 type Handler = (call: Call) => Response | Promise<Response>;
@@ -92,7 +95,7 @@ async function signIn(mgr: PoppyManager, domain: string, who: string): Promise<v
 beforeEach(() => {
   calls = [];
   routes = {};
-  home = mkdtempSync(join(tmpdir(), "poppy-protocol-"));
+  home = tempDir("poppy-protocol-");
   clearDiscoveryCache();
   clearAuthServerCache();
   usePoppyTransport(async (url: URL, init: PoppyRequest) => {

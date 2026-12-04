@@ -6,12 +6,15 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BoxCertificateRefused, BoxPins, boxFetch, connectToBox, originKey, resetBoxPins } from "./box-tls.ts";
 import { BoxClient } from "./client.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function certificate(dir: string, name: string): { key: Buffer; cert: Buffer } {
   const key = join(dir, `${name}.key`), cert = join(dir, `${name}.crt`);
@@ -33,7 +36,7 @@ async function box(t: TestContext, credentials: { key: Buffer; cert: Buffer }, p
 }
 
 test("a self-signed box is pinned on first use, matched after, and a different key is refused before the token is sent", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "box-tls-"));
+  const dir = tempDir("box-tls-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = dir; resetBoxPins();
   t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; resetBoxPins(); rmSync(dir, { recursive: true, force: true }); });
@@ -74,7 +77,7 @@ test("a self-signed box is pinned on first use, matched after, and a different k
 
 test("plain HTTP to a box is not touched: the network is what identifies it there", async () => {
   // boxFetch hands http:// to the global fetch, unchanged; nothing is pinned for it.
-  const dir = mkdtempSync(join(tmpdir(), "box-tls-http-"));
+  const dir = tempDir("box-tls-http-");
   try {
     const pins = new BoxPins(join(dir, "box-pins.json"), () => {});
     assert.equal(pins.check("http://127.0.0.1:1337", { authorized: true, getPeerCertificate: () => { throw new Error("not asked"); } } as never), "verified");
@@ -95,7 +98,7 @@ function authority(dir: string): { ca: Buffer; key: Buffer; cert: Buffer } {
 }
 
 test("a certificate an authority vouches for is verified and pins nothing; the same certificate without that authority is pinned", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "box-tls-ca-"));
+  const dir = tempDir("box-tls-ca-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const signed = authority(dir), pinsFile = join(dir, "box-pins.json"), logged: string[] = [];
   const said: string[] = [];

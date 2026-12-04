@@ -5,8 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -17,10 +16,14 @@ import { JUDGE_LEDGERS, provenanceOf } from "../host/judge-record.ts";
 import { outputDigestOf } from "../evals/corpus.ts";
 import { calibrationRoute } from "./calibration-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const TOKEN = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
 
 async function installation() {
-  const root = mkdtempSync(join(tmpdir(), "inv1773-routes-"));
+  const root = tempDir("inv1773-routes-");
   const registry = new AgentRegistry(join(root, "agents"));
   const ada = registry.create({ name: "Ada", boxId: registry.box.id }).id;
   const write = (ledger: keyof typeof JUDGE_LEDGERS) => (line: unknown) => appendLine(join(root, JUDGE_LEDGERS[ledger]), JSON.stringify(line));

@@ -11,13 +11,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GRANDFATHERED_TYPES, ensureChannelRecords, removeChannelRecord, roomDecision, upsertChannelRecord } from "./identity.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempPath(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-channel-identity-"));
+  const dir = tempDir("agentbox-channel-identity-");
   return { path: join(dir, "channels.json"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

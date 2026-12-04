@@ -1,7 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtempSync,rmSync} from "node:fs";
-import {tmpdir} from "node:os";
+import {rmSync} from "node:fs";
 import {join} from "node:path";
 import {AgentRegistry} from "../agents/registry.ts";
 import {Orchestrator} from "./orchestrator.ts";
@@ -12,10 +11,14 @@ import {AgentPauses} from "./agent-pause.ts";
 import {workControlFor,workControlRoute} from "../web/work-control-routes.ts";
 import {workBox} from "./work-executor.ts";
 import {fakeModel} from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 const user=(id:string)=>({id,fromId:"user",fromName:"Chris",principalId:"chris",text:"Install the package",priority:false,receivedAt:new Date().toISOString()});
 
 test("the real host revokes a task and its native waits before callbacks, retains other work, and rejects stale previews", async()=>{
-  const dir=mkdtempSync(join(tmpdir(),"work-control-host-")), previous=process.env.AGENTBOX_HOME;process.env.AGENTBOX_HOME=dir;
+  const dir=tempDir("work-control-host-"), previous=process.env.AGENTBOX_HOME;process.env.AGENTBOX_HOME=dir;
   try {
     const registry=new AgentRegistry(join(dir,"agents")), mia=registry.create({name:"Mia"}), zed=registry.create({name:"Zed"}), pendingWork=new PendingWork(join(dir,"pending-work.jsonl"));
     let calls=0;const tasks=new TaskStore(null), child=tasks.create({title:"Package subtask",requester:"chris",assigneeId:mia.id})!, rootTask=tasks.create({title:"Install package",requester:"chris",assigneeId:mia.id,blockedBy:[child.id]})!;

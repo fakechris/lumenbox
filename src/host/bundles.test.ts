@@ -9,13 +9,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BundleConflictError, BundleStore, narrowSkills, planMigration, unionBundles } from "./bundles.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempStore(): { store: BundleStore; path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-bundles-"));
+  const dir = tempDir("agentbox-bundles-");
   const path = join(dir, "bundles.json");
   return { store: new BundleStore(path), path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }

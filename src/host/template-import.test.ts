@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry, clampLine } from "../agents/registry.ts";
@@ -22,6 +21,10 @@ import { SkillProvenance } from "./skill-provenance.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { type BotTemplate, TEMPLATE_CUE, TEMPLATE_FORMAT, generaliseRoutine, recipeDirFor } from "./template.ts";
 import { reviewInputFor } from "./turn.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function message(content: Anthropic.ContentBlock[], stopReason: Anthropic.Message["stop_reason"] = "end_turn"): Anthropic.Message {
   return {
@@ -98,7 +101,7 @@ const TEMPLATE: BotTemplate = {
 };
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tpl-import-"));
+  const root = tempDir("agentbox-tpl-import-");
   process.env.AGENTBOX_HOME = root;
   // The suite runs without credentials; the fake model needs a provider profile to exist.
   process.env.ANTHROPIC_API_KEY = "test-key";

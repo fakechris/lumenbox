@@ -5,12 +5,15 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { conversationIdle } from "../agents/conversation-idle.ts";
 import { runEpisode, type Script } from "./scenario.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // ── 2026-12-03, two rules of routines that only a sentence held (INV-2654) ───────────────────
 //
@@ -31,7 +34,7 @@ test("an agent-written routine with no mode observes; one asked for ten nights r
   const { routinesOf } = await import("./routine-kinds.ts");
   const { parseSkillFile, skillFrom } = await import("./skills.ts");
   const { ExceptionLedger, noteRoutineEnded } = await import("./exceptions.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-end-"));
+  const dir = tempDir("agentbox-routine-end-");
   const HOUR = 3_600_000, start = Date.parse("2026-12-07T08:00:00Z");
   mock.timers.enable({ apis: ["Date"], now: start });
   const ran: string[] = [], toolResults: string[] = [], unexpected: string[] = [];

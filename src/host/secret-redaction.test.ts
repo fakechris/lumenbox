@@ -12,8 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { buildRedactor, currentRedactor, setRedactionSource } from "./secret-redaction.ts";
@@ -21,6 +20,10 @@ import { Vault, RETIRED_KEEP_MS } from "./vault.ts";
 import { createClient, withRedaction, type ProviderProfile } from "./provider.ts";
 import { keepToolResult } from "./results.ts";
 import { AgentRegistry } from "../agents/registry.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -87,7 +90,7 @@ test("the same history redacts to the same bytes twice, and an untouched one is 
 });
 
 async function withVault(run: (vault: Vault, dir: string) => void | Promise<void>): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "redact-vault-"));
+  const dir = tempDir("redact-vault-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "audit.jsonl"));
   try {
     await run(vault, dir);

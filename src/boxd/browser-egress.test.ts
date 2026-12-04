@@ -17,6 +17,10 @@ import { proxiedGet, ProxyRefused } from "../egress/proxied-get.ts";
 import { startEgressProxy } from "../egress/proxy.ts";
 import { startEgressRelay, type NetworkEvent } from "../egress/relay.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const PUBLIC = "93.184.216.34";
 
 /** A site on loopback: pages, redirects to wherever the test asks, a WebSocket upgrade, and the headers it was sent. */
@@ -304,7 +308,7 @@ test("the edition's default, as the host sends it: a personal installation opens
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { server, port } = await site();
-  const home = mkdtempSync(join(tmpdir(), "browser-default-"));
+  const home = tempDir("browser-default-");
   const dialled: string[] = [];
   const lookup = async (host: string) => {
     const found = ({ "nas.home": ["192.168.1.20"], "cgnat.example": ["100.64.3.3"], "meta.example": ["169.254.169.254"] } as Record<string, string[]>)[host];

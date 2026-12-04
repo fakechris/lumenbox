@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   FIVE_HOURS_MS,
@@ -25,6 +24,10 @@ import {
   type GeneralRemains,
 } from "./quota-window.ts";
 import { UsageLog } from "./usage.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const now = Date.parse("2026-11-04T12:00:00.000Z");
 
@@ -162,7 +165,7 @@ test("the pause line reads the ledger only when it is set, and then refuses at t
     assert.equal(quotaHoldError("MiniMax"), undefined);
     assert.equal(quotaLedgerReads(), before, "an unset line does not open the ledger");
 
-    const root = mkdtempSync(join(tmpdir(), "quota-"));
+    const root = tempDir("quota-");
     process.env.AGENTBOX_HOME = root;
     process.env.AGENTBOX_QUOTA_PAUSE_AT = "1";
     try {

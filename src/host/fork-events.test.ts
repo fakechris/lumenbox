@@ -1,17 +1,20 @@
 /** What a person sees of a fork (INV-1667): written as it happens, read back after a restart, grouped by parent and by task. */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 6, 9, minute));
 
 test("a fork's chain is written as it happens and read back whole by the next host; status follows the chain", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-events-"));
+  const dir = tempDir("agentbox-fork-events-");
   try {
     const path = join(dir, "fork-events.jsonl");
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
@@ -67,7 +70,7 @@ test("a child that reports anything but done is stuck, with its word; one still 
 });
 
 test("structured handoff contract fields, waiting/resumed transitions, steering, and cancellation persist across reload (INV-2603)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-events-v2-"));
+  const dir = tempDir("agentbox-fork-events-v2-");
   try {
     const path = join(dir, "fork-events.jsonl");
     const forks = new ForkEvents(path);
@@ -128,7 +131,7 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
 });
 
 test("managed worktree recovery metadata survives fork-event compaction", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-events-worktree-"));
+  const dir = tempDir("agentbox-fork-events-worktree-");
   try {
     const path = join(dir, "fork-events.jsonl");
     const forks = new ForkEvents(path);

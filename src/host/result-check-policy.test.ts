@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ResultChecks, checkGoal, type ResultCheckPolicy } from "./result-check-policy.ts";
 import { runResultCheck } from "./result-check-runner.ts";
@@ -12,11 +11,15 @@ import type { ProviderProfile } from "./provider.ts";
 import { auditToolAllowed } from "./audit-context.ts";
 import { resultCheckRoute } from "../web/result-check-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 export const MODEL_CHECK: ResultCheckPolicy = { mode: "model", reason: "Independently confirm the installed artifact", acceptance: "The approved skill is installed", paths: ["/work/skills/import/SKILL.md"], reviewers: 1, maxRounds: 2, maxDispatches: 2, maxCalls: 3, maxMs: 60_000, maxCost: 1 };
 const profile = { model: "test", contextWindow: 1000, maxTokens: 100 } as ProviderProfile;
 const rates = () => ({ test: { inputPerM: 1, outputPerM: 2 } });
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "result-check-")), path = join(dir, "checks.jsonl"), tasks = new TaskStore(null);
+  const dir = tempDir("result-check-"), path = join(dir, "checks.jsonl"), tasks = new TaskStore(null);
   const created = tasks.create({ title: "Install the skill", requester: "person", assigneeId: "worker", reviewerId: "reviewer", contract: { acceptance: "The approved skill is installed" } })!;
   const task = tasks.deliveryCommand(created.id, "submit", "worker", { evidence: ["/work/skills/import/SKILL.md: installed"] })!.task;
   let now = Date.now(); const checks = new ResultChecks(path, () => now, rates);

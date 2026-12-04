@@ -13,8 +13,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentBus } from "../agents/bus.ts";
@@ -23,6 +22,10 @@ import { BoxError } from "../box/client.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { runEpisode, type ScriptedReply } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const COUNT = 70;
 const id = (n: number): string => String(n).padStart(2, "0");
@@ -73,7 +76,7 @@ interface Faults { resets?: number[]; lostAck?: number }
 const LOST_CONTACT = "/fs/write lost contact with the box: socket hang up. The outcome is unknown — check its effect or reconcile by operation ID before retrying.";
 
 async function run(faults: Faults) {
-  const dir = mkdtempSync(join(tmpdir(), "long-work-"));
+  const dir = tempDir("long-work-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const writes = new Map<string, number>();
   let files: Map<string, string> | undefined;

@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { checkUpload, dialogAnswer, portForDisplay } from "./browser-service.ts";
 
@@ -48,7 +47,7 @@ test("a file may only be uploaded from somewhere it was meant to be sent from", 
   // /tmp is one of the roots, so this exercises the real allowed path rather than a stub.
   // Resolved, because macOS hands back /var/folders/... and /tmp is a symlink — the
   // check resolves paths before judging them, so the root it is given must be resolved too.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lumen-upload-")));
+  const root = realpathSync(tempDir("lumen-upload-"));
   const roots = [root];
   try {
     const ordinary = join(root, "report.pdf");
@@ -404,6 +403,10 @@ test("the person's details going into a third-party page are asked about, naming
 });
 
 import { SECRET_FIELD_DESCRIPTION, secretFillNote } from "./browser-service.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** A minimal element for the page-side reader: tag, type, attributes, and the form it belongs to. */
 function element(tagName: string, type: string, attributes: Record<string, string> = {}, extra: Record<string, unknown> = {}) {

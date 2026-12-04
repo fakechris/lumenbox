@@ -2,13 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { JobService } from "./job-service.ts";
 import { JobLimitError, jobLimitsFrom } from "./job-limits.ts";
 import { logLimitsFrom } from "./log-retention.ts";
 import { diskRefusal, outputLimitsFrom, outputRefusal, type DiskSpace } from "./job-output-guard.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -26,7 +29,7 @@ test("the waterline is the larger of 512 MiB and 5% of the volume; the quota is 
 });
 
 function service(output: { outputBytes: number }, space: () => DiskSpace | undefined = () => ({ free: 100 * GB, total: 200 * GB })) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-job-output-"));
+  const dir = tempDir("agentbox-job-output-");
   const jobs = new JobService(dir, jobLimitsFrom({}), logLimitsFrom({}), { ...outputLimitsFrom({}), outputBytes: output.outputBytes, checkEvery: 64 * 1024 }, space);
   const start = (command: string) => jobs.start({ command, nice: 0, scrubbedEnv: process.env });
   const cleanup = async () => {

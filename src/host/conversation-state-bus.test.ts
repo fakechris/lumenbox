@@ -6,15 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { activityOfInbound, ConversationState, rowMarker } from "./conversation-state.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("A messages the person → unread 1; A waits on an approval → blocked with the reason; the person opens A → unread 0, still blocked; the person refuses → clear; B messages A → nothing", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-convstate-bus-"));
+  const root = tempDir("agentbox-convstate-bus-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });

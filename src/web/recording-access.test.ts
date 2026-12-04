@@ -9,12 +9,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Principals } from "../host/principals.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
 
@@ -29,7 +32,7 @@ async function fakeBoxd(name: string): Promise<{ server: Server; url: string }> 
 }
 
 test("a recording is fetched from the named member's box, and refused to a non-member", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-recording-access-"));
+  const home = tempDir("agentbox-recording-access-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const boxes = [await fakeBoxd("one"), await fakeBoxd("two")];

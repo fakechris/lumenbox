@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { statSync } from "node:fs";
 import {
@@ -25,9 +24,13 @@ import {
 } from "./config.ts";
 import { resolveProvider } from "./host/provider.ts";
 
+import { tempDir, useTempDirCleanup } from "./testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** Each test gets its own home, so none of them sees another's config. */
 function withHome(contents?: string): { warnings: string[] } {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-config-"));
+  const home = tempDir("agentbox-config-");
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_CONFIG;
   if (contents !== undefined) writeFileSync(join(home, "config.json"), contents, "utf8");

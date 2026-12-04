@@ -19,14 +19,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempRegistry(): { registry: AgentRegistry; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-races-"));
+  const root = tempDir("agentbox-races-");
   return {
     registry: new AgentRegistry(root),
     cleanup: () => rmSync(root, { recursive: true, force: true }),

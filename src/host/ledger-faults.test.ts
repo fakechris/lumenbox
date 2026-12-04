@@ -1,12 +1,15 @@
 /** Seeded fault schedules over the existing ledgers, not a second runtime scheduler. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { PendingWork, type SweepDeps } from "./pending-work.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { StepLedger } from "./resume.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function schedule(seed: number): string[] {
   const windows = ["refuse-delivery", "throw-before-delivery", "crash-after-delivery", "settled"];
@@ -24,7 +27,7 @@ test("fixed seed gives a reproducible fault order", () => {
 });
 
 test("dispatch refuses to proceed when its step checkpoint cannot be stored", () => {
-  const root = mkdtempSync(join(tmpdir(), "step-write-fault-"));
+  const root = tempDir("step-write-fault-");
   try {
     assert.throws(() => new StepLedger(root).pending("turn-1", "call-1", "bash"), /EISDIR/);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -32,7 +35,7 @@ test("dispatch refuses to proceed when its step checkpoint cannot be stored", ()
 
 for (const seed of [884, 42, 1, 65535]) {
   test(`seed ${seed}: parent delivery must precede settlement across each crash window`, async () => {
-    const root = mkdtempSync(join(tmpdir(), "ledger-faults-"));
+    const root = tempDir("ledger-faults-");
     try {
       for (const point of schedule(seed)) {
         const path = join(root, `${point}-work.jsonl`);
@@ -71,7 +74,7 @@ for (const seed of [884, 42, 1, 65535]) {
 }
 
 test("cancellation is terminal: a delayed delegation result cannot revive or overwrite it", () => {
-  const root = mkdtempSync(join(tmpdir(), "ledger-cancel-"));
+  const root = tempDir("ledger-cancel-");
   try {
     const path = join(root, "work.jsonl");
     const ledger = new PendingWork(path);

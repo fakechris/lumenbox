@@ -4,12 +4,15 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { canonicalHost, isTailnetAddress, parseEnvelope, safeFileName, sameHost, validAgentName } from "./tailmsg-envelope.ts";
 import { decideWake, inQuietHours, WakeCounters } from "./tailmsg-wake.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SELF = "dev-server.example.ts.net";
 const letter = (over: Record<string, unknown> = {}) => ({ v: 1, id: "9f2c4e1ab07d33c5", from: "bot-box.example.ts.net", to: SELF, ts: "2026-10-08T14:00:00Z", text: "hello", ...over });
@@ -63,7 +66,7 @@ test("the envelope: the spec's fields, nothing else, each checked the way the sp
 });
 
 test("the wake level only goes down: ceiling, quiet hours, rate per sender and agent, unknown agent; the rate survives a restart", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tailmsg-wake-"));
+  const dir = tempDir("tailmsg-wake-");
   try {
     const path = join(dir, "wake-counters.json");
     const counters = new WakeCounters(path);

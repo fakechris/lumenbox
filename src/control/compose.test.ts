@@ -9,12 +9,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BoxConfig, BoxStatus, ContainerState } from "../box/docker.ts";
 import { SqliteControlStore } from "./store.ts";
 import { ComposeAllocator, containerNameFor, type ContainerManager } from "./compose.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 interface Call {
   containerName: string;
@@ -89,7 +92,7 @@ function fakeEngine(existing: Record<string, ContainerState> = {}) {
 }
 
 function fixture(existing?: Record<string, ContainerState>, extra: { gatewayIdentityKey?: string } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-compose-"));
+  const dir = tempDir("agentbox-compose-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const engine = fakeEngine(existing);
   const removed: string[] = [];
@@ -245,7 +248,7 @@ test("stopping keeps the container and the volumes; destroying takes all three",
 });
 
 test("a volume that cannot be removed is loud, not swallowed", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-compose-"));
+  const dir = tempDir("agentbox-compose-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   try {
     const engine = fakeEngine();
@@ -365,7 +368,7 @@ test("reconcile calls a vanished container gone, and a failed lookup nothing", a
 });
 
 test("a Docker engine that is down does not condemn every box", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-compose-"));
+  const dir = tempDir("agentbox-compose-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   try {
     const engine = fakeEngine();

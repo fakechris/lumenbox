@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { sha256 } from "./fetched.ts";
 import {
@@ -24,8 +23,12 @@ import {
   type RoutineDeliveryDeps,
 } from "./routine-resolve.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): { path: string; cleanup: () => void } {
-  const path = mkdtempSync(join(tmpdir(), "agentbox-routine-resolve-"));
+  const path = tempDir("agentbox-routine-resolve-");
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }
 

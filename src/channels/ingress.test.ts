@@ -11,10 +11,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, appendFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Ingress, catchUpFloor, ingressPath } from "./ingress.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const arrival = (id: string, over: Partial<Parameters<Ingress["arrived"]>[0]> = {}) => ({
   id,
@@ -28,7 +31,7 @@ const arrival = (id: string, over: Partial<Parameters<Ingress["arrived"]>[0]> = 
 });
 
 test("the three ways nothing comes back are told apart", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-ingress-"));
+  const home = tempDir("lumen-ingress-");
   try {
     const ledger = new Ingress(ingressPath(home));
     ledger.arrived(arrival("m1"));
@@ -54,7 +57,7 @@ test("the three ways nothing comes back are told apart", () => {
 });
 
 test("what arrived survives the process that recorded it", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-ingress-"));
+  const home = tempDir("lumen-ingress-");
   try {
     const path = ingressPath(home);
     new Ingress(path).arrived(arrival("m1", { kind: "post", chars: 900 }));
@@ -74,7 +77,7 @@ test("what arrived survives the process that recorded it", () => {
 });
 
 test("the ledger is a queue of open questions, not a history", () => {
-  const home = mkdtempSync(join(tmpdir(), "lumen-ingress-"));
+  const home = tempDir("lumen-ingress-");
   try {
     const path = ingressPath(home);
     const ledger = new Ingress(path);

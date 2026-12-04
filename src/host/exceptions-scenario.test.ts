@@ -8,14 +8,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BoxClient } from "../box/client.ts";
 import { exceptionRetryDeps, exceptionRoute } from "../web/exception-routes.ts";
 import { ExceptionLedger, noteJobEnd } from "./exceptions.ts";
 import { JobWatch, type JobWatchBox } from "./job-watch.ts";
 import { runEpisode, type ScriptContext, type ScriptedReply } from "./scenario.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const BUILD = "npm run build";
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -29,7 +32,7 @@ function lastIs(messages: ScriptContext["messages"]): "person" | "job-ended" | "
 }
 
 test("a job that fails twice is one entry counting 2; a person's Retry runs it again and resolves it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-exceptions-scenario-"));
+  const dir = tempDir("agentbox-exceptions-scenario-");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
   let wakes = 0;
   let started = 0;

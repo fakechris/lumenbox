@@ -12,9 +12,12 @@ import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, type Viewer } from "./decisions.ts";
 import { Principals } from "../host/principals.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function harness() {
   const working = new Set<string>();
@@ -60,7 +63,7 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   const { facts, state } = harness();
   const drafts: Draft[] = [], tasks: Task[] = [], held: { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[] = [];
   const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [], stalled: ExceptionEntry[] = [];
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-agent-facts-"));
+  const dir = tempDir("agentbox-agent-facts-");
   const roster = new Principals(join(dir, "principals.json"));
   roster.save([{ id: "ann", name: "Ann", role: "driver", identities: ["feishu:ou_ann"] }, { id: "bea", name: "Bea", role: "driver", identities: [] }]);
   const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => stalled, routinesHeld: async () => held,

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { VerificationReports, type VerificationReport } from "../host/verification-report.ts";
 import { REPORT_PAGE_JS, reportTimeline, verificationPageHtml } from "./verification-page.ts";
 import { verificationRoute } from "./verification-routes.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const REPORT: VerificationReport = {
   id: "vr-1a2b3c4d", agentId: "a-ada", agentName: "Ada", conversation: "main", title: "Export to CSV", version: "abc1234", state: "finished",
@@ -64,7 +66,7 @@ test("clicking an assertion plays the recording from just before it was checked,
 });
 
 test("the report's routes refuse a caller who may not see the member, and serve the video from its box", async () => {
-  const reports = new VerificationReports(join(mkdtempSync(join(tmpdir(), "agentbox-vr-")), "verification-reports"));
+  const reports = new VerificationReports(join(tempDir("agentbox-vr-"), "verification-reports"));
   reports.save(REPORT);
   const proxied: string[] = [];
   let allowed = true;

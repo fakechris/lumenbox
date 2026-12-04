@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
@@ -15,10 +14,14 @@ import { Inbox } from "./inbox.ts";
 import { clearPause, writePause } from "./pause.ts";
 import { notReadYet } from "./not-read-yet.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function world() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-unread-"));
+  const root = tempDir("agentbox-unread-");
   const registry = new AgentRegistry(root), ada = registry.create({ name: "Ada" });
   const gates: (() => void)[] = [], events: BusEvent[] = [];
   const runner = async (_agent: unknown, _inbound: readonly InboundMessage[]) => { await new Promise<void>(resolve => gates.push(resolve)); };

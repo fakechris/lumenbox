@@ -8,13 +8,16 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   DESKTOP_IDLE_MS, DesktopStreams, DesktopTickets, InputWatch, TICKET_TTL_MS, grantedMode, pageAddressWith, ticketIn, withReopenNotice, withoutTicket,
   type DesktopSessionRecord,
 } from "./desktop-streams.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** A WebSocket frame as a browser sends one: binary, masked. */
 function masked(payload: Buffer): Buffer {
@@ -247,7 +250,7 @@ async function installation(t: TestContext, env: Partial<Record<(typeof KEYS)[nu
   const { Principals } = await import("../host/principals.ts");
   const { BOXD_PROTOCOL } = await import("../protocol/index.ts");
   const { startWebServer } = await import("./server.ts");
-  const home = mkdtempSync(join(tmpdir(), "desktop-streams-"));
+  const home = tempDir("desktop-streams-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, env, { AGENTBOX_HOME: home });
@@ -437,7 +440,7 @@ test("through the control plane's gateway: the tenant's page is sent to itself w
   const { SqliteControlStore } = await import("../control/store.ts");
   const { StaticAllocator } = await import("../control/allocator.ts");
   const { Gateway, PasswordListIdentity } = await import("../control/gateway.ts");
-  const dir = mkdtempSync(join(tmpdir(), "desktop-streams-gateway-"));
+  const dir = tempDir("desktop-streams-gateway-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const gateway = new Gateway({
     store, allocator: new StaticAllocator(store, { boxdUrl: "http://127.0.0.1:1", uiUrl: box.base, tokens: { box: "unused", ui: "t0k" } }),

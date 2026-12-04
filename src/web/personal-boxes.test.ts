@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { startWebServer } from "./server.ts";
@@ -16,11 +15,15 @@ import { KubeBoxes } from "../control/kube-box.ts";
 import { staticDecision } from "../control/policy.ts";
 import { fakeKubeApi } from "../control/testing/fake-kube.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 // These requests carry identity the way the hosted gateway sends it, so this file runs as a box behind one (INV-1543).
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
 
 test("INV-2040/2041/2049: Kubernetes uses cluster status, never the shared Docker provisioner", async (t) => {
-  const home = mkdtempSync(join(tmpdir(), "kube-personal-http-"));
+  const home = tempDir("kube-personal-http-");
   t.mock.method(console, "error", () => {});
   const env = { AGENTBOX_HOME: home, AGENTBOX_BOX_BACKEND: "kubernetes", AGENTBOX_K8S_NAMESPACE: "org-test" };
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
@@ -168,7 +171,7 @@ test("INV-2040/2041/2049: Kubernetes uses cluster status, never the shared Docke
 });
 
 test("member provisioning uses canonical owner, rejects injected host options, enforces quota and hides other members' boxes", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-http-"));
+  const home = tempDir("personal-http-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -362,7 +365,7 @@ test("member provisioning uses canonical owner, rejects injected host options, e
 });
 
 test("Computers inventories personal Kubernetes boxes and member removal keeps, transfers or deletes their resources explicitly", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-lifecycle-http-"));
+  const home = tempDir("personal-lifecycle-http-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

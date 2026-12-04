@@ -2,11 +2,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { mineSessionFailures, replayable, renderSessionFailures } from "./session-failures.ts";
 import { improveAgent, type ImproveDeps } from "./improve.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const at = (minute: number) => `2026-11-03T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const person = (text: string, minute: number) => ({ role: "user", text, at: at(minute) });
@@ -59,7 +62,7 @@ test("the worst are picked one per kind first, and the report says how many of e
 });
 
 test("improve --from-sessions replays the worst beside the usual scenarios, judges them against what went wrong, and keeps failures as evals", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-improve-sessions-"));
+  const dir = tempDir("agentbox-improve-sessions-");
   try {
     const asked: string[] = [];
     const deps: ImproveDeps = {

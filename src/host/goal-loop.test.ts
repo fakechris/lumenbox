@@ -1,19 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { ModelRetries } from "./model-retries.ts";
 import { TaskStore } from "./tasks.ts";
 import { newPursuit, type GoalMarker } from "./goal-mode.ts";
 import { ANTI_SPIN_LIMIT, CONTINUATION_DELAY_MS, GoalLoop, HELD_NOTICE_MS, HELD_RECHECK_MAX_MS, HELD_RECHECK_MS, MAX_CONTINUATION_RETRIES, RETRY_BACKOFF_MS, STALL_LIMIT, isWorkingTool, type GoalLoopDeps } from "./goal-loop.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /**
  * A harness around the loop: a fake bus that records wakes, a clock that only moves when the
  * test moves it, timers that fire when the test says so, and a chat that keeps what it was told.
  */
 function harness(over: Partial<GoalLoopDeps> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-goal-loop-"));
+  const dir = tempDir("agentbox-goal-loop-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let nowMs = Date.parse("2026-09-27T09:00:00Z");
   const timers: { fn: () => void; at: number; ms: number; cancelled: boolean }[] = [];
@@ -410,7 +413,7 @@ test("each continuation leaves one experiment on the ledger; two rounds repeatin
 
 
 test("a failed request's durable cost hold still limits Goal after restart and executor handoff", () => {
-  const dir = mkdtempSync(join(tmpdir(), "goal-recovery-cost-"));
+  const dir = tempDir("goal-recovery-cost-");
   const h = harness({ modelRecoveryRoot: dir });
   try {
     new ModelRetries(dir, "w-1").holdCost(1000);

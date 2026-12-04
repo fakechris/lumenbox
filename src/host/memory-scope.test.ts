@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -23,8 +22,12 @@ import { fakeModel } from "./testing/fake-model.ts";
 import { dispatchTool } from "./tools.ts";
 import { runTurn } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-scope-"));
+  const root = tempDir("agentbox-memory-scope-");
   const registry = new AgentRegistry(root);
   const sales = registry.attachBox({
     id: "box-sales", name: "sales", kind: "attached", displayFloor: 10, workDir: "/home/box/work",

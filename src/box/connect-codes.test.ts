@@ -6,13 +6,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ConnectCodeStore, installationPrefix } from "./connect-codes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a code is redeemed once, expires, refuses another installation's, and is never on disk or in a list", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-connect-"));
+  const dir = tempDir("agentbox-connect-");
   try {
     const clock = { now: Date.parse("2026-09-14T10:00:00Z") };
     const store = new ConnectCodeStore(join(dir, "connect.json"), "box_0123456789abcdef", () => new Date(clock.now));
@@ -39,7 +42,7 @@ test("a code is redeemed once, expires, refuses another installation's, and is n
 });
 
 test("a registration issues a runner credential; reconnects are the same box until revoked, and revocation is said", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-connect-"));
+  const dir = tempDir("agentbox-connect-");
   try {
     const store = new ConnectCodeStore(join(dir, "connect.json"), "box_0123456789abcdef");
     const runner = store.register({ boxId: "box_lab2", name: "lab-2", version: "0.2.1" });
@@ -69,7 +72,7 @@ test("a registration issues a runner credential; reconnects are the same box unt
 });
 
 test("a node credential is issued once per enrolment, hashed, replaced by the next enrolment, and refused with every box of the node once the node is revoked (INV-1697)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-connect-node-"));
+  const dir = tempDir("agentbox-connect-node-");
   try {
     const store = new ConnectCodeStore(join(dir, "connect.json"), "box_0123456789abcdef");
     const first = store.enrolNode({ name: "mac-studio", by: "p-ana" });

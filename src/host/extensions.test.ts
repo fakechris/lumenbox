@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Extensions } from "./extensions.ts";
 import { McpManager } from "./mcp.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function dir(): { root: string; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-ext-"));
+  const root = tempDir("agentbox-ext-");
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 

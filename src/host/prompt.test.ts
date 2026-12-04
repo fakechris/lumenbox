@@ -11,8 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -29,6 +28,10 @@ import {
   emptySectionFaults,
   STABLE_SECTIONS,
 } from "./prompt.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // ── the guidance that decides which tool an agent reaches for ──────────────────────────
 
@@ -163,7 +166,7 @@ test("a teammate's message says what authority it carries, which is none", () =>
 });
 
 test("deliverSystem notices carry host provenance rather than teammate authority", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-host-wake-"));
+  const home = tempDir("agentbox-host-wake-");
   const registry = new AgentRegistry(home);
   const agent = registry.create({ name: "Ada", boxId: registry.box.id });
   const wakes: string[] = [];
@@ -751,7 +754,7 @@ test("a background lane gets the unattended conduct; a person's turn does not, a
 });
 
 test("a team's override of a built-in part is what the prompt says, and only that part (INV-1465)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-prompt-override-"));
+  const dir = tempDir("agentbox-prompt-override-");
   const previous = process.env.AGENTBOX_PROMPT_OVERRIDES;
   process.env.AGENTBOX_PROMPT_OVERRIDES = dir;
   try {

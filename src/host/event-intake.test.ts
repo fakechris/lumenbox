@@ -5,8 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AgentBus } from "../agents/bus.ts";
@@ -14,6 +13,10 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { EventIntake, type EventIntakeDeps, type ForkSeen, urgencyOf } from "./event-intake.ts";
 import { forkTag } from "./pending-work.ts";
 import { routineConversation } from "./routine-session.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 interface World {
   active: Set<string>;
@@ -79,7 +82,7 @@ test("what an urgent event may cut off: a routine's run and a fork whose parent 
 });
 
 test("the bus stops only what was selected, and never a turn a person opened whatever was selected; what it stopped stays cut off until the urgent work is over", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-supersede-"));
+  const root = tempDir("agentbox-supersede-");
   try {
     const registry = new AgentRegistry(root), nova = registry.create({ name: "Nova" });
     const aborted: string[] = [], started = new Set<string>();
@@ -195,7 +198,7 @@ test("a result the agent carried to the chat by its own hand is not said a secon
 });
 
 test("the ledger is what a new process reads: an event, where its answer goes and what is still owed for it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-events-"));
+  const dir = tempDir("agentbox-events-");
   try {
     const path = join(dir, "events.jsonl"), first = intakeOver(path);
     await first.intake.answer({ agentId: "nova", subject: "compile the Q3 numbers", conversation: "feishu-oc_ops/topic-9", replyTo: "feishu:oc_ops/topic-9", messageId: "m1" }, async () => {

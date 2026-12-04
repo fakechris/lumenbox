@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { STARTER_TEAM } from "../host/orchestrator.ts";
@@ -17,8 +16,12 @@ import { toolAllowed } from "../host/scopes.ts";
 import { buildTools, dispatchTool } from "../host/tools.ts";
 import { AGENT_MESSAGE_MAX_LENGTH, AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempRegistry(): { registry: AgentRegistry; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-test-"));
+  const root = tempDir("agentbox-test-");
   return {
     registry: new AgentRegistry(root),
     cleanup: () => rmSync(root, { recursive: true, force: true }),
@@ -132,7 +135,7 @@ test("registry resolves by id or by unique name", () => {
 });
 
 test("registry memory and transcript persist across instances", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-test-"));
+  const root = tempDir("agentbox-test-");
   try {
     const first = new AgentRegistry(root);
     const agent = first.create({ name: "Ada" });
@@ -468,7 +471,7 @@ test("the starter team differs in what it touches, not in adjectives", () => {
 });
 
 test("shared memory is sharded by writer, and a shard cannot claim to be another", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-shared-"));
+  const dir = tempDir("agentbox-shared-");
   try {
     const registry = new AgentRegistry(dir);
     const ada = registry.create({ name: "Ada" });
@@ -504,7 +507,7 @@ test("shared memory is sharded by writer, and a shard cannot claim to be another
 });
 
 test("what an agent taught the team survives that agent's directory going away", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-shared-"));
+  const dir = tempDir("agentbox-shared-");
   try {
     const registry = new AgentRegistry(dir);
     const rex = registry.create({ name: "Rex" });
@@ -525,7 +528,7 @@ test("what an agent taught the team survives that agent's directory going away",
 });
 
 test("the shared-memory directory is not mistaken for an agent", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-shared-"));
+  const dir = tempDir("agentbox-shared-");
   try {
     const registry = new AgentRegistry(dir);
     const ada = registry.create({ name: "Ada" });
@@ -897,7 +900,7 @@ test("the desktop tool is offered only in the main conversation", () => {
 test("a conversation is labelled by what the person first said", () => {
   // The picker showed raw flattened chatKeys, and finding "the thread about the report"
   // meant clicking through them one by one.
-  const root = mkdtempSync(join(tmpdir(), "agentbox-firstline-"));
+  const root = tempDir("agentbox-firstline-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });
@@ -929,7 +932,7 @@ test("a conversation is labelled by what the person first said", () => {
 });
 
 test("AGENTBOX_DISPLAY_FLOOR controls the starting display slot for agents", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-floor-"));
+  const root = tempDir("agentbox-floor-");
   const prevEnv = process.env.AGENTBOX_DISPLAY_FLOOR;
   try {
     process.env.AGENTBOX_DISPLAY_FLOOR = "2";
@@ -949,7 +952,7 @@ test("AGENTBOX_DISPLAY_FLOOR controls the starting display slot for agents", () 
 });
 
 test("what a room said is kept beside the conversation, bounded, and read back oldest first", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-heard-"));
+  const root = tempDir("agentbox-heard-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
@@ -966,7 +969,7 @@ test("what a room said is kept beside the conversation, bounded, and read back o
 });
 
 test("the same message to the same teammate within minutes is refused as a repeat", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-dupe-"));
+  const root = tempDir("agentbox-dupe-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });

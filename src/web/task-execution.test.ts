@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TurnLedger } from "../host/resume.ts";
 import { archivePathFor } from "../host/jsonl.ts";
 import type { ExecutionStepRecord } from "../host/execution-records.ts";
 import { TaskExecutions, ExecutionReset, type ExecutionAccess } from "./task-execution.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const access: ExecutionAccess = { task: id => id === "task-A", agent: id => id === "agent", box: id => id === "original-box" };
 function fixture(count = 1) {
-  const dir = mkdtempSync(join(tmpdir(), "task-execution-"));
+  const dir = tempDir("task-execution-");
   const path = join(dir, "turns.jsonl"), turns = new TurnLedger(path);
   const entries: unknown[] = [];
   const scope = { id: "turn", executionId: "invocation", attempt: 1, workId: "work",

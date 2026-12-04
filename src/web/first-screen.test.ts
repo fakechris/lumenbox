@@ -6,8 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { type Destination, drawFirstScreen, type Fake, fakeEl, pageFunctions, texts } from "./testing/first-screen-page.ts";
@@ -24,10 +23,14 @@ import { SETTINGS_PANES } from "./settings-registry.ts";
 import { firstScreen } from "./first-screen.ts";
 import { tr } from "../i18n/messages.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
 
 function home(t: { after(fn: () => void): void }, env: Record<string, string | undefined>): string {
-  const dir = mkdtempSync(join(tmpdir(), "first-screen-"));
+  const dir = tempDir("first-screen-");
   const all = { AGENTBOX_HOME: dir, AGENTBOX_BOX_BACKEND: undefined, AGENTBOX_K8S_NAMESPACE: undefined, AGENTBOX_BOX_REGION: undefined, ...env };
   const previous = Object.fromEntries(Object.keys(all).map(key => [key, process.env[key]]));
   for (const [key, value] of Object.entries(all)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
