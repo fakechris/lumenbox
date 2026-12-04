@@ -6,14 +6,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { startWebServer } from "./server.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { BoxProvisioner } from "../box/provisioner.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { catalogMembers } from "../host/catalog-install.ts";
 import { recipeDirFor } from "../host/template.ts";
+import { HostSandbox } from "../host/host-sandbox.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -94,10 +95,34 @@ test("catalog install rejects a later member's unowned recipe before creating an
   });
 });
 
-test("with the connector's server configured, the same create says nothing is missing", async () => {
-  await served({ mcpServers: { crm: { command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] } } }, async post => {
+/**
+ * The connector's server here: a shell that starts another below it, which writes a rising number to `beat` for as
+ * long as it lives (a minute at most). Shells, not node: under a loaded suite two more node starts take seconds.
+ */
+const twoProcessServer = (beat: string): string[] =>
+  ["-c", `sh -c 'n=0; while [ $n -lt 1200 ]; do n=$((n+1)); echo $n > "$0"; sleep 0.05; done' "$0" & wait`, beat];
+const beatOf = (beat: string): string => existsSync(beat) ? readFileSync(beat, "utf8") : "";
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+test("with the connector's server configured, the same create says nothing is missing; closing the server ends the connector's server and what it started", async () => {
+  // The connector's server writes here, not in the installation's home: that directory is removed at close.
+  const beat = join(realpathSync(tempDir("template-waiting-beat-")), "beat");
+  // Under the host sandbox where this machine has one, as an installation runs it; bare where it has none.
+  const sandbox = new HostSandbox().unavailableReason() === undefined ? {} : { sandbox: "off" };
+  await served({ mcpServers: { crm: { command: "/bin/sh", args: twoProcessServer(beat), allowWrite: [dirname(beat)], ...sandbox } } }, async post => {
     const made = await post("/api/templates/stamp", { catalogSlug: "sales-desk" });
     assert.ok(made.created.length > 0);
     assert.deepEqual(made.waiting.map(row => [row.connectors, row.routines]), made.created.map(() => [[], []]));
+    // Started by the create, in the background; the bound is most of this test's own limit, not an expectation.
+    for (let waited = 0; beatOf(beat) === "" && waited < 20_000; waited += 50) await pause(50);
+    assert.notEqual(beatOf(beat), "", "20 s after the create, the connector's server and the program it starts are not running");
   });
+  // Closed. The server is given half a second to end by itself; what it started ends with it (INV-2626).
+  let still = true;
+  for (let waited = 0; still && waited < 5_000; waited += 300) {
+    const before = beatOf(beat);
+    await pause(300);
+    still = beatOf(beat) !== before;
+  }
+  assert.equal(still, false, "five seconds after the server closed, a program the connector's server started is still running");
 });
