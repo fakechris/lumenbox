@@ -249,7 +249,7 @@ test("every fork is recorded before its message is queued, admitted with its inb
 
 test("background forks are bounded per agent, across calls: one more than the limit is refused and nothing is started (INV-2644)", async () => {
   const { context, seen, releaseSlow, cleanup } = harness();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-fork-cap-"));
+  const root = tempDir("agentbox-fork-cap-");
   try {
     const { PendingWork } = await import("./pending-work.ts");
     const { MAX_BACKGROUND_FORKS } = await import("./fork-tool.ts");
