@@ -71,12 +71,15 @@ test("a Docker box gets byte for byte what it always got: the image's homes, the
   // The skills directory every host-side reader and writer uses (INV-1719), and mcode's run, which links nothing here.
   // And the other image paths the host names (INV-1737): templates, day packages, and text written for the image, unchanged.
   const imageText = "put it under /home/box/work and say the path; /home/box/work/x.md";
-  for (const box of [undefined, { kind: "docker" as const }, { kind: "attached" as const, workDir: "/somewhere/else" }, { kind: "host" as const, workDir: "/w/$(x)" }]) {
+  for (const box of [undefined, { kind: "docker" as const }, { kind: "attached" as const }, { kind: "host" as const, workDir: "/w/$(x)" }]) {
     assert.equal(skillsDir(box), "/home/box/work/skills");
     assert.equal(templatesDir(box), "/home/box/work/templates");
     assert.equal(digestDir(box), "/home/box/work/digest");
     assert.equal(inBox(imageText, box), imageText);
   }
+  // A docker or attached box reporting a custom AGENTBOX_WORK_DIR honors it (INV-2723).
+  assert.equal(skillsDir({ kind: "attached", workDir: "/workspace" }), "/workspace/skills");
+  assert.equal(inBox(imageText, { kind: "docker", workDir: "/workspace" }), "put it under /workspace and say the path; /workspace/x.md");
   assert.equal(SKILLS_DIR, "/home/box/work/skills");
   const mcode = presetNamed("mcode")!;
   assert.equal(mcode.run("'x'", "m", undefined, DOCKER_BOX_PATHS), mcode.run("'x'", "m"));

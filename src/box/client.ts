@@ -136,9 +136,13 @@ export class BoxClient {
   private async post<T>(
     path: string,
     body: unknown,
-    timeoutMs = this.timeoutMs
+    timeoutMs = this.timeoutMs,
+    signal?: AbortSignal
   ): Promise<T> {
     const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     this.watch.asked?.();
     try {
@@ -213,6 +217,7 @@ export class BoxClient {
       throw failure;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -425,10 +430,10 @@ export class BoxClient {
   }
 
   /** Waits for a job to finish, for a line to appear, or for the time to run out. */
-  waitForJob(request: JobWaitRequest): Promise<JobWaitResult> {
+  waitForJob(request: JobWaitRequest, signal?: AbortSignal): Promise<JobWaitResult> {
     // The HTTP timeout has to outlast the wait the box is doing, or the request dies
     // before the answer it is waiting for exists.
-    return this.post<JobWaitResult>("/jobs/wait", request, (request.timeout_ms ?? 60_000) + 15_000);
+    return this.post<JobWaitResult>("/jobs/wait", request, (request.timeout_ms ?? 60_000) + 15_000, signal);
   }
 
   killJob(jobId: string): Promise<JobStatus> {

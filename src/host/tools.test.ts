@@ -1272,7 +1272,8 @@ test("the tool list names the box's own work directory on a host box, and is the
   const image = JSON.stringify(tools);
   assert.ok(image.includes("detail in a file under /home/box/work and point at it"), "SetPlan, as written for the image");
   assert.equal(toolsInBox(tools, { kind: "docker" }), tools);
-  assert.equal(toolsInBox(tools, { kind: "attached", workDir: "/elsewhere" }), tools);
+  assert.equal(toolsInBox(tools, { kind: "attached" }), tools);
+  assert.ok(JSON.stringify(toolsInBox(tools, { kind: "attached", workDir: "/workspace" })).includes("The file's absolute path, under /workspace/."), "attached box custom workDir (INV-2723)");
   const work = "/Users/ada/lumenbox";
   const host = JSON.stringify(toolsInBox(tools, { kind: "host", workDir: work }));
   assert.doesNotMatch(host, /\/home\/box\/work/);

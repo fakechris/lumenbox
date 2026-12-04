@@ -305,7 +305,10 @@ export class Orchestrator {
   private readonly boxClients = new Map<string, BoxClient>(); private readonly boxConnectionErrors = new Map<string, string>();
   private readonly boxIdentityObservations = new Map<string, NonNullable<BoxClient["identity"]>>();
   private readonly desktopResources = new Map<string, DesktopResources>();
-  private readonly resolutions = new Map<string, ResolutionConfig | undefined>(); private readonly boxEngines = new Map<string, readonly string[] | undefined>(); // what each image carries (INV-2359)
+  private readonly resolutions = new Map<string, ResolutionConfig | undefined>();
+  private readonly boxEngines = new Map<string, readonly string[] | undefined>();
+  private readonly boxWorkDirs = new Map<string, string>();
+  private closed = false;
   private readonly boxAccesses = new Map<string, BoxClass>();
   /** One skills directory per box; the prompt shows an agent its own box's. */
   private readonly skillCaches = new Map<string, SkillCache>();
@@ -357,7 +360,7 @@ export class Orchestrator {
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); bumped on every (re)connect
   readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.isActive(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
-  readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = new JobWatch({ observed: (job,end) => { if (end.exit_code !== undefined || end.interrupted) this.pendingWork?.commit((this.pendingWork?.open() ?? []).filter(row => row.kind === "command" && row.child === job.jobId && row.workId === job.work?.id).map(row => ({id:row.id,how:"unknown" as const,why:"Process exit observed; business result not verified"}))); }, isCancelled: id => !!this.bus.workAttention?.cancelled(id), started: job => { if (job.work) this.bus.workAttention?.hold(job.work, job.jobId); }, released: job => { if (job.work) this.bus.workAttention?.release(job.work, job.jobId); }, box: this.boxClient.bind(this), ledger: () => this.pendingWork, log: line => console.error(`[jobs] ${line}`), ended: (job, end) => noteJobEnd(this.exceptions, job, end), wake: (agentId, conversation, text, work) => this.prompt(agentId, text, undefined, { conversation, work, steerable: false, lane: "background", synthetic: true, origin: "host:jobs" }).then(() => undefined), generation: agentId => this.generations.current(this.registry.boxOf(agentId).id) });
+  readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = new JobWatch({ observed: (job,end) => { if (end.exit_code !== undefined || end.interrupted) this.pendingWork?.commit((this.pendingWork?.open() ?? []).filter(row => row.kind === "command" && row.child === job.jobId && row.workId === job.work?.id).map(row => ({id:row.id,how:"unknown" as const,why:"Process exit observed; business result not verified"}))); }, isCancelled: id => !!this.bus.workAttention?.cancelled(id), started: job => { if (job.work) this.bus.workAttention?.hold(job.work, job.jobId); }, released: job => { if (job.work) this.bus.workAttention?.release(job.work, job.jobId); }, box: this.boxClient.bind(this), ledger: () => this.pendingWork, log: line => console.error(`[jobs] ${line}`), ended: (job, end) => noteJobEnd(this.exceptions, job, end), wake: (agentId, conversation, text, work) => this.wakeJob(agentId, conversation, text, work), generation: agentId => this.generations.current(this.registry.boxOf(agentId).id) });
   /**
    * Agents whose current turn is installing a template, by the template's id (docs/29 §5.3).
    * Set around the setup prompt and cleared after it, never by the agent.
@@ -1095,7 +1098,7 @@ export class Orchestrator {
         this.box = client;
         this.boxClients.set(own, client);
         this.resolution = health.resolution;
-        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesCarried(health.contract));
+        this.resolutions.set(own, health.resolution); this.boxEngines.set(own, enginesCarried(health.contract)); if (health.work_dir) this.boxWorkDirs.set(own, health.work_dir);
         this.boxAccess = classifyBox(provisioner.boxName, loadConfig(), this.registry.box.name);
         this.boxAccesses.set(own, this.boxAccess);
         // Connecting again may be a different box — updated, recreated, restarted; nothing it had is guaranteed, and a remembered desktop is the one that never appears.
@@ -1152,7 +1155,7 @@ export class Orchestrator {
       const health = await client.health();
       this.boxClients.set(entry.id, client); this.boxConnected(entry.id);
       this.attachedHealthy.add(entry.id);
-      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesCarried(health.contract));
+      this.resolutions.set(entry.id, health.resolution); this.boxEngines.set(entry.id, enginesCarried(health.contract)); if (health.work_dir) this.boxWorkDirs.set(entry.id, health.work_dir);
       this.boxAccesses.set(entry.id, classifyBox(provisioner.boxName, loadConfig(), entry.name));
       this.forgetDesktopsOf(entry.id);
       const size = health.resolution ? `${health.resolution.display.width}x${health.resolution.display.height}` : "no display";
@@ -1466,7 +1469,9 @@ export class Orchestrator {
 
   /** The record of an agent's box, for paths and labels. */
   boxEntryOf(agentId: string): BoxEntry {
-    return this.registry.boxOf(agentId);
+    const entry = this.registry.boxOf(agentId);
+    const detected = this.boxWorkDirs.get(entry.id);
+    return detected !== undefined ? { ...entry, workDir: detected } : entry;
   }
 
   /** A connected box by id, for per-box housekeeping (seeding, files). */
@@ -1897,7 +1902,9 @@ export class Orchestrator {
         // never a gate on it, and it logs its own failure.
         void this.rememberer.flush(agentId, conversationId, entries as HistoryEntry[]).catch(() => {});
       },
-      boxKind: this.boxEntryOf(agent.id).kind, boxWorkDir: this.boxEntryOf(agent.id).workDir, boxEngines: this.boxEngines.get(this.boxEntryOf(agent.id).id),
+      boxKind: this.boxEntryOf(agent.id).kind,
+      boxWorkDir: this.boxEntryOf(agent.id).workDir,
+      boxEngines: this.boxEngines.get(this.boxEntryOf(agent.id).id),
       // The same cheap profile the summariser and the note-taker use: choosing memories is the least interesting work here.
       selectMemory: prompt => this.askCheaply(agent, prompt),
       unheldPromise: (agentId, conversation, said) => noteUnheldPromise(this.exceptions, agentId, conversation, said),
@@ -2615,6 +2622,25 @@ export class Orchestrator {
    * it spends four model calls before the user has said anything, which is not a cost to impose by
    * default.
    */
+  private wakeJob(agentId: string, conversation: string, text: string, work?: import("../agents/work-attention.ts").WorkStamp): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    return this.prompt(agentId, text, undefined, { conversation, work, steerable: false, lane: "background", synthetic: true, origin: "host:jobs" }).then(() => undefined);
+  }
+
+  /** Waits up to `timeoutMs` for configured MCP servers to finish tools/list (INV-2720). */
+  async waitMcpReady(timeoutMs?: number): Promise<void> {
+    await this.mcp.waitReady(timeoutMs);
+  }
+
+  /** Stops background watches and MCP children so one-shot callers can exit cleanly (INV-2722). */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.jobWatch.stop();
+    this.mcp.stop();
+    this.scheduler.stop();
+  }
+
   ensureDefaultAgent(): AgentRecord | undefined {
     return this.options.starterTeam === false ? undefined : this.registry.list()[0] ?? seedStarterTeam(this.registry, true)[0];
   }

@@ -143,7 +143,7 @@ export type BoxPlace = { kind?: "docker" | "attached" | "host" | undefined; work
  * with; one whose work directory cannot be used keeps the image's, as `skillsDir` explains.
  */
 export function workDir(box: BoxPlace): string {
-  const work = box?.kind === "host" ? hostWork(box.workDir) : undefined;
+  const work = hostWork(box?.workDir);
   return work ?? DOCKER_WORK;
 }
 

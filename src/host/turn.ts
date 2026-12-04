@@ -2026,14 +2026,10 @@ ${outcome.text}`;
     turnId,
   } satisfies TranscriptEntry, conversation);
 
-  // The tools other people wrote, narrowed by the same allowlist as ours: an MCP tool
-  // is an ordinary tool once it arrives, including in what an agent's profile and its
-  // scope are allowed to withhold.
-  // Which servers this agent's box carries (INV-439): named in its bundles, or all.
+  // MCP tools narrowed by box bundles + effective allowlist (INV-439, INV-2720).
   const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers;
-  const allowedMcp = (deps.templateSetup !== undefined ? [] : (deps.mcp?.toolsFor(boxServers) ?? [])).filter(
-    tool => toolAllowed(effectiveTools, tool.name)
-  );
+  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (deps.mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name));
+  const allowedMcp = currentAllowedMcp();
   // Past a certain number they stop being a list and start being a document every turn pays
   // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
   // built-ins live (INV-1341). Offered whenever either kind is behind it.
@@ -3413,7 +3409,7 @@ ${outcome.text}`;
             ...(deps.delegateSessions !== undefined ? { delegateSessions: deps.delegateSessions } : {}),
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
-            allowedMcpTools: allowedMcp.map(tool => tool.name),
+            allowedMcpTools: () => currentAllowedMcp().map(tool => tool.name),
             deferredTools: deferred,
             ...(deps.templateSetup !== undefined ? { templateSetup: deps.templateSetup } : {}),
             ...(deps.templates !== undefined ? { templates: deps.templates } : {}),

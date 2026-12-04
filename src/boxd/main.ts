@@ -98,7 +98,7 @@ import { AcpOpenError, AcpService } from "./acp-service.ts";
 import { JobService } from "./job-service.ts"; import { JobLimitError, jobLimitsFrom } from "./job-limits.ts"; import { logLimitsFrom } from "./log-retention.ts"; import { diskSpace, outputLimitsFrom } from "./job-output-guard.ts";
 import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./browser-service.ts";
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
-import { currentRoots, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
+import { currentRoots, DOWNLOAD_ROOT, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
 import { headlessRefusal } from "./headless.ts"; import { ConfinementRefused, confinementFor } from "./confinement.ts"; import { nativeScreenFor } from "./native-screen.ts";
 import { XWatchdogService } from "./xwatchdog-service.ts"; import { uploadPart } from "./upload-part.ts";
 import { DesktopOperations } from "./desktop-operations.ts";
@@ -213,9 +213,7 @@ async function handleHealth(): Promise<HealthResult> {
   // container health check must not hang while Xvfb starts.
   const running = displays.list();
   const primary = running.find(entry => entry.index === defaultDisplayIndex);
-  // The default desktop's resolution, even before anyone has registered it here: after a
-  // restart the desktop is up and an agent's, and "no display" would be a claim about this
-  // process's bookkeeping presented as a fact about the screen.
+  // Default desktop resolution even before registration: after a restart the desktop is up.
   let resolution = primary?.resolution;
   if (resolution === undefined && !HEADLESS) {
     try {
@@ -230,7 +228,7 @@ async function handleHealth(): Promise<HealthResult> {
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
     protocol: BOXD_PROTOCOL,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),
-    display,
+    display, work_dir: DOWNLOAD_ROOT,
     ...(HEADLESS ? { headless: true, confinement: confinement?.state() ?? { active: false, reason: "no confinement" } } : {}),
     ...(currentRoots().restricted ? { repositories: currentRoots().list() } : {}),
     resolution,
