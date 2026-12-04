@@ -125,6 +125,20 @@ test("every configuration is told where it stops and asks, with a screen or with
   }
 });
 
+test("what a result tells you is said to every configuration: it holds for every tool, not only the desktop's (INV-2655)", () => {
+  // A connector write, a shell command and a fetch come back unknown, clipped or refused exactly as a click does. The
+  // rule that an unknown write is not repeated was in the computer section, so an agent with no screen never read it.
+  const agent = { id: "a", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never;
+  for (const [name, configuration] of Object.entries({ "no vision": { hasBox: true, vision: false }, "no box": { hasBox: false } })) {
+    const { stable } = buildSystemPromptParts({ agent, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", ...configuration });
+    for (const verdict of ["ok", "failed", "refused", "unknown"]) assert.ok(stable.includes(`**${verdict}**`), `${name}: the verdict ${verdict} is named`);
+    assert.match(stable, /Unknown is never success/, name);
+    assert.match(stable, /never\s+repeat a write/, `${name}: an unknown write is looked at, not sent again`);
+    assert.match(stable, /A read that is not `full` is not\s+a check/, `${name}: a clipped read is not a verification`);
+    assert.match(stable, /quotation marks only when it is the source's own wording/, `${name}: a quote is the source's words`);
+  }
+});
+
 test("the prompt says how to hand a file to a person", () => {
   const prompt = buildSystemPrompt({
     agent: { id: "a", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never,
