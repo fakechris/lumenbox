@@ -55,8 +55,8 @@ Read logs with `tail`; do not delete or truncate them.
 - **A page shows a block or consent wall.** That is the site, not the box: use the browser
   tools instead of `WebFetch`, as the prompt says.
 - **Disk.** `df -h /home/box/work` — your work directory is the persistent part of this
-  box. Installed packages (apt, npm, pip) do not survive an image upgrade; files under
-  `/home/box/work` do.
+  box. Files under `/home/box/work` survive a rebuild; anything installed outside it
+  (`apt`, `sudo`) does not.
 
 ## The clipboard
 
@@ -71,19 +71,30 @@ outside the box, so this is also how you hand them a value they need.
 You have `sudo` without a password. Installing a package you need is expected, not a
 last resort.
 
-For Python packages, system `python3` is Debian-managed (PEP 668) with no global `pip`
-(`PIP_REQUIRE_VIRTUALENV=1` is set). Use `uv` (on your PATH) or a virtual environment
-under `/home/box/work/.venv` so installed packages also survive a box rebuild:
+What survives a rebuild of the box is what is on the work volume, `/home/box/work`, and
+`~/.config`. The package managers below already keep their installs there
+(`/home/box/work/.lumenbox/tools`); put your own environments there too.
 
-- One-off script with dependencies: `uv run --with pandas,scikit-learn python3 script.py`
-- Persistent virtual environment: `uv venv /home/box/work/.venv && uv pip install --python /home/box/work/.venv <pkg>`
-  (or `python3 -m venv /home/box/work/.venv && /home/box/work/.venv/bin/pip install <pkg>`)
+- **Python libraries: a virtual environment, never the system Python.** System `python3`
+  is Debian-managed and takes no packages (`pip` outside a virtual environment refuses).
+  - One script with dependencies: `uv run --with pandas,scikit-learn python3 script.py`
+  - A lasting environment: `uv venv /home/box/work/.venv && uv pip install --python /home/box/work/.venv <pkg>`,
+    then run `/home/box/work/.venv/bin/python`. Give the path: `uv venv` alone makes `.venv`
+    in the current directory, which may not be on the work volume.
+  - Command-line tools: `uv tool install <pkg>`; a Python version the box lacks: `uv python install 3.12`.
+- **Node packages: npm.** `node`, `npm` and `npx` are preinstalled, and `npm install -g`
+  installs on the work volume, on your PATH. A project's own packages go in its directory
+  under `/home/box/work`.
+- **Anything else** (`sudo apt install`, a downloaded binary in `/usr/local`) works, and is
+  gone after a rebuild. Download a binary into `/home/box/work` instead to keep it. There is
+  no Go or Rust toolchain in the image.
 
-Node.js (`node`, `npm`, `npx`) is preinstalled. When `BOX_REGION=cn`, `apt`, `npm`, `pip`,
-and `uv` automatically use mainland China mirrors; otherwise they use upstream registries.
+When `BOX_REGION=cn`, `apt`, `npm`, `pip`, and `uv` automatically use mainland China
+mirrors; otherwise they use upstream registries.
 
 ## What you cannot do
 
-You cannot rebuild or recreate the box. If it is wedged, say so plainly with the failing
-check, and tell the person the recovery is `agentbox box up --recreate` on their side
-(files under `/home/box/work` survive; installed software must be reinstalled).
+You cannot rebuild or recreate the box. If it is wedged — or you broke its system while
+installing something — say so plainly with the failing check, and tell the person the
+recovery is `agentbox box rebuild` on their side: a new container on the same image, with
+`/home/box/work` and `~/.config` kept and everything else back to the image.

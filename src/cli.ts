@@ -18,7 +18,7 @@ import { BundleStore, planMigration } from "./host/bundles.ts";
 import { ScopeStore } from "./host/scopes.ts";
 import { attachedBox, tokenOf } from "./box/boxes.ts";
 import { boxPins } from "./box/box-tls.ts";
-import { applyUpdate, dockerUpdateDeps } from "./box/box-update.ts"; import { holdBoxDown, releaseBoxDown } from "./box/held-down.ts";
+import { applyUpdate, dockerUpdateDeps } from "./box/box-update.ts"; import { holdBoxDown, releaseBoxDown } from "./box/held-down.ts"; import { inspectBeforeRecreate, rebuildFromCli } from "./box/box-rebuild.ts";
 import {
   BOX_IMAGE_REPO,
   type BoxConfig,
@@ -31,7 +31,7 @@ import {
   boxUiToken,
   uiToken,
 } from "./box/docker.ts";
-import { describePreflight, isQuiet, preflight, verifyBox } from "./box/preflight.ts";
+import { preflight, verifyBox } from "./box/preflight.ts";
 import { DockerBoxProvisioner } from "./box/provisioner.ts";
 import { applyConfigEnv, boxBackendFromEnvironment, ensureConfigFile, loadConfig } from "./config.ts"; import { startsWithStarterTeam } from "./web/installation-box-here.ts";
 import { describeControlPlane, startControlPlane } from "./control/main.ts"; import { hashPasswordFrom } from "./control/passwords.ts";
@@ -127,7 +127,7 @@ async function cmdBoxUp(argv: string[]): Promise<number> {
   // Recreating destroys everything not on a volume, so it asks before it does — but only when there is something to lose, because a confirmation that always appears is one
   // that is always dismissed.
   if (recreate && (await manager.state()) !== "missing") {
-    const findings = await inspectBeforeUpgrade(manager);
+    const findings = await inspectBeforeRecreate(manager);
     if (findings !== undefined) {
       out("");
       out(bold("Upgrading recreates the box. Before it does:"));
@@ -177,13 +177,6 @@ async function cmdBoxUp(argv: string[]): Promise<number> {
 }
 
 /**
- * What the box would lose, as text, or undefined when it would lose nothing.
- *
- * Best-effort by design: a box too broken to answer is a box somebody may well be
- * upgrading in order to fix, and a preflight that refuses to look is not a reason to
- * block the repair.
- */
-/**
  * Puts the box back on the image it had before, if there is one.
  *
  * `:previous` is moved by the image build rather than tracked here, so this needs no state
@@ -202,15 +195,9 @@ async function rollBack(
   return status;
 }
 
-async function inspectBeforeUpgrade(manager: BoxManager): Promise<string | undefined> {
-  try {
-    const box = await manager.connect();
-    const findings = await preflight(box);
-    if (isQuiet(findings)) return undefined;
-    return describePreflight(findings);
-  } catch {
-    return undefined;
-  }
+/** A new container on the image the box runs now, the two volumes kept (INV-2732, box-rebuild.ts). */
+async function cmdBoxRebuild(argv: string[]): Promise<number> {
+  return rebuildFromCli(new BoxManager(boxConfig({ withHost: argv.includes("--with-host") })), argv.includes("--yes"), { out, err });
 }
 
 async function cmdBoxStatus(): Promise<number> {
@@ -1292,13 +1279,14 @@ Box:
   box upgrade [--yes]       Upgrade if it costs nobody anything; explain if not.
                             Safe to run on a timer.
   box rollback              Put the box back on fakechris/lumenbox:previous
+  box rebuild [--yes]       New container on the image it runs now; only the work
+                            and config volumes survive. Refused while a job runs.
   box up [--recreate]       Start the box and wait for its desktop.
                             Pulls fakechris/lumenbox:<version> when it is not local.
-                            --recreate upgrades: destroys and rebuilds the
-                            container from the image. Only the work and config
-                            volumes survive. It backs them up first and refuses
-                            if anything would be lost; --yes goes ahead anyway,
-                            --no-backup skips the copy.
+                            --recreate upgrades: a new container from the image;
+                            only the work and config volumes survive. Asks first
+                            if anything would be lost (--yes goes ahead; --backup
+                            copies the volumes first).
              --with-host    also run the orchestrator inside it (web UI on 7777)
   box status                Show container state, ports, and health
   box attach <name> <url> --token-file F [--display-floor N] [--work-dir D] [--replace]
@@ -1517,6 +1505,8 @@ async function main(): Promise<number> {
           return cmdBoxUpgrade(boxArgs);
         case "rollback":
           return cmdBoxRollback(boxArgs);
+        case "rebuild":
+          return cmdBoxRebuild(boxArgs);
         case "logs":
           return cmdBoxLogs(boxArgs);
         case "shot":

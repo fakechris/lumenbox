@@ -4,7 +4,7 @@
      status: current
      covers: box
      audience: user
-     updated: 2026-11-06
+     updated: 2026-12-04
 -->
 # Sandbox
 
@@ -55,8 +55,17 @@ agentbox box status        # container state, ports and health
 agentbox box list          # every box, and which agents live in it
 agentbox box attach <name> <url> --token-file <file>
 agentbox box down          # stop it; it stays stopped until you start it
+agentbox box rebuild       # a new container on the same image; work and logins kept
 agentbox box shot out.webp # save a screenshot of the desktop
 ```
+
+**Rebuild the sandbox** when an agent broke its system — a failed `apt install`, a removed library —
+or it misbehaves in a way a restart does not fix. `agentbox box rebuild` first says what it keeps and
+what it loses, and what it found that would be lost, then stops; run `agentbox box rebuild --yes` to go
+ahead. It makes a new container from the image the sandbox runs now and keeps its two volumes: the work
+folder (`/home/box/work`) and `/home/box/.config`, where the browser logins are. Everything else is back
+to the image. It refuses while a background job is running in the sandbox. There is no button for it
+in the app; *Apply update* only appears when a new image is available.
 
 ## Where to see the result
 
@@ -70,6 +79,10 @@ agentbox box shot out.webp # save a screenshot of the desktop
 - The local sandbox needs Docker Desktop or OrbStack. The first start can take 10 to 40 minutes.
 - A team sandbox is shared: everyone who can open it can see its screen and read its files. Do not
   sign in to your own accounts on it.
+- What agents install lands in the work folder by default, so it survives a rebuild: Python virtual
+  environments made with `uv`, packages from `npm install -g`, and the package caches. What they
+  install with `apt` or `sudo` is in the image layer and is gone after a rebuild or an update. The
+  image carries Python with `uv`, and Node with `npm`; no Go or Rust.
 - If something outside LumenBox stops the local sandbox, LumenBox starts it again. A sandbox you stopped with
   `agentbox box down` stays stopped.
 
