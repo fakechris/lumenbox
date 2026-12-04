@@ -12,6 +12,7 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { DOCKER_WORK } from "./box-paths.ts";
 import { WHY_FIELD } from "./consent-case.ts";
 import type { LocalGrant } from "./local-access.ts";
 import { LOCAL_COPY, LOCAL_FILES, LOCAL_RUN } from "./local-tool-names.ts";
@@ -91,7 +92,7 @@ function localTools(folders: readonly Pick<LocalGrant, "path" | "mode">[]): Anth
       name: LOCAL_COPY,
       description:
         "Copy a file or folder between this computer and your sandbox. in: from `local` (in a connected folder) to `sandbox` " +
-        "(default /home/box/work/inbox/<name>). out: from `sandbox` to `local`, which must be in a folder you can change, or the " +
+        `(default ${DOCKER_WORK}/inbox/<name>). out: from \`sandbox\` to \`local\`, which must be in a folder you can change, or the ` +
         "person is asked; replacing a file always asks. Up to 10 MB a file, 200 files, 50 MB in all.",
       input_schema: {
         type: "object",

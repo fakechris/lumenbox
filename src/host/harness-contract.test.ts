@@ -115,9 +115,9 @@ test("INV-2720: McpManager.waitReady waits for delayed stdio MCP server and mid-
   lateMgr.warm();
   assert.equal(lateMgr.tools().length, 0, "precondition: MCP has not finished tools/list at turn start");
 
-  const captured: unknown[] = [];
+  const captured: Array<Array<{ role: string; content: unknown }>> = [];
   const handle = async (params: { messages: unknown[] }) => {
-    captured.push(params.messages);
+    captured.push(structuredClone(params.messages) as Array<{ role: string; content: unknown }>);
     if (captured.length === 1) {
       // Wait for delayed MCP to finish connecting mid-turn before model calls FindMcpTool + UseMcpTool
       await lateMgr.waitReady(3_000);
@@ -148,10 +148,22 @@ test("INV-2720: McpManager.waitReady waits for delayed stdio MCP server and mid-
     { client, registry, bus, box: undefined, resolution: undefined, mcp: lateMgr }
   );
 
-  const transcript = JSON.stringify(captured[2]);
-  assert.match(transcript, /stub__echo/, "FindMcpTool should see mid-turn connected tool");
-  assert.match(transcript, /echo:hello/, "UseMcpTool should execute mid-turn connected tool without stale snapshot refusal");
-  assert.doesNotMatch(transcript, /unavailable in the current execution context/);
+  const toolResultFor = (round: Array<{ role: string; content: unknown }>, id: string) =>
+    round.flatMap(m => (Array.isArray(m.content) ? m.content : []))
+      .find((b: { type?: string; tool_use_id?: string }) => b.type === "tool_result" && b.tool_use_id === id) as
+      | { content?: string; is_error?: boolean }
+      | undefined;
+
+  const textOf = (content: unknown) => (typeof content === "string" ? content : JSON.stringify(content));
+
+  const findResult = toolResultFor(captured[1]!, "t1");
+  assert.ok(findResult, "round 2 should carry FindMcpTool tool_result");
+  assert.match(textOf(findResult.content), /stub__echo/, "FindMcpTool should see mid-turn connected tool");
+
+  const useResult = toolResultFor(captured[2]!, "t2");
+  assert.ok(useResult, "round 3 should carry UseMcpTool tool_result");
+  assert.notEqual(useResult.is_error, true, "UseMcpTool should succeed without stale snapshot refusal");
+  assert.match(textOf(useResult.content), /echo:hello/);
 });
 
 test("INV-2723: boxd /health reports custom AGENTBOX_WORK_DIR and Orchestrator + DeliverFile honor it end-to-end", async t => {
@@ -302,4 +314,84 @@ test("INV-2722: Orchestrator.close() aborts in-flight JobWatch waits and suppres
   assert.equal(aborted, true, "Orchestrator.close() must abort in-flight waitForJob requests");
   assert.equal(orch.jobWatch.snapshot().length, 0, "Orchestrator.close() must clear watched jobs");
   assert.equal(turns, 0, "no synthetic host:jobs turn should fire after close()");
+});
+test("INV-2723: reconnecting a box whose /health omits work_dir clears the stale detected root", async t => {
+  const dir = tempDir("orch-workdir-reset-");
+  const prevHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  let reportedWorkDir: string | undefined = "/tmp/custom-work-a";
+  const fakeProvisioner = {
+    label: "fake",
+    boxName: "default",
+    async connect() {
+      return {
+        health: async () => ({
+          ok: true,
+          resolution: undefined,
+          ...(reportedWorkDir !== undefined ? { work_dir: reportedWorkDir } : {}),
+        }),
+      } as unknown as BoxClient;
+    },
+  };
+
+  const orch = new Orchestrator({
+    client: stubClient([msg([{ type: "text", text: "ok" }])]),
+    boxProvisioner: fakeProvisioner as unknown as AttachedBoxProvisioner,
+    mcp: new McpManager([]),
+    starterTeam: false,
+  });
+  t.after(() => orch.close());
+
+  await orch.connectBox();
+  const agent = orch.registry.create({ name: "Ada", description: "worker" });
+  const ownBoxId = orch.registry.boxOf(agent.id).id;
+  assert.equal((orch as unknown as { boxWorkDirs: Map<string, string> }).boxWorkDirs.get(ownBoxId), "/tmp/custom-work-a");
+
+  reportedWorkDir = undefined;
+  await orch.connectBox();
+  assert.equal(
+    (orch as unknown as { boxWorkDirs: Map<string, string> }).boxWorkDirs.has(ownBoxId),
+    false,
+    "reconnecting without health.work_dir must clear the stale detected root"
+  );
+});
+
+test("INV-2722: JobWatch.stop() settles pending merge-window hold() promises without firing wake()", async () => {
+  const { JobWatch } = await import("./job-watch.ts");
+  let wakes = 0;
+  let waited = false;
+  let releaseWait!: () => void;
+  const waitDone = new Promise<void>(resolve => { releaseWait = resolve; });
+
+  const watch = new JobWatch({
+    box: () => ({
+      waitForJob: async () => {
+        waited = true;
+        releaseWait();
+        return { running: false, exit_code: 0, log_path: "/tmp/j1.log", tail: "ok", reason: "exited" };
+      },
+      killJob: async () => ({}),
+    }),
+    wake: async () => { wakes++; },
+    log: () => {},
+    mergeMs: 60_000, // long merge window that would hang if stop() did not resolve held promises
+  });
+
+  watch.watch({ agentId: "a1", conversation: "main", jobId: "j1", command: "echo ok", onEnd: "wake" });
+  await waitDone;
+  // Let follow() enter hold() and register the timer
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(waited, true);
+  assert.equal((watch as unknown as { held: Map<string, unknown> }).held.size, 1, "job should be held in merge window");
+
+  watch.stop();
+  watch.stop(); // idempotent
+  assert.equal((watch as unknown as { held: Map<string, unknown> }).held.size, 0, "stop() must clear held batch");
+  assert.equal(wakes, 0, "stop() must suppress wake() for cancelled held batches");
 });

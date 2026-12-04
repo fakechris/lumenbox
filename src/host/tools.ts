@@ -1124,7 +1124,7 @@ export function buildTools(
           "`value` 0–100, `label`; update it in place by calling again with the same `surface` and new `data`), " +
           "Markdown (`text`), Code (`text`, `language`, `variant` code|diff, `title`), Approve (`title`, `detail`, and a `context` that rides on both presses, e.g. " +
           "`\"context\": {\"rows\": {\"path\": \"/picked\"}}`; presses come back as `approve`/`reject` with it), Chart (`kind` bar|line, `points` [{label, value}], `unit`), " +
-          "FilePreview (`path` under /home/box/work, `lines`), Badge (`text`, `tone` ok|warn|danger|info|neutral), " +
+          `FilePreview (\`path\` under ${DOCKER_WORK}, \`lines\`), Badge (\`text\`, \`tone\` ok|warn|danger|info|neutral), ` +
           "KeyValue (`items` [{key, value, tone?}]), Stat (`label`, `value`, `unit`, `delta`, `tone`; several in a Row), " +
           "Callout (`tone`, `title`, `text` Markdown), Link (`text`, `to`: a box file path, a task id like t12, or an http(s) URL). " +
           "A Table column may say `kind`: badge (status words colour themselves), number, link.\n\n" +
@@ -1407,7 +1407,7 @@ export function buildTools(
         "the one record of your intent that cannot be paraphrased away. Write one when the work " +
         "will take more than a few steps, and update it when the approach changes rather than " +
         "leaving a plan that contradicts what you are doing. Keep it to intent and shape; put " +
-        "detail in a file under /home/box/work and point at it.",
+        `detail in a file under ${DOCKER_WORK} and point at it.`,
       input_schema: {
         type: "object",
         properties: {
