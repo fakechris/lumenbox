@@ -427,6 +427,12 @@ export class EventIntake {
 }
 
 /** A channel message through the intake when the host has one, and straight to its turn when it has none (a test, a host with no doors yet). */
-export function answerEvent<Reply extends string | object>(intake: Pick<EventIntake, "answer"> | undefined, input: Omit<EventInput, "source">, turn: () => Promise<Reply>): Promise<Reply | string> {
-  return intake === undefined ? turn() : intake.answer(input, turn);
+export function answerEvent<Reply extends string | object>(
+  intake: Pick<EventIntake, "answer"> | undefined,
+  asked: Omit<EventInput, "source" | "messageId"> & { messageId?: string | undefined },
+  turn: () => Promise<Reply>
+): Promise<Reply | string> {
+  if (intake === undefined) return turn();
+  const { messageId, ...input } = asked;
+  return intake.answer({ ...input, ...(messageId !== undefined ? { messageId } : {}) }, turn);
 }
