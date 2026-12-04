@@ -73,6 +73,8 @@ export interface ExceptionEntry {
   skip?: StallFacts;
   /** An urgent event, or the stall of a routine that says its events are urgent (event-intake.ts, INV-2643): first under "Needs you". */
   urgent?: true;
+  /** A notice for a person that no chat door could carry (INV-2680): listed under "Needs you" until somebody dismisses it. */
+  notice?: true;
 }
 
 export interface Failure {
@@ -87,6 +89,7 @@ export interface Failure {
   ended?: true;
   /** An urgent event (INV-2643): an entry of its own, which only a person closes; on a stall, the routine's own urgency. */
   urgent?: true;
+  notice?: true;
 }
 
 type Line =
@@ -99,7 +102,7 @@ const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0,
 /** What makes two failures the same one: the kind, whose, for which task or conversation, on what, and the kind of reason. */
 export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string }): string {
   // A routine's skipped windows are one entry whatever stood in the way of each: the reason is where it stands now.
-  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : classifyFailure(failure.reason);
+  const sort = failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort].join("\u0000");
 }
 
@@ -225,6 +228,7 @@ export class ExceptionLedger {
           ...(line.task !== undefined ? { task: line.task } : {}),
           ...(line.skip !== undefined ? { attempt: line.skip.count, skip: line.skip } : {}),
           ...(line.urgent === true ? { urgent: true as const } : {}),
+          ...(line.notice === true ? { notice: true as const } : {}),
         };
         episodes.push(entry);
         current.set(line.key, entry);
@@ -256,7 +260,7 @@ export class ExceptionLedger {
       const key = keyOf.get(entry.id)!;
       const failure = { kind: entry.kind, subject: entry.subject, reason: entry.reason, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(entry.conversation !== undefined ? { conversation: entry.conversation } : {}), ...(entry.task !== undefined ? { task: entry.task } : {}) };
       // The count survives as that many failed lines; the first keeps the episode's id. Skipped windows carry their own count: two lines, the first and the latest.
-      const skip = { ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}) };
+      const skip = { ...(entry.skip !== undefined ? { skip: entry.skip } : {}), ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
       kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...failure, ...skip }));
       for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
@@ -398,6 +402,7 @@ export async function retryException(ledger: ExceptionLedger, id: string, by: st
         return failed(`exit code ${ran.exit_code ?? "unknown"}${last !== "" ? `: ${last}` : ""}`);
       }
       case "delivery": {
+        if (entry.notice === true) return resolved("seen"); // a notice has nothing to send again: trying it is reading it
         const sent = await deps.redeliver(entry.subject);
         if (sent.tried === 0) return resolved("nothing was left to send");
         return sent.sent === sent.tried ? resolved(`${sent.sent} message${sent.sent === 1 ? "" : "s"} sent`) : { ok: false, detail: `${sent.tried - sent.sent} of ${sent.tried} still not sent` };
@@ -451,5 +456,18 @@ export function noteRoutineEnded(ledger: ExceptionLedger, ended: NamedEnd): void
     ledger.dismiss(entry.id, "host");
   } catch (failure) {
     console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops a routine
+  }
+}
+
+/**
+ * A task from no chat was archived or closed and its person could not be told (INV-2680, task-aging-sweep.ts): no chat door
+ * reaches them — the desktop app alone — or its agent is nobody's in particular. Left where a person looks instead, under
+ * "Needs you", as a delivery nobody could make, until somebody has seen it and dismisses it.
+ */
+export function noteForPeople(ledger: ExceptionLedger, task: { id: string; assigneeId?: string }, text: string): void {
+  try {
+    ledger.failed({ kind: "delivery", subject: `board: ${task.id}`, task: task.id, ...(task.assigneeId !== undefined ? { agent: task.assigneeId } : {}), reason: text, notice: true });
+  } catch (failure) {
+    console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never stops the sweep
   }
 }

@@ -200,6 +200,9 @@ export type AgingEvent =
   | { kind: "closed"; task: Task; text: string };
 
 export const AGING_ACTOR = "aging";
+/** What ageing may archive for not moving (INV-532): see `age`. */
+export const ageingArchivable = (task: Task, t: number): boolean =>
+  task.goal === undefined && (task.status === "open" || task.status === "doing") && task.waitingOn === undefined && (task.due === undefined || Date.parse(task.due) < t);
 
 /** How long a task must have existed before its assignee may put a close clock on it. */
 export const CLOSE_PROPOSAL_MIN_AGE_MS = 24 * 3_600_000;
@@ -676,7 +679,7 @@ export class TaskStore {
    * received archived the work, silently, which is the exact failure the sweep exists to
    * prevent. Undeliverable means uncounted; the sweep proposes it again next hour.
    */
-  age(now: Date = new Date()): AgingEvent[] {
+  age(now: Date = new Date(), hold?: (task: Task) => boolean): AgingEvent[] {
     const events: AgingEvent[] = [];
     const t = now.getTime();
     for (const task of [...this.tasks.values()]) {
@@ -694,7 +697,7 @@ export class TaskStore {
       const since = task.aging === undefined ? Infinity : t - Date.parse(task.aging.lastNudgedAt);
       // A goal past the cap is asked about less often, not never (INV-768).
       const quiet = task.goal !== undefined && (task.aging?.nudges ?? 0) >= TASK_NUDGES_BEFORE_ARCHIVE;
-      if (since < TASK_NUDGE_GAP_MS * (quiet ? GOAL_QUIET_FACTOR : 1)) continue;
+      if (since < TASK_NUDGE_GAP_MS * (quiet ? GOAL_QUIET_FACTOR : 1) || hold?.(task) === true) continue; // hold: the caller's, e.g. its agent is paused
       const reason: "overdue" | "idle" = overdue ? "overdue" : "idle";
       const nudges = (task.aging?.nudges ?? 0) + 1;
       // What may be archived for not moving, and what may only be asked about (INV-532).
@@ -704,11 +707,7 @@ export class TaskStore {
       // which contradicts the rule the sweep is written under: silence is never consent
       // to close work. They are nudged up to the cap and then go quiet, still open.
       // A goal is closed by the person's word — done, or let go — never by the sweep (INV-768).
-      const archivable =
-        task.goal === undefined &&
-        (task.status === "open" || task.status === "doing") &&
-        task.waitingOn === undefined &&
-        (overdue || task.due === undefined);
+      const archivable = ageingArchivable(task, t);
       if (nudges > TASK_NUDGES_BEFORE_ARCHIVE && !archivable && task.goal === undefined) continue;
       if (nudges > TASK_NUDGES_BEFORE_ARCHIVE && archivable) {
         const text = `${task.id} "${task.title}" was archived: ${reason} and no movement after ${TASK_NUDGES_BEFORE_ARCHIVE} nudges. Reopen it on the board if it still matters.`;

@@ -31,6 +31,7 @@ import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { rece
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
 import { holdsConversation } from "./task-attention.ts";
+import { ageingArchiveAt } from "./task-aging-sweep.ts";
 
 export interface AttentionItem {
   kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update" | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox";
@@ -63,6 +64,8 @@ export interface AttentionItem {
   urgent?: true;
   /** A record nobody asked for that holds a conversation (INV-2676): which one, and why it waits. The page words it. */
   holds?: { conversation: string; reason?: string };
+  /** A nudged task the ageing sweep archives if nobody answers: when (INV-2680). The page words it. */
+  archiveAt?: string;
 }
 
 export interface Attention {
@@ -107,6 +110,8 @@ export interface AttentionInput {
   routinesStalled?: readonly { id: string; subject: string; agent?: string; skip: StallFacts; urgent?: true }[];
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
+  /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
+  notices?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -222,11 +227,12 @@ export function attentionFor(input: AttentionInput): Attention {
     mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}) });
   }
 
-  // An urgent event (INV-2643): the host's sentence about it, until a person dismisses it.
-  for (const entry of input.urgentEvents ?? []) {
+  // An urgent event (INV-2643), and a notice no door could carry (INV-2680): the host's sentence about it, until a person dismisses it.
+  const urgent = new Set(input.urgentEvents ?? []);
+  for (const entry of [...urgent, ...(input.notices ?? [])]) {
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
     mine.push({
-      kind: "exception", ref: entry.id, title: entry.reason, urgent: true,
+      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}),
       detail: `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });
@@ -329,14 +335,16 @@ export function attentionFor(input: AttentionInput): Attention {
       continue;
     }
     if (task.aging !== undefined && isMe(task.requester)) {
+      const archiveAt = ageingArchiveAt(task, now), archived = archiveAt !== undefined ? ` With no answer it is archived at ${archiveAt}.` : "";
       mine.push({
         kind: "nudged",
         ref: task.id, stage: stages[task.id],
         title: task.title,
         detail:
           task.aging.reason === "overdue"
-            ? `Overdue, and asked about ${task.aging.nudges} time(s): close it, move the date, or say carry on.`
-            : `Nothing has moved for a week, asked about ${task.aging.nudges} time(s): close it or say carry on.`,
+            ? `Overdue, and asked about ${task.aging.nudges} time(s): close it, move the date, or say carry on.${archived}`
+            : `Nothing has moved for a week, asked about ${task.aging.nudges} time(s): close it or say carry on.${archived}`,
+        ...(archiveAt !== undefined ? { archiveAt } : {}),
         ...(task.due !== undefined ? { deadline: task.due } : {}),
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
