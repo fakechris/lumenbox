@@ -49,6 +49,7 @@ import { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { type Ended, endWords, type NamedEnd, type RoutineEnd, RoutineEnds } from "./routine-end.ts";
+import { type CheckStatus, RoutineChecks, type RunCheck } from "./routine-check.ts";
 import type { Hooked, Listening, RoutineEvent, RoutineMode, Scheduled } from "./routine-kinds.ts";
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered.ts";
@@ -121,6 +122,8 @@ export interface SchedulerDeps {
    * overlap rule and the failure streak. Undefined, or no check at all, runs.
    */
   precheck?: (skill: { slug: string; name: string; boxId?: string }, agent: string) => Promise<RoutineReason | undefined>;
+  /** Runs a routine's own `check:` in its box before a timed window (routine-check.ts, INV-2653). Absent: a routine that names one runs every window and says the check failed. */
+  check?: RunCheck;
   /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
   idle?: IdleOwner;
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
@@ -194,6 +197,9 @@ export class Scheduler {
   stallExplain: ((stall: NamedStall) => void) | undefined;
   /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
   readonly ends = new RoutineEnds();
+  /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
+  readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
+    record: (slug, event, extra) => this.record(slug, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
   /** Tells a person a routine ended, once. Set by whoever owns the doors, like `stallExplain`. */
   endExplain: ((ended: NamedEnd) => void) | undefined;
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
@@ -234,7 +240,7 @@ export class Scheduler {
         this.remember(record);
         this.holds.replay(record);
         if (record.event === "resumed") this.resumedAt.set(record.slug, at);
-        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "ended" || record.event === "created") continue;
+        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "ended" || record.event === "created" || record.event === "tried") continue;
         const state = states.get(record.slug) ?? { lastRun: undefined, interrupted: false };
         if (record.event === "started") {
           state.lastRun = at;
@@ -263,7 +269,7 @@ export class Scheduler {
 
   private remember(record: RunRecord): void {
     this.stalls.note(record);
-    this.ends.note(record);
+    this.ends.note(record); this.checks.note(record);
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -441,7 +447,7 @@ export class Scheduler {
     skill: { slug: string; name: string; boxId?: string; urgency?: Urgency },
     agent: string,
     start: () => Promise<void | RunEnd>,
-    started: { deliver?: string; manual?: boolean; retry?: number } = {}
+    started: Pick<RunRecord, "deliver" | "manual" | "retry" | "check" | "checkSaid"> = {}
   ): Promise<Partial<RunEnd>> {
     if (this.deps.allowed?.(skill) === false) return Promise.resolve({});
     this.running.add(skill.slug);
@@ -661,8 +667,11 @@ export class Scheduler {
 
       // Marked before starting, so a slow first tick cannot be overtaken by the next one.
       this.lastRun.set(skill.slug, this.now());
+      // Its own check first (INV-2653): nothing new is its own line on the run list and no turn; a check that fails runs the turn and says so.
+      const check = await this.checks.before(skill, agent, this.stalls.of(skill.slug));
+      if (check.stop !== undefined) { this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
-      const opening = this.opening(skill, agent);
+      const opening = this.opening(skill, agent, check.note);
       void this.launch(skill, agent, () => this.deps.run(
         agent,
         opening,
@@ -673,7 +682,7 @@ export class Scheduler {
         undefined,
         undefined,
         skill.urgency
-      ), skill.deliver !== undefined ? { deliver: skill.deliver } : {}).then(end => this.found(skill, agent, end));
+      ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...check.started }).then(end => this.found(skill, agent, end));
     }
     for (const slug of this.stalls.slugs()) if (!scheduled.some(skill => skill.slug === slug)) this.stalled({ slug, name: slug }, undefined, "off");
     if (idled.length > 0) {
@@ -724,6 +733,7 @@ export class Scheduler {
       end?: RoutineEnd;
       runsCounted?: number;
       ended?: Ended;
+      check?: CheckStatus;
     }[]
   > {
     const skills = await this.deps.due().catch(() => []);
@@ -745,7 +755,7 @@ export class Scheduler {
       upcoming: skill.paused === true || this.holds.holdOf(skill.slug) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), this.lastRun.get(skill.slug), skill.timezone).map(at => at.toISOString()),
       kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
       ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(skill.slug), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}) } : {}),
-      boxId: skill.boxId,
+      boxId: skill.boxId, ...this.checks.status(skill),
       mode: skill.mode ?? "auto", modeDefaulted: skill.mode === undefined, observed: this.observedOf(skill.slug), hold: this.holds.holdOf(skill.slug), failures: this.holds.streakOf(skill.slug),
     }));
     // Webhook routines belong in the same list: to a person, "what runs by itself" is one
@@ -836,10 +846,10 @@ export class Scheduler {
   }
 
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
-  private opening(skill: Scheduled, agent: string): string {
+  private opening(skill: Scheduled, agent: string, check = this.checks.owed(skill.slug)): string {
     const prior = this.deps.priorCommitments?.(skill.slug);
     const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent));
-    return trigger + skippedNote(this.stalls.of(skill.slug)) + this.past(skill.slug) + (prior !== undefined ? `\n\n${prior}` : "");
+    return trigger + skippedNote(this.stalls.of(skill.slug)) + check + this.past(skill.slug) + (prior !== undefined ? `\n\n${prior}` : "");
   }
 
   private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }): string | undefined {

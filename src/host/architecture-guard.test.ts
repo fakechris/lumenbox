@@ -67,7 +67,9 @@ test("the policy gate is asked from the few places that act, and answered from o
   // host/operation-tool.ts asks once for a write operation's whole commit path (INV-1378).
   // host/computer-vision.ts asks for a desktop click the screen reading took for send/pay/delete (INV-1420).
   // host/org-correction-tool.ts asks before an agent retracts or supersedes the organisation's knowledge (INV-1730).
-  const allowed = new Set(["cli.ts", "host/delegated-consent.ts", "host/mcp-face.ts", "host/tools.ts", "host/turn.ts", "host/orchestrator.ts", "web/server.ts", "web/mcp-tools.ts", "host/operation-tool.ts", "host/computer-vision.ts", "host/org-correction-tool.ts"]);
+  // host/routine-check.ts asks before the host runs a routine's own check in its box, as that agent's `bash` (INV-2653):
+  // a script the host starts with no turn around it must pass the gate the agent's own shell would.
+  const allowed = new Set(["host/routine-check.ts", "cli.ts", "host/delegated-consent.ts", "host/mcp-face.ts", "host/tools.ts", "host/turn.ts", "host/orchestrator.ts", "web/server.ts", "web/mcp-tools.ts", "host/operation-tool.ts", "host/computer-vision.ts", "host/org-correction-tool.ts"]);
   const offenders = sources()
     .filter(file => /\.check\(\{\s*kind:/.test(file.text) && !allowed.has(file.path))
     .map(file => file.path);

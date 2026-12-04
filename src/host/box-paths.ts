@@ -194,6 +194,14 @@ export function digestDir(box: BoxPlace): string {
 }
 
 /**
+ * A routine's own directory for what its check saw last time (routine-check.ts, INV-2653): under the work directory, so
+ * it outlives a rebuild of the box, and beside nothing an agent lists. The name is the routine's, made safe for a shell line.
+ */
+export function routineStateDir(box: BoxPlace, slug: string): string {
+  return `${workDir(box)}/.lumenbox/routine-state/${slug.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_")}`;
+}
+
+/**
  * Text written for the image's layout, as this box reads it (INV-1737): every `/home/box/work` in
  * a tool description, a refusal or a seeded role becomes the box's own work directory. A Docker or
  * attached box, or none named, gets the same string back, byte for byte. A host work directory

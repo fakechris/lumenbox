@@ -41,7 +41,7 @@ export interface RoutineReason {
 export interface RunRecord {
   slug: string;
   at: string;
-  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created";
+  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** Which agent ran it. On `started` and `finished`. */
@@ -76,6 +76,13 @@ export interface RunRecord {
   conversation?: string;
   /** On `finished`: what the run reported, in one line — what its next run is told (INV-2641). */
   said?: string;
+  /**
+   * The routine's own check (routine-check.ts, INV-2653). On `started`: what it answered before this run — `changed`, `failed`
+   * (the run was started anyway), or `owed` (nothing new now, but an earlier change was never handled). On `tried`: what a
+   * trial answered. `checkSaid` is its line. A window whose check found nothing new is its own event, `unchanged`, with the note in `reason`.
+   */
+  check?: "changed" | "unchanged" | "failed" | "owed";
+  checkSaid?: string;
 }
 
 /**
@@ -98,7 +105,7 @@ export function readRunLedger(path: string): RunRecord[] {
 /** One run as a person reads it. */
 export interface RoutineRun {
   at: string;
-  outcome: RunResult | "skipped" | "observed" | "running" | "interrupted" | "ended";
+  outcome: RunResult | "skipped" | "observed" | "running" | "interrupted" | "ended" | "unchanged";
   reason?: string;
   code?: string;
   agent?: string;
@@ -110,6 +117,8 @@ export interface RoutineRun {
   tokens?: number;
   conversation?: string;
   said?: string;
+  check?: RunRecord["check"];
+  checkSaid?: string;
 }
 
 export interface RoutineHold {
@@ -134,7 +143,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.slug !== slug) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry", "conversation"]) };
+      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
@@ -146,6 +155,9 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       runs.push({ at: record.at, outcome: "skipped", ...pick(record, ["agent"]), code: record.code ?? "overlap_in_flight", reason: record.reason ?? "the previous run had not finished" });
     } else if (record.event === "observed") {
       runs.push({ at: record.at, outcome: "observed", ...(record.would !== undefined ? { reason: `would have: ${record.would}` } : {}) });
+    } else if (record.event === "unchanged") {
+      // Its check found nothing new (INV-2653): the window was taken and no turn started. Not a skip, and not a run.
+      runs.push({ at: record.at, outcome: "unchanged", ...pick(record, ["agent", "reason"]) });
     } else if (record.event === "ended") {
       runs.push({ at: record.at, outcome: "ended", ...pick(record, ["code", "reason"]) });
     }
@@ -235,12 +247,20 @@ export class RoutineHolds {
 /** The boundary sentence that goes wherever a "done" is shown. */
 export const DONE_MEANS = "Done means the run ended, not that its work was accepted.";
 
+/** What a run's check answered before it, as a few words; undefined for a run with none. */
+export function checkWords(run: Pick<RoutineRun, "check" | "checkSaid">): string | undefined {
+  if (run.check === undefined) return undefined;
+  const said = run.checkSaid !== undefined ? `: ${run.checkSaid}` : "";
+  return run.check === "failed" ? `check failed${said}` : run.check === "owed" ? `for an earlier change${said}` : `check found${said === "" ? " something new" : said}`;
+}
+
 /** The runs as lines, for the CLI: the same list the page shows. */
 export function formatRuns(slug: string, runs: readonly RoutineRun[], hold: RoutineHold | undefined): string[] {
   const lines = [`${slug}${hold !== undefined ? ` — paused by ${hold.by} ${hold.at.slice(0, 16).replace("T", " ")}: ${hold.reason}` : ""}`];
   if (runs.length === 0) lines.push("  no runs recorded");
   for (const run of runs) {
-    const extra = [run.manual === true ? "by hand" : undefined, run.retry !== undefined ? `retry ${run.retry}` : undefined, run.retrying !== undefined ? "retrying" : undefined, run.agent, run.ms !== undefined ? `${Math.round(run.ms / 1000)}s` : undefined].filter(Boolean).join(", ");
+    const how = [run.manual === true ? "by hand" : undefined, run.retry !== undefined ? `retry ${run.retry}` : undefined, run.retrying !== undefined ? "retrying" : undefined, checkWords(run)];
+    const extra = [...how, run.agent, run.ms !== undefined ? `${Math.round(run.ms / 1000)}s` : undefined].filter(Boolean).join(", ");
     lines.push(`  ${run.at.slice(0, 19).replace("T", " ")}Z  ${run.outcome.padEnd(11)}${run.reason !== undefined ? ` ${run.reason}` : ""}${extra !== "" ? `  (${extra})` : ""}`);
   }
   lines.push(`  ${DONE_MEANS}`);

@@ -1,0 +1,77 @@
+/**
+ * A routine's check on the rebuilt Automation tab (INV-2653): an open routine that names one says whether it is relied
+ * on yet, Try the check sends one request and shows both answers the script gave, and a viewer is offered nothing.
+ * What the route does is routine-check.test.ts's; the page is drawn here over the fake DOM next-auto-hooks-ui.test.ts uses.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
+import { tr } from "../i18n/messages.ts";
+
+class Node {
+  children: Node[] = [];
+  handlers = new Map<string, () => void>();
+  disabled = false;
+  title = "";
+  style = {};
+  className = "";
+  constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
+  appendChild(child: Node) { this.children.push(child); }
+  addEventListener(name: string, run: () => void) { this.handlers.set(name, run); }
+  setAttribute() {}
+  all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
+  text(): string { return this.all().map(node => node.textContent).join(" "); }
+}
+
+const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
+
+function page(role: "driver" | "viewer") {
+  const posts: { path: string; body: unknown }[] = [];
+  // The server's state: untried until the one trial, which a cursor-keeping script answers run, then skip.
+  let check: Record<string, unknown> = { path: "check.sh", ready: false, failures: 0 };
+  let view = new Node("main");
+  const context = vm.createContext({
+    settings: { routines: null, me: { role } }, boxes: { state: { connected: true } }, next: { view: "auto", agents: {} }, chat: {},
+    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, MSG: { "ui.next.auto.outcome.unchanged": true, "ui.next.auto.outcome.done": true }, initial: () => "O",
+    canOperateInstallation: () => false, canDriveAgents: () => role !== "viewer",
+    toast: () => {}, failed: (error: Error) => { throw error; }, setTimeout: () => 0, clearTimeout: () => {},
+    getJson: (path: string) => Promise.resolve(path === "/api/schedules"
+      ? { schedules: [{ slug: "order-watch", name: "Order watch", kind: "schedule", paused: false, mode: "auto", modeDefaulted: false, observed: [], check }], runnerAgents: [] }
+      : { runs: [{ at: "2026-12-07T09:20:00Z", outcome: "unchanged" }, { at: "2026-12-07T09:10:00Z", outcome: "done", check: "failed", checkSaid: "it exited 6" }] }),
+    postJson: (path: string, body: unknown) => {
+      posts.push({ path, body: JSON.parse(JSON.stringify(body)) });
+      check = { path: "check.sh", ready: true, failures: 0, triedChanged: "2026-12-07T09:00:00Z", triedUnchanged: "2026-12-07T09:00:01Z" };
+      return Promise.resolve({ ok: true, tried: [{ verdict: "changed", said: "1 new order" }, { verdict: "unchanged" }], check });
+    },
+    render: () => { view = new Node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
+  });
+  vm.runInContext(NEXT_AUTO_JS, context);
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const open = async () => { vm.runInContext("render()", context); await settle(); view.all().find(node => node.cls === "row")!.children[0]!.handlers.get("click")!(); await settle(); };
+  const tryButton = () => view.all().filter(node => node.tag === "button" && node.textContent === t("ui.next.auto.check.try"));
+  return { posts, settle, open, tryButton, text: () => view.text() };
+}
+
+test("an open routine with a check says it is not relied on yet; Try the check shows both answers and then that it is relied on", async () => {
+  const at = page("driver");
+  await at.open();
+  assert.match(at.text(), /Check: check\.sh\./);
+  assert.match(at.text(), /Not relied on yet: it has not been tried\. Its timed windows do not run until/, "why its windows are not running is on the routine itself");
+  assert.match(at.text(), /Nothing new/, "a window that found nothing is its own word in the history, not Skipped");
+  assert.match(at.text(), /Done · check failed, ran anyway: it exited 6/, "and a run started although the check failed says so on its row");
+  assert.equal(at.tryButton().length, 1);
+  at.tryButton()[0]!.handlers.get("click")!();
+  await at.settle();
+  assert.deepEqual(at.posts, [{ path: "/api/schedules/check", body: { slug: "order-watch" } }], "one request, naming the routine");
+  assert.match(at.text(), /With nothing seen: run · 1 new order/);
+  assert.match(at.text(), /Again straight after: skip/);
+  assert.match(at.text(), /Relied on: it has been tried and seen to say run and to say skip\./);
+});
+
+test("a viewer reads where a routine's check stands and is not offered the trial", async () => {
+  const at = page("viewer");
+  await at.open();
+  assert.match(at.text(), /Not relied on yet/);
+  assert.equal(at.tryButton().length, 0);
+});

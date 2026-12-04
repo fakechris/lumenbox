@@ -106,6 +106,8 @@ function autoRuns(routine) {
     var needs = run.code === "needs-this-computer" && run.reason;
     // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
     var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "") + (run.said ? " · " + run.said : "");
+    // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
+    if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
     line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));

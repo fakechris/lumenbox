@@ -1794,6 +1794,7 @@
   "skill/frontmatter/authored_by": "key",
   "skill/frontmatter/because": "key",
   "skill/frontmatter/chat": "key",
+  "skill/frontmatter/check": "key",
   "skill/frontmatter/connectors": "key",
   "skill/frontmatter/deliver": "key",
   "skill/frontmatter/deliver_when": "key",

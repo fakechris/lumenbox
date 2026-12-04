@@ -14,7 +14,7 @@ export const ROUTINE_RUNS_JS = `(function () {
   }
   var WORD = {
     done: "{{ui.routine-runs.done}}", partial: "{{ui.routine-runs.partial}}", failed: "{{ui.routine-runs.failed}}", skipped: "{{ui.routine-runs.skipped}}",
-    observed: "{{ui.routine-runs.observed}}", ended: "{{ui.routine-runs.ended}}", running: "{{ui.routine-runs.running}}", interrupted: "{{ui.routine-runs.interrupted}}" };
+    observed: "{{ui.routine-runs.observed}}", ended: "{{ui.routine-runs.ended}}", unchanged: "{{ui.routine-runs.unchanged}}", running: "{{ui.routine-runs.running}}", interrupted: "{{ui.routine-runs.interrupted}}" };
   var TONE = { failed: "danger", partial: "warn", skipped: "warn", interrupted: "warn" };
   var open = {};
   function when(iso) { return new Date(iso).toLocaleString(); }

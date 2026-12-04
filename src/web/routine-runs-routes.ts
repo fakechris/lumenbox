@@ -6,6 +6,9 @@
  * K — how many failures in a row pause a routine — is a driver's call, like pausing one by hand.
  * Resuming goes through `POST /api/schedules/resume`, the "Turn on" button's route, so a routine
  * has one way back on whoever stopped it.
+ *
+ * `POST /api/schedules/check` tries a routine's own check (routine-check.ts, INV-2653): it runs the routine's
+ * script in its box, so it is a driver's call like "Run now", and answers with what the script said both times.
  */
 
 import type { Scheduler } from "../host/schedule.ts";
@@ -37,6 +40,11 @@ export async function routineRunsRoute(
     });
     const upcoming = (await scheduler.status()).find(entry => entry.slug === slug)?.upcoming ?? [];
     return { status: 200, body: { slug, runs, upcoming, hold: scheduler.holds.holdOf(slug) ?? null, failures: scheduler.holds.streakOf(slug), pauseAfter: scheduler.holds.pauseAfter, doneMeans: DONE_MEANS } };
+  }
+  if (route === "POST /api/schedules/check") {
+    if (deps.refused()) return { status: 0, body: null };
+    const tried = await scheduler.checks.try(String((await deps.readJson()).slug ?? ""));
+    return tried.ok ? { status: 200, body: tried } : { status: 409, body: { error: tried.reason } };
   }
   if (route === "GET /api/schedules/pause-after") return { status: 200, body: { pauseAfter: scheduler.holds.pauseAfter } };
   if (route !== "POST /api/schedules/pause-after") return undefined;

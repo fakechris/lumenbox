@@ -11,6 +11,8 @@
  *
  * The routes decide who may; the page only offers what they would allow.
  */
+import { NEXT_AUTO_CHECK_JS } from "./next-auto-check-ui.ts";
+
 export const NEXT_AUTO_HOOKS_CSS = `
 .hook { margin: 4px 0 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .hook .why { white-space: normal; } .hook .acts { flex-wrap: wrap; margin-top: 6px; align-items: center; }
@@ -156,7 +158,9 @@ function autoDetailHead(box, routine) {
   box.appendChild(autoModeBlock(routine));
   var ending = autoEndBlock(routine);
   if (ending) box.appendChild(ending);
+  var checking = autoCheckBlock(routine);
+  if (checking) box.appendChild(checking);
   var hook = autoHookBlock(routine);
   if (hook) box.appendChild(hook);
 }
-`;
+${NEXT_AUTO_CHECK_JS}`;
