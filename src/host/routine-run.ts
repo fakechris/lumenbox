@@ -20,6 +20,8 @@ import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
 import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, type RoutineDeliveryDeps } from "./routine-resolve.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import { routineNotStarted } from "./routine-start.ts";
+import type { BorrowedDesktops } from "./borrowed-desktop.ts";
+import { NOT_STARTED } from "./routine-runs.ts";
 import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
@@ -49,8 +51,13 @@ export interface RoutineRunHost {
   };
   /** Checks a report's commitments against what holds them (INV-528); the note for what nothing holds. */
   reconcile?: (slug: string, agent: string, agentId: string, conversation: string, said: string) => Promise<string | undefined>;
+  /** A desktop of its own for a run that declares one, given back when the run is over however it ended (borrowed-desktop.ts, INV-2684). */
+  desktops?: Pick<BorrowedDesktops, "wants" | "borrow" | "giveBack">;
   log?: (line: string) => void;
 }
+
+/** A run whose turn never started, and why: `turn_not_started` is not the routine failing; a box that could not lend a desktop is. */
+type Unstarted = { result: "failed"; code: string; reason: string };
 
 export interface RoutineRunInput {
   agent: string;
@@ -72,6 +79,19 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
   const record = host.registry.resolve(run.agent), agentId = record.id;
   const routine = run.origin === undefined ? run.slug ?? run.identity : undefined;
   const conversation = routine !== undefined ? routineConversation(routine) : run.deliver !== undefined ? conversationIdFor(run.deliver) : MAIN_CONVERSATION;
+  if (host.desktops?.wants(agentId, conversation, run.toolScope) !== true) return during(host, run, record, routine, conversation);
+  // Borrowed before the turn, the loan written down before anything is awaited; given back once the run's turns are over.
+  const lent = host.desktops.borrow(agentId, conversation);
+  try {
+    const got = await lent;
+    if (!("refused" in got)) return await during(host, run, record, routine, conversation);
+    const unstarted: Unstarted = { result: "failed", code: got.busy === true ? NOT_STARTED : "desktop_unavailable", reason: `it drives a desktop and could not borrow one: ${got.refused}` };
+    return { record, agentId, routine, conversation, messageId: "", before: 0, entries: [], unstarted, ended: (): RoutineEnd => ({ result: "failed" }), stale: () => false };
+  } finally { await host.desktops.giveBack(agentId, conversation); }
+}
+
+async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentRecord, routine: string | undefined, conversation: string) {
+  const agentId = record.id;
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
@@ -132,7 +152,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
 }
 
 /** A waiting webhook's run: the same turn, and the caller is told what came of it — its own reply (INV-2153). */
-export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug">): Promise<(RoutineEnd & { said: string }) | NonNullable<ReturnType<typeof routineNotStarted>>> {
+export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug">): Promise<(RoutineEnd & { said: string }) | Unstarted> {
   const { agentId, conversation, messageId, unstarted, ended } = await execute(host, run);
   if (unstarted !== undefined) return unstarted;
   const said = replyForMessage(host.registry.readTranscript(agentId, conversation), messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();

@@ -720,23 +720,22 @@ export class AgentRegistry {
   displayFloor = envNumber("AGENTBOX_DISPLAY_FLOOR", 1);
 
   /**
-   * The lowest display index no agent holds, so a deleted agent's slot is reused.
+   * The lowest display index no agent holds, so a deleted agent's slot is reused; nor one
+   * `lent` for a routine's run (INV-2684), so a run finds one free.
    *
    * `from` exists for a registry that shares a box with another one — the golden suite
    * against a running installation. Both count from 1, so both hand out desktop 1, and
-   * the box refuses the second because it belongs to another agent. Two of the suite's
-   * tasks failed that way while testing nothing about themselves.
+   * the box refuses the second because it belongs to another agent.
    */
-  private nextDisplayIndex(from = this.displayFloor, boxId = this.box.id): number {
+  nextDisplayIndex(from = this.displayFloor, boxId = this.box.id, lent: Iterable<number> = []): number {
     // Only the agents of this box hold slots on it: two boxes each have a desktop 1 (or 10,
-    // where a floor says so), and counting the other box's agents would leave holes for nothing.
+    // where a floor says so), and counting the other box's agents would leave holes.
     const box = this.boxById(boxId);
     const floor = Math.max(from, box?.displayFloor ?? 1);
-    const taken = new Set(
-      this.agentsIn(boxId)
+    const taken = new Set([...lent,
+      ...this.agentsIn(boxId)
         .map(record => record.profile.displayIndex)
-        .filter((index): index is number => typeof index === "number")
-    );
+        .filter((index): index is number => typeof index === "number")]);
     for (let index = floor; index <= floor + 31; index++) {
       if (!taken.has(index)) return index;
     }

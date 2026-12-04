@@ -174,7 +174,24 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   unread count; what a run reported is on its line in the routine's history. A routine that reports
   to no chat is seen only there and in the files it writes.
 - A routine does not see the agent's main conversation or the chat it reports to, so its file has
-  to say what it needs to know. It works without the desktop, as a conversation in a chat does.
+  to say what it needs to know.
+- A routine has a desktop only when its file declares one: `allowed-tools:` naming the desktop tools
+  it uses (`computer`, the `browser_…` tools) beside every other tool it uses. Each run then borrows
+  a desktop of its own in the agent's sandbox, and gives it back when the run is over, however it ended.
+  The agent's own desktop stays yours: ask the agent to use it during a run and it does, then and
+  there.
+- Log in once, on the agent's own desktop. Before a borrowed desktop's browser starts, LumenBox copies
+  in that browser's cookies and site storage (local storage) — nothing else: not its history,
+  downloads, saved passwords or settings — and deletes the copy when the run is over. Nothing is ever
+  copied back. A site that keeps its login anywhere else starts logged out, and a login made seconds
+  before a run may reach only the next one.
+- A site that rotates its sign-in tokens (each use hands out a new one and retires the old) can log the
+  agent's own browser out after a run has used the copy: log in again on the agent's desktop.
+- When every desktop in the sandbox is in use, the window is skipped, with the reason in the routine's
+  history, and you are told once. Each borrowed desktop takes about a third of a gigabyte of the sandbox's
+  memory while its run lasts.
+- A routine that had the desktop before routines had their own conversation is told once, at its next
+  run and as one closed line in the list of what went wrong, what to add.
 - A routine that lists its tools (`allowed-tools:`) still has `Checkpoint`, for its notes to the
   next run.
 - A request waiting on you in the agent's main conversation or in a chat no longer stops a routine

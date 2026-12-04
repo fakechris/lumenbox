@@ -28,6 +28,8 @@ import { writeEvalCase } from "./eval-cases.ts";
 import { closedAs } from "./routine-end.ts";
 import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
+import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
+import { desktopLostNote } from "./routine-desktop.ts";
 import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, noteJobEnd, noteRoutineEnd, noteRoutineEnded, noteRoutineStall, noteTurnEnd, noteUnheldPromise } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
@@ -377,6 +379,8 @@ export class Orchestrator {
    * agents each believe they held it.
    */
   private readonly display = new DisplayLease();
+  /** A desktop of its own for a routine's run that declares one (borrowed-desktop.ts, INV-2684). */
+  private readonly borrowed: BorrowedDesktops;
   /** Poppy (docs/poppy.md), when this host has it on: its manager, and the WebFetch that carries its headers. */
   readonly poppy = poppyFor(process.env, agentboxHome(), line => console.error(`[poppy] ${line}`));
   /** Desktops already brought up, so each is started once per process. */
@@ -677,7 +681,8 @@ export class Orchestrator {
     ended: ended => noteRoutineEnded(this.exceptions, ended),
     taskOver: id => closedAs(this.tasks?.get(id)),
     observed: (slug, would) => this.policy.notifyObserved(slug, would), finished: (skill, agent, result, reason) => noteRoutineEnd(this.exceptions, skill.slug, agent, result, reason), // The observe-mode audit row (INV-1458); every run's end on the exception list (INV-1741).
-    busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent),
+    busy: (skill, agent) => routineBusy(this.bus, this.registry, id => this.tasks?.get(id)?.title)(skill, agent) ?? this.borrowed.unavailable(skill, agent),
+    lostDesktop: (skill, agent, before) => desktopLostNote({ exceptions: this.exceptions, hasDesktop: name => desktopIndexOn(this.registry.boxOf(this.registry.resolve(name).id), () => 1) !== undefined })(skill, agent, before),
     stalled: (stall, over) => noteRoutineStall(this.exceptions, stall, id => this.registry.tryGet(id)?.profile.name ?? id, over),
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     // One run, in the routine's own conversation, and what it said to whoever it reports to (routine-run.ts, INV-2641).
@@ -891,6 +896,8 @@ export class Orchestrator {
             log: line => console.error(`[hooks] ${line}`),
           }));
     this.registry = options.registry ?? new AgentRegistry();
+    this.borrowed = new BorrowedDesktops({ lease: this.display, registry: this.registry, boxFor: agentId => this.boxFor(agentId), boxById: boxId => this.boxClients.get(boxId),
+      path: join(agentboxHome(), "borrowed-desktops.json"), log: line => console.error(`[desktop] ${line}`) });
     this.templateImportPlanner = new TemplateImportPlanner(this.registry, new TemplateRecipePathStore(), boxId => this.boxClientById(boxId));
     this.governance.restorePauses((id,by,at)=>{if(!this.registry.has(id))return false;const dir=this.registry.dirFor(id);if(!readPause(dir))writePause(dir,{by,at,reason:"Restored pending member pause"});return true;});
     this.memoryMirror = new MemoryMirror({
@@ -1278,6 +1285,7 @@ export class Orchestrator {
 
   private forgetDesktopsOf(boxId: string): void {
     this.generations.bump(boxId, "connected");
+    void this.borrowed.sweep(boxId); // desktops a run lent before this host stopped (INV-2684)
     this.desktopResources.delete(boxId);
     for (const key of this.startingDisplays.keys()) {
       if (key.startsWith(`${boxId}:`)) this.startingDisplays.delete(key);
@@ -1814,8 +1822,8 @@ export class Orchestrator {
     // not run (INV-770): the loop reconsiders when the person's turn ends.
     if (this.goalLoop !== undefined && !this.goalLoop.turnStarting(agent.id, conversation, inbound)) return;
 
-    // Reserve identity without starting X/VNC. The first actual GUI operation starts it.
-    const displayIndex = desktopIndexOn(this.registry.boxOf(agent.id), () => this.registry.displayIndexFor(agent.id));
+    // Reserve identity without starting X/VNC. The first actual GUI operation starts it. A routine's run may have borrowed one (INV-2684).
+    const { displayIndex, lent } = turnDesktop(this.display, agent.id, conversation, desktopIndexOn(this.registry.boxOf(agent.id), () => this.registry.displayIndexFor(agent.id)));
     // Started on the first turn that could use them, not at boot: a CLI question should
     // not spawn somebody's bridges as a side effect. And kicked off rather than waited
     // on — a turn that blocks until every configured server has finished booting is a
@@ -1833,9 +1841,9 @@ export class Orchestrator {
 
     return runTurn(agent, inbound, signal, {
       onReady: acknowledge,
-      displayIndex,
+      displayIndex, desktopLent: lent,
       ensureDesktop: async () => {
-        if (await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
+        if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
       },
       boxOwner: this.registry.boxOwnerTokenFor(agent.id),
       usage: this.usage,
@@ -2445,7 +2453,7 @@ export class Orchestrator {
 
   private routineHost(): RoutineRunHost {
     return {
-      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, log: line => console.error(`[routine] ${line}`),
+      registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, desktops: this.borrowed, log: line => console.error(`[routine] ${line}`),
       prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),
