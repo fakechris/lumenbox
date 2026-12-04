@@ -67,6 +67,10 @@ test("two lists, soonest first, and somebody else's items are not mine", () => {
   assert.deepEqual(answer.mine.find(item => item.kind === "question")!.answer, { agentId: "a1", conversation: "feishu-oc_x", options: ["us", "eu"], questionId: "q1" }, "choices and stable identity survive the pending projection");
   assert.equal(answer.mine.some(item => item.title === "Expired question"), false, "an expired watch is not still presented as pending");
   assert.match(answer.mine.find(item => item.kind === "close-proposal")!.detail, /Say nothing and it closes/);
+  // Nudged twice: silence archives it one gap after the last nudge, and the row says so, and when (INV-2680).
+  const nudged = answer.mine.find(item => item.kind === "nudged")!;
+  assert.equal(nudged.archiveAt, "2026-09-16T09:00:00.000Z");
+  assert.match(nudged.detail, /close it, move the date, or say carry on\. With no answer it is archived at 2026-09-16T09:00:00\.000Z\.$/);
   assert.deepEqual(answer.theirs.map(item => [item.ref, item.detail]), [["t-waiting", "waiting on the supplier"]]);
 
   // Mia's question and Mia's task are hers.
@@ -81,10 +85,16 @@ test("the operator's own credential sees everything with a clock on it", () => {
     all: true,
     nameOf,
     questions: [question({ asker: "feishu:ou_mia" })],
-    tasks: [task({ id: "t-hers", requester: "p-mia", aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } })],
+    tasks: [
+      task({ id: "t-hers", requester: "p-mia", aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
+      task({ id: "t-waits", requester: "p-mia", waitingOn: "the supplier", aging: { nudges: 2, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
+    ],
     now: new Date(T0),
   });
-  assert.deepEqual(answer.mine.map(item => item.kind), ["question", "nudged"]);
+  assert.deepEqual(answer.mine.map(item => item.kind), ["question", "nudged", "nudged"]);
+  // Once more to ask, then a gap; waiting on somebody outside, it is never archived, and the row promises nothing (INV-2680).
+  assert.deepEqual(answer.mine.filter(item => item.kind === "nudged").map(item => [item.ref, item.archiveAt]), [["t-hers", "2026-09-18T09:00:00.000Z"], ["t-waits", undefined]]);
+  assert.doesNotMatch(answer.mine.find(item => item.ref === "t-waits")!.detail, /archived/);
 });
 
 test("a paused teammate chain is everyone's to see, with either agent as the way back in (INV-1277)", () => {
@@ -205,6 +215,8 @@ test("an urgent event leads what needs a person, ahead of a question with a dead
     questions: [{ id: "q1", agentId: "ada", agentName: "Ada", conversation: "main", question: "Which account?", askedAt: "2026-12-03T04:00:00.000Z", expiresAt: "2026-12-03T05:00:00.000Z" }] as never,
     routinesStalled: [{ id: "x1", subject: "queue-check", agent: "ada", skip: { ...skip, name: "Queue check" } }, { id: "x2", subject: "disk-watch", agent: "ada", skip, urgent: true }],
     urgentEvents: [{ id: "x3", reason: "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.", attempt: 2, agent: "ada" }],
+    // A notice no chat door could carry (INV-2680) is listed the same way, and does not lead.
+    notices: [{ id: "x4", reason: "t9 \"file the receipts\" was archived", attempt: 1, agent: "ada" }],
   });
   assert.deepEqual(mine.map(item => [item.ref, item.urgent]).slice(0, 2).sort(), [["x2", true], ["x3", true]], "both urgent items come before everything else");
   assert.deepEqual(mine.slice(2).map(item => item.urgent), mine.slice(2).map(() => undefined), "and nothing else is marked");
@@ -212,6 +224,8 @@ test("an urgent event leads what needs a person, ahead of a question with a dead
   assert.equal(event.title, "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.");
   assert.match(event.detail, /^2 such events since this was last dismissed; this is the latest\. Dismiss it once you have seen it\.$/);
   assert.deepEqual([event.kind, event.agentId, event.with], ["exception", "ada", "Ada"], "it is dismissed where a handed failure is");
+  const notice = mine.find(item => item.ref === "x4")!;
+  assert.deepEqual([notice.kind, notice.title, notice.detail, notice.urgent], ["exception", 't9 "file the receipts" was archived', "Dismiss it once you have seen it.", undefined]);
 });
 
 test("a routine the host paused says what ends it by its cause, and its skipped window is not a second item (INV-2646)", () => {

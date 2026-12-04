@@ -1,0 +1,3 @@
+section: Fixed
+inv: INV-2680
+A task an agent noted for itself, which nobody else is shown, no longer sits on the board forever with a line in the log every hour. When it goes quiet the agent that made it is asked — once per ageing period, not hourly — to finish it, update it or drop it; asked as often as a person would be and still silent, it is archived, with the reason on the card. A paused agent is asked once after you resume it, not once for every hour it missed. When a task from the app's own conversation is archived or closed and no chat reaches you (the desktop app alone), the notice now waits under "Needs you" until you dismiss it, instead of going nowhere. A nudged task's row under "Needs you" now says that with no answer it will be archived, and when.
