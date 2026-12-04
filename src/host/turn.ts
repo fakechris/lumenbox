@@ -2,7 +2,7 @@ import type { ResultChecks } from "./result-check-policy.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
-import { needsComputer } from "./tool-capabilities.ts"; import { MissingTools } from "./missing-tools.ts";
+import { needsComputer } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { MODEL_AUTH_REJECTED, whyWaiting, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
@@ -2082,10 +2082,9 @@ ${outcome.text}`;
     // be able to ask.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
     .filter(tool => !(!personIsHere && PERSON_FACING_TOOLS.has(tool.name)))
-    // Historical presence keeps the front agent's ordinary chat tools, but cannot grant a new
-    // person-response surface to a timer, webhook, listener, or resume. Use current human ingress,
-    // not silenceOffered: an unaddressed room message is still a live human turn.
+    // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
     .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))
+    .filter(tool => !deps.evalMode || !EVAL_WITHHELD_TOOLS.has(tool.name))
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
@@ -3331,7 +3330,7 @@ ${outcome.text}`;
       if (blockedCapability) outcome = { text: "Not executed: this user work is waiting for its required tool. No unrelated work may replace it.", isError: true };
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
-      } else if (isolated || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name)) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
+      } else if (isolated || missing.known(calledTool) || ((effectiveTools !== undefined || PERSON_FACING_TOOLS.has(toolUse.name) || (deps.evalMode === true && EVAL_WITHHELD_TOOLS.has(toolUse.name))) && !offeredHere || !!work && requiredComputerTool && !offeredCapability)) {
         if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : calledTool === "RunOnHost" && !deps.hostRunner?.enabled ? HOST_EXECUTION_UNAVAILABLE : "This tool is unavailable in the current execution context.", isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
