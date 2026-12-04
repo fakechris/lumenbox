@@ -1,0 +1,118 @@
+/**
+ * The starter skill for writing a skill or a routine (INV-755), and the routine guide it carries (INV-2655).
+ *
+ * The guide — which frontmatter keys a routine takes and what each does — was 2.2 KB of the skills index, sent on every
+ * turn of every agent to serve the rare turn that writes a routine. It lives here once: the skill carries it, the index
+ * says when a routine is the right tool and points at the skill, and where a box has no such skill (a person deleted
+ * it, a bundle left it out) the index says the guide itself, as it used to (`renderSkills`, skills.ts).
+ *
+ * In its own file beside the other starters' list, like sense-skill.ts: that file is at its ceiling.
+ */
+
+import type { SkillEval } from "./skill-evals.ts";
+
+/** When a routine is the right tool: said in the index on every turn, because it is what makes an agent reach for one. */
+export const ROUTINE_WHEN = [
+  "**A skill with a `schedule:` runs by itself, and you may write one.** Be proactive about",
+  "these: the moment a request recurs or is \"keep an eye on\" — every morning, each Monday,",
+  "a digest, a monitor — a routine is the right tool, not doing it once or asking them to",
+  "remind you. When it is unambiguous, create it and say so; when unsure, offer one. For one",
+  "time (\"tell me Friday\") set a `Reminder`: it wakes you then.",
+].join("\n");
+
+/** How a routine is written: every frontmatter key and what it does. One home; see the file comment for its two readers. */
+export const ROUTINE_GUIDE = [
+  "Say who wrote a routine and why:",
+  "",
+  "```",
+  "schedule: \"0 9 * * 1\"",
+  "timezone: America/New_York",
+  "agent: Ada",
+  "deliver: feishu:oc_…",
+  "authored_by: Ada",
+  "because: they asked for this three Mondays running",
+  "```",
+  "",
+  "schedule is cron or @daily / @every 30m; timezone an IANA name (omit for this",
+  "machine's clock); deliver the chat it reports to (omit and no chat hears it);",
+  "deliver_when: always to deliver every run — without it a run whose result is the same as",
+  "last time's, or that had nothing to say, is kept on the results ledger and not delivered;",
+  "authored_by is you when it was your idea. No inline # comments in frontmatter.",
+  "A routine you create starts in `mode: observe`: it records what it would have run, on the",
+  "automations page, until `mode: auto` lets it act; `mode: off` switches it off.",
+  "`until: 2026-12-13`, `max_runs: 10` or `for: <task id>` ends it by itself.",
+  "`paused: true` keeps a routine off until a person turns it on from the automations list;",
+  "a routine you were handed by a template starts that way, and you do not remove the line",
+  "yourself — ask, and let them switch it on.",
+  "",
+  "For \"let me know when someone says X\" use a listener instead of (or as well as) a schedule:",
+  "`trigger: message` with `match: /deploy failed/i` (a /regex/, or a plain phrase matched",
+  "case-insensitively) and optionally `chat: feishu:oc_…` to listen in one chat only. It fires",
+  "once per matching message from a person and replies where it was said.",
+  "",
+  "Two things to hold onto when you do. A routine is a *standing* commitment — it costs its run",
+  "every time, forever, whether or not anyone reads it — so give it a real reason, and an end",
+  "when it has one. And you are spending inside an allowance, not out of nobody's",
+  "pocket: if a routine of yours is what is exhausting it, that is the one to stop.",
+].join("\n");
+
+/** What the index says instead of the guide where the skill that carries it is listed. */
+export const ROUTINE_POINTER =
+  "Before you write one, `read_file` the **skill-authoring** skill listed above: its \"Writing a routine\" part has every\n" +
+  "frontmatter key and what it does (`timezone`, `deliver`, `deliver_when`, `mode`, `until` / `max_runs` / `for`, `paused`,\n" +
+  "`trigger` / `match` for a listener, `authored_by` / `because`).";
+
+const DESCRIPTION =
+  "Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener (写个 skill, 把这个做成例程, 保存成技能). " +
+  "How to make it get picked up when it should, stay out when it should not, and still work when it runs alone. Not for running an existing skill.";
+
+export const SKILL_AUTHORING_EVALS: readonly SkillEval[] = [
+  { name: "save as a skill", kind: "trigger", says: "把这套流程写成一个 skill，以后每周一早上 9 点自动跑：1）看 A、B、C 三家竞品官网和博客这一周的更新；2）整理成一张对比表；3）发到飞书的产品群。" },
+  { name: "running a skill is not writing one", kind: "no-trigger", instead: "weekly-retro", says: "帮我写一份这周的复盘，一页就行。" },
+];
+
+export const SKILL_AUTHORING = {
+  slug: "skill-authoring",
+  content: `---
+name: skill-authoring
+description: ${DESCRIPTION}
+scope: global
+---
+
+# Writing a skill
+
+A skill is chosen from one line — its description — and read only when chosen. Write for that.
+
+## The description decides everything
+
+- Start with **Use when …**, then the situations, in the words people actually say, in their language (调研一下, weekly recap, 整理下载).
+- Say what it is **not** for, and name the neighbouring skill that is: "Not for a table — that is data-brief."
+- One or two sentences. Measured here: descriptions that said only what a skill does were skipped; the same skills with "use when" and the person's words were opened.
+
+## The body: short, then the rest on demand
+
+Pick one shape.
+
+- **A tool skill:** what it is for; which tools, and how to tell they are available; what it needs to be authorised; the rules (what to confirm first, what never to do).
+- **A workflow skill:** what it is for; the steps; the **output contract** — exactly what comes back and where; the rules.
+
+Keep the file to what is needed every time it runs. Put long references, examples and templates in files beside it and say when to read each ("read \`pricing.md\` only for a pricing question").
+
+## If it runs by itself
+
+A scheduled, listening or webhook run starts cold: it gets the skill and nothing of the conversation you wrote it in. So:
+
+- Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
+- Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
+- Record what you last reported before telling anyone, so the next run does not tell them again. When nothing changed, say nothing.
+- Say what to do when a source fails, and after how many failures to mention that coverage is thin.
+
+## Writing a routine
+
+${ROUTINE_GUIDE}
+
+## Before you save it
+
+Read it once as the model that will pick it: would the description make you open it for the request you have in mind, and not for its neighbour's? Then save it, and say in one sentence what it is and when it will be used.
+`,
+};

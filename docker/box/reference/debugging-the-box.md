@@ -13,6 +13,11 @@ below is a real path or command in this box; nothing else exists, so do not inve
 
 ## Run the self-check first
 
+When something about your computer seems wrong — a click that does nothing, a screenshot
+that looks empty, a browser that will not start — run `box-doctor` before guessing. It
+checks the handful of things that fail silently in here and prints one line each, so you
+find out which part is broken instead of working around the symptom.
+
 `box-doctor` is on your PATH. It prints one `[box-doctor] PASS|WARN|FAIL <check>: <detail>`
 line per check and a summary, and exits non-zero when anything failed. It checks: display,
 window-manager, compositor, input, fonts, file-chooser, chrome, chrome-policy, clipboard,
@@ -52,6 +57,19 @@ Read logs with `tail`; do not delete or truncate them.
 - **Disk.** `df -h /home/box/work` — your work directory is the persistent part of this
   box. Installed packages (apt, npm, pip) do not survive an image upgrade; files under
   `/home/box/work` do.
+
+## The clipboard
+
+For the clipboard, use `box-clip copy` and `box-clip paste` rather than `xclip`
+directly. An X selection belongs to the process that set it, and the shell tool kills its
+process group when a command returns — so a bare `xclip` copy is empty a second later.
+The wrapper detaches the owner. The user can read and write the same clipboard from
+outside the box, so this is also how you hand them a value they need.
+
+## Installing what you need
+
+You have `sudo` without a password. Installing a package you need is expected, not a
+last resort.
 
 ## What you cannot do
 

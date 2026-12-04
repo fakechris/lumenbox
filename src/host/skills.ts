@@ -5,6 +5,7 @@ import { envNumber } from "../config.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
 import { parseDeliverWhen } from "./routine-resolve.ts";
+import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from "./skill-authoring-skill.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
 import { engineToolNames } from "./engine-tools.ts";
@@ -655,43 +656,8 @@ export function renderSkills(skills: readonly Skill[]): string {
     "",
     "### Writing routines",
     "",
-    "**A skill with a `schedule:` runs by itself, and you may write one.** Be proactive about",
-    "these: the moment a request recurs or is \"keep an eye on\" — every morning, each Monday,",
-    "a digest, a monitor — a routine is the right tool, not doing it once or asking them to",
-    "remind you. When it is unambiguous, create it and say so; when unsure, offer one. For one",
-    "time (\"tell me Friday\") set a `Reminder`: it wakes you then.",
-    "Say who wrote a routine and why:",
-    "",
-    "```",
-    "schedule: \"0 9 * * 1\"",
-    "timezone: America/New_York",
-    "agent: Ada",
-    "deliver: feishu:oc_…",
-    "authored_by: Ada",
-    "because: they asked for this three Mondays running",
-    "```",
-    "",
-    "schedule is cron or @daily / @every 30m; timezone an IANA name (omit for this",
-    "machine's clock); deliver the chat it reports to (omit and no chat hears it);",
-    "deliver_when: always to deliver every run — without it a run whose result is the same as",
-    "last time's, or that had nothing to say, is kept on the results ledger and not delivered;",
-    "authored_by is you when it was your idea. No inline # comments in frontmatter.",
-    "A routine you create starts in `mode: observe`: it records what it would have run, on the",
-    "automations page, until `mode: auto` lets it act; `mode: off` switches it off.",
-    "`until: 2026-12-13`, `max_runs: 10` or `for: <task id>` ends it by itself.",
-    "`paused: true` keeps a routine off until a person turns it on from the automations list;",
-    "a routine you were handed by a template starts that way, and you do not remove the line",
-    "yourself — ask, and let them switch it on.",
-    "",
-    "For \"let me know when someone says X\" use a listener instead of (or as well as) a schedule:",
-    "`trigger: message` with `match: /deploy failed/i` (a /regex/, or a plain phrase matched",
-    "case-insensitively) and optionally `chat: feishu:oc_…` to listen in one chat only. It fires",
-    "once per matching message from a person and replies where it was said.",
-    "",
-    "Two things to hold onto when you do. A routine is a *standing* commitment — it costs its run",
-    "every time, forever, whether or not anyone reads it — so give it a real reason, and an end",
-    "when it has one. And you are spending inside an allowance, not out of nobody's",
-    "pocket: if a routine of yours is what is exhausting it, that is the one to stop.",
+    ROUTINE_WHEN,
+    skills.some(skill => skill.slug === SKILL_AUTHORING.slug) ? ROUTINE_POINTER : ROUTINE_GUIDE,
   ].join("\n");
 }
 

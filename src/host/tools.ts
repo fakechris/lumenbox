@@ -709,6 +709,16 @@ export function withheldFrom(
  * differing only in the prose that describes them — which is not a division of labour, it is a
  * division of tone. A reviewer that cannot write is a different thing from one that is asked not to.
  */
+/**
+ * Which of the tool families the prompt's computer section is split by a conversation is offered (INV-2655,
+ * prompt-computer.ts). Read off the list `buildTools` gives for the same arguments, so the prompt and the list cannot
+ * disagree about when a tool is there; a turn may narrow its own list further, and the prompt does not follow it.
+ */
+export function toolOffers(...conversation: Parameters<typeof buildTools>): { computer: boolean; browser: boolean } {
+  const names = new Set(buildTools(...conversation).map(tool => tool.name));
+  return { computer: names.has("computer"), browser: names.has("browser_open") };
+}
+
 export function buildTools(
   hasBox: boolean,
   vision = true,

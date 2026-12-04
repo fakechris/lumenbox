@@ -39,6 +39,7 @@
  */
 
 import type { SkillEval } from "./skill-evals.ts"; import { SENSE_AND_PROPOSE, SENSE_AND_PROPOSE_EVALS } from "./sense-skill.ts";
+import { SKILL_AUTHORING, SKILL_AUTHORING_EVALS } from "./skill-authoring-skill.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -845,48 +846,7 @@ Inviting people (attendees) reaches them: show who and when first, word for word
 Say plainly what did not happen. A reply that never came back may or may not have happened — check before trying again.
 `,
   },
-  {
-    // INV-755.
-    slug: "skill-authoring",
-    content: `---
-name: skill-authoring
-description: Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener (写个 skill, 把这个做成例程, 保存成技能). How to make it get picked up when it should, stay out when it should not, and still work when it runs alone. Not for running an existing skill.
-scope: global
----
-
-# Writing a skill
-
-A skill is chosen from one line — its description — and read only when chosen. Write for that.
-
-## The description decides everything
-
-- Start with **Use when …**, then the situations, in the words people actually say, in their language (调研一下, weekly recap, 整理下载).
-- Say what it is **not** for, and name the neighbouring skill that is: "Not for a table — that is data-brief."
-- One or two sentences. Measured here: descriptions that said only what a skill does were skipped; the same skills with "use when" and the person's words were opened.
-
-## The body: short, then the rest on demand
-
-Pick one shape.
-
-- **A tool skill:** what it is for; which tools, and how to tell they are available; what it needs to be authorised; the rules (what to confirm first, what never to do).
-- **A workflow skill:** what it is for; the steps; the **output contract** — exactly what comes back and where; the rules.
-
-Keep the file to what is needed every time it runs. Put long references, examples and templates in files beside it and say when to read each ("read \`pricing.md\` only for a pricing question").
-
-## If it runs by itself
-
-A scheduled, listening or webhook run starts cold: it gets the skill and nothing of the conversation you wrote it in. So:
-
-- Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
-- Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
-- Record what you last reported before telling anyone, so the next run does not tell them again. When nothing changed, say nothing.
-- Say what to do when a source fails, and after how many failures to mention that coverage is thin.
-
-## Before you save it
-
-Read it once as the model that will pick it: would the description make you open it for the request you have in mind, and not for its neighbour's? Then save it, and say in one sentence what it is and when it will be used.
-`,
-  },
+  SKILL_AUTHORING, // INV-755; in its own file with the routine guide the skills index points at (INV-2655)
   {
     // INV-755.
     slug: "wide-research",
@@ -1142,10 +1102,7 @@ const STARTER_EVALS: Record<string, readonly SkillEval[]> = { "sense-and-propose
     { name: "write to a Feishu doc", kind: "trigger", says: "把这次会议纪要整理进我们团队的飞书文档里。" },
     { name: "a Notion page is notion", kind: "no-trigger", instead: "notion", says: "把这次会议纪要写到 Notion 里「周会」那个页面下面。" },
   ],
-  "skill-authoring": [
-    { name: "save as a skill", kind: "trigger", says: "把这套流程写成一个 skill，以后每周一早上 9 点自动跑：1）看 A、B、C 三家竞品官网和博客这一周的更新；2）整理成一张对比表；3）发到飞书的产品群。" },
-    { name: "running a skill is not writing one", kind: "no-trigger", instead: "weekly-retro", says: "帮我写一份这周的复盘，一页就行。" },
-  ],
+  "skill-authoring": SKILL_AUTHORING_EVALS,
   "wide-research": [
     { name: "many companies", kind: "trigger", says: "这 15 家做 AI 编程工具的公司，帮我逐个调研一下：做什么、融了多少钱、主要客户是谁，最后做成对比表。" },
     { name: "one topic is research-brief", kind: "no-trigger", instead: "research-brief", says: "帮我调研一下固态电池过去一年的进展，给我一份带来源的简报。" },
