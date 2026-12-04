@@ -14,8 +14,10 @@
  *
  * The lift is watched for, not announced: a pause is a record a person or the spend line removes
  * (src/agents/pause.ts), or an operation still pending (the bus's `resourcePause`), and neither
- * tells the bus. What is held lives in this process; a restart settles it the way it settles every
- * open fork (pending-work.ts `sweep`), which is why the ledger entry stays open here.
+ * tells the bus. The watch lives in this process, and the ledger entry stays open under it: after a
+ * restart a fork that reports by message is picked up with its queued brief or note and held here
+ * again until the pause lifts (fork-recovery.ts, INV-2644); one joined inside its parent's turn is
+ * dropped with that turn (pending-work.ts `sweep`).
  */
 
 import type { Pause } from "../agents/pause.ts";

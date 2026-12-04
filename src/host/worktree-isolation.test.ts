@@ -9,7 +9,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
-import { settleChildWorktree } from "./fork-tool.ts";
+import { expireKeptWorktrees, KEPT_WORKTREE_MS, settleChildWorktree } from "./fork-tool.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import type { ProviderProfile } from "./provider.ts";
@@ -270,6 +270,57 @@ test("a reloaded paused fork restores worktree metadata and applies the same pre
     assert.match(readFileSync(join(dirty.worktree.path, "app.txt"), "utf8"), /saved/);
     assert.match(cleanResult ?? "", /cleaned/);
     assert.equal(existsSync(clean.worktree.path), false, "a clean worktree is reclaimed after reloading fork state");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a kept worktree nobody came back for: an empty one is removed and its fork closed, one holding work stays and its parent is told once (INV-2644)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "inv2644-kept-"));
+  try {
+    const repo = await initTempRepo(root);
+    const adapter = localBoxAdapter(root);
+    const registry = new AgentRegistry(join(root, "agents"));
+    const agent = registry.create({ name: "Ada" });
+    const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+    const forks = new ForkEvents(join(root, "fork-events.jsonl"));
+    pendingWork.forks = forks;
+    const told: string[] = [];
+    const bus = new AgentBus(registry, async (_id, inbound) => { told.push(...inbound.map(message => message.text)); });
+    const context = { agent, bus, pendingWork, box: adapter as unknown as BoxClient };
+
+    const longAgo = new Date(Date.now() - KEPT_WORKTREE_MS - 60_000);
+    const stopped = async (id: string, when: Date) => {
+      const { worktree } = await provisionForkWorktree(adapter, { cwd: repo, forkId: id, boxWorkDir: root, mode: "execute" });
+      assert.ok(worktree);
+      forks.spawned({
+        id, agentId: agent.id, parent: "main", child: `fork/main-${id}`, brief: `piece ${id}`, mode: "execute", cwd: repo,
+        worktreePath: worktree.path, worktreeBranch: worktree.branch, worktreeRepoRoot: worktree.repoRoot, worktreeBaseRef: worktree.baseRef,
+      }, when);
+      forks.reported(id, "blocked", "waiting for a choice", when);
+      return worktree;
+    };
+    const empty = await stopped("pw-kept-empty", longAgo);
+    const holding = await stopped("pw-kept-work", longAgo);
+    const recent = await stopped("pw-kept-recent", new Date());
+    writeFileSync(join(holding.path, "notes.txt"), "half a fix\n", "utf8");
+
+    assert.deepEqual(await expireKeptWorktrees(context), { removed: ["pw-kept-empty"], kept: ["pw-kept-work"] });
+    assert.equal(existsSync(empty.path), false, "nothing was in it: removed");
+    assert.equal(forks.get("pw-kept-empty")?.status, "cancelled", "and its fork is closed, so a steer cannot start it in a worktree that is gone");
+    assert.equal(existsSync(join(holding.path, "notes.txt")), true, "work that is nowhere else is never removed");
+    assert.equal(forks.get("pw-kept-work")?.status, "stuck", "it can still be steered on");
+    assert.match(forks.get("pw-kept-work")?.reason ?? "", /^blocked: expired: its worktree still holds work/);
+    assert.equal(existsSync(recent.path), true, "one still inside its keeping period is left alone");
+    assert.equal(forks.get("pw-kept-recent")?.status, "stuck");
+    await bus.idle();
+    assert.equal(told.length, 1, "the parent conversation is told of the one that holds work");
+    assert.match(told[0]!, /\[fork pw-kept-work\].*still holds work that is nowhere else.*not cleaned up for you/s);
+
+    // Looked at again — the next spawn, the next start: nothing more is removed and nothing is said twice.
+    assert.deepEqual(await expireKeptWorktrees(context), { removed: [], kept: [] });
+    await bus.idle();
+    assert.equal(told.length, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

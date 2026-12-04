@@ -2593,6 +2593,8 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     );
   }
   const picked = orchestrator.resumeInterrupted();
+  const forksBack = orchestrator.resumeForks(); // background forks go on, or end with what they had (INV-2644)
+  if (forksBack.continued + forksBack.failed > 0) log(`background forks after restart: ${forksBack.continued} continued, ${forksBack.failed} ended with what they had`);
   const rearmed = orchestrator.rearmGoals();
   if (rearmed > 0) log(`looking again at ${rearmed} goal${rearmed === 1 ? "" : "s"} that ${rearmed === 1 ? "was" : "were"} active before the restart`);
   if (picked.resumed > 0) {
