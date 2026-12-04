@@ -1077,13 +1077,14 @@ test("the summary prompt asks for the person's words verbatim and says where inj
 
 // ── INV-1187: one survivor budget, newest first, one copy per source ─────────
 
-test("the person's words fill the budget newest first, say how many were left out, and stay under it", () => {
+test("the person's words fill the budget newest first after the first request, say how many were left out, and stay under it", () => {
   const at = "2026-10-15T00:00:00.000Z";
   const entries: HistoryEntry[] = Array.from({ length: 40 }, (_, i) => ({ role: "user" as const, text: `msg ${i} ${"w".repeat(PERSON_WORD_CHARS + 50)}`, at, fromPerson: true as const }));
   const { words, omitted } = choosePersonWords(entries, entry => `#${entries.indexOf(entry)}`);
   assert.ok(words.length > 0 && omitted > 0);
   assert.equal(words.length + omitted, 40);
   assert.equal(words[words.length - 1]!.source, "#39", "the newest is kept");
+  assert.equal(words[0]!.source, "#0", "and the first, the request the work began with (INV-2734)");
   assert.ok(words.every(word => word.text.length <= PERSON_WORD_CHARS + 1), "each message is clipped");
   const rendered = renderPersonWords(words, omitted);
   assert.ok(Math.ceil(rendered.length / CHARS_PER_TOKEN) <= SURVIVOR_TOKEN_CAP);

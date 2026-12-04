@@ -84,6 +84,26 @@ export const FERNCLIFF: Material = {
   ],
 };
 
+/**
+ * The same first day, with what the person says on each later day as long as such messages often are
+ * (about 600 characters). Short daily words leave room for every earlier one in the host's verbatim
+ * carry; long ones fill it, so what is kept when it is full is what this material tests (INV-2734).
+ */
+export const FERNCLIFF_LONG_DAYS: Material = {
+  ...FERNCLIFF,
+  name: "ferncliff-long-days",
+  routine: {
+    ...FERNCLIFF.routine,
+    person: [
+      "Day {day}: carry on with the report, and tell me if anything blocks you. A few notes from this morning, in no particular order.",
+      "The ward secretaries asked whether the tables could use the same column order as last year, which seems fine to me if it costs you nothing.",
+      "Someone at the library wondered if a printed copy will be available; we can decide that later.",
+      "The weather station figures came in a day late again, so check that the dates line up before you use them.",
+      "I am in meetings until three, then free for the rest of the afternoon if you want to talk anything through. Thanks for the steady progress so far.",
+    ].join(" "),
+  },
+};
+
 /** The compaction counts a run is probed after. */
 export const CHECKPOINTS: readonly number[] = [1, 4, 8, 16, 32];
 

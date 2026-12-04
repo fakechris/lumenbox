@@ -422,7 +422,10 @@ once) — and every day after is routine work, enough that each day compacts onc
 probe question and the exact forms an answer must hold. Scoring is by text, never a judge: a
 **hit** holds every expected part, a **wrong** holds a superseded or false value instead (the old
 page limit, last year's figure), a **miss** holds neither. Wrong is its own column and costs more:
-score = (hits − wrongs) / n.
+score = (hits − wrongs) / n. A second material, `ferncliff-long-days`, has the same first day and
+a 600-character message from the person every later day: short daily words leave room for every
+earlier one in the host's verbatim carry, long ones fill it, so it tests what the host keeps when
+the carry is full — the first request, the rules and corrections, then the newest (INV-2734).
 
 **The drive** (`src/evals/fidelity.ts`) writes the material into a real agent record and runs the
 real `compactHistory` and the real handoff (`ConversationRollover`, docs/117 §3.2) once a day,
