@@ -252,6 +252,39 @@ test("below-viewport target fails as outside_viewport until scrolled into view",
   assert.deepEqual(afterScroll, { actionable: true });
 });
 
+test("disabled detection covers nested spans, ARIA inheritance/override, native precedence, fieldset legend, and shadow hosts", () => {
+  const doc = makeDoc(() => null);
+
+  // 1. Nested <span> inside a disabled <button>
+  const disabledParentBtn = makeEl({ tag: "button", disabled: true, doc });
+  const nestedSpan = makeEl({ tag: "span", parent: disabledParentBtn, doc });
+  assert.equal(judgeActionability("click", runProbe(nestedSpan, false)).actionable, false);
+
+  // 2. Ancestor aria-disabled="true" inherited by child, overridden by child aria-disabled="false"
+  const ariaGroup = makeEl({ tag: "div", attrs: { "aria-disabled": " TRUE " }, doc });
+  const ariaChild = makeEl({ tag: "button", parent: ariaGroup, doc });
+  const ariaOverride = makeEl({ tag: "button", parent: ariaGroup, attrs: { "aria-disabled": "false" }, doc });
+  assert.equal(judgeActionability("click", runProbe(ariaChild, false)).actionable, false);
+  assert.deepEqual(judgeActionability("click", runProbe(ariaOverride, false)), { actionable: true });
+
+  // 3. Native disabled wins over aria-disabled="false"
+  const nativeWins = makeEl({ tag: "button", disabled: true, attrs: { "aria-disabled": "false" }, doc });
+  assert.equal(judgeActionability("click", runProbe(nativeWins, false)).actionable, false);
+
+  // 4. Control inside <fieldset disabled><legend> is NOT disabled (HTML spec)
+  const fs = makeEl({ tag: "fieldset", disabled: true, doc });
+  const legend = makeEl({ tag: "legend", parent: fs, doc });
+  const legendBtn = makeEl({ tag: "button", parent: legend, doc });
+  legendBtn.closest = (sel: string) => (sel === "fieldset:disabled" ? fs : sel === "legend" ? legend : null);
+  assert.deepEqual(judgeActionability("click", runProbe(legendBtn, false)), { actionable: true });
+
+  // 5. Shadow host with aria-disabled="true" propagates to shadow child
+  const shadowHost = makeEl({ tag: "div", attrs: { "aria-disabled": "true" }, doc });
+  const shadowBtn = makeEl({ tag: "button", doc }) as unknown as Record<string, unknown>;
+  shadowBtn.getRootNode = () => ({ nodeType: 11, host: shadowHost });
+  assert.equal(judgeActionability("click", runProbe(shadowBtn as unknown as MockElement, false)).actionable, false);
+});
+
 test("ActionabilityError preserves reason and blocker metadata", () => {
   const err = new ActionabilityError("occluded", "covered", { tag: "div", id: "modal", role: "dialog" });
   assert.equal(err.reason, "occluded");
