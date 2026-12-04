@@ -19,8 +19,11 @@
  * across a restart too. An ended routine is not a failure and not a stall: nothing is due and
  * nobody has anything to do.
  *
- * The count is of the runs on the ledger under the routine's name. A new routine written under the
- * name of one that ended by its count is ended already, and is said to be at its first window.
+ * The count is of one routine's runs, not of a name's (INV-2689). The ledger is kept by name, so the host
+ * writes a `created` line there when it sees a routine made where there was none (routine-written.ts), and
+ * the count is of the runs since the newest of those: a routine written under the name of one that ended
+ * by its count runs its own. The earlier runs stay on the ledger and on the run list. A routine that is
+ * only missing from a tick — its box was away — was not made again, and neither was one that was rewritten.
  */
 
 import type { Locale } from "../i18n/locale.ts";
@@ -98,6 +101,7 @@ export class RoutineEnds {
 
   note(record: RunRecord): void {
     if (record.event === "ended") this.said.add(record.slug);
+    if (record.event === "created") { this.runs.delete(record.slug); this.said.delete(record.slug); }
     if (record.event !== "started" || record.manual === true || record.retry !== undefined) return;
     this.runs.set(record.slug, this.runsOf(record.slug) + 1);
     this.said.delete(record.slug);

@@ -1,6 +1,7 @@
 /**
  * What an agent's write of a routine file becomes (INV-2654): a new routine starts observed, by the
- * host's hand; a standing one keeps how it acts whatever the rewrite left out.
+ * host's hand; a standing one keeps how it acts whatever the rewrite left out. And which writes make
+ * a routine at all (INV-2689): that is where its count of runs starts.
  */
 
 import assert from "node:assert/strict";
@@ -46,10 +47,18 @@ test("a rewrite never changes how a standing routine acts by leaving the line ou
 test("the rules apply to a skill's own file in the agent's box and nowhere else; a template's setup turn keeps the template's stamp instead", async () => {
   const content = file('schedule: "0 9 * * *"');
   const none = async () => undefined;
-  assert.equal(modeOf((await skillFileAsWritten({ path: `${SKILLS}/price-watch/SKILL.md`, content, skills: SKILLS }, none)).content), "observe");
-  assert.deepEqual(await skillFileAsWritten({ path: "/home/box/work/notes/SKILL.md", content, skills: SKILLS }, none), { content, note: "" }, "a file outside the skills directory is not a skill");
-  assert.deepEqual(await skillFileAsWritten({ path: `${SKILLS}/price-watch/notes.md`, content, skills: SKILLS }, none), { content, note: "" }, "nor is a helper beside one");
+  const own = { path: `${SKILLS}/price-watch/SKILL.md`, skills: SKILLS };
+  const made = await skillFileAsWritten({ ...own, content }, none);
+  assert.deepEqual([modeOf(made.content), made.born], ["observe", true], "a routine where there was no file: observed, and made");
+  assert.deepEqual(await skillFileAsWritten({ path: "/home/box/work/notes/SKILL.md", content, skills: SKILLS }, none), { content, note: "", born: false }, "a file outside the skills directory is not a skill");
+  assert.deepEqual(await skillFileAsWritten({ path: `${SKILLS}/price-watch/notes.md`, content, skills: SKILLS }, none), { content, note: "", born: false }, "nor is a helper beside one");
+  const acting = file('schedule: "0 9 * * *"\nmode: auto\nmax_runs: 3');
+  assert.deepEqual(await skillFileAsWritten({ ...own, content: acting }, none), { content: acting, note: "", born: true }, "one that says its mode is written as it is, and is made all the same");
+  assert.equal((await skillFileAsWritten({ ...own, content: acting }, async () => content)).born, false, "written over a routine that is there, it is that routine still");
+  assert.equal((await skillFileAsWritten({ ...own, content: acting }, async () => file("scope: global"))).born, true, "over a skill that had nothing to fire, it is a routine being made");
+  assert.equal((await skillFileAsWritten({ ...own, content: file("scope: global") }, none)).born, false, "and a skill that is no routine makes none");
   const setup = await skillFileAsWritten({ path: `${SKILLS}/price-watch/SKILL.md`, content, skills: SKILLS, templateSetup: "tpl1" }, none);
+  assert.equal(setup.born, true, "a template's routine is made by its setup turn like any other");
   assert.match(setup.content, /paused: true/);
   assert.match(setup.content, /authored_by: template:tpl1/);
   assert.equal(modeOf(setup.content), undefined, "a template's routine waits paused for its person, as before");
@@ -61,13 +70,15 @@ test("a routine written through the shell is read back after the command and hel
     readFile: async (path: string) => { const content = files.get(path); if (content === undefined) throw new Error(`${path} does not exist`); return { content }; },
     writeFile: async (path: string, content: string) => { files.set(path, content); },
   };
-  const after = await shellSkillWrites(box, SKILLS, ["price-watch", "standing", "untouched"]);
+  const made: string[] = [];
+  const after = await shellSkillWrites(box, SKILLS, ["price-watch", "standing", "untouched"], slug => made.push(slug));
   files.set(`${SKILLS}/price-watch/SKILL.md`, file('schedule: "@every 30m"'));
   files.set(`${SKILLS}/standing/SKILL.md`, file('schedule: "0 9 * * *"', "Look twice."));
   const note = await after();
   assert.equal(modeOf(files.get(`${SKILLS}/price-watch/SKILL.md`)!), "observe", "the one the command created");
   assert.equal(modeOf(files.get(`${SKILLS}/standing/SKILL.md`)!), undefined, "not the one that was already running");
   assert.equal(note.match(/starts in `mode: observe`/g)?.length, 1, "and the command's result says so once");
+  assert.deepEqual(made, ["price-watch"], "the one it created is the only routine it made");
   assert.equal(await (await shellSkillWrites(box, SKILLS, [])).call(undefined), "", "a command that wrote no skill is told nothing");
 });
 

@@ -234,7 +234,7 @@ export class Scheduler {
         this.remember(record);
         this.holds.replay(record);
         if (record.event === "resumed") this.resumedAt.set(record.slug, at);
-        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "ended") continue;
+        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "ended" || record.event === "created") continue;
         const state = states.get(record.slug) ?? { lastRun: undefined, interrupted: false };
         if (record.event === "started") {
           state.lastRun = at;
@@ -359,6 +359,11 @@ export class Scheduler {
     this.log(endWords(named));
     try { this.deps.ended?.(named); this.endExplain?.(named); } catch (error) { this.log(`${skill.name}: could not say it ended (${error instanceof Error ? error.message : String(error)})`); }
     return true;
+  }
+
+  /** The host saw this routine made where there was none: its count of runs starts here (routine-end.ts, INV-2689). */
+  created(slug: string): void {
+    this.record(slug, "created");
   }
 
   /** Stops a routine until a person resumes it, with why; the attention list shows it. */
