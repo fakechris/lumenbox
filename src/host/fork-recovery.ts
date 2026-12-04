@@ -136,8 +136,11 @@ export function continueForks(host: ForkHost): { continued: number; failed: numb
     if (host.resumeInterrupted(turnOf(fork)).abandoned > 0) {
       // Its work was stopped, or its conversation moved on, while the host was down: the turn is ended, not continued.
       const why = "the turn it was in could not be continued";
-      if (failFork(host, fork, why)) ledger?.commit([{ id: fork.id, how: "partial", why }]);
-      failed += 1;
+      // Counted only when the parent was told: untold, the record stays open and the next start says it.
+      if (failFork(host, fork, why)) {
+        ledger?.commit([{ id: fork.id, how: "partial", why }]);
+        failed += 1;
+      }
       continue;
     }
     ledger?.forks?.resumed(fork.agentId, fork.child, "host restarted");

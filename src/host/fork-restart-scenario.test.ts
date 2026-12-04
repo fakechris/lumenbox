@@ -115,6 +115,8 @@ function kill(orch: Orchestrator): void {
   bus.wake = async () => {};
   bus.deliverSystem = () => undefined;
   bus.sendFromUser = () => undefined;
+  // And what it was holding through a pause is held for ever: its watch never sees the pause lift.
+  bus.pauseOf = () => ({ by: "nobody", at: new Date(0).toISOString(), reason: "this process is dead" });
 }
 
 const forksOf = (orch: Orchestrator, agentId: string) => orch.pendingWork!.forks!.children(agentId);

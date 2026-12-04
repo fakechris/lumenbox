@@ -42,8 +42,11 @@ interface CancelledFork {
 const CANCELLED_FORKS = new Map<string, CancelledFork>();
 /** Recent `(forkId, normalized message)` steers for idempotent deduplication (docs/81). */
 const SEEN_STEERS = new Map<string, Set<string>>();
-/** Fork ids `reportWhenDone` is waiting on, per bus: the wait belongs to the host that runs the child. */
-const REPORTING = new WeakMap<object, Set<string>>();
+/**
+ * Fork ids `reportWhenDone` is waiting on, per bus: the wait belongs to the host that runs the child.
+ * The value says a steer started the fork again while that wait was already reading it.
+ */
+const REPORTING = new WeakMap<object, Map<string, boolean>>();
 /** Managed git worktrees provisioned for fork ids, retained until cleaned or discarded. */
 const FORK_WORKTREES = new Map<string, ManagedWorktree>();
 
@@ -294,10 +297,15 @@ export function reportWhenDone(
   childOpen?: () => boolean
 ): Promise<void> {
   const { bus, agent } = context;
-  // One reader per fork: a steer into a fork a restart is already waiting on is read by that wait, not reported twice.
-  const waiting = REPORTING.get(bus) ?? new Set<string>();
-  if (waiting.has(target.id)) return Promise.resolve();
-  REPORTING.set(bus, waiting.add(target.id));
+  // One reader per fork at a time. A steer that arrives while one is waiting is usually read by that wait; when the wait
+  // was already past its last look — settling the worktree, telling the parent — it is read by another, started as this one ends.
+  const waiting = REPORTING.get(bus) ?? new Map<string, boolean>();
+  if (waiting.has(target.id)) {
+    waiting.set(target.id, true);
+    return Promise.resolve();
+  }
+  REPORTING.set(bus, waiting.set(target.id, false));
+  let read = 0;
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
     const seq = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId);
@@ -309,12 +317,15 @@ export function reportWhenDone(
     .then(async () => {
       for (;;) {
         if (bus.pauseOf?.(agent.id) !== undefined) await holdThroughPause(context, target.child, { cancelled });
-        if (cancelled() || childOpen?.() !== true) break;
+        // Read only once it is quiet: nothing parked, nothing running, nothing queued for it (a steer may have landed meanwhile).
+        if (cancelled() || (childOpen?.() !== true && !bus.isActive(agent.id, target.child) && bus.queuedCount(agent.id, target.child) === 0)) break;
         await new Promise(resolve => setTimeout(resolve, 500).unref());
         await bus.runExclusive(agent.id, { conversation: target.child });
       }
       if (cancelled()) return;
+      waiting.set(target.id, false); // whatever was steered in before this point is in what is read now
       const handoff = readHandoff(readChildAssistantText(context, target.child));
+      read += 1;
       const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
       context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus);
       const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
@@ -329,8 +340,16 @@ export function reportWhenDone(
       tell("failed", `--- fork ${target.id} FAILED ---\n${detail}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}`);
     })
     .finally(() => {
+      const steeredSince = read > 0 && waiting.get(target.id) === true;
       waiting.delete(target.id);
       if (context.work) bus.workAttention?.release(context.work, target.child);
+      if (!steeredSince || cancelled()) return;
+      // Its record was settled by the report just made; the steer queued behind it is a new start of the same fork.
+      try {
+        context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: context.pendingWork.forks?.get(target.id)?.brief ?? "" });
+      } catch { /* unrecorded, it still runs and reports in this process; only a restart would lose it */ }
+      context.pendingWork?.forks?.resumed(agent.id, target.child, "parent-steer");
+      void reportWhenDone(context, target, childOpen);
     });
 }
 
@@ -480,6 +499,14 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     // The ledger first, as at a spawn (docs/32 §1): its record was settled when it reported, and a fork
     // running with none is lost to a restart without a word (INV-2644).
     const known = context.pendingWork?.forks?.get(target.id);
+    const out = (context.pendingWork?.open() ?? []).filter(item => item.kind === "fork" && item.agentId === context.agent.id && item.background);
+    if (out.length >= MAX_BACKGROUND_FORKS && !out.some(item => item.id === target.id)) {
+      SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
+      return {
+        text: `${target.id}: not started again — ${out.length} forks are already running in the background for you, which is as many as are allowed at once. Steer it once one of them has reported.`,
+        isError: true,
+      };
+    }
     try {
       context.pendingWork?.reopen({
         id: target.id,
