@@ -336,7 +336,7 @@ import { OAuthGate } from "../host/oauth.ts";
 import { MemoryAdmin } from "../host/memory-admin.ts";
 import { CONNECT_CODE_TTL_MS, ConnectCodeStore } from "../box/connect-codes.ts";
 import { FollowUpBudget } from "../host/follow-up-budget.ts";
-import { sweepTaskAging } from "../host/task-aging-sweep.ts";
+import { agentMaker, sweepTaskAging } from "../host/task-aging-sweep.ts"; import { noteForPeople } from "../host/exceptions.ts";
 import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts";
 import { quietWiring } from "./quiet-wiring.ts";
 import { routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
@@ -2234,14 +2234,17 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
   }, 60_000);
   questionTimer.unref();
   // The board's ageing (INV-527) and close proposals (INV-529), hourly: who is asked, who is told and what counts is task-aging-sweep.ts.
+  const ageingMarks = new TaskWakeMarks(join(agentboxHome(), "task-ageing.json")); // which notes were held while their agent was paused (INV-2680)
   const boardTimer = setInterval(() => {
-    const board = orchestrator.tasks; for (const line of orchestrator.settleReviews()) log(`tasks: ${line}`); // quietly: the end of asking is not news for the room (INV-1904)
+    const board = orchestrator.tasks, ledger = orchestrator.pendingWork; for (const line of orchestrator.settleReviews()) log(`tasks: ${line}`); // quietly: the end of asking is not news for the room (INV-1904)
     if (board === undefined) return;
     const { nameOf, chatKeyOf, active, checkPending } = decisionWorld;
     const world = { tasks: board.list(), questions: questions.list(), nameOf, agentIds: decisionWorld.agentIds(), personIds: decisionWorld.personIds(), chatKeyOf, active, checkPending };
     void sweepTaskAging({
       board, followUps, log, chatKeyFor: chatKeyOf, push: chats === undefined ? undefined : (chatKey, text, purpose) => chats!.tryPushToChat(chatKey, text, purpose),
       listed: (task, reason) => nudgeListed(task, reason, world), tellOwner: (agentId, text, why) => reach.tellOwner(agentId, text, why),
+      leaveNotice: (task, text) => noteForPeople(orchestrator.exceptions, task, text),
+      makers: { makerOf: task => agentMaker(task, world.agentIds, world.personIds), paused: id => orchestrator.bus.pauseOf(id) !== undefined, ledger, marks: ageingMarks },
       announce: event => { log(`tasks: ${event.text}`); broadcast({ type: "task_aging", taskId: event.task.id, title: event.task.title, kind: event.kind, text: event.text }); },
     }).catch((error: unknown) => log(`tasks: the ageing sweep failed (${error instanceof Error ? error.message : String(error)})`));
   }, 3_600_000);

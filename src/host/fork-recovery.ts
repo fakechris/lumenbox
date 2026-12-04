@@ -42,7 +42,7 @@
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
-import { expireKeptWorktrees, parentWakeMessage, reportWhenDone } from "./fork-tool.ts";
+import { expireKeptWorktrees, parentWakeMessage, reportWhenDone, saidSoFar } from "./fork-tool.ts";
 import type { OpenFork, PendingWork } from "./pending-work.ts";
 import { type InterruptedTurn, resumeSpent, type TurnLedger } from "./resume.ts";
 
@@ -50,8 +50,6 @@ import { type InterruptedTurn, resumeSpent, type TurnLedger } from "./resume.ts"
 export const FORK_PICKUPS = 3;
 /** How long after it was started a fork is still picked up. */
 export const FORK_MAX_AGE_MS = 24 * 60 * 60_000;
-/** How much of what a fork had said is handed over when it cannot go on: its end, which is where it had got to. */
-const PARTIAL_CHARS = 4000;
 
 /** What recovery needs of the host; the orchestrator is one. */
 export interface ForkHost {
@@ -62,20 +60,6 @@ export interface ForkHost {
   boxFor(agentId: string): BoxClient | undefined;
   /** Continues the interrupted turns `only` selects, fork turns included; a turn it will not continue is ended and counted as abandoned. */
   resumeInterrupted(only: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number };
-}
-
-/**
- * Everything the child had said, oldest first: its replies, and what it wrote beside its tool calls
- * in rounds that never reached a reply — after an interruption that is often all there is.
- */
-function saidSoFar(host: Pick<ForkHost, "registry">, fork: OpenFork): string {
-  const entries = host.registry.readTranscript(fork.agentId, fork.child) as { role?: string; kind?: string; text?: string; blocks?: { type?: string; text?: string }[] }[];
-  return entries
-    .filter(entry => entry.role === "assistant")
-    .flatMap(entry => (entry.kind === undefined ? [entry.text] : entry.kind === "blocks" ? (entry.blocks ?? []).filter(block => block.type === "text").map(block => block.text) : []))
-    .filter((text): text is string => typeof text === "string" && text.trim() !== "")
-    .join("\n\n")
-    .trim();
 }
 
 const turnOf = (fork: OpenFork) => (turn: InterruptedTurn): boolean => turn.agentId === fork.agentId && turn.conversation === fork.child;
@@ -102,7 +86,7 @@ export function forkRefusal(host: Pick<ForkHost, "registry" | "bus" | "turns">, 
 export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork">, fork: OpenFork, why: string): boolean {
   const agent = host.registry.tryGet(fork.agentId);
   if (agent === undefined) return true;
-  const said = saidSoFar(host, fork);
+  const said = saidSoFar(host.registry, fork.agentId, fork.child);
   const kept = host.pendingWork?.forks?.get(fork.id)?.worktreePath;
   const text =
     `--- fork ${fork.id} (partial: not continued after a restart) ---\n` +
@@ -111,7 +95,7 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
     (said === ""
       ? "It had said nothing yet."
       : "What it had said so far is below. It is where the fork had got to, not a finished result, and a step that was " +
-        `running when it stopped may or may not have happened.\n\n${said.length > PARTIAL_CHARS ? `…${said.slice(-PARTIAL_CHARS)}` : said}`) +
+        `running when it stopped may or may not have happened.\n\n${said}`) +
     (kept !== undefined ? `\n[worktree kept at ${kept}]` : "");
   const told = host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId) !== undefined || host.bus.inboxless;
   if (told) {
