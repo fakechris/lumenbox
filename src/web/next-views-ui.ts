@@ -21,7 +21,8 @@ function owedText(item) {
     var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
-  if (item.kind === "nudged") return t("ui.next.inbox.nudged");
+  // Said plainly when silence archives it, and when (INV-2680): the chat's nudge says so, and this row is the same ask.
+  if (item.kind === "nudged") return item.archiveAt ? t("ui.next.inbox.nudgedArchive", { when: new Date(item.archiveAt).toLocaleString() }) : t("ui.next.inbox.nudged");
   if (item.stall) return stallWay(item.stall, item.with);
   if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.

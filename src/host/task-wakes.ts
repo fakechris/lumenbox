@@ -84,6 +84,29 @@ export function liveWorkOf(attention: Pick<WorkAttention, "forId" | "get"> | und
   return id !== undefined && attention.forId(task.assigneeId, conversation, id) !== undefined ? id : undefined;
 }
 
+/**
+ * What the agent that noted a task for itself is asked when the ageing sweep finds it quiet (INV-2680, task-aging-sweep.ts):
+ * nobody else is shown it, so the agent is the one to say whether it still matters. `archiveAt`: when silence archives it.
+ */
+export function taskAgeingNote(task: Task, reason: "overdue" | "idle", archiveAt: string | undefined, now: Date): string {
+  const quiet = reason === "overdue" ? `is overdue (due ${task.due})` : `has not moved for ${Math.round((now.getTime() - Date.parse(task.updatedAt)) / 86_400_000)} days`;
+  return (
+    `[Task ${task.id} "${task.title}" ${quiet}. You noted it yourself and no person is shown it; nobody wrote this — the host is asking because it has gone quiet.] ` +
+    "Finish it, update it with Tasks (a new `due` says when you will look again), or drop it if it no longer matters. " +
+    (archiveAt !== undefined ? `With no change it is archived at ${archiveAt}.` : "It stays open either way.")
+  );
+}
+
+/** A note to an agent about a task, due now: written to the pending-work ledger, delivered by `Effects.deliverDue`, held while the agent is paused. */
+export function writeTaskWake(ledger: Pick<PendingWork, "prepare">, wake: { task: Task; agentId: string; child: "task-due" | "task-ageing"; text: string; workId?: string | undefined }, now: Date): void {
+  const { task, workId } = wake;
+  ledger.prepare({
+    agentId: wake.agentId, kind: "reminder", parent: task.conversation ?? "main", child: wake.child, brief: `${task.id} ${task.title}`, ...(workId !== undefined ? { workId } : {}),
+    data: { text: wake.text, at: now.toISOString(), verbatim: true, taskId: task.id },
+    now,
+  });
+}
+
 /** Which date each task was last woken for: a small file beside the board. */
 export class TaskWakeMarks {
   private marks: Record<string, string> | undefined;
@@ -150,12 +173,7 @@ export function sweepTaskWakes(deps: TaskWakeDeps, now: Date = new Date()): numb
       continue;
     }
     try {
-      const workId = deps.workOf?.({ ...task, assigneeId: task.assigneeId });
-      deps.ledger.prepare({
-        agentId: task.assigneeId, kind: "reminder", parent: task.conversation ?? "main", child: "task-due", brief: `${task.id} ${task.title}`, ...(workId !== undefined ? { workId } : {}),
-        data: { text: taskDueNote(task, which), at: now.toISOString(), verbatim: true, taskId: task.id },
-        now,
-      });
+      writeTaskWake(deps.ledger, { task, agentId: task.assigneeId, child: "task-due", text: taskDueNote(task, which), workId: deps.workOf?.({ ...task, assigneeId: task.assigneeId }) }, now);
       deps.marks.set(task.id, date, known);
       count += 1;
     } catch (error) {
