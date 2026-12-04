@@ -140,6 +140,41 @@ test("what a result tells you is said to every configuration: it holds for every
   }
 });
 
+test("one section names each thing that outlives a turn, who moves it and how it comes back; it can be withheld, and a fork is not sent it (INV-2655)", () => {
+  // The rules about tasks, forks, routines, questions and reminders were each in a tool's description and nowhere as a
+  // whole, so "I'll look again on Friday" was said with nothing registered to open that turn. The host now refuses that
+  // at the end of a turn (wake-sources.ts); this is the same rule said before the guard has to.
+  const context = { agent: { id: "a", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true };
+  const { stable } = buildSystemPromptParts(context);
+  const start = stable.indexOf("# Work that outlives a turn");
+  assert.ok(start > 0, "in the cached half");
+  const section = stable.slice(start, stable.indexOf("\n\n---\n\n", start));
+  // Each object by the name the agent acts on it with, and the words that say how its result returns.
+  const objects: Record<string, [RegExp, RegExp]> = {
+    task: [/\*\*A task\*\* \(`Tasks`\)/, /wakes its assignee/],
+    "sub-session": [/\*\*A sub-session\*\* — a background `Fork`, a `Delegate` job/, /reports back as a message that wakes you/],
+    routine: [/\*\*A routine\*\* is a skill file with a `schedule:`/, /The host runs it/],
+    question: [/\*\*A question\*\* — `AskUser`/, /their answer, or your stated default when the wait runs out, opens\s+the next/],
+    reminder: [/\*\*A reminder\*\* \(`Reminder`/, /the host wakes you at the time you set/],
+  };
+  for (const [name, [named, returns]] of Object.entries(objects)) {
+    assert.match(section, named, `${name} is named`);
+    assert.match(section, returns, `${name}: how it comes back`);
+  }
+  assert.match(section, /needs one of the above behind it/, "the wake rule: a promise to come back has a registered source");
+  assert.match(section, /A todo or a line in a notes file wakes nobody/);
+
+  const previous = process.env.AGENTBOX_ABLATE;
+  try {
+    process.env.AGENTBOX_ABLATE = "outliving";
+    assert.ok(!buildSystemPromptParts(context).stable.includes("# Work that outlives a turn"), "withheld by name, to measure what it is worth");
+  } finally {
+    if (previous === undefined) delete process.env.AGENTBOX_ABLATE;
+    else process.env.AGENTBOX_ABLATE = previous;
+  }
+  assert.ok(!buildSystemPromptParts({ ...context, conversation: "fork/a/1" }).stable.includes("# Work that outlives a turn"), "a fork ends with its report and is not sent it");
+});
+
 test("the prompt says how to hand a file to a person", () => {
   const prompt = buildSystemPrompt({
     agent: { id: "a", profile: { name: "Ada", description: "", createdAt: "", updatedAt: "" } } as never,
@@ -746,6 +781,19 @@ test("the skills index is framed as a step before acting, and the turn reminder 
   assert.match(index, /^## Skills — check this list before you start/);
   assert.match(index, /read_file` its SKILL\.md first/);
   assert.ok(index.indexOf("research-brief") < index.indexOf("### Writing routines"), "the list comes before the routine guidance");
+  // INV-2655: the index says when a routine is the right tool on every turn; how one is written is in the skill for
+  // writing them, and in the index only where a box has no such skill — so the keys are always one read away.
+  const { ROUTINE_GUIDE, SKILL_AUTHORING } = await import("./skill-authoring-skill.ts");
+  const authoring = { name: "skill-authoring", slug: "skill-authoring", description: "Use when…", path: "/home/box/work/skills/skill-authoring/SKILL.md", scope: "global" as const, helpers: [] };
+  const pointed = renderSkills([authoring]);
+  assert.match(index, /a routine is the right tool/, "when to write one is said either way");
+  assert.match(pointed, /a routine is the right tool/);
+  assert.ok(index.includes(ROUTINE_GUIDE), "no skill to point at: the guide itself");
+  assert.ok(!pointed.includes(ROUTINE_GUIDE) && /read_file` the \*\*skill-authoring\*\* skill/.test(pointed), "the skill is listed: point at it");
+  assert.ok(Buffer.byteLength(pointed) - Buffer.byteLength(renderSkills([{ ...authoring, slug: "other" }])) < -1000, "which is what the move saves on every turn");
+  for (const key of ["schedule", "timezone", "agent", "deliver", "deliver_when", "mode", "until", "max_runs", "for", "paused", "trigger", "match", "chat", "authored_by", "because"]) {
+    assert.match(SKILL_AUTHORING.content, new RegExp(`\\b${key}:`), `the skill says how to write \`${key}:\``);
+  }
   const zh = turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", true)!;
   assert.match(zh, /Skills 清单/);
   assert.doesNotMatch(turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", false)!, /Skills/, "no skills, no line about them");

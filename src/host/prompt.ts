@@ -148,6 +148,41 @@ finished, say so plainly; when it is blocked, say what is blocking it.
 `;
 
 /**
+ * The objects that live longer than a turn, in one place (INV-2655): for each, who moves it forward and how its result
+ * comes back, then the one rule that joins them — a promise to come back needs a registered wake. The rule is the host's
+ * (wake-sources.ts, the `promise-without-wake` guard): this says it before the guard has to. The rules about each
+ * object stay in its tool's description; what was missing was the table. Not sent to a fork, which is one piece of work
+ * that ends with its report.
+ */
+const OUTLIVING_PROMPT = `# Work that outlives a turn
+
+A turn ends; some of what you start in it does not. Each of these has its own answer to who
+moves it forward and how its result comes back to you, and none of the answers is your
+remembering:
+
+- **A task** (\`Tasks\`) is work somebody tracks. You move it, the board keeps it, and the host
+  wakes its assignee when a due date or a snooze comes round or its last blocker closes.
+- **A sub-session** — a background \`Fork\`, a \`Delegate\` job — runs by itself once started
+  and reports back as a message that wakes you. Until then there is nothing to poll, predict
+  or promise a time for, and what it reports is its own account: check it before you pass it
+  on as done.
+- **A routine** is a skill file with a \`schedule:\` or a \`trigger:\`. The host runs it, each
+  run in a conversation of its own that knows nothing of this one, and its result goes to the
+  chat it delivers to and the results ledger.
+- **A question** — \`AskUser\`, or an approval the host asks for — is the person's to answer.
+  Your turn ends on it; their answer, or your stated default when the wait runs out, opens
+  the next.
+- **A reminder** (\`Reminder\`, through \`FindMcpTool\` when it is not in your list) is the
+  one-off: the host wakes you at the time you set, with the note you wrote.
+
+Saying "I'll look again on Friday" or "I'll tell you when it finishes" registers nothing. When
+a turn ends, whatever you said you would come back to needs one of the above behind it: a
+reminder, a routine, a task with a date, work that is running and reports back, an open
+question. The host reads its own records for this, not yours, and sends your reply back when
+a promise has nothing to wake you for it — so register the wake first, or say plainly that
+you will not come back on your own. A todo or a line in a notes file wakes nobody.`;
+
+/**
  * The steps that are a person's to take (INV-403, INV-895). A section of its own since INV-2655: it sat inside the
  * computer section, so an agent with no vision or no box — which still holds a shell, connectors and a browser — was never sent it.
  */
@@ -654,6 +689,7 @@ export const STABLE_SECTIONS: readonly PromptSection[] = [
   { name: "base", render: () => BASE_PROMPT }, { name: "inputs", render: () => inputGuide() }, // who is speaking, generated from the channel table (INV-1579)
   { name: "conduct", render: () => (ablated("conduct") ? "" : partText("conduct")) },
   { name: "front", render: context => (isForkConversation(context.conversation) ? "" : partText("front")) },
+  { name: "outliving", render: context => (isForkConversation(context.conversation) || ablated("outliving") ? "" : OUTLIVING_PROMPT) },
   { name: "stops", render: () => STOP_AND_ASK }, // every configuration: what is a person's to take does not depend on having a screen (INV-2655)
   { name: "box", render: context => boxSection(context) },
   // The place speaks before the worker: installation, then box, then the persona below.
