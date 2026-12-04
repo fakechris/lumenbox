@@ -3,6 +3,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
+import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
@@ -1893,25 +1894,16 @@ evidence: {
       {
         name: "browser_act",
         description:
-          "Do one thing to the current page, and get back what it looks like afterwards.\n\n" +
-          "`click` presses the element; `type` puts text into it (replacing what is there " +
-          "unless you say otherwise); `hover` moves the pointer onto it; `key` sends a key " +
-          "to whatever has focus — Enter, Tab, Escape, Backspace, Delete, the arrows, " +
-          "PageUp, PageDown, Home, End.\n\n" +
-          "click, type and hover need `ref` from the latest outline, and `snapshot` — the " +
-          "outline's id, shown at the top of it — so a ref from an older outline, or from a " +
-          "page that has re-rendered since, is refused as STALE_SNAPSHOT instead of landing " +
-          "on the wrong thing. When that happens, take a fresh snapshot; or describe the " +
-          "element with `find` — {role, name, nth} — which resolves against the page as it " +
-          "stands and needs no ref: find {role: \"button\", name: \"Delete\", nth: 2} is " +
-          "the second Delete button.\n\n" +
-          "Never type somebody's password, one-time code or card number. If a step needs a " +
-          "credential, or a captcha, stop and say so — name the site and the step — so a " +
-          "person can take the box and do it themselves.",
+          "Act on the current page (one step, or a batch via `actions`) and get back the updated outline.\n\n" +
+          "`click`, `type` (replaces unless replace:false), `hover`, or `key` (Enter, Tab, Escape, Backspace, Delete, arrows, PageUp/Down, Home, End).\n\n" +
+          "Pass `ref` + `snapshot` (outline id) so stale refs fail as STALE_SNAPSHOT, or use `find` {role, name, nth}. " +
+          "Use `actions` (up to 12 steps) to fill multi-field forms in one turn; each step still passes policy checks and stops on failure or navigation.\n\n" +
+          "Never type passwords, codes, or card numbers; use browser_fill_secret or HandOverDesktop.",
         input_schema: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["click", "type", "key", "hover"] }, ...WHY_FIELD, // INV-1651
+            action: { type: "string", enum: ["click", "type", "key", "hover"] },
+            actions: { type: "array", description: "Optional batch of up to 12 browser_act step objects.", items: { type: "object" } }, ...WHY_FIELD, // INV-1651
             ref: { type: "string", description: "Handle from the outline, e.g. e4 or e2@f1." },
             snapshot: {
               type: "string",
@@ -1950,7 +1942,6 @@ evidence: {
               description: "For `type`: false to append rather than replace. Defaults to true.",
             },
           },
-          required: ["action"],
         },
       },
       {
@@ -3746,6 +3737,11 @@ export async function dispatchTool(
       if (name === "browser_act") {
         const writeRefusal = typeof input.commit === "string" ? writePaths.before(writePathKey(context.agent.id, context.conversation), input.commit, input.writePath) : undefined; // INV-1379
         if (writeRefusal !== undefined) return { text: outcomeLine("refused", writeRefusal), isError: true };
+        const batch = parseBrowserBatch(input);
+        if (batch !== undefined) {
+          if ("error" in batch) return { text: outcomeLine("refused", batch.error), isError: true, outcome: "refused" };
+          return afterCommit(writePathKey(context.agent.id, context.conversation), input, await runBrowserActBatch(batch.steps, batch.topSnapshot, step => dispatchTool("browser_act", step as unknown as Record<string, unknown>, context)));
+        }
         request.action = String(input.action ?? "");
         if (typeof input.ref === "string") request.ref = input.ref;
         if (typeof input.snapshot === "string" && input.snapshot !== "") request.snapshot = input.snapshot;
