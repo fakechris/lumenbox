@@ -1,0 +1,17 @@
+{
+  "id": "digest",
+  "name": "Digest",
+  "kind": "added-later",
+  "schedule": "0 9 * * 1",
+  "described": "at 09:00 on Mon",
+  "agentId": "00000000-0000-4000-8000-000000000032",
+  "agentName": "Writer",
+  "enabled": false,
+  "mode": "added-later",
+  "running": false,
+  "lastRunAt": "2026-11-28T09:30:00Z",
+  "failures": 1,
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

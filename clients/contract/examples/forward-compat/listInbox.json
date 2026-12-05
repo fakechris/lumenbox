@@ -5,7 +5,7 @@
       "title": "Approve or refuse: Writer's message to the newsletter list",
       "detail": "The December issue is out.",
       "decision": true,
-      "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z.",
+      "ifIgnored": "It is refused automatically at 2026-11-29 09:59Z.",
       "deadline": "2026-11-29T10:00:00Z",
       "agentName": "Writer",
       "id": "outbox:dr-1",
@@ -15,7 +15,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentId": "00000000-0000-4000-8000-000000000032",
       "draft": {
         "kind": "added-later",
         "target": "the newsletter list",
@@ -32,9 +32,9 @@
     {
       "kind": "added-later",
       "title": "Allow or refuse: Writer wants to send a message outside the box",
-      "detail": "post the issue to the newsletter list · asked 2026-11-28 10:00Z",
+      "detail": "post the issue to the newsletter list · asked 2026-11-28 09:59Z",
       "decision": true,
-      "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z.",
+      "ifIgnored": "It is refused automatically at 2026-11-29 09:59Z.",
       "deadline": "2026-11-29T10:00:00Z",
       "agentName": "Writer",
       "id": "approval:ap-reach",
@@ -43,7 +43,7 @@
         "added-later"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentId": "00000000-0000-4000-8000-000000000032",
       "forkId": "pw-post",
       "approval": {
         "id": "ap-reach",
@@ -66,9 +66,9 @@
     {
       "kind": "added-later",
       "title": "Allow or refuse: Writer needs your consent",
-      "detail": "rename draft.md to issue.md · asked 2026-11-28 10:00Z",
+      "detail": "rename draft.md to issue.md · asked 2026-11-28 09:59Z",
       "decision": true,
-      "ifIgnored": "It is refused automatically at 2026-11-29 10:00Z.",
+      "ifIgnored": "It is refused automatically at 2026-11-29 09:59Z.",
       "deadline": "2026-11-29T10:00:00Z",
       "agentName": "Writer",
       "id": "approval:ap-self",
@@ -77,7 +77,7 @@
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentId": "00000000-0000-4000-8000-000000000032",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -100,16 +100,16 @@
       "title": "Which cover, the red or the blue?",
       "detail": "Writer is waiting; with no answer it decides and says which way",
       "decision": true,
-      "ifIgnored": "With no answer by 2026-11-28 11:00Z, Writer decides and says which way.",
+      "ifIgnored": "With no answer by 2026-11-28 10:59Z, Writer decides and says which way.",
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:qmxaydrvq1",
+      "id": "question:JqV33sWU4J",
       "actions": [
         "added-later"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-000000000030",
-      "conversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+      "agentId": "00000000-0000-4000-8000-000000000032",
+      "conversationId": "c_bCyD1xRKq1nfT1cXUBMLUGbBxxLTMNMNnqd4ivHqZYnCCyJpmDT6T9f",
       "question": {
         "conversation": "main",
         "fieldAddedLater": {

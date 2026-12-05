@@ -1,9 +1,9 @@
 {
-  "api": "1.17",
+  "api": "1.18",
   "server": "0.4.22",
   "build": {
     "version": "0.4.22",
-    "commit": "00021379"
+    "commit": "f2af7c55"
   },
   "installation": {
     "mode": "organisation"
@@ -54,7 +54,12 @@
     "getDeliverable",
     "downloadDeliverable",
     "issueDesktopTicket",
-    "desktopClipboard"
+    "desktopClipboard",
+    "startConversation",
+    "listTemplates",
+    "listSkills",
+    "listRoutines",
+    "updateRoutine"
   ],
   "preview": []
 }

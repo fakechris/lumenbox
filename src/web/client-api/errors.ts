@@ -55,6 +55,7 @@ export const ERRORS = {
   "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
   "fork-read-only": { status: 409, meaning: "A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`." },
   "fork-cancel-failed": { status: 409, meaning: "The background run could not be stopped, or its stop could not be confirmed (it finished, or its sandbox is not reachable); `error` says why." },
+  "skill-placeholders": { status: 409, meaning: "The routine's file still has placeholders nobody filled in, so it is not turned on; `error` names them. Fill them in on the page." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
 

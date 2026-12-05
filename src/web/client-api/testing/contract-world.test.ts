@@ -138,6 +138,13 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const questionId = question.id;
   const ledgers = await seedLedgers(home, { writer: writer.id, patBot: patBot.id }, options.urgent === true);
   const forks = await seedForks(home, { writer: writer.id, patBot: patBot.id, t1: t1.id });
+  // Routines' files in the installation's box (INV-2264): the Writer's `digest` on Monday mornings and `unfilled`, paused with a
+  // placeholder left; and `pat-digest`, which wakes PatBot, whom only Pat may read.
+  const { skillsDir } = await import("../../../host/box-paths.ts");
+  const skill = (slug: string, meta: string, body: string) => sandbox.files.set(`${skillsDir(registry.defaultBox())}/${slug}/SKILL.md`, `---\n${meta}\n---\n\n${body}\n`);
+  skill("digest", "name: Digest\ndescription: Use when the week's subscribers are counted.\nschedule: 0 9 * * 1\nagent: Writer", "Count the week's new subscribers.");
+  skill("unfilled", "name: Unfilled\ndescription: Use when the list is posted.\nschedule: 0 8 1 1 *\nagent: Writer\npaused: true", "Post the issue to {channel}.");
+  skill("pat-digest", "name: Pat's digest\ndescription: Use when Pat's week is summed up.\nschedule: 0 7 * * 5\nagent: PatBot", "Sum up Pat's week.");
   // One token whose time is over, minted before the server reads the store.
   const expired = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "dee", label: "old", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() - 60_000), by: "test" }).token;
   // And a device signed in 31 days ago and never used since: its refresh token's time is over.
@@ -364,6 +371,8 @@ export const WELL_FORMED: Record<string, Record<string, unknown>> = {
   desktopClipboard: { text: "Text from the phone", paste: true },
   setDevicePush: { pushToken: `LumenPushToken[${"A".repeat(22)}]`, connId: "conn_contract" },
   cancelFork: { reason: "no longer needed" },
+  startConversation: { clientMessageId: "contract-start-0001", agentId: "no-such-agent", text: "hello" },
+  updateRoutine: { enabled: true },
 };
 /** An image's first bytes: what `/uploads` checks an image by. */
 export const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
@@ -410,6 +419,12 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   testDevicePush: async box => box.call(box.op("testDevicePush"), { token: await wokenPhone(box) }),
   // A run stopped already: the stop answers the same, and stops nothing twice (a live run's stop: forks.test.ts).
   cancelFork: (box, token) => box.call(box.op("cancelFork"), { token, id: box.forks.stopped, body: WELL_FORMED.cancelFork }),
+  // Shared from a chat app: a page and two forwarded messages, before the person's words.
+  startConversation: (box, token) => box.call(box.op("startConversation"), { token, body: {
+    clientMessageId: "contract-start-0002", agentId: box.ids.writer, text: "What do they want from us?",
+    forwardedContext: { sourceApp: "DingTalk", title: "Cover options", url: "https://example.com/covers", records: [{ from: "Kim", at: "09:12", text: "Red or blue?" }, { from: "Lee", text: "Blue." }] },
+  } }),
+  updateRoutine: (box, token) => box.call(box.op("updateRoutine"), { token, body: { enabled: false } }),
 };
 
 /** A phone signed in for Dee that asked to be woken: its access token. */

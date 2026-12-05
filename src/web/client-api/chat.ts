@@ -31,7 +31,7 @@ import { sightOf } from "./visibility.ts";
 const deciderOf = (call: Call): string => `user:${call.caller!.person.id} ${call.caller!.credential.kind === "device" ? "device" : "token"}:${call.caller!.credential.id}`;
 
 /** A conversation the caller may write in: a driver's, and never a fork's, which only the turn that started it steers (INV-2710). */
-function writable(call: Call, id: string) {
+export function writable(call: Call, id: string) {
   const found = conversationFor(call, id);
   if (isForkChild(found.conversation)) return refuse("fork-read-only");
   if (call.caller!.person.role === "viewer") return refuse("api-role-needed");
@@ -42,7 +42,7 @@ function writable(call: Call, id: string) {
  * One message, once: the first answer for this person, conversation and `clientMessageId` is the answer for 24 hours, kept
  * where `Idempotency-Key` answers are kept (a refusal too, so a repeat is refused with the same words).
  */
-async function once(call: Call, conversationId: string, what: string, request: unknown, send: (messageId: string) => Promise<unknown>): Promise<unknown> {
+export async function once(call: Call, conversationId: string, what: string, request: unknown, send: (messageId: string) => Promise<unknown>): Promise<unknown> {
   const clientMessageId = String(call.body.clientMessageId);
   const key = createHash("sha256").update(`${what}\n${call.caller!.person.id}\n${conversationId}\n${clientMessageId}`).digest("hex");
   const store = call.deps.idempotency, claim = store.claim(key, request);
@@ -66,7 +66,7 @@ async function once(call: Call, conversationId: string, what: string, request: u
 }
 
 /** The page's send path, its refusals in v1's words. */
-async function sendThrough(call: Call, found: { id: string; agent: { id: string }; conversation: string }, text: string, messageId: string, surfaceAction?: unknown) {
+export async function sendThrough(call: Call, found: { id: string; agent: { id: string }; conversation: string }, text: string, messageId: string, surfaceAction?: unknown) {
   const sent = await call.deps.chat.send({ agentId: found.agent.id, text, conversation: found.conversation, userId: call.caller!.person.id, messageId, ...(surfaceAction !== undefined ? { surfaceAction } : {}) });
   if ("failed" in sent) throw new Error(`a message was not admitted: ${sent.failed}`);
   if ("refused" in sent) {

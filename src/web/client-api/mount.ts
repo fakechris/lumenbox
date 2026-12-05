@@ -7,6 +7,7 @@
 import type { LedgerAccess } from "./ledgers.ts";
 import type { ForkAccess } from "../fork-read.ts";
 import { conversationIdOf } from "./conversations.ts";
+import type { StartAccess } from "./start.ts";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
@@ -102,6 +103,8 @@ export function mountClientApi(server: {
   pushGatewayUrl?: string | undefined;
   /** The event ledger and routines' runs as the page reads them (ledgers.ts), and the allowance an ordinary wake keeps to (push.ts). */
   ledgers?: LedgerAccess;
+  /** The shelf, an agent's skills and the routine switch, as the page has them (start.ts). */
+  start?: StartAccess;
   allowanceSpent?(agentId: string): boolean;
   /** Background runs as the page reads and stops them (fork-read.ts `forkAccess`, INV-2710). */
   forks?: ForkAccess;
@@ -313,7 +316,7 @@ export function mountClientApi(server: {
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
     ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
-    ...(server.forks !== undefined ? { forks: server.forks } : {}),
+    ...(server.forks !== undefined ? { forks: server.forks } : {}), ...(server.start !== undefined ? { start: server.start } : {}),
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.

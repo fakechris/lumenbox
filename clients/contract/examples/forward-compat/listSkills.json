@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "slug": "digest",
+      "name": "Digest",
+      "description": "Use when the week's subscribers are counted.",
+      "useText": "使用 Digest 技能。",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "slug": "pat-digest",
+      "name": "Pat's digest",
+      "description": "Use when Pat's week is summed up.",
+      "useText": "使用 Pat's digest 技能。",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "slug": "unfilled",
+      "name": "Unfilled",
+      "description": "Use when the list is posted.",
+      "useText": "使用 Unfilled 技能。",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

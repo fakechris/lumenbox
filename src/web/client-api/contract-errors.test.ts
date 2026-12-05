@@ -36,7 +36,9 @@ test("every error the document lists for an operation is provoked on it, and an 
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
     sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
+    startConversation: "agentId", updateRoutine: "enabled",
   };
+  const starting = (body: Record<string, unknown>) => ({ ...WELL_FORMED.startConversation, agentId: box.ids.writer, ...body });
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
   const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
     refreshDeviceToken: {
@@ -145,6 +147,17 @@ test("every error the document lists for an operation is provoked on it, and an 
     // Diagnostics and a test wake are a device's own: a personal token has no device to speak of.
     getPushDiagnostics: { "device-credential-needed": () => box.call(box.op("getPushDiagnostics"), { token: dee }) },
     testDevicePush: { "device-credential-needed": () => box.call(box.op("testDevicePush"), { token: dee }) },
+    startConversation: {
+      "api-role-needed": () => box.call(box.op("startConversation"), { token: viewer, body: starting({}) }),
+      "console-context-command": () => box.call(box.op("startConversation"), { token: dee, body: starting({ clientMessageId: "contract-start-new1", text: "/new" }) }),
+      "upload-unknown": () => box.call(box.op("startConversation"), { token: dee, body: starting({ clientMessageId: "contract-start-file", attachmentIds: ["up_nope"] }) }),
+    },
+    listSkills: { "api-not-found": () => box.call(box.op("listSkills"), { token: dee, query: "?agentId=no-such-agent" }) },
+    updateRoutine: {
+      "api-role-needed": () => box.call(box.op("updateRoutine"), { token: viewer, body: { enabled: false } }),
+      // Turned on with a placeholder nobody filled in: it stays off.
+      "skill-placeholders": () => box.call(box.op("updateRoutine"), { token: dee, id: "unfilled", body: { enabled: true } }),
+    },
     pairDevice: {
       "access-removed": async () => {
         const { code } = await box.pairingCode("ding:ivy-staff");
@@ -226,7 +239,7 @@ test("every error the document lists for an operation is provoked on it, and an 
     // Each answered on the operation it belongs to (`special`, above).
     "api-role-needed": undefined, "approval-always-refused": undefined, "step-up-required": undefined, "step-up-invalid": undefined, "inbox-answer-invalid": undefined, "decision-refused": undefined,
     "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined,
-    "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined,
+    "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined, "skill-placeholders": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
     "fork-cancel-failed": undefined,
     // A background run's own conversation: read as its parent's is, written in by nobody but the turn that sent it out.
