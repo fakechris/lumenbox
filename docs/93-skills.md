@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-05
+     updated: 2026-12-04
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 

@@ -6724,7 +6724,7 @@ test("a member's first conversation in a box with a required organisation skill 
     const bash = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     // The person's own "agree hello-tool": the checks run, and the same turn is told what is owed.
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
-    assert.match(systems[1]!, /the person agreed; install it with `/);
+    assert.match(systems[1]!, /the person agreed; not installed — install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
     assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
