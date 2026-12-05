@@ -1,15 +1,18 @@
+import { NEXT_LAND_CSS, NEXT_LAND_JS } from "./next-land-ui.ts";
 /**
  * Inline decision checkpoints and the centered focus decision popover (INV-2546, docs/115).
  *
  * Instead of pinning a permanent 160–200 px dock box above the composer whenever anything waits,
  * the conversation keeps a single-line floating pill at the top ("<agent> · N needs you").
- * Pressing it (or picking an item from the sidebar's inline pending list) opens a centered focus
- * card with 1/N paging, Esc dismiss, and automatic "Replying to" binding on the composer.
+ * Pressing it (or picking an item from the sidebar's inline pending list) lands on the message the
+ * item is about (next-land-ui.ts, INV-2739); the centered focus card — 1/N paging, Esc dismiss and
+ * automatic "Replying to" binding on the composer — opens from beside that message, from a checklist
+ * in a message, or by itself for what is about no message (a secret, a consent held here).
  *
  * Multi-item decisions inside an agent message render an inline status badge ("Needs you" ->
  * "Addressed") with per-item strikethrough as each decision is settled.
  */
-export const NEXT_FOCUS_CSS = `
+export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .need-pill-bar { display: flex; justify-content: center; padding: 6px 24px 0; flex: none; }
 .need-pill-bar[hidden] { display: none; }
 .need-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 8px; border-radius: 999px; }
@@ -53,7 +56,7 @@ export const NEXT_FOCUS_CSS = `
 .agent .deliver-mark { font-size: 11px; color: var(--muted); margin-left: 6px; flex: none; }
 `;
 
-export const NEXT_FOCUS_JS = `
+export const NEXT_FOCUS_JS = `${NEXT_LAND_JS}
 /** Opens the centered focus decision popover for the current agent (optional target entry id). */
 function openFocusNeed(entryId) {
   var agent = next.agents[chat.agentId];
@@ -95,7 +98,7 @@ function renderFocusNeed(agent) {
   pill.appendChild(el("span", "who", initial(agent.name)));
   pill.appendChild(el("span", "pill-name", agent.name));
   pill.appendChild(el("span", "pill-count", tCount("ui.next.need.pillCount", total)));
-  pill.addEventListener("click", function () { if (need.focusOpen) closeFocusNeed(); else openFocusNeed(); });
+  pill.addEventListener("click", function () { if (need.focusOpen) closeFocusNeed(); else pressNeedPill(shown); }); // lands on its message (next-land-ui.ts)
   pillBar.replaceChildren(pill);
   pillBar.hidden = false;
 
@@ -218,8 +221,7 @@ function renderSideNeeds() {
       btn.type = "button";
       btn.appendChild(el("span", "", item.stall ? stallTitle(item.stall) : item.title || owedText(item)));
       btn.addEventListener("click", function () {
-        var place = item.stall || item.holds ? inboxPlace(item) : null; // a stalled routine, or a record that holds a conversation, goes to what is in the way, as its inbox row does
-        if (place) { place.go(); return; }
+        if (goToItem(item)) return; // its message, else the place that resolves it, as its inbox row (next-land-ui.ts)
         var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
         var targetAgent = (row && row.assigneeId) || (item.answer && item.answer.agentId) || item.agentId;
         var targetConv = (row && row.conversation) || (item.answer && item.answer.conversation) || "main";

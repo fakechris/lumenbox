@@ -10,7 +10,7 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -153,6 +153,17 @@ const model = createServer((req, res) => {
         const principals = new Principals(path);
         res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ principals: principals.list() }));
       } catch (error) { res.writeHead(500); res.end(String(error)); }
+      return;
+    }
+    // Ada's lines after the newest message, so what was asked before them is older than the window a conversation opens with
+    // (INV-2739); and taken out again, so the walk goes on with the conversation it had.
+    if (req.url?.startsWith("/walk/filler")) {
+      const path = registry.transcriptPathFor(ada.id), n = Number(new URL(req.url, modelUrl).searchParams.get("n") ?? "0");
+      if (req.url.startsWith("/walk/filler-remove")) {
+        const kept = readFileSync(path, "utf8").split("\n").filter(line => line !== "" && !line.includes('"turnId":"walk-filler"'));
+        writeFileSync(`${path}.walk`, kept.map(line => `${line}\n`).join("")); renameSync(`${path}.walk`, path);
+      } else for (let i = 0; i < n; i++) registry.appendTranscript(ada.id, { role: "assistant", text: `(${i + 1})`, at: new Date().toISOString(), turnId: "walk-filler" });
+      res.writeHead(200, { "content-type": "application/json" }); res.end("{}");
       return;
     }
     const body = JSON.parse(raw || "{}");

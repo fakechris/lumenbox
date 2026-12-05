@@ -336,6 +336,45 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-2739, docs/121 §4: an item is answered where it was asked. The pill lands on the agent's message that asked,
+    // centred and marked, and the card opens from beside it; so it does when that message is older than the window the
+    // conversation opened with — the read is centred on it instead of the newest part.
+    name: "pressing \"1 needs you\" lands on the message that asked, centred and marked, also when it is older than the loaded window",
+    act: async c => {
+      if (await c.page.locator("#need-focus").isVisible()) await c.page.keyboard.press("Escape");
+      const land = async () => {
+        await c.page.locator("#need-pill .need-pill").click();
+        const marked = await until(c.page, async () => (await c.page.locator(".thread .landed", { hasText: c.s.parkWait }).count()) === 1, 10000, 50);
+        await c.page.waitForTimeout(400);
+        return c.page.evaluate(marked => {
+          const node = document.querySelector(".thread .landed"), view = document.getElementById("view"), a = node?.getBoundingClientRect(), b = view.getBoundingClientRect();
+          return { marked, text: node ? node.innerText : "", off: a ? Math.round((a.top + a.bottom - b.top - b.bottom) / 2) : null, half: Math.round(b.height / 2),
+            inView: !!a && a.top >= b.top - 1 && a.bottom <= b.bottom + 1, atEnd: view.scrollTop + view.clientHeight >= view.scrollHeight - 2, card: !document.getElementById("need-focus").hidden };
+        }, marked);
+      };
+      c.landNear = await land();
+      // Older than the window: 450 of Ada's lines after it, then the conversation opened again; now it has lines below it to be centred among.
+      await fetch(`${c.meta.model}/walk/filler?n=450`, { method: "POST" });
+      await c.open();
+      c.outOfWindow = (await c.page.locator(".thread .msg", { hasText: c.s.parkWait }).count()) === 0;
+      c.landFar = await land();
+      await c.page.locator(".thread .land-open").first().click();
+      c.cardFromBeside = await until(c.page, async () => !!(await c.seen()).dock?.open, 5000, 50);
+      await c.page.keyboard.press("Escape");
+      await fetch(`${c.meta.model}/walk/filler-remove`, { method: "POST" });
+      await c.open();
+    },
+    expect: async c => [["in the window", c.landNear], ["older than the window", c.landFar]].flatMap(([where, got]) => [
+      ...want(got?.marked === true && inc(got.text, c.s.parkWait), `${where}: the pill did not land on the asking message "${c.s.parkWait}": ${JSON.stringify(got)}`),
+      // The newest message cannot be scrolled above the end; one with lines below it is in the middle.
+      ...want(got?.inView === true && (Math.abs(got.off ?? Infinity) < got.half / 2 || (where === "in the window" && got.atEnd)), `${where}: the asking message is not in the middle of the view: ${JSON.stringify(got)}`),
+      ...want(got?.card === false, `${where}: a card covers the message the pill landed on`),
+    ]).concat(want(c.outOfWindow, "the asking message was still in the loaded window, so the case was not walked"),
+      want(c.cardFromBeside, "the card did not open from beside the landed message")),
+    needs: 1,
+    note: c => `${c.landNear?.off}px and ${c.landFar?.off}px from the middle`,
+  },
+  {
     name: "the person's next message answers it, no button pressed: one bubble, an Answered line, exactly one turn",
     act: async c => {
       await c.send(c.w.aside);

@@ -474,7 +474,7 @@ test("the working line says what the tool is doing in the reader's language, nev
   const recorded = toDisplayEntries([{ role: "user", text: "你可以创建agent吗", fromPerson: true, at: "t" }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "先看参数。" }, { type: "tool_use", id: "1", name: "Tasks", input: {} }] },
     { role: "user", kind: "results", at: "t", blocks: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "能建。我先看一下任务板。" }, { type: "tool_use", id: "2", name: "Tasks", input: {} }] }] as never, []);
   assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
-  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) as (target: Fake, entries: unknown[]) => unknown;
+  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), drawnSaid: pageFunction("drawnSaid", { bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
   drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
   assert.deepEqual(thread.kids.map(node => node.text), ["能建。我先看一下任务板。"], "drawn as said; commentary nobody was shown stays out");
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
@@ -1522,22 +1522,26 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   assert.equal(buttons("review").length, 0, "a row with nothing to decide on it has no buttons");
   assert.deepEqual([buttons("question", "t5").map(kid => kid.text), buttons("review", "t6").map(kid => kid.text)], [["needActs t5"], ["resultActs t6"]], "what its card asks, answered here");
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
-  const opened: string[] = [];
+  const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
   const placed = pageFunction("inboxRow", {
     el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: pageFunction("inboxPlace", {
-      INBOX_PLACES: { "box-update": ["settings", "boxes"], "routine-paused": ["auto", ""] }, INBOX_AGENT_KINDS: ["spend-limit"], next: { agents: { mia: {} } }, agentName: () => "Mia",
-      t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
-      openSettingsPane: (pane: string) => opened.push("settings " + pane), navigateView: (view: string) => opened.push(view), openChat: (id: string) => opened.push("chat " + id),
+      next: { agents: { mia: {} } }, agentName: () => "Mia", t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+      // The place is the item's own (host/attention.ts, INV-2739); the page only goes there.
+      placeOf: pageFunction("placeOf", {
+        next: { agents: { mia: {} } }, agentName: () => "Mia", auto: routines, canOperateInstallation: () => true, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+        openSettingsPane: (pane: string) => opened.push("settings " + pane), navigateView: (view: string) => opened.push(view), openChat: (id: string) => opened.push("chat " + id),
+      }),
     }),
   }) as (item: unknown) => Fake;
-  const update = placed({ kind: "box-update", ref: "box", title: "The box can be updated" });
+  const update = placed({ kind: "box-update", ref: "box", title: "The box can be updated", place: { view: "settings", pane: "boxes" } });
   const go = update.kids.slice(1).flatMap(kid => kid.kids)[0]!;
   assert.equal(go.text, "ui.next.inbox.go(ui.pane.boxes)", "the button names the place");
   go.press!(); update.kids[0]!.press!();
-  placed({ kind: "routine-paused", ref: "t12", title: "x" }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
-  placed({ kind: "spend-limit", ref: "mia", title: "x" }).kids[0]!.press!();
+  placed({ kind: "routine-paused", ref: "t12", title: "x", place: { view: "auto", routine: "t12" } }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
+  placed({ kind: "spend-limit", ref: "mia", title: "x", place: { view: "chat", agentId: "mia" } }).kids[0]!.press!();
   assert.deepEqual(opened, ["settings boxes", "settings boxes", "auto", "chat mia"]);
+  assert.equal(routines.open, "t12", "the routine's own row is the one opened");
 
   // A routine whose windows keep being skipped (INV-2646): the row says it in the page's language and goes to what is in the way.
   const said = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
@@ -1553,7 +1557,7 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
     assert.ok(UI_NEXT_STALL[`ui.next.stall.${code}`]?.every(words => words.trim() !== ""), `both languages have ui.next.stall.${code}`);
   const stalled = pageFunction("inboxRow", {
     el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
-    inboxPlace: pageFunction("inboxPlace", { INBOX_PLACES: {}, INBOX_AGENT_KINDS: [], next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
+    inboxPlace: pageFunction("inboxPlace", { placeOf: () => null, next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
       openPanel: (id: string) => opened.push("panel " + id), openChat: (id: string) => opened.push("chat " + id) }),
   }) as (item: unknown) => Fake;
   const behindCard = stalled({ kind: "exception", ref: "x1", title: "the server's English", detail: "", agentId: "mia", with: "Mia", stall: busy });
@@ -1577,13 +1581,13 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   const questionRow = pageFunction("inboxRow", {
     el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
     failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), inboxPlace: () => ({ go: () => questionRoute.push("place"), label: "other place" }),
-    openInboxQuestion: (question: { answer: { questionId: string } }) => questionRoute.push("question " + question.answer.questionId),
+    landOn: (question: { at: { question: string } }) => questionRoute.push("question " + question.at.question),
     questionAnswerForm: () => el("div"), next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
   }) as (item: unknown) => Fake;
-  const question = questionRow({ kind: "question", ref: "t12", title: "Which region?", answer: { agentId: "ada", questionId: "q-12" } });
+  const question = questionRow({ kind: "question", ref: "t12", title: "Which region?", answer: { agentId: "ada", questionId: "q-12" }, at: { agentId: "ada", conversation: "main", question: "q-12" } });
   question.kids[0]!.press!();
   assert.equal(question.dataset.questionId, "q-12");
-  assert.deepEqual(questionRoute, ["question q-12"], "a question target wins over both a place and its work reference");
+  assert.deepEqual(questionRoute, ["question q-12"], "the message it is about wins over both a place and its work reference");
 });
 
 test("a turn's process is one line saying how long it took, a teammate's messages one line saying who and how many; a click opens all of it", () => {
@@ -1592,7 +1596,8 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const document = { createTextNode: (text: string) => fakeEl("#text", "", text) };
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
   const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
-  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) };
+  const bubble = (entry: { text: string }) => fakeEl("div", "msg", entry.text);
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
   const long = "Checked the DST branch. ".repeat(20).trim();
   const entries = [
@@ -1661,21 +1666,23 @@ test("a turn's process is one line saying how long it took, a teammate's message
 });
 
 test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
-  const item = { kind: "question", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" } };
-  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", questionFocusId: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
+  const item = { kind: "question", ref: "feishu-oc_7", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" }, at: { agentId: "ada", conversation: "feishu-oc_7", question: "q-7" } };
+  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
   const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
-  const openInboxQuestion = pageFunction("openInboxQuestion", {
-    next, chat,
+  // An AskUser question is one case of landing on an item's message (next-land-ui.ts, INV-2739).
+  const landOn = pageFunction("landOn", {
+    next, chat, isTask: (ref: string) => /^t\d+$/.test(ref), questionWaits: pageFunction("questionWaits", { next, chat }),
     openChat: (agentId: string) => { opened.push("agent " + agentId); focusAtOpen.push(chat.focus); },
     showConversation: (agentId: string, conversation: string) => opened.push(`conversation ${agentId}/${conversation}`),
     render: () => opened.push("render"),
     failed: (error: unknown) => failed.push(error), refreshSoon: () => opened.push("refresh"),
     t: (key: string) => key, Error,
   }) as (question: typeof item) => void;
-  openInboxQuestion(item);
+  landOn(item);
   assert.deepEqual(opened, ["agent ada", "conversation ada/feishu-oc_7"]);
   assert.deepEqual(focusAtOpen, ["feishu-oc_7"], "the target conversation is set before openChat renders the pending question");
-  assert.equal(chat.questionFocusId, "q-7");
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" });
+  assert.equal((pageFunction("anchorQuery", { chat, encodeURIComponent }) as () => string)(), "&questionId=q-7", "the read is centred on the question, as before");
   assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
   chat.loadedFor = "ada"; chat.entries = ["old"];
   let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
@@ -1700,12 +1707,12 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   let sent = 0;
   sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual([next.view, chat.loadedFor, chat.questionFocusId, chat.entries.length, loads, sent], ["inbox", "", "", 0, 0, 1], "an Inbox answer stays in the Inbox, clears its resolved focus and invalidates the matching chat snapshot");
+  assert.deepEqual([next.view, chat.loadedFor, chat.anchor, chat.entries.length, loads, sent], ["inbox", "", null, 0, 0, 1], "an Inbox answer stays in the Inbox, clears its resolved focus and invalidates the matching chat snapshot");
   assert.deepEqual(topicReads, [["feishu-oc_7", true]], "an already-open topic is quietly reloaded after the answer");
   next.view = "chat"; chat.loadedFor = "ada"; chat.entries = ["old"];
   sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual([chat.questionFocusId, chat.loadedFor, chat.entries.length, loads, sent], ["", "", 0, 1, 2], "answering in chat reloads the exact question thread without stale question focus");
+  assert.deepEqual([chat.anchor, chat.loadedFor, chat.entries.length, loads, sent], [null, "", 0, 1, 2], "answering in chat reloads the exact question thread without stale question focus");
   assert.deepEqual(topicReads, [["feishu-oc_7", true], ["feishu-oc_7", true]]);
 });
 
@@ -2440,7 +2447,8 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   const row = (id: string, at: string, extra: Record<string, unknown> = {}) => ({ id, lastAt: at, firstLine: `asked in ${id}`, ...extra });
   const chat = { agentId: "bob", conversation: "main", conversations: [] as { id: string }[], conversationsTotal: 0, topicsFor: "bob", topics: {} as Record<string, { entries?: unknown[] }>,
     topicExtra: [], topicAsked: 0, olderPending: false, focus: "", entries: [] as unknown[] };
-  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {} };
+  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
+    anchorQuery: pageFunction("anchorQuery", { chat, encodeURIComponent }) };
 
   const load = pageFunction("loadConversations", globals);
   chat.conversations = [row("main", "1"), row("t9", "2"), row("t8", "1")]; // t8 came from an older page the person asked for
@@ -3269,6 +3277,9 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   };
   world.openFocusNeed = pageFunction("openFocusNeed", world);
   world.closeFocusNeed = pageFunction("closeFocusNeed", world);
+  // The pill lands on the message of the item it shows (INV-2739); with none held for it, it opens the card.
+  const landed: unknown[] = [], anchored: Record<string, unknown> = {};
+  world.pressNeedPill = pageFunction("pressNeedPill", { landingFor: (ref: string) => anchored[ref] ?? null, landOn: (item: unknown) => landed.push(item), openFocusNeed: (id?: string) => (world.openFocusNeed as (id?: string) => void)(id) });
   const renderFocusNeed = pageFunction("renderFocusNeed", world) as (agent: unknown) => boolean;
   world.renderFocusNeed = renderFocusNeed;
   const placeDock = pageFunction("placeDock", world) as (dock: unknown, agent: unknown) => void;
@@ -3299,6 +3310,10 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   needState.focusOpen = true;
   nav.kids[2]!.press!(); // close ×
   assert.deepEqual([needState.focusOpen, needState.replying], [false, ""]);
+  anchored.t2 = { ref: "t2", at: { agentId: "ada", conversation: "main", turn: "turn-2" } }; needState.page.ada = "t2";
+  placeDock(fakeEl("div", "needdock"), { id: "ada", name: "Ada" });
+  pillBar.kids[0]!.press!();
+  assert.deepEqual([landed, needState.focusOpen], [[anchored.t2], false], "the item the pill shows is about a message: it lands there, and no card covers it");
 
   // 3. Inline decision checkpoints: live task matching strikes through settled tasks; partial -> Needs you; all done -> Addressed.
   const opened: string[] = [];
@@ -3340,6 +3355,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   const sideBox = makeBox(), sideNeeds = makeBox(), sideList = makeBox(), sideMeta = makeBox();
   const jumped: string[] = [];
   const nowIso = new Date().toISOString();
+  const goToItem = pageFunction("goToItem", { landOn: (item: { ref: string }) => jumped.push(`land:${item.ref}`), inboxPlace: (item: { place?: { view: string } }) => (item.place ? { go: () => jumped.push(`place:${item.place!.view}`) } : null) });
   const renderSideNeeds = pageFunction("renderSideNeeds", {
     el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "",
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
@@ -3354,12 +3370,20 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
     openChat: (id: string) => jumped.push(`chat:${id}`),
     openFocusNeed: (id: string) => jumped.push(`focus:${id}`),
     navigateView: (v: string) => jumped.push(`nav:${v}`),
+    goToItem,
   }) as () => void;
   renderSideNeeds();
   assert.deepEqual([sideBox.hidden, sideList.kids.length, sideList.kids[0]!.kids[0]!.text], [false, 1, "Approve 0.4.19 release"]);
   assert.deepEqual(sideMeta.kids.map(k => k.text), ["ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]);
   sideList.kids[0]!.press!();
-  assert.deepEqual(jumped, ["chat:ada", "focus:t1"]);
+  assert.deepEqual(jumped, ["chat:ada", "focus:t1"], "an item that says neither where its message is nor its place opens its agent and card, as before");
+  // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
+  const sideNext = { mine: [{ ref: "t1", title: "a", at: { agentId: "ada", conversation: "main", turn: "x" } }, { ref: "r", title: "b", place: { view: "auto" } }], rows: [] };
+  (pageFunction("renderSideNeeds", { el: fakeEl, t, putOff: () => false, owedText: () => "", next: sideNext, goToItem,
+    $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
+  jumped.length = 0;
+  for (const kid of sideList.kids) kid.press!();
+  assert.deepEqual(jumped, ["land:t1", "place:auto"]);
 });
 
 test("in-conversation entity pills, structured Review / Diff pane, and local host status + CLI fallback (INV-2547)", () => {
