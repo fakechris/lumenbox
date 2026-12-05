@@ -7,10 +7,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { catalogMembers } from "./catalog-install.ts";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
+import type { BoxClient } from "../box/client.ts";
+import type { BoxProvisioner } from "../box/provisioner.ts";
 import { ALL_TOOLS } from "./orchestrator.ts";
 import { toolAllowed } from "./scopes.ts";
 import {
@@ -25,6 +26,10 @@ import {
   intersectTools,
   profilesFor,
 } from "./catalog.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("catalog experts are small, distinct, and standing identity", () => {
   assert.ok(CATALOG_EXPERTS.length >= 4 && CATALOG_EXPERTS.length <= 12);
@@ -103,14 +108,21 @@ test("the CreateAgent menu names every slug", () => {
 // Through the route the New agent dialog calls, not a copy of its loop: the copy passed while
 // the route forgot the team, and a crew landed under NO TEAM (INV-1680).
 test("installing a crew creates each member once, on the crew's team, with catalog tools", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-catalog-"));
+  const home = tempDir("agentbox-catalog-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
   try {
     const { startWebServer } = await import("../web/server.ts");
     let base = "";
-    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "catalog-fixture", useBox: false, onLog: () => {}, onReady: url => { base = url; } });
+    const client = new Proxy({
+      health: async () => ({ ok: true, resolution: undefined, contract: undefined }),
+      listDir: async (path: string) => ({ path, entries: [] }),
+      exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      writeFile: async (path: string, content: string) => ({ path, bytes_written: content.length }),
+    }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
+    const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => client } satisfies BoxProvisioner;
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "catalog-fixture", useBox: true, boxProvisioner, onLog: () => {}, onReady: url => { base = url; } });
     const install = async (slug: string) => {
       const response = await fetch(`${base}/api/catalog/install`, {
         method: "POST",
@@ -140,5 +152,12 @@ test("installing a crew creates each member once, on the crew's team, with catal
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
+  }
+});
+test("all built-in tool tiers include Fork and DeliverFile by default", async () => {
+  const { CODE_TOOLS, DESK_TOOLS, TEAM_TOOLS, WEB_TOOLS } = await import("./catalog.ts");
+  for (const [name, tier] of Object.entries({ desk: DESK_TOOLS, web: WEB_TOOLS, code: CODE_TOOLS, team: TEAM_TOOLS })) {
+    assert.ok(tier.includes("Fork"), `${name} tier must include Fork`);
+    assert.ok(tier.includes("DeliverFile"), `${name} tier must include DeliverFile`);
   }
 });

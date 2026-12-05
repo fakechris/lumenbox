@@ -191,6 +191,7 @@ function inviteForm(personal) {
 
 function peopleBlock() {
   var box = el("section", "setting"), personal = (team.installation || {}).mode === "single-machine";
+  box.id = "org-admin-people"; box.setAttribute("tabindex", "-1");
   box.appendChild(el("h2", "group", t("ui.next.team.people")));
   var edition = team.merge && team.merge.edition; // which edition this is and why (INV-2423)
   if (edition) box.appendChild(el("p", "guidance", t("ui.next.team.edition." + (edition.why === "recorded" ? edition.mode : edition.why), { file: edition.trace || "" })));
@@ -422,5 +423,6 @@ function renderTeamPane(view) {
   watchTeamInvite();
   var blocks = [diskBlock(), ledgerBlock(), mergeBlock(), peopleBlock(), orgSkillsBlock(), limitsBlock(), memoryReviewBlock(), scopesBlock(), secretsBlock()];
   blocks.concat([serviceTokensBlock(), toolServersBlock()]).forEach(function (block) { if (block) view.appendChild(block); });
+  if (typeof focusOrganisationTarget === "function") focusOrganisationTarget(view);
 }
 ${NEXT_SET_SIGN_INS_JS}`;

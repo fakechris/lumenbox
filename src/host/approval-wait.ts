@@ -5,11 +5,17 @@
  * switch while one was open anywhere. On 2026-11-05 that was a command Vic asked about the
  * day before, in a conversation whose turn had long ended. The only approval that can confuse
  * a context switch is one a turn in *this* conversation is still parked on — the person's later
- * yes or no would land in a conversation that moved. So that is the only one that blocks.
+ * yes or no would land in a conversation that moved. So that is the only one that blocks a
+ * context switch, a goal's start or a goal's continuation (`approvalsHolding`).
  *
- * The rest expire: when no open turn waits on them any more (the turn was handed back, failed,
- * or was given up on), or after a day. An expired approval is refused on the record, as
- * `approval-expired`, so a late click on its card cannot run it.
+ * The rest wait for the person, for a day at most. A turn that asks does not block: it says it
+ * asked and ends (turn.ts `finish`), and the answer reaches the agent later as a line from the
+ * host (web/approval-answer.ts) — so "no open turn waits on it" is the ordinary state of a card
+ * on the screen, not a sign that nobody wants the answer. The sweep used to expire on that sign,
+ * within a minute of the turn ending (INV-2686): the card was still up, the press ran nothing.
+ * Work that is stopped withdraws its own approvals (work-control.ts); what is left is age. An
+ * expired approval is refused on the record, as `approval-expired`, so a late click on its card
+ * cannot run it.
  */
 
 import type { InterruptedTurn, OpenStep } from "./resume.ts";
@@ -61,20 +67,12 @@ export interface Expired {
   reason: string;
 }
 
-/**
- * The pending approvals nobody is waiting for any more, or that waited too long. The caller
- * refuses each on the record; this only decides.
- */
-export function staleApprovals(turns: OpenTurns | undefined, pending: readonly PendingApproval[], now: number, maxAgeMs = APPROVAL_MAX_AGE_MS): Expired[] {
-  const waitedOn = new Set<string>();
-  if (turns !== undefined) {
-    for (const turn of turns.turns.interrupted({ includeForks: true })) for (const step of turns.steps.stepsOf(turn.id).open) if (step.approvalId !== undefined) waitedOn.add(step.approvalId);
-  }
+/** The pending approvals that waited too long for a person. The caller refuses each on the record; this only decides. */
+export function staleApprovals(pending: readonly PendingApproval[], now: number, maxAgeMs = APPROVAL_MAX_AGE_MS): Expired[] {
   const stale: Expired[] = [];
   for (const approval of pending) {
     const age = now - Date.parse(approval.requestedAt);
     if (age > maxAgeMs) stale.push({ id: approval.id, agentName: approval.agentName, reason: `waited ${Math.round(age / 3_600_000)} hours for an answer; the limit is ${Math.round(maxAgeMs / 3_600_000)}` });
-    else if (turns !== undefined && !waitedOn.has(approval.id) && !(approval.harnessResumes === true)) stale.push({ id: approval.id, agentName: approval.agentName, reason: "the turn that asked has ended; nothing waits on this answer" });
   }
   return stale;
 }

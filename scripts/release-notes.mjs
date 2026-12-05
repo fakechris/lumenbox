@@ -35,6 +35,15 @@ export const RELEASES_DIR = "docs/releases";
 /** What a person still writes in assembled notes; release-check refuses notes that carry it. */
 export const PLACEHOLDER = "TO WRITE AT RELEASE";
 export const NONE = "none";
+const MAC_ARM64_ONLY_FROM = [0, 4, 20];
+
+const versionAtLeast = (version, minimum) => {
+  const actual = version.split(".").map(Number);
+  for (let i = 0; i < minimum.length; i += 1) {
+    if (actual[i] !== minimum[i]) return actual[i] > minimum[i];
+  }
+  return true;
+};
 
 /**
  * The sections, in the order the notes print them: the ones 0.4.14 and 0.4.15 used, then Fixed,
@@ -245,8 +254,17 @@ export function assemble(version, fragments, existing) {
   }
   for (const l of upgrading) out.push(l, "");
   out.push("## macOS downloads", "");
+  const appleSiliconOnlyMac = versionAtLeast(version, MAC_ARM64_ONLY_FROM);
+  if (appleSiliconOnlyMac) {
+    out.push(
+      "Starting with 0.4.20, the Mac desktop app supports Apple Silicon only; this release has no",
+      "Intel Mac installers. The last Intel-capable [0.4.19 release](https://github.com/fakechris/lumenbox/releases/tag/v0.4.19) remains available for Intel Mac users.",
+      "",
+    );
+  }
   out.push(`- Apple Silicon: \`LumenBox-${version}-arm64.dmg\` or \`LumenBox-${version}-arm64-mac.zip\``);
-  out.push(`- Intel: \`LumenBox-${version}.dmg\` or \`LumenBox-${version}-mac.zip\``, "");
+  if (appleSiliconOnlyMac) out.push("");
+  else out.push(`- Intel: \`LumenBox-${version}.dmg\` or \`LumenBox-${version}-mac.zip\``, "");
   out.push(`[${PLACEHOLDER}: whether these builds are notarized, and how to open them if not]`, "");
   out.push("`SHA256SUMS` identifies the exact published files.", "");
   out.push("## Box image", "");

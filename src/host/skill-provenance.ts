@@ -15,6 +15,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { DOCKER_WORK } from "./box-paths.ts";
 import { appendLine } from "./jsonl.ts";
 import { SKILLS_DIR } from "./skills.ts";
 
@@ -31,13 +32,13 @@ export interface Writer {
  * the person's own home, so it is not read as the box's.
  */
 export function skillSlugOf(path: string, dir: string = SKILLS_DIR): string | undefined {
-  const normalised = dir === SKILLS_DIR ? path.replace(/^~\/work\//, `${"/home/box/work"}/`) : path;
+  const normalised = dir === SKILLS_DIR ? path.replace(/^~\/work\//, `${DOCKER_WORK}/`) : path;
   if (!normalised.startsWith(`${dir}/`)) return undefined;
   const slug = normalised.slice(dir.length + 1).split("/")[0];
   return slug === undefined || slug === "" ? undefined : slug;
 }
 
-const SKILL_PATH = /(?:~\/work|\/home\/box\/work)\/skills\/([A-Za-z0-9._-]+)/g;
+const SKILL_PATH = new RegExp(`(?:~/work|${DOCKER_WORK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})/skills/([A-Za-z0-9._-]+)`, "g");
 const WRITE_SHAPED = /(>|>>|\btee\b|\bcp\b|\bmv\b|\bsed\s+-i|\binstall\b|\brsync\b|\bln\b|\btouch\b|\bcat\s*<<|\bgit\s+(checkout|pull|clone|apply))/;
 
 /** The skills a shell command looks like it writes to, in the box whose skills are `dir`. Coarse on purpose; see the module note. */
@@ -51,6 +52,8 @@ export function skillsWrittenBy(command: string, dir: string = SKILLS_DIR): stri
 
 export class SkillProvenance {
   private readonly writers = new Map<string, Writer>();
+  /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
+  routineBorn: ((slug: string) => void) | undefined;
 
   /** `path` null keeps no file, for tests. */
   constructor(private readonly path: string | null) {
@@ -74,9 +77,10 @@ export class SkillProvenance {
   }
 
   /** Records a tool-path write to `path`, if it is inside a skill. Returns the slug when it was. */
-  noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string }): string | undefined {
+  noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined {
     const slug = skillSlugOf(input.path, input.skills);
     if (slug !== undefined) this.record(slug, input);
+    if (slug !== undefined && input.born === true) this.routineBorn?.(slug);
     return slug;
   }
 

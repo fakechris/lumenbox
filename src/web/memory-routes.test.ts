@@ -8,17 +8,20 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { startWebServer } from "./server.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const PORT = 7931;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("memory is browsed by what the caller may drive, changed with a version, refused when stale", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-memory-routes-"));
+  const home = tempDir("agentbox-memory-routes-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

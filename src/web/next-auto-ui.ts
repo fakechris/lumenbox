@@ -104,11 +104,14 @@ function autoRuns(routine) {
     line.appendChild(el("span", "why", new Date(run.at).toLocaleString() + (run.manual ? " · " + t("ui.next.auto.byHand") : "")));
     // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
     var needs = run.code === "needs-this-computer" && run.reason;
-    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "");
+    // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
+    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "") + (run.said ? " · " + run.said : "");
+    // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
+    if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
     line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
-    if (run.agentId && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open
+    if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
       var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
       go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
       line.appendChild(go);
@@ -155,7 +158,7 @@ function renderAuto(view) {
   routines.forEach(function (routine) {
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
-    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused ? "" : t("ui.next.auto.event");
+    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));

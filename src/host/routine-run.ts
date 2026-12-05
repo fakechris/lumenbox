@@ -1,0 +1,160 @@
+/**
+ * One run of a routine, from its prompt to its result (the scheduler's `run`; INV-2641).
+ *
+ * The turn happens in the routine's own conversation (routine-session.ts) — not the agent's main
+ * conversation and not the chat it reports to. The chat gets the result: what the run said goes
+ * through the resolve step and the chat door as before (routine-resolve.ts), and the chat's own
+ * conversation gains nothing from a run.
+ *
+ * A member's reminder (`origin`, reminders.ts) is not a routine: it is said in the chat it was set
+ * in, with that chat's history, as before.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { AgentBus } from "../agents/bus.ts";
+import { type AgentRecord, type AgentRegistry, conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
+import type { BoxGenerations } from "./box-generation.ts";
+import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
+import type { PromptOptions } from "./prompt-options.ts";
+import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
+import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, type RoutineDeliveryDeps } from "./routine-resolve.ts";
+import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
+import { routineNotStarted } from "./routine-start.ts";
+import type { BorrowedDesktops } from "./borrowed-desktop.ts";
+import { NOT_STARTED } from "./routine-runs.ts";
+import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
+
+/** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
+export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+
+/** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
+export interface RoutineRunHost {
+  registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints">;
+  bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil">>;
+  prompt: (agent: string, text: string, options: PromptOptions) => Promise<void>;
+  /** Resolves once nothing is running or ready in that conversation. */
+  settleIn: (agentId: string, conversation: string) => Promise<void>;
+  turns?: Parameters<typeof ownRun>[0];
+  usage: Parameters<typeof ownRun>[1];
+  /** Every fork an agent sent, for what a run's forks cost. */
+  forks?: (agentId: string) => Parameters<typeof forkedFrom>[0];
+  /** A box reconnected under a run makes its result the old incarnation's (INV-1476). */
+  generations?: Pick<BoxGenerations, "stamp" | "stale">;
+  /** The chat a routine's conversation reports to, so what its turn tells or asks a person goes there. */
+  chatOf?: (conversation: string, chatKey: string) => void;
+  /**
+   * The resolve step's doors for one agent; absent, nothing is delivered. The chat door is the host's, and may be
+   * missing: `exempt` is what needs a person — an urgent routine's report — which is never held for a digest.
+   */
+  delivery?: (agent: AgentRecord) => Omit<RoutineDeliveryDeps, "reconcile" | "deliverToChat"> & {
+    deliverToChat: ((chatKey: string, text: string, fromAgentId?: string, exempt?: boolean) => Promise<DeliveryOutcome>) | undefined;
+  };
+  /** Checks a report's commitments against what holds them (INV-528); the note for what nothing holds. */
+  reconcile?: (slug: string, agent: string, agentId: string, conversation: string, said: string) => Promise<string | undefined>;
+  /** A desktop of its own for a run that declares one, given back when the run is over however it ended (borrowed-desktop.ts, INV-2684). */
+  desktops?: Pick<BorrowedDesktops, "wants" | "borrow" | "giveBack">;
+  log?: (line: string) => void;
+}
+
+/** A run whose turn never started, and why: `turn_not_started` is not the routine failing; a box that could not lend a desktop is. */
+type Unstarted = { result: "failed"; code: string; reason: string };
+
+export interface RoutineRunInput {
+  agent: string;
+  prompt: string;
+  deliver?: string | undefined;
+  /** The routine whose commitments are reconciled afterwards. */
+  slug?: string | undefined;
+  toolScope?: readonly string[] | undefined;
+  deliverWhen?: DeliverWhen | undefined;
+  /** Whose result history this is when no slug says (a listener's, INV-802). */
+  identity?: string | undefined;
+  /** A member's reminder: the host's words, said in the chat's own conversation. */
+  origin?: string | undefined;
+  /** `urgent`: what the run reports needs a person (event-urgency.ts, INV-2643). */
+  urgency?: Urgency | undefined;
+}
+
+async function execute(host: RoutineRunHost, run: RoutineRunInput) {
+  const record = host.registry.resolve(run.agent), agentId = record.id;
+  const routine = run.origin === undefined ? run.slug ?? run.identity : undefined;
+  const conversation = routine !== undefined ? routineConversation(routine) : run.deliver !== undefined ? conversationIdFor(run.deliver) : MAIN_CONVERSATION;
+  if (host.desktops?.wants(agentId, conversation, run.toolScope) !== true) return during(host, run, record, routine, conversation);
+  // Borrowed before the turn, the loan written down before anything is awaited; given back once the run's turns are over.
+  const lent = host.desktops.borrow(agentId, conversation);
+  try {
+    const got = await lent;
+    if (!("refused" in got)) return await during(host, run, record, routine, conversation);
+    const unstarted: Unstarted = { result: "failed", code: got.busy === true ? NOT_STARTED : "desktop_unavailable", reason: `it drives a desktop and could not borrow one: ${got.refused}` };
+    return { record, agentId, routine, conversation, messageId: "", before: 0, entries: [], unstarted, ended: (): RoutineEnd => ({ result: "failed" }), stale: () => false };
+  } finally { await host.desktops.giveBack(agentId, conversation); }
+}
+
+async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentRecord, routine: string | undefined, conversation: string) {
+  const agentId = record.id;
+  if (routine !== undefined) {
+    const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
+    if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
+    if (run.deliver !== undefined) host.chatOf?.(conversation, run.deliver);
+  }
+  // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
+  const messageId = randomUUID(), sinceMs = Date.now();
+  const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
+  // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
+  const before = host.registry.readTranscript(agentId, conversation).length;
+  await host.prompt(run.agent, run.prompt, {
+    steerable: false,
+    lane: "background",
+    synthetic: true, // model-text: routine
+    conversation,
+    messageId,
+    // Its notes for next time are the host's own mechanism, so a routine that named its tools keeps the one that writes them.
+    ...(run.toolScope !== undefined ? { toolScope: routine !== undefined ? [...run.toolScope, "Checkpoint"] : run.toolScope } : {}),
+    ...(run.origin !== undefined ? { origin: run.origin } : {}),
+  });
+  await host.settleIn(agentId, conversation);
+  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, run.prompt, record.profile.name);
+  const entries = host.registry.readTranscript(agentId, conversation);
+  const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
+  const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);
+  return { record, agentId, routine, conversation, messageId, before, entries, unstarted, ended, stale };
+}
+
+/** A routine's run, or a reminder's: the turn, then what it said to whoever it reports to. */
+export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Promise<RoutineEnd> {
+  const { record, agentId, routine, conversation, before, entries, unstarted, ended, stale } = await execute(host, run);
+  if (unstarted !== undefined) return unstarted;
+  // An urgent event took the agent's attention in the middle of this run (INV-2643): nothing is reported for it, and it is not the routine failing.
+  if (host.bus.cutOffUntil?.(agentId, conversation) !== undefined) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
+  const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
+  const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
+  const end: RoutineEnd = { ...ended(), ...(reported !== undefined ? { said: reported } : {}) };
+  // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
+  if (stale()) return end;
+  const reconcile = run.slug === undefined || host.reconcile === undefined ? undefined : async () => host.reconcile!(run.slug!, run.agent, agentId, conversation, said);
+  if (run.deliver === undefined || host.delivery === undefined) {
+    // No chat to tell, but what it committed to is still written down and opens its next run (INV-528, INV-2641).
+    if (run.deliver === undefined) await reconcile?.();
+    return said !== "" && run.deliver === undefined ? { ...end, found: said } : end;
+  }
+  // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
+  const slug = run.slug ?? run.identity ?? "ad-hoc", deliver = run.deliver;
+  const doors = host.delivery(record), door = doors.deliverToChat, urgent = run.urgency === "urgent";
+  const resolved = await finishRoutineRun(
+    { slug, result: end.result, agentId, agentName: record.profile.name, deliver, ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
+    {
+      ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
+      // No door configured is not a delivery: the result stays retryable.
+      deliverToChat: async (chatKey, text, fromAgentId) => door === undefined ? { delivered: false, why: "no chat door is configured" } : door(chatKey, text, fromAgentId, urgent),
+    }
+  );
+  return "delivered" in resolved && resolved.delivered !== undefined ? { ...end, found: resolved.delivered } : end;
+}
+
+/** A waiting webhook's run: the same turn, and the caller is told what came of it — its own reply (INV-2153). */
+export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRunInput, "agent" | "prompt" | "toolScope" | "slug">): Promise<(RoutineEnd & { said: string }) | Unstarted> {
+  const { agentId, conversation, messageId, unstarted, ended } = await execute(host, run);
+  if (unstarted !== undefined) return unstarted;
+  const said = replyForMessage(host.registry.readTranscript(agentId, conversation), messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
+  return { ...ended(), said };
+}

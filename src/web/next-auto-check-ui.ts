@@ -1,0 +1,50 @@
+/**
+ * A routine's own check on the Automation tab (routine-check.ts, INV-2653): the script its file names, whether the
+ * host relies on it yet, and the one thing a person does about it — try it.
+ *
+ * A check is relied on once it has been seen to say `run` and to say `skip`; until then the routine's windows do not
+ * run, and this block is where a person finds out why and ends it. Try the check (`POST /api/schedules/check`) runs
+ * the script twice in the routine's box against an empty directory of its own — with nothing seen, and again straight
+ * after — and shows both answers as the script gave them. Anyone who may drive agents may try; the server refuses a viewer.
+ */
+export const NEXT_AUTO_CHECK_JS = `
+// What the last trial on this page answered, for the routine it was for: gone when another routine is opened.
+var autoCheck = { slug: "", tried: null, trying: false };
+
+function autoCheckAnswer(answer) {
+  return t("ui.next.auto.check.said." + answer.verdict, { said: answer.said || "" }) + (answer.said && answer.verdict !== "failed" ? " · " + answer.said : "");
+}
+
+/** The script, where it stands, and Try the check with what it answered. */
+function autoCheckBlock(routine) {
+  var check = routine.check;
+  if (!check) return null;
+  var line = el("div"), body = el("div", "body");
+  line.className = "fact auto-mode auto-check";
+  body.appendChild(el("span", "why", t("ui.next.auto.check.what", { path: check.path })));
+  var missing = !check.triedChanged && !check.triedUnchanged ? "untried" : !check.triedChanged ? "noRun" : "noSkip";
+  body.appendChild(el("span", "why", check.ready ? t("ui.next.auto.check.ready") : t("ui.next.auto.check." + missing)));
+  if (check.failures) body.appendChild(el("span", "why", t("ui.next.auto.check.failures", { n: check.failures })));
+  if (autoCheck.slug === routine.slug && autoCheck.tried) {
+    autoCheck.tried.forEach(function (answer, index) {
+      var said = el("span", "why", t(index === 0 ? "ui.next.auto.check.first" : "ui.next.auto.check.again", { answer: autoCheckAnswer(answer) }));
+      said.setAttribute("data-check-answer", answer.verdict);
+      body.appendChild(said);
+    });
+  }
+  line.appendChild(body);
+  if (canDriveAgents()) {
+    var go = el("button", "act", t(autoCheck.trying ? "ui.next.auto.check.trying" : "ui.next.auto.check.try"));
+    go.disabled = autoCheck.trying;
+    go.title = t("ui.next.auto.check.tryHint");
+    go.addEventListener("click", function () {
+      autoCheck = { slug: routine.slug, tried: null, trying: true }; render();
+      postJson("/api/schedules/check", { slug: routine.slug }).then(function (got) {
+        autoCheck = { slug: routine.slug, tried: got.tried || [], trying: false }; reloadAuto();
+      }, function (error) { autoCheck.trying = false; render(); failed(error); });
+    });
+    line.appendChild(go);
+  }
+  return line;
+}
+`;

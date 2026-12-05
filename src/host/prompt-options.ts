@@ -2,7 +2,7 @@ import type { Lane } from "../agents/bus.ts";
 
 export interface PromptOptions {
   sendNow?: boolean;
-      workRelation?: "new" | "continue"; onAdmitted?: () => void;
+      workRelation?: "new" | "continue"; onAdmitted?: (receivedAt?: string) => void;
       work?: import("../agents/work-attention.ts").WorkStamp;
       audit?: import("./audit-context.ts").AuditContext;
       conversation?: string;

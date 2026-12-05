@@ -1,8 +1,9 @@
 import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
-import { executionTarget } from "./tool-roster.ts";
+import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
+import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
@@ -19,6 +20,7 @@ import { isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VER
  * measurably under-triggers.
  */
 
+import { showUIRequiresPerson } from "./show-ui.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -27,6 +29,7 @@ import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { MAIN_CONVERSATION, normaliseTags } from "../agents/registry.ts";
 import { type BoxClient, BoxError } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
+import { DESKTOP_TOOLS } from "./desktop-tools.ts";
 import { agentboxHome } from "../config.ts";
 import { encodeCall } from "../egress/call.ts";
 import { afterTimeout, idempotencyOfHttp } from "../protocol/idempotency.ts";
@@ -46,7 +49,7 @@ import type { AcpDelegates } from "./acp-delegate.ts";
 import { optionLabel } from "./ask-options.ts";
 import type { BundleStore } from "./bundles.ts";
 import { catalogMenu } from "./catalog.ts";
-import { type CreateBeside, createFromCatalog } from "./catalog-install.ts";
+import { type CreateBesideBatch, createFromCatalog } from "./catalog-install.ts";
 import { type Claims, heldElsewhere } from "./claims.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { deliveryInstructions, reportPath } from "./delegate-report.ts";
@@ -64,13 +67,13 @@ import {
   validateTodos,
   withCheckpoint,
 } from "./durable.ts";
-import { engineNamed, parseEngineReport, readLogEnd, settleDelegate } from "./engine-report.ts";
+import { jobsTool } from "./jobs-tool.ts";
 import { describeEnvShape, envShape, looksLikeEnvFile } from "./env-shape.ts";
 import { KEPT_MARKER, keepFetchedPage, keptPointer, pruneOccasionally } from "./fetched.ts";
 import { ABSENT, type FileVersions, versionOf } from "./files.ts";
 import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forgettable, inventory } from "./forget.ts";
 import type { GoalGate } from "./goal-gate.ts";
-import { checklistAdditions, describePursuit } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
+import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
 import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
@@ -86,24 +89,26 @@ import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHea
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
 import { runOperationTool, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
-import { type CommitHow, forkTag, type PendingWork } from "./pending-work.ts";
+import type { PendingWork } from "./pending-work.ts";
+import { awaitForkConsent } from "./fork-consent.ts";
+import { forkTool, runForkTool } from "./fork-tool.ts"; import { ASYNC_CONTRACT } from "./async-contract.ts";
+import { EXPLORE_WITHHELD_TOOLS, type ForkMode, isExploreMutatingCall, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
-import { clampContract, describeTask, isLive, isTaskStatus, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
+import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
 import { taskVisibilityNote } from "./task-audience.ts";
 import {
   type BotTemplate,
   describeTemplate,
   manifestOf,
   packTemplate,
-  stampTemplateWrite,
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
 import { describeDeferred } from "./tool-roster.ts";
@@ -112,7 +117,8 @@ import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
-import { interruptedCommand, interruptedWait, unlessStopped } from "./stop.ts";
+import { interruptedCommand, unlessStopped } from "./stop.ts";
+import { stopAndConfirmJob } from "./job-watch.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
 import { fetchXPost, XResolversUnavailable, xStatusRef } from "./x-post.ts";
 
@@ -125,6 +131,8 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  /** A live person opened this invocation and can answer a new request. */
+  personCanAnswer?: boolean;
   signal?: AbortSignal;
   audit?: import("./audit-context.ts").AuditContext; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   work?: import("../agents/work-attention.ts").WorkStamp; historyConversation?: string; /** Nobody asked for this turn (turn-standing.ts). */ unrequested?: boolean;
@@ -212,6 +220,7 @@ export interface ToolContext extends TellContext {
     agentId: string;
     agentName: string;
     question: string;
+    turnId?: string; toolUseId?: string;
     options?: string[];
     /** What the agent does if the person moves on without answering. */
     fallback?: string; recommended?: string; // which answer it leans to, in its words (INV-1651)
@@ -320,10 +329,17 @@ export interface ToolContext extends TellContext {
   workId?: string;
   /** The fork ledger (docs/32). Absent means forks are not recorded — tests, or nobody. */
   pendingWork?: PendingWork;
+  /** Verbatim triggering user request forwarded by the host to spawned forks (INV-2603). */
+  forwardedRequest?: string;
+  /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
+  forkConsentOptions?: { pollMs?: number; waitMs?: number };
+  /** Execution mode (`explore` read-only vs `execute`) and bound working dir for a fork child (INV-2605). */
+  forkMode?: ForkMode;
+  defaultCwd?: string;
   /** Runs fan-out plans (INV-862). Absent means the Orchestrate tool answers that it is unavailable. */
   orchestrations?: Orchestrations;
   /** Creates an agent beside this one from a template (INV-2396). Absent means CreateAgent installs no team template. */
-  createBeside?: CreateBeside;
+  createBesideBatch?: CreateBesideBatch;
   /** The MCP face (docs/33): routes a delegated engine may call the host's MCP tools through. */
   mcpFace?: McpFace;
   /** The model relay: a delegated engine's model traffic through the host, no key in the box. */
@@ -332,8 +348,8 @@ export interface ToolContext extends TellContext {
   delegateSessions?: DelegateSessions;
   /** Engines kept alive as sessions (docs/81), for presets with an ACP form. */
   acpDelegates?: AcpDelegates;
-  /** The MCP tool names this turn itself may call — profile ∩ scope ∩ chat scope, as the turn computed them. */
-  allowedMcpTools?: readonly string[];
+  /** MCP tool names this turn may call (static or dynamic getter, INV-2720). */
+  allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
@@ -347,8 +363,9 @@ export interface ToolContext extends TellContext {
   docReader?: { read: (url: string) => Promise<{ text: string; isError?: boolean }> };
   /** Records which agent wrote into a skill, for the scheduler (skill-provenance.ts). */
   skillProvenance?: {
-    noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string }): string | undefined;
+    noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
+    routineBorn?: ((slug: string) => void) | undefined;
   };
   /**
    * The template this turn is installing, when it is an imported bot's setup turn (docs/29).
@@ -461,18 +478,74 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
 
 /** Whether a conversation name is a fork child's. */
 /** The tools that reach the person. Withheld on a turn teammates opened (docs/42 §2). */
-export const DESKTOP_TOOLS = new Set(["computer", "browser_open", "browser_snapshot", "browser_read", "browser_act", "browser_scroll", "browser_wait_for", "browser_pages", "browser_upload", "browser_fill_secret", "RunOperation", "HandOverDesktop"]);
+export { DESKTOP_TOOLS } from "./desktop-tools.ts";
 export const HOST_EXECUTION_UNAVAILABLE = "Host execution is not available on this box.";
 export const PERSON_FACING_TOOLS: ReadonlySet<string> = new Set(["AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "Tell"]);
+export const PERSON_RESPONSE_TOOLS: ReadonlySet<string> = new Set(["AskUser", "HandOverDesktop"]);
+
+function createsPersonResponse(name: string, input: Record<string, unknown>): boolean {
+  return PERSON_RESPONSE_TOOLS.has(name) ||
+    (name === "AskSecret" && input.withdraw !== true) ||
+    (name === "ShowUI" && showUIRequiresPerson(input));
+}
 
 export function isForkConversation(conversation: string | undefined): boolean {
   return (conversation ?? "").startsWith(FORK_PREFIX);
 }
 
-import { readHandoff, type Handoff } from "./fork-handoff.ts";
-import { sandboxSecretsFor, sandboxSecretsNote } from "./sandbox-secrets.ts";
+import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
 import { askSecretTool } from "./ask-secret-tool.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
+
+const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
+
+export function collectForkConfigurationNotices(agentId: string, forkId: string): () => string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices: string[] = [];
+  FORK_CONFIGURATION_NOTICES.set(key, notices);
+  return () => {
+    if (FORK_CONFIGURATION_NOTICES.get(key) !== notices) return [];
+    FORK_CONFIGURATION_NOTICES.delete(key);
+    return notices.splice(0);
+  };
+}
+
+export function takeForkConfigurationNotices(agentId: string, forkId: string): string[] {
+  const key = `${agentId}\0${forkId}`;
+  const notices = FORK_CONFIGURATION_NOTICES.get(key) ?? [];
+  FORK_CONFIGURATION_NOTICES.delete(key);
+  return notices;
+}
+
+function notifyParentOfSandboxConfiguration(context: ToolContext, configuration: SandboxConfigurationNeed): boolean {
+  if (!isForkConversation(context.conversation)) return false;
+  const fork = context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation!);
+  if (fork === undefined || fork.status !== "running") return false;
+  const detail = [
+    ...(configuration.notGranted.length > 0 ? [`not granted: ${configuration.notGranted.join(", ")}`] : []),
+    ...(configuration.hostOnly.length > 0 ? [`host-only: ${configuration.hostOnly.join(", ")}`] : []),
+  ].join("; ");
+  if (detail === "") return false;
+  const notice =
+    `A worker configuration request is blocked in fork ${fork.id}. Unavailable sandbox entries: ${detail}. ` +
+    "This notice contains names only, never credential values. On a person-driven turn, the parent may request " +
+    "ungranted secrets with AskSecret or review host-only grants in Settings; no person was contacted.";
+  const key = `${context.agent.id}\0${fork.id}`;
+  const collector = FORK_CONFIGURATION_NOTICES.get(key);
+  if (collector !== undefined) collector.push(notice);
+  else context.bus.deliverSystem(context.agent.id, notice, fork.parent, context.work);
+  return true;
+}
+
+function forkSandboxConfigurationRefusal(context: ToolContext, configuration: SandboxConfigurationNeed): string {
+  const detail = [
+    ...configuration.notGranted.map(name => `${name} is not granted to this worker`),
+    ...configuration.hostOnly.map(name => `${name} is not granted to this worker's sandbox`),
+  ].join("; ");
+  const notified = notifyParentOfSandboxConfiguration(context, configuration);
+  return `Not run. ${detail}. ${notified ? "The host notified your parent with names only." : "Report the missing configuration to your parent."} ` +
+    "Do not ask the person directly or include credential values.";
+}
 
 /**
  * How many forks one call may open.
@@ -639,6 +712,16 @@ export function withheldFrom(
  * differing only in the prose that describes them — which is not a division of labour, it is a
  * division of tone. A reviewer that cannot write is a different thing from one that is asked not to.
  */
+/**
+ * Which of the tool families the prompt's computer section is split by a conversation is offered (INV-2655,
+ * prompt-computer.ts). Read off the list `buildTools` gives for the same arguments, so the prompt and the list cannot
+ * disagree about when a tool is there; a turn may narrow its own list further, and the prompt does not follow it.
+ */
+export function toolOffers(...conversation: Parameters<typeof buildTools>): { computer: boolean; browser: boolean } {
+  const names = new Set(buildTools(...conversation).map(tool => tool.name));
+  return { computer: names.has("computer"), browser: names.has("browser_open") };
+}
+
 export function buildTools(
   hasBox: boolean,
   vision = true,
@@ -657,7 +740,9 @@ export function buildTools(
   /** Whether this is a fork child's tool list (docs/32 §2): the withheld set is removed. */
   fork = false,
   /** The connected services this agent may call through the OAuth gate (INV-422), by provider id. */
-  connectors: readonly string[] = []
+  connectors: readonly string[] = [],
+  /** Execution mode for a fork child (`explore` strips mutating tools, INV-2605). */
+  forkMode?: ForkMode
 ): Anthropic.Tool[] {
   const tools: Anthropic.Tool[] = [];
 
@@ -875,44 +960,7 @@ export function buildTools(
           required: ["command"],
         },
       },
-      {
-        name: "Fork",
-        description:
-          "Hand work to copies of yourself, each with its own fresh context, and get back " +
-          "what each one found. Two uses. With `background: true` it is how you keep your own " +
-          "turns short: any heavy piece — an investigation, many files, a long command " +
-          "sequence — runs behind your reply and reports into this conversation as a message " +
-          "when it lands, while you keep answering the person. When a [host] note says this turn " +
-          "has read a lot, that is the moment: hand what remains and stands alone to a background " +
-          "fork rather than reading on. Without it, this call waits for " +
-          "the forks and returns their findings, for when the material is too large to read " +
-          "yourself and divides into independent pieces: slice it first with the shell (ls, " +
-          "grep, split) so each brief names its own piece, then fork over the slices.\n\n" +
-          "Each fork starts knowing nothing but its brief: say which files or range it " +
-          "owns, and what to report back. They cannot see each other's work, which is " +
-          "the point — none of them fills your context, and only their answers come " +
-          "back. Give each one work that does not depend on another's, and do the " +
-          "combining yourself: they find, you decide.",
-        input_schema: {
-          type: "object",
-          properties: {
-            briefs: {
-              type: "array",
-              description:
-                "One self-contained brief per fork. Each is the whole of what that fork " +
-                "will be told.",
-              items: { type: "string" },
-            },
-            background: {
-              type: "boolean",
-              description:
-                "Return at once; each fork reports here as a message when it lands. This is the " +
-                "normal way to do heavy work while staying answerable.",
-            },
-          },
-          required: ["briefs"],
-        },
-      },
+      forkTool(),
       {
         name: "Orchestrate",
         description:
@@ -1051,16 +1099,15 @@ export function buildTools(
             recommended: { type: "string", description: "Which answer you lean to and why, in one sentence, when you have a view. Shown beside the question as yours." }, default: { // recommended: INV-1651
               type: "string",
               description:
-                "What you will do if they move on without answering — one sentence. Always " +
-                "give one; a question with no default is a stall. If nobody answers within the " +
-                "window, you are woken to proceed on it.",
+                "What you will do if they move on without answering — one sentence. If nobody " +
+                "answers within the window, you are woken to proceed on it.",
             },
             expires_in_minutes: {
               type: "number",
-              description: "How long to wait for an answer before proceeding on the default (or, with none, deciding yourself). Default 240; at most a week.",
+              description: "How long to wait for an answer before proceeding on the default. Default 240; at most a week.",
             },
           },
-          required: ["question"],
+          required: ["question", "default"], // the words ask for one every time, so the schema does (INV-2656)
         },
       },
       {
@@ -1080,7 +1127,7 @@ export function buildTools(
           "`value` 0–100, `label`; update it in place by calling again with the same `surface` and new `data`), " +
           "Markdown (`text`), Code (`text`, `language`, `variant` code|diff, `title`), Approve (`title`, `detail`, and a `context` that rides on both presses, e.g. " +
           "`\"context\": {\"rows\": {\"path\": \"/picked\"}}`; presses come back as `approve`/`reject` with it), Chart (`kind` bar|line, `points` [{label, value}], `unit`), " +
-          "FilePreview (`path` under /home/box/work, `lines`), Badge (`text`, `tone` ok|warn|danger|info|neutral), " +
+          `FilePreview (\`path\` under ${DOCKER_WORK}, \`lines\`), Badge (\`text\`, \`tone\` ok|warn|danger|info|neutral), ` +
           "KeyValue (`items` [{key, value, tone?}]), Stat (`label`, `value`, `unit`, `delta`, `tone`; several in a Row), " +
           "Callout (`tone`, `title`, `text` Markdown), Link (`text`, `to`: a box file path, a task id like t12, or an http(s) URL). " +
           "A Table column may say `kind`: badge (status words colour themselves), number, link.\n\n" +
@@ -1363,7 +1410,7 @@ export function buildTools(
         "the one record of your intent that cannot be paraphrased away. Write one when the work " +
         "will take more than a few steps, and update it when the approach changes rather than " +
         "leaving a plan that contradicts what you are doing. Keep it to intent and shape; put " +
-        "detail in a file under /home/box/work and point at it.",
+        `detail in a file under ${DOCKER_WORK} and point at it.`,
       input_schema: {
         type: "object",
         properties: {
@@ -1581,7 +1628,7 @@ export function buildTools(
         "how a goal ends from your side: give a pointer per checklist item (a path, a command's output, a URL), the decisions you made and what your checks did not cover, " +
         "and a verifier that has not seen this conversation checks every item " +
         "against the current state. Claim only when every item is actually true now — an open " +
-        "todo or a missing artifact is refused outright, and three rejections hand the goal to " +
+        "todo or a missing artifact is refused outright, and " + MAX_VERIFY_REJECTIONS + " rejections in a row hand the goal to " +
         "the person. Stopping is not finishing.",
       input_schema: {
         type: "object",
@@ -1656,15 +1703,15 @@ evidence: {
               "status/note/assignee; list the board; read current details of your assigned task.",
           },
           id: { type: "string", description: "The task id, e.g. \"t12\". For read, take, update and propose_close." },
-          due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date nudges the requester; two nudges with no movement archive it." },
+          due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date wakes its assignee and nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
           goal_area: { type: "string", description: "For create: this task is a goal the person stated, in this area (health, fitness, career, learning, money…). One open goal per area: if one exists you are told its id — follow it up instead of starting again. Set due to the next check-in." },
           commitment: { type: "string", description: "For create with goal_area: what the person committed to, in their words (\"run 3 times a week\")." },
-          waiting_on: { type: "string", description: "For update: who or what this is waiting for outside the box (a supplier, a deploy window, somebody on leave). It is still asked about, but never archived for not moving — waiting is not abandonment. Empty string clears it." },
+          waiting_on: { type: "string", description: "For update: who or what this is waiting for outside the box (a supplier, a deploy window, somebody on leave). Needs `due`: when you look again, and are woken. Never archived for not moving. Empty string clears it." },
           blocked_by: { type: "array", items: { type: "string" }, description: "For create or update: the ids of the tasks this one cannot start before (\"t12\"). The whole set: update replaces it, [] clears it. A task with an unfinished blocker is listed as blocked by it, cannot be taken, and its assignee is woken when the last one closes. A cycle is refused." },
           parent: { type: "string", description: "For create: the task this one is a part of, which then waits on it. Defaults to the task you are doing in this conversation, so splitting your task into pieces for teammates makes it wait for them; \"none\" for work that is not part of it." },
           sign_off: { type: "boolean", description: "For update: true when the person asked to see the result before it counts as done (\"show me first\"). Otherwise a delivered result ends without asking them." },
           snooze_until: { type: "string", description: "For update: leave it alone until this date or instant (YYYY-MM-DD or ISO). The answer to a nudge that is \"not now\" — the board stays quiet about it until then. Empty string looks again now." },
-          reason: { type: "string", description: "For propose_close: why this task should be closed, in one sentence the requester can read. They have two days to object; their silence closes it." },
+          reason: { type: "string", description: "For propose_close: why this task should be closed, in one sentence the requester can read. They have " + CLOSE_PROPOSAL_MS / 3_600_000 + " hours to object; their silence closes it, except a goal, which only their word closes." },
           title: { type: "string", description: "For create: one line of what is to be done." },
           description: { type: "string", description: "For create: details a stranger would need." },
           status: {
@@ -1848,25 +1895,16 @@ evidence: {
       {
         name: "browser_act",
         description:
-          "Do one thing to the current page, and get back what it looks like afterwards.\n\n" +
-          "`click` presses the element; `type` puts text into it (replacing what is there " +
-          "unless you say otherwise); `hover` moves the pointer onto it; `key` sends a key " +
-          "to whatever has focus — Enter, Tab, Escape, Backspace, Delete, the arrows, " +
-          "PageUp, PageDown, Home, End.\n\n" +
-          "click, type and hover need `ref` from the latest outline, and `snapshot` — the " +
-          "outline's id, shown at the top of it — so a ref from an older outline, or from a " +
-          "page that has re-rendered since, is refused as STALE_SNAPSHOT instead of landing " +
-          "on the wrong thing. When that happens, take a fresh snapshot; or describe the " +
-          "element with `find` — {role, name, nth} — which resolves against the page as it " +
-          "stands and needs no ref: find {role: \"button\", name: \"Delete\", nth: 2} is " +
-          "the second Delete button.\n\n" +
-          "Never type somebody's password, one-time code or card number. If a step needs a " +
-          "credential, or a captcha, stop and say so — name the site and the step — so a " +
-          "person can take the box and do it themselves.",
+          "Act on the current page (one step, or a batch via `actions`) and get back the updated outline.\n\n" +
+          "`click`, `type` (replaces unless replace:false), `hover`, or `key` (Enter, Tab, Escape, Backspace, Delete, arrows, PageUp/Down, Home, End).\n\n" +
+          "Pass `ref` + `snapshot` (outline id) so stale refs fail as STALE_SNAPSHOT, or use `find` {role, name, nth}. " +
+          "Use `actions` (up to 12 steps) to fill multi-field forms in one turn; each step still passes policy checks and stops on failure or navigation.\n\n" +
+          "Never type passwords, codes, or card numbers; use browser_fill_secret or HandOverDesktop.",
         input_schema: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["click", "type", "key", "hover"] }, ...WHY_FIELD, // INV-1651
+            action: { type: "string", enum: ["click", "type", "key", "hover"] },
+            actions: { type: "array", description: "Optional batch of up to 12 browser_act step objects.", items: { type: "object" } }, ...WHY_FIELD, // INV-1651
             ref: { type: "string", description: "Handle from the outline, e.g. e4 or e2@f1." },
             snapshot: {
               type: "string",
@@ -1905,7 +1943,6 @@ evidence: {
               description: "For `type`: false to append rather than replace. Defaults to true.",
             },
           },
-          required: ["action"],
         },
       },
       {
@@ -2213,7 +2250,10 @@ evidence: {
   tools.push(...poppyToolDefinitions()); // withheld by the turn where Poppy is off (docs/poppy.md)
 
   const offered = withheldFrom(allowed, tools);
-  return fork ? offered.filter(tool => !FORK_WITHHELD_TOOLS.has(tool.name)) : offered;
+  if (!fork) return offered;
+  return offered.filter(
+    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || !EXPLORE_WITHHELD_TOOLS.has(tool.name))
+  );
 }
 
 /**
@@ -2237,17 +2277,6 @@ export const boxOf = (context: ToolContext): BoxPlace => ({ kind: context.boxKin
 /** The tool list as an agent on this box reads it (INV-1737): text written for the image names the box's own work directory. The image's list is returned as it is. */
 export const toolsInBox = (tools: Anthropic.Tool[], box: BoxPlace): Anthropic.Tool[] => (workDir(box) === DOCKER_WORK ? tools : tools.map(tool => JSON.parse(inBox(JSON.stringify(tool), box)) as Anthropic.Tool));
 const skillsOf = (context: ToolContext): string => skillsDir(boxOf(context)); // every skill path a tool sees is judged against the agent's box's (INV-1719)
-/**
- * What a setup turn's write into a skill file becomes: stamped with the template it came from,
- * and — for a routine — paused. Outside a setup turn, or outside the skills directory, the
- * content is untouched.
- */
-function templateStamp(context: ToolContext, path: string, content: string): string {
-  if (context.templateSetup === undefined) return content;
-  if (skillSlugOf(path, skillsOf(context)) === undefined || !path.endsWith(`/${SKILL_FILENAME}`)) return content;
-  return stampTemplateWrite(content, context.templateSetup);
-}
-
 /**
  * What a thrown box error means for the tool's verdict, or undefined when it is not a
  * box error at all and should propagate as the bug it is.
@@ -2475,14 +2504,24 @@ export async function dispatchTool(
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
+  const forkRefusal = isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork";
+  if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
+    return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
+  }
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
   // Before the switch, so no tool added later can bypass it. A refusal comes back as a tool error:
   // the model sees why, and can stop or ask, rather than retrying into a wall.
   // Who is calling, for whom, on which task and machine: one request (run-later-gate.ts), asked again by a file tool whose write runs later (INV-1861).
-  const decision = context.policy?.check(toolGateRequest(name, input, context));
+  const gateRequest = toolGateRequest(name, input, context);
+  const decision = context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {
-    return { text: decision.reason, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
+    if (isForkConversation(context.conversation) && decision.approval !== undefined && context.policy !== undefined) {
+      const verdict = await awaitForkConsent(context.policy, gateRequest, { ...decision, approval: decision.approval }, context);
+      if (!verdict.allow) return { text: verdict.reason, isError: true };
+    } else {
+      return { text: decision.reason, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
+    }
   }
   // The fence (docs/32 §2), at dispatch and not only in the offer: a forged or replayed call
   // for a withheld tool is refused here whatever list the model was shown. `Fork` keeps its
@@ -2494,6 +2533,13 @@ export async function dispatchTool(
         `as your final message; say what you would have needed it for and let that turn decide.`,
       isError: true,
     };
+  }
+  if (isForkConversation(context.conversation) && context.forkMode === "explore") {
+    const exploreRefusal = isExploreMutatingCall(name, input);
+    if (exploreRefusal !== undefined) {
+      context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
+      return { text: exploreRefusal, isError: true };
+    }
   }
 
   if (DESKTOP_TOOLS.has(name)) {
@@ -2648,12 +2694,8 @@ export async function dispatchTool(
 
     case "bash": {
       // Attributed before it runs: a write attempt into a skill is the fact that matters, whether or not the command then succeeded.
-      context.skillProvenance?.noteCommand({
-        command: String(input.command ?? ""),
-        agentId: context.agent.id,
-        agentName: context.agent.profile.name, skills: skillsOf(context),
-      });
       const command = String(input.command ?? "");
+      const wrote = context.skillProvenance?.noteCommand({ command, agentId: context.agent.id, agentName: context.agent.profile.name, skills: skillsOf(context) }) ?? [];
       // Before the box is even required: a shell that drives the browser or the screen
       // directly reaches the same outcome as the tools while passing none of the checks
       // attached to them, and that is true whether or not a box is up.
@@ -2661,13 +2703,18 @@ export async function dispatchTool(
       const box = requireBox(context);
       // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
       const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
-      if (held !== undefined && "refused" in held) return { text: held.refused, isError: true };
+      if (held !== undefined && "refused" in held) {
+        if (held.configuration !== undefined && isForkConversation(context.conversation)) {
+          return { text: forkSandboxConfigurationRefusal(context, held.configuration), isError: true };
+        }
+        return { text: held.refused, isError: true };
+      }
       const secrets = held?.ok, stdinName = secrets?.stdin;
       if (input.desktop === true) await context.ensureDesktop?.();
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(command, {
-          ...(input.cwd ? { cwd: String(input.cwd) } : {}),
+          ...(input.cwd ? { cwd: String(input.cwd) } : context.defaultCwd ? { cwd: context.defaultCwd } : {}),
           ...(secrets !== undefined ? { env: secrets.env } : {}),
           ...(context.displayIndex !== undefined ? { display: context.displayIndex } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),
@@ -2684,8 +2731,9 @@ export async function dispatchTool(
         };
       }
       const foregroundMs = foregroundWindowMs();
+      const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], context.skillProvenance?.routineBorn);
       const running = box.exec(command, {
-        cwd: input.cwd ? String(input.cwd) : undefined,
+        cwd: input.cwd ? String(input.cwd) : context.defaultCwd,
         timeoutMs: input.timeout_ms ? Number(input.timeout_ms) : undefined,
         ...(context.jobWatch !== undefined ? { foregroundMs } : {}),
         // Per-agent AND per-conversation session, so each agent keeps its own working
@@ -2704,7 +2752,24 @@ export async function dispatchTool(
         .then(done => (done === undefined || secrets === undefined ? done : secrets.scrub(done)));
       // Stopped by a person (INV-2421): the turn does not wait for it, and what it becomes past its window is ended.
       if (result === undefined) {
-        void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id)).catch(() => undefined);
+        if (!context.conversation?.startsWith(FORK_PREFIX)) {
+          void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id, context.agent.id)).catch(() => undefined);
+          return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+        }
+        try {
+          const late = await running;
+          if (late.still_running !== undefined) {
+            const stopped = await stopAndConfirmJob(box, late.still_running.job_id);
+            if (!stopped.confirmed) {
+              context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, stopped.reason ?? "job exit was not confirmed");
+              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "failed" };
+            }
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, `foreground command outcome is unknown: ${detail}`);
+          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "failed" };
+        }
         return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
@@ -2712,7 +2777,7 @@ export async function dispatchTool(
       if (result.still_running !== undefined) context.jobWatch?.watch({ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: result.still_running.job_id, command, onEnd: context.work && !ending.waitOnly && parseOnEnd(input.on_end) === undefined ? "wake" : ending.onEnd, ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}) });
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
-      return { text: said, outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      return { text: said + await routinesWritten(), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {
@@ -2733,232 +2798,8 @@ export async function dispatchTool(
       return { text: submitted.text };
     }
 
-    case "Fork": {
-      const briefs = Array.isArray(input.briefs)
-        ? input.briefs.map(brief => String(brief)).filter(brief => brief.trim() !== "")
-        : [];
-      if (briefs.length === 0) {
-        return { text: "Fork needs at least one brief.", isError: true };
-      }
-      // A fork that forks is a fan-out with no bottom, and the cost is exponential
-      // rather than linear. One level, said plainly rather than silently capped.
-      if ((context.conversation ?? "").startsWith(FORK_PREFIX)) {
-        return {
-          text:
-            "You are already a fork, and a fork cannot fork again — that is a fan-out " +
-            "with no bottom. Do this piece yourself and report back.",
-          isError: true,
-        };
-      }
-      if (briefs.length > MAX_FORKS) {
-        return {
-          text: `${briefs.length} forks is more than the ${MAX_FORKS} allowed at once. Send fewer, larger pieces.`,
-          isError: true,
-        };
-      }
-
-      const parent = context.conversation ?? MAIN_CONVERSATION;
-      const stamp = Date.now().toString(36);
-      const children = briefs.map((_, index) => `${FORK_PREFIX}${parent}-${stamp}-${index + 1}`);
-
-      // The ledger first (docs/32 §1): every fork is recorded, durably, before any message is
-      // queued. A record that cannot be written means no fork starts — this is the one place
-      // bookkeeping may stop work, because a fork nobody can find after a restart is the
-      // failure the ledger exists to end.
-      const ids: string[] = [];
-      if (context.pendingWork !== undefined) {
-        try {
-          for (const [index, brief] of briefs.entries()) {
-            ids.push(
-              context.pendingWork.prepare({
-                agentId: context.agent.id,
-                parent,
-                child: children[index]!,
-                brief,
-                ...(context.workId !== undefined ? { workId: context.workId } : {}),
-                ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.taskBinding ? { data: { taskBinding: context.taskBinding } } : {}),
-              })
-            );
-          }
-        } catch (error) {
-          // Records already written for earlier briefs are settled as never-admitted, so the
-          // next sweep does not report forks that were never started.
-          for (const id of ids) context.pendingWork.dropped(id, "unrecorded");
-          return {
-            text:
-              `Could not record the fork${briefs.length === 1 ? "" : "s"} before starting ` +
-              `(${error instanceof Error ? error.message : String(error)}), so nothing was started. ` +
-              `Do the work in this conversation instead, or try again.`,
-            isError: true,
-          };
-        }
-      }
-
-      // Filled in as each fork lands, so an interrupted join can report what has finished
-      // without waiting for what has not.
-      const landed: (string | undefined)[] = briefs.map(() => undefined);
-      const hows: CommitHow[] = briefs.map(() => "done");
-      const handoffs: Handoff["status"][] = briefs.map(() => "unstated");
-      const runs = briefs.map(async (brief, index) => {
-        // Each fork is its own conversation of the same agent, which is what makes
-        // the context separate and the runs concurrent — the bus already serialises
-        // per agent *and* conversation, so this needs no new machinery.
-        const conversation = children[index]!;
-        let result: string;
-        try {
-          const seq = context.bus.sendFromUser(context.agent.id, brief, {
-            conversation, ...(context.work ? { work: context.work } : {}),
-            ...(context.taskBinding && context.turnId && context.workId && ids[index] ? { taskBinding: { taskId: context.taskBinding.taskId, role: "child" as const, ...(context.taskBinding.progressAdmission ? { progressAdmission: { ...context.taskBinding.progressAdmission, kind: "child" as const } } : {}), parent: { conversation: parent, turnId: context.turnId, workId: context.workId, forkId: ids[index]! } } } : {}),
-            steerable: false, origin: "host:fork", // the parent agent's brief, not the person's words (INV-1571)
-          });
-          if (ids[index] !== undefined) { context.pendingWork?.admitted(ids[index]!, seq); const taskId = context.taskBinding?.taskId; context.pendingWork?.forks?.spawned({ id: ids[index]!, agentId: context.agent.id, parent, child: conversation, brief, ...(taskId !== undefined ? { taskId } : {}) }); } // what a person sees of it (INV-1667)
-          await context.bus.runExclusive(context.agent.id, { conversation });
-          const said = context.registry
-            .readTranscript(context.agent.id, conversation)
-            .filter(
-              (entry): entry is { role: string; text: string; kind?: string } =>
-                (entry as { role?: string }).role === "assistant" &&
-                (entry as { kind?: string }).kind === undefined &&
-                typeof (entry as { text?: string }).text === "string"
-            )
-            .map(entry => entry.text)
-            .join("\n\n");
-          // The header says how the slice ended, from the child's own line: the parent
-          // reads "blocked: needs the board" before the prose, and "unstated" is a fact
-          // about the child, not a success by default.
-          const handoff = readHandoff(said);
-          handoffs[index] = handoff.status; if (ids[index] !== undefined) context.pendingWork?.forks?.reported(ids[index]!, handoff.status, handoff.reason);
-          const label =
-            handoff.status === "done"
-              ? ""
-              : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
-          result = `--- fork ${index + 1}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}`;
-        } catch (error) {
-          // One fork failing is a gap in the findings, not a failure of the fan-out:
-          // reported in place so the caller can see which piece is missing.
-          hows[index] = "failed"; if (ids[index] !== undefined) context.pendingWork?.forks?.reported(ids[index]!, "failed", error instanceof Error ? error.message.slice(0, 200) : undefined);
-          result = `--- fork ${index + 1} FAILED ---\n${error instanceof Error ? error.message : String(error)}`;
-        }
-        landed[index] = result;
-        return result;
-      });
-
-      // Background (docs/42 §3): no join. Each fork reports into the parent as a message when
-      // it lands, the same path a cut-short join already uses, so the front agent's turn ends
-      // now and the person keeps getting answers.
-      if (input.background === true) {
-        if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child);
-        for (const [index, run] of runs.entries()) {
-          void run.then(text => {
-            const tag = ids[index] !== undefined ? `${forkTag(ids[index]!)} ` : "";
-            const seq = context.bus.deliverSystem(
-              context.agent.id,
-              `${tag}A fork you started has finished. Fold it into what you tell the person; ` +
-                `they never heard of the fork. If it changes nothing you need to say, call ` +
-                `${SILENCE_TOOL} with the reason.\n\n${text}`,
-              parent, context.work
-            );
-            if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
-            if (ids[index] !== undefined && (seq !== undefined || context.bus.inboxless)) {
-              context.pendingWork?.commit([{ id: ids[index]!, how: hows[index]! === "failed" ? "failed" : "late" }]);
-            }
-          });
-        }
-        // The receipt says what to do next and what not to do. It used to say only "end your
-        // turn"; a parent that was not told otherwise went on to check on the forks, guess at
-        // their findings and promise a time — none of which it can know (INV-785).
-        return {
-          text:
-            `Started ${briefs.length} fork${briefs.length === 1 ? "" : "s"} in the background. ` +
-            `Each reports here as a message when it lands. End your turn now with what the ` +
-            `person should hear — that you are on it, in your own words, not that you forked. ` +
-            `Until a fork's result arrives there is nothing more for you to do about it: do not ` +
-            `check on the forks' progress, do not predict or invent what they will find, do not ` +
-            `estimate how long they will take, and do not keep writing about the delegated work. ` +
-            `Each result reaches you as its own message, and that is when you fold it in.`,
-        };
-      }
-
-      // The join, racing the person. A coordinator parked here for minutes could not be
-      // reached: steering is read at a round boundary, and a join is one long tool call
-      // with no boundary inside it. So an instruction arriving mid-join ends the join
-      // early (R8's second condition): what has finished is returned now, the rest keep
-      // running and report into this conversation as they land, and the steering is read
-      // at the boundary this return creates.
-      const all = Promise.all(runs).then(() => "done" as const);
-      let unsubscribe = (): void => {};
-      const woken = new Promise<"steered">(resolve => {
-        unsubscribe =
-          typeof context.bus.onSteering === "function"
-            ? context.bus.onSteering(context.agent.id, parent, () => resolve("steered"))
-            : () => {};
-      });
-      const outcome = await Promise.race([all, woken]);
-      unsubscribe();
-
-      // What the engine commits once this result is on disk in the parent's transcript.
-      const commitFor = (indices: readonly number[]) =>
-        indices.filter(index => ids[index] !== undefined).map(index => ({ id: ids[index]!, how: hows[index]! }));
-
-      if (outcome === "done") {
-        // Count thrown forks as failed too, so the tally covers every brief (INV-755).
-        const outcomes = briefs.map((_, index) => (hows[index] === "failed" ? "failed" : handoffs[index] ?? "unstated"));
-        const tally = (["done", "partial", "blocked", "unstated", "failed"] as const)
-          .map(status => [status, outcomes.filter(h => h === status).length] as const)
-          .filter(([, n]) => n > 0)
-          .map(([status, n]) => `${n} ${status}`)
-          .join(", ");
-        const unfinished = outcomes.map((status, index) => [status, index + 1] as const)
-          .filter(([status]) => status !== "done" && status !== "unstated");
-        const unstated = outcomes.flatMap((status, index) => status === "unstated" ? [`fork ${index + 1}`] : []);
-        const verdict = unstated.length === 0 ? "" : ` Returned without a verdict line: ${unstated.join(", ")} — ` +
-          "read their findings below to judge whether each is done.";
-        const retry =
-          unfinished.length === 0
-            ? ""
-            : ` Not finished: ${unfinished.map(([status, n]) => `fork ${n} (${status})`).join(", ")} — ` +
-              `retry those once if they matter, and say which are still missing.`;
-        return {
-          text:
-            `${briefs.length} fork${briefs.length === 1 ? "" : "s"} finished (${tally}).${retry}${verdict} Their findings ` +
-            `are below; combining them is yours to do.\n\n${landed.join("\n\n")}`,
-          commit: commitFor(briefs.map((_, index) => index)),
-        };
-      }
-
-      const finished = briefs.map((_, index) => index).filter(index => landed[index] !== undefined);
-      const stillRunning = briefs.map((_, index) => index).filter(index => landed[index] === undefined);
-      for (const index of stillRunning) {
-        void runs[index]?.then(text => {
-          // Admitted to the durable inbox is delivered, by the inbox's own contract: the
-          // note survives a restart and opens a turn of its own (docs/32 §1, "late").
-          const tag = ids[index] !== undefined ? `${forkTag(ids[index]!)} ` : "";
-          const seq = context.bus.deliverSystem(
-            context.agent.id,
-            `${tag}A fork you were waiting on when a new instruction arrived has finished. ` +
-              `Fold it into what you already reported if it still matters; if it does not, call ` +
-              `${SILENCE_TOOL} with the reason.\n\n${text}`,
-            parent, context.work
-          );
-          // Admitted durably is delivered. The tag lets a restart's sweep see the note is
-          // already queued if this commit line never lands.
-          if (ids[index] !== undefined && (seq !== undefined || context.bus.inboxless)) {
-            context.pendingWork?.commit([{ id: ids[index]!, how: "late" }]);
-          }
-        });
-      }
-      return {
-        text:
-          `A new instruction arrived while ${briefs.length} fork${briefs.length === 1 ? "" : "s"} ` +
-          `ran, so the join was cut short: ${finished.length} of ${briefs.length} finished ` +
-          `(below), and fork${stillRunning.length === 1 ? "" : "s"} ` +
-          `${stillRunning.map(index => index + 1).join(", ")} ${stillRunning.length === 1 ? "is" : "are"} ` +
-          `still running — each will arrive here as a message when it lands. The instruction ` +
-          `is in your next round; read it before deciding what to do with these.` +
-          (finished.length > 0 ? `\n\n${finished.map(index => landed[index]!).join("\n\n")}` : ""),
-        commit: commitFor(finished),
-      };
-    }
+    case "Fork":
+      return runForkTool(input, context);
 
     case "Delegate": {
       const box = requireBox(context);
@@ -3148,7 +2989,7 @@ export async function dispatchTool(
             conversation: context.conversation ?? MAIN_CONVERSATION,
             ...(context.workId !== undefined ? { workId: context.workId } : {}),
             requested,
-            allowedMcp: context.allowedMcpTools ?? [],
+            allowedMcp: resolveAllowedMcpTools(context.allowedMcpTools) ?? [],
             ...(wantsPermission ? { permission: true } : {}),
             ...(wantsSubmit ? { submit: true } : {}),
           });
@@ -3248,101 +3089,16 @@ export async function dispatchTool(
                 ? "This box is attached over the network and cannot reach the host's relay, so the engine is using whatever credential the box itself has.\n"
                 : "No model relay is configured here, so it is using whatever credential the box " +
                   "itself has — if it has none, it will say so in its output.\n") +
-          `Use Jobs to wait for it. It is doing the work; you are still the one who ` +
+          `${ASYNC_CONTRACT} It is doing the work; you are still the one who ` +
           `has to check it did the right thing.`,
       };
     }
 
-    case "Jobs": {
-      const box = requireBox(context);
-      const action = String(input.action ?? "list");
-      // Wherever the host sees a delegated job end, the ledger is settled (docs/32 slice two), from
-      // the engine's own report rather than the exit code (INV-908).
-      const observe = async (job: { job_id: string; running: boolean; exit_code?: number; interrupted?: boolean; log_path?: string }, killed = false) => {
-        if (job.running) return undefined;
-        return settleDelegate(
-          {
-            pendingWork: context.pendingWork,
-            box,
-            dropSession: (id, reason) => context.delegateSessions?.drop(id, reason),
-            ...(context.mcpFace !== undefined ? { report: id => context.mcpFace!.takeReport(id) } : {}),
-          },
-          job,
-          { killed }
-        );
-      };
-      if (action === "list") {
-        const { jobs } = await box.jobs();
-        for (const job of jobs) await observe(job);
-        if (jobs.length === 0) return { text: "No background jobs." };
-        return {
-          text: jobs
-            .map(
-              job =>
-                `${job.job_id} ${job.running ? "running" : job.interrupted === true ? "interrupted (the box daemon restarted under it; exit unknown)" : `exited ${job.exit_code}`} — ` +
-                `${job.command.slice(0, 80)} (${job.log_bytes} bytes at ${job.log_path})`
-            )
-            .join("\n"),
-        };
-      }
-      const jobId = String(input.job_id ?? "");
-      if (jobId === "") return { text: "Which job? Pass job_id.", isError: true };
-      if (action === "kill") {
-        const killed = await box.killJob(jobId);
-        // The kill is sent at once and the status can still say running; the close follows. Waited
-        // for briefly, then settled as stopped either way — it was, by us (INV-908).
-        const ended = killed.running
-          ? await box.waitForJob({ job_id: jobId, timeout_ms: 3_000 }).catch(() => undefined)
-          : undefined;
-        await observe({ ...(ended ?? killed), running: false }, true);
-        return { text: `${killed.job_id} stopped. Its output is at ${killed.log_path}.` };
-      }
-      if (action !== "wait") {
-        return { text: `Unknown Jobs action: ${action}. Use list, wait or kill.`, isError: true };
-      }
-      const waited = await unlessStopped(box.waitForJob({
-        job_id: jobId,
-        ...(input.until !== undefined ? { until: String(input.until) } : {}),
-        ...(input.timeout_ms !== undefined ? { timeout_ms: Number(input.timeout_ms) } : {}),
-      }), context.signal, () => personStopped(context));
-      // Only the wait ends with a Stop; the job, like any background work, keeps running (INV-2421).
-      if (waited === undefined) return { text: interruptedWait(jobId, context.signal), isError: true };
-      const settled = await observe(waited);
-      // A delegated engine's log is its event stream; what a reader wants from it is the outcome
-      // and the answer, so those come first and the raw tail only when there is no answer.
-      const engine = settled?.report?.engine ?? engineNamed(context.pendingWork?.engineOf(waited.job_id));
-      let report = settled?.report;
-      if (report === undefined && engine !== undefined && waited.reason === "exited") {
-        const read = await readLogEnd(box, waited.log_path);
-        if ("text" in read) report = parseEngineReport(engine, read.text);
-      }
-      // The reason is said first and plainly: "still running" and "finished" call for
-      // different next moves, and a tail alone does not distinguish them.
-      const headline =
-        waited.reason === "exited"
-          ? `${waited.job_id} finished with exit code ${waited.exit_code}.` +
-            (settled !== undefined
-              ? ` Outcome: ${settled.outcome} — ${settled.why}.`
-              : report !== undefined
-                ? ` ${report.engine} reported it ${report.status}${report.detail !== undefined ? `: ${report.detail}` : ""}.`
-                : engine !== undefined
-                  ? ` ${engine} gave no completion report, so whether it did the work is unknown.`
-                  : "")
-          : waited.reason === "matched"
-            ? `${waited.job_id} printed what you were waiting for. It is still running.`
-            : `${waited.job_id} is still running; the wait timed out.`;
-      return {
-        text:
-          `${headline}\nFull output: ${waited.log_path} (${waited.log_bytes} bytes)\n\n` +
-          (report?.finalText !== undefined
-            ? `--- its answer ---\n${report.finalText}`
-            : `--- the last of it ---\n${waited.tail}`),
-      };
-    }
+    case "Jobs": return jobsTool(input, context, requireBox(context), () => personStopped(context));
 
     case "read_file": {
       const box = requireBox(context);
-      const path = String(input.path ?? "");
+      const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
       // An image is read by looking at it. This used to refuse images (text decode),
       // so the agent's only road to "what is in this picture" was the desktop viewer
       // plus a screenshot — slow enough that agents answered "收到图片" without
@@ -3488,6 +3244,7 @@ export async function dispatchTool(
         agentId: context.agent.id, work: context.work,
         agentName: context.agent.profile.name,
         question,
+        ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
         ...(options !== undefined && options.length > 0 ? { options } : {}),
         ...(fallback !== undefined ? { fallback } : {}), ...(typeof input.recommended === "string" && input.recommended.trim() !== "" ? { recommended: input.recommended.trim().slice(0, 200) } : {}),
         ...(typeof input.expires_in_minutes === "number" && Number.isFinite(input.expires_in_minutes) ? { expiresInMinutes: input.expires_in_minutes } : {}),
@@ -3513,7 +3270,7 @@ export async function dispatchTool(
 
     case "edit_file": {
       const box = requireBox(context);
-      const path = String(input.path ?? "");
+      const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
       const oldText = String(input.old ?? "");
       const newText = String(input.new ?? "");
       if (oldText === "") {
@@ -3559,7 +3316,8 @@ export async function dispatchTool(
         };
       }
 
-      const updated = templateStamp(context, path, existing.content.replace(oldText, newText));
+      const { content: updated, note: asWritten, born } = await skillFileAsWritten(
+        { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3583,18 +3341,18 @@ export async function dispatchTool(
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context) });
+      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
       return {
         text:
           `Edited ${path}` +
-          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`),
+          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten,
       };
     }
 
     case "write_file": {
       const box = requireBox(context);
-      const path = String(input.path ?? "");
+      const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
       const content = String(input.content ?? "");
 
       // What the file is right now, read immediately before writing. Compared against what this
@@ -3658,7 +3416,8 @@ export async function dispatchTool(
           isError: true,
         };
       }
-      const written = templateStamp(context, path, content);
+      const { content: written, note: asWritten, born } = await skillFileAsWritten(
+        { path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
       const writeContract = await skillWriteRefusal(box, path, written, skillsOf(context)); // INV-1375: the skill's skill.yaml, if any
@@ -3673,13 +3432,14 @@ export async function dispatchTool(
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context) });
-      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.` };
+      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
+      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}` };
     }
 
     case "list_dir": {
       const box = requireBox(context);
-      const result = await box.listDir(String(input.path ?? ""));
+      const rawDir = String(input.path ?? "");
+      const result = await box.listDir(rawDir !== "" ? resolveChildToolPath(rawDir, context.defaultCwd) : (context.defaultCwd ?? ""));
       if (result.entries.length === 0) return { text: `${result.path} is empty.` };
       const lines = result.entries.map(entry =>
         entry.type === "directory"
@@ -3893,6 +3653,11 @@ export async function dispatchTool(
       if (name === "browser_act") {
         const writeRefusal = typeof input.commit === "string" ? writePaths.before(writePathKey(context.agent.id, context.conversation), input.commit, input.writePath) : undefined; // INV-1379
         if (writeRefusal !== undefined) return { text: outcomeLine("refused", writeRefusal), isError: true };
+        const batch = parseBrowserBatch(input);
+        if (batch !== undefined) {
+          if ("error" in batch) return { text: outcomeLine("refused", batch.error), isError: true, outcome: "refused" };
+          return afterCommit(writePathKey(context.agent.id, context.conversation), input, await runBrowserActBatch(batch.steps, batch.topSnapshot, step => dispatchTool("browser_act", step as unknown as Record<string, unknown>, context)));
+        }
         request.action = String(input.action ?? "");
         if (typeof input.ref === "string") request.ref = input.ref;
         if (typeof input.snapshot === "string" && input.snapshot !== "") request.snapshot = input.snapshot;
@@ -4498,7 +4263,7 @@ export async function dispatchTool(
       if (from !== "") {
         return createFromCatalog({
           from, name: String(input.name ?? "").trim(), tags: askedTags, creator: context.agent, registry: context.registry,
-          greet: id => greetNewAgent(context, id), createBeside: context.createBeside,
+          greet: id => greetNewAgent(context, id), createBesideBatch: context.createBesideBatch,
         });
       }
 
@@ -4879,6 +4644,7 @@ export async function dispatchTool(
           status === "done" && target !== undefined && target.reviewerId === context.agent.id
             ? (context.callsThisTurn ?? []).filter(line => !line.startsWith("Tasks")).slice(-12)
             : [];
+        const unwatched = waitingNeedsReview(target, { waitingOn: input.waiting_on, due: input.due, snoozeUntil: input.snooze_until }); if (unwatched !== undefined) return { text: unwatched, isError: true }; // INV-2652
         const blockedBy = parseBlockers(input.blocked_by); let updated: ReturnType<typeof board.update>; try { updated = board.update(
           String(input.id ?? ""),
           {
@@ -5123,14 +4889,15 @@ export async function dispatchTool(
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
       if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };
-      const external = context.mcp.describeTools(query);
+      const external = context.mcp.describeTools(query, resolveAllowedMcpTools(context.allowedMcpTools));
       return { text: builtIn === undefined ? external : query.tool !== undefined ? builtIn : `${builtIn}\n\n${external}` };
     }
 
     case "UseMcpTool": {
       const target = executionTarget(name, input);
       if (context.mcp === undefined) return { text: "No external services are connected.", isError: true };
-      if (context.allowedMcpTools !== undefined && !context.allowedMcpTools.includes(target)) {
+      const allowed = resolveAllowedMcpTools(context.allowedMcpTools);
+      if (allowed !== undefined && !allowed.includes(target)) {
         return { text: "This external tool is unavailable in the current execution context.", isError: true };
       }
       if (!context.mcp.owns(target)) {

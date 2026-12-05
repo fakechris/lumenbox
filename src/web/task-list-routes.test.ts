@@ -59,4 +59,8 @@ test("audience filtering precedes pagination and never prevents authorized direc
  read("/api/tasks/list?records=user&limit=1");assert.equal(status,200);assert.equal(body.total,1);assert.equal(body.tasks[0]!.id,human.id);
  read("/api/tasks/list?records=internal");assert.equal(body.total,1);assert.equal(body.tasks[0]!.id,probe.id);
  read("/api/tasks/item?task="+probe.id);assert.equal(body.task.id,probe.id,"internal history stays addressable");
+ // The system's own records that can still be stopped (INV-2676): an ended one is left out when only the unfinished are asked for.
+ const ended=store.create({title:"Host work: ended",requester:"mia"})!; store.update(ended.id,{status:"dropped"},"mia");
+ read("/api/tasks/list?records=internal");assert.equal(body.total,2,"ended records are still kept and listed when asked for");
+ read("/api/tasks/list?records=internal&open=1");assert.deepEqual(body.tasks.map(task=>task.id),[probe.id],"only what is not finished");
 });

@@ -2,8 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -12,8 +11,12 @@ import { dedupe, type MemoryRecord } from "./memory.ts";
 import { dispatchTool } from "./tools.ts";
 import { decideReview, forTeamTier, pendingOf, pendingReviews, teamReviewOn } from "./team-memory-review.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function world() {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-team-review-"));
+  const home = tempDir("agentbox-team-review-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const registry = new AgentRegistry(join(home, "agents"));

@@ -2,13 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { conversationGone, Outbox, outboundId, retryDelayMs } from "./outbox.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function temp(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-outbox-"));
+  const dir = tempDir("agentbox-outbox-");
   return { path: join(dir, "outbox.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

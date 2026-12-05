@@ -7,8 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -18,6 +17,10 @@ import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { SkillProvenance } from "./skill-provenance.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function message(content: Anthropic.ContentBlock[], stopReason: Anthropic.Message["stop_reason"] = "end_turn"): Anthropic.Message {
   return {
@@ -77,7 +80,7 @@ function fakeBox(files: Map<string, string>, displays: number[]): BoxClient {
 }
 
 test("two boxes: files, skills, desktops and memory follow the agent's box; a schedule runs where its file is", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-multibox-"));
+  const root = tempDir("agentbox-multibox-");
   process.env.AGENTBOX_HOME = root;
   process.env.ANTHROPIC_API_KEY = "test-key";
   try {
@@ -207,7 +210,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
 });
 
 test("an incompatible attached health observation stays visible while disconnected and is cleared when stale", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-multibox-health-"));
+  const root = tempDir("agentbox-multibox-health-");
   const previousHome = process.env.AGENTBOX_HOME;
   const previousApiKey = process.env.ANTHROPIC_API_KEY;
   const previousBoxdUrl = process.env.AGENTBOX_BOXD_URL;
@@ -324,7 +327,7 @@ test("an incompatible attached health observation stays visible while disconnect
 // teammate as "in a different box". Name resolution is scoped to the box the caller is in.
 
 test("SendToAgent and Tasks resolve a name among teammates before anyone else", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-multibox-names-"));
+  const root = tempDir("agentbox-multibox-names-");
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents"));

@@ -148,6 +148,18 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   // A wake-only push's words for work the person asked for that reached its end (GET /api/v1/notifications/{seq}, docs/110 §5).
   "api.notification.work.done": ["已完成", "Done"],
   "api.notification.work.dropped": ["已放弃", "Dropped"],
+  // A device's test wake (POST /api/v1/devices/self/push/test), and what became of a wake (GET …/push/diagnostics, INV-2706).
+  "api.notification.test.title": ["测试通知", "Test notification"],
+  "api.notification.test.body": ["通知能送到这台设备。", "Notifications reach this device."],
+  "api.push.outcome.sent": ["已交给推送网关。", "Handed to the push gateway."],
+  "api.push.outcome.level": ["没有发：这是工作完成的通知，而这台设备只要「需要你」的通知。", "Not sent: it was a completion, and this device asked only for what needs you."],
+  "api.push.outcome.quiet-hours": ["没有发：这是工作完成的通知，正在安静时段内；时段结束后也不补发。", "Not sent: it was a completion during quiet hours, and is not sent again after them."],
+  "api.push.outcome.daily-allowance": ["没有发：它的智能体今天主动发消息的额度已用完；这件事仍在你的待办里。紧急的事件不受这个限制。", "Not sent: its agent has spent today's allowance of unprompted messages; it is still in your inbox. An urgent event is never held by it."],
+  "api.push.outcome.not-registered": ["没有发：这台设备在这里没有登记推送令牌。", "Not sent: this device has no push token registered here."],
+  "api.push.outcome.push-off": ["没有发：这台服务器没有配置推送网关。", "Not sent: this server has no push gateway."],
+  "api.push.outcome.device-not-registered": ["没有送到：推送网关说这台手机上的应用已不在，令牌已被忘掉，请重新登记。", "Not delivered: the gateway says the app is gone from this phone. Its token is forgotten; register again."],
+  "api.push.outcome.gateway-refused": ["没有送到：推送网关收下了，但没能送达。", "Not delivered: the push gateway took it and could not deliver it."],
+  "api.push.outcome.gateway-unreachable": ["没有送到：推送网关没有应答，或者应答了错误。", "Not delivered: the push gateway did not answer, or answered with an error."],
   "device.asked-to-join": ["你在这里还没有被激活。你的加入申请已经交给管理员；激活之后，再登录一次就可以了。", "You have not been activated here yet. Your request to join is with the Admins; once they activate you, sign in again."],
   "page.desktop.box-down": ["沙盒暂时不可用。用 agentbox box up 启动它。", "The sandbox is not available. Start it with agentbox box up."],
 };

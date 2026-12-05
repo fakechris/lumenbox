@@ -10,14 +10,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import markdownit from "markdown-it";
 import { a2uiPath, MARKDOWN_OPTIONS, vendorPath } from "./markdown.ts";
 import { APP_PAGE } from "./page-locale.ts";
 import { runInNewContext } from "node:vm";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const md = markdownit(MARKDOWN_OPTIONS);
 
@@ -111,7 +114,7 @@ test("the ShowUI bundle is looked for in the box's vendor dir, then beside the b
   const saved = process.env.AGENTBOX_VENDOR_DIR;
   const repository = fileURLToPath(new URL("../../vendor/a2ui.js", import.meta.url));
   // The image's layout: /opt/hostd/hostd.mjs with /opt/hostd/vendor/a2ui.js beside it.
-  const image = mkdtempSync(join(tmpdir(), "a2ui-"));
+  const image = tempDir("a2ui-");
   mkdirSync(join(image, "vendor"));
   writeFileSync(join(image, "vendor", "a2ui.js"), "");
   const bundle = pathToFileURL(join(image, "hostd.mjs")).href;

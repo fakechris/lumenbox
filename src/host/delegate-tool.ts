@@ -7,6 +7,7 @@
  * is the definition every agent had before this existed, byte for byte.
  */
 import type Anthropic from "@anthropic-ai/sdk";
+import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { presetsIn } from "./presets.ts";
 
 export function delegateTool(engines?: readonly string[]): Anthropic.Tool {
@@ -19,8 +20,8 @@ export function delegateTool(engines?: readonly string[]): Anthropic.Tool {
       "box — deep work on a repository, where reading dozens of files and iterating " +
       "against tests is the job itself. Available engines: " +
       presets.map(preset => `${preset.name} (${preset.summary})`).join(" ") +
-      "\n\nIt runs as a background job, so you get a job id back and use `Jobs` to " +
-      "wait for it and read what it did. Say what done looks like — the engine cannot " +
+      "\n\nIt runs as a background job and you get a job id back. " + ASYNC_CONTRACT +
+      " `Jobs` shows how far it is and what it did. Say what done looks like — the engine cannot " +
       "ask you a question, so an ambiguous brief comes back as confident work on the " +
       "wrong thing. It works in the directory you name and can change files there. " +
       "What it spends is billed to whoever asked you, like everything else you do. When a " +

@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
 import { OrgSkillSetup } from "../host/org-skill-setup.ts";
@@ -15,6 +14,10 @@ import { OrgSkillSync } from "../host/org-skill-sync.ts";
 import { OrgSkills } from "../host/org-skills.ts";
 import { type Role, roleAtLeast } from "../host/principals.ts";
 import { orgSkillRoute } from "./org-skill-routes.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const skillText = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\nDo the thing.\n`;
 const ROUTES = [
@@ -25,7 +28,7 @@ const ROUTES = [
 const MEMBER_ROUTES = ["POST /api/org-skills/offer", "GET /api/org-skills/offers/mine", "GET /api/org-skills/box", "GET /api/org-skills/consents/mine", "POST /api/org-skills/consent"];
 
 test("admin only on every route, an organisation only; publish from an upload, a template and a box; update, require, withdraw; a credential is refused", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-org-skill-routes-"));
+  const home = tempDir("agentbox-org-skill-routes-");
   try {
     let mode: InstallationMode = "organisation";
     let role: Role = "driver";
@@ -48,7 +51,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
     const mayConsent = (boxId: string, principalId: string) => owners[boxId] === principalId;
     const checked: string[] = [];
     const setup = new OrgSkillSetup(undefined, {
-      client: () => ({ exec: async (command: string) => { checked.push(command); return { exit_code: 1 }; } }), place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills" }),
+      client: () => ({ exec: async (command: string) => { checked.push(command); return { exit_code: 1 }; } }), place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }),
       personOpened: () => false, boxOf: () => undefined, mayConsent, log: () => {},
     });
     const refusals: string[] = [], told: string[][] = [];

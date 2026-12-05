@@ -10,8 +10,7 @@ import { test } from "node:test";
 import { assertCompatible } from "./client.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AttachedBoxProvisioner,
@@ -19,9 +18,13 @@ import {
   resolveBoxProvisioner,
 } from "./provisioner.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** A home with a token in it, so the token file path is exercised too. */
 function withTokenFile(token: string): void {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-prov-"));
+  const home = tempDir("agentbox-prov-");
   process.env.AGENTBOX_HOME = home;
   writeFileSync(join(home, "token"), `${token}\n`, "utf8");
   delete process.env.AGENTBOX_TOKEN;
@@ -72,7 +75,7 @@ test("a trailing slash does not become a double slash in every request path", as
 });
 
 test("attaching without a token fails immediately, not on the first tool call", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-prov-empty-"));
+  const home = tempDir("agentbox-prov-empty-");
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_TOKEN;
 

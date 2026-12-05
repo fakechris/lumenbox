@@ -8,8 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
@@ -18,6 +17,10 @@ import { ChatRoute } from "../host/chat-route.ts";
 import { Principals, roleAtLeast } from "../host/principals.ts";
 import { chatFilesRoot } from "../host/prompt.ts";
 import { chatBoxFor, chatFiles } from "./chat-files.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** Enough of a box for a chat's files: mkdir, list, upload, download, and the move to sent/. */
 function memoryBox(): { client: BoxClient; files: Map<string, string> } {
@@ -43,7 +46,7 @@ function memoryBox(): { client: BoxClient; files: Map<string, string> } {
 }
 
 test("a file a member sends their own agent lands in that agent's box, and the file it leaves in its outbox comes back to them only", async t => {
-  const home = mkdtempSync(join(tmpdir(), "inv2261-chat-files-"));
+  const home = tempDir("inv2261-chat-files-");
   const registry = new AgentRegistry(join(home, "agents")), principals = new Principals(join(home, "principals.json"));
   principals.save(["ana", "bob", "cat"].map(id => ({ id, name: id, role: "driver" as const, identities: [`ding:${id}`] })));
   const attach = (id: string, members: "everyone" | string[]) => registry.attachBox({ id, name: id, kind: "attached", members, displayFloor: 1, workDir: "/work", createdAt: new Date().toISOString() }).id;

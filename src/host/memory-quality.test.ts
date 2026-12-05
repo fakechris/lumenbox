@@ -11,13 +11,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
 import { MEMORY_FIXTURES, type MemoryFixture } from "./memory-fixtures.ts";
 import { chooseRelevant, dedupe, nearDuplicate, recall, renderMemory, renderMemoryIndex, type MemoryRecord } from "./memory.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const NOW = Date.parse("2026-09-13T00:00:00.000Z");
 
@@ -73,7 +76,7 @@ for (const fixture of MEMORY_FIXTURES.filter(f => f.shape !== "wrong-box")) {
 }
 
 test("wrong-box: a shared record from another box is never seen — not in body, index, candidates or the Recall tool's view", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-box-"));
+  const root = tempDir("agentbox-memory-box-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const tokenFile = join(root, "tok");

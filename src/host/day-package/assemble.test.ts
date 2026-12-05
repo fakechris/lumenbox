@@ -9,8 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   assembleDay,
@@ -21,8 +20,12 @@ import {
 } from "./assemble.ts";
 import { keepFetchedPage } from "../fetched.ts";
 
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): { path: string; cleanup: () => void } {
-  const path = mkdtempSync(join(tmpdir(), "agentbox-day-"));
+  const path = tempDir("agentbox-day-");
   mkdirSync(join(path, "agents", "a1", "conversations"), { recursive: true });
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }

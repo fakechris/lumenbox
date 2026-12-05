@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpManager, MCP_SEPARATOR } from "./mcp.ts";
@@ -52,7 +52,7 @@ function reply(id, result) {
 `;
 
 function withStub(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-mcp-"));
+  const dir = tempDir("agentbox-mcp-");
   const path = join(dir, "stub-server.mjs");
   writeFileSync(path, STUB);
   return { path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -159,7 +159,7 @@ test("an external tool is an ordinary tool: withheld by an allowlist, gated by p
       // Its own throwaway log. Without a path the gate replays — and appends to — the
       // real ~/.agentbox/policy.jsonl, so tests would inherit each other's pending
       // approvals and write into the installation's own record of who allowed what.
-      path: join(mkdtempSync(join(tmpdir(), "agentbox-policy-")), "policy.jsonl"),
+      path: join(tempDir("agentbox-policy-"), "policy.jsonl"),
       limits: {
         budgetWindowHours: 24,
         wakesPerWindow: 30,
@@ -220,7 +220,7 @@ test("past the budget the tools go behind a lookup pair, and the pair still obey
       // Its own throwaway log. Without a path the gate replays — and appends to — the
       // real ~/.agentbox/policy.jsonl, so tests would inherit each other's pending
       // approvals and write into the installation's own record of who allowed what.
-      path: join(mkdtempSync(join(tmpdir(), "agentbox-policy-")), "policy.jsonl"),
+      path: join(tempDir("agentbox-policy-"), "policy.jsonl"),
       limits: {
         budgetWindowHours: 24,
         wakesPerWindow: 30,
@@ -322,6 +322,10 @@ test("an MCP server's results keep an exchange out of memory unless the operator
 
 import { HostSandbox } from "./host-sandbox.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("with host deps but no usable sandbox a server does not start bare: its status says why; `sandbox: \"off\"` is the written opt-out", async () => {
   const { path, cleanup } = withStub();
   const host = { sandbox: undefined, egress: Promise.resolve(undefined) };
@@ -366,6 +370,21 @@ test("a stdio server starts and answers under the live sandbox", { skip: liveSan
     assert.equal(manager.statuses()[0]?.toolCount, 2, manager.statuses()[0]?.detail ?? "");
     const result = await manager.call("stub__echo", { text: "hi" });
     assert.match(JSON.stringify(result), /echo: hi/);
+  } finally {
+    manager.stop();
+    cleanup();
+  }
+});
+
+test("a server stopped while its start was still being prepared is never started", async () => {
+  // A stop used to find no process yet and do nothing; the start then went on and nothing ever stopped what it started (INV-2626).
+  const { path, cleanup } = withStub();
+  const manager = new McpManager([{ name: "stub", command: process.execPath, args: [path] }]);
+  try {
+    manager.warm();
+    manager.stop();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(manager.statuses()[0]?.running, false, "a process was started after the stop");
   } finally {
     manager.stop();
     cleanup();

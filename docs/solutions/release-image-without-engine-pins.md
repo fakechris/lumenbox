@@ -10,6 +10,6 @@ found: 2026-10-30, INV-1441 (0.3.7)
 
 **Cause.** `build:image` reads `OPENCODE_VERSION` / `CLAUDE_CODE_VERSION` / `PI_VERSION` from the environment; absent, the Dockerfile stages that install them are skipped, and neither gate asserts an engine is present.
 
-**Fix.** Pin the versions in the release environment (the release runbook, docs/27) and let the engine check fail the build when a pin is missing. Verify the artifact, not the build.
+**Fix.** Keep the full-release versions in `docker/box/engine-versions.json`; `build-image.mjs` passes them through the existing engine build-argument check. Release builds refuse conflicting environment overrides. Verify the artifact, not the build.
 
 **Verify.** `docker run --rm <image> sh -c 'which claude opencode pi'` lists all three before pushing.

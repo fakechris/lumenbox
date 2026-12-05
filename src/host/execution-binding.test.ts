@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
 import { TurnLedger } from "./resume.ts";
 import { admittedTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import type { InboundMessage } from "../agents/bus.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("peer work only admits a task for its owner in its original conversation", () => {
   const tasks = new TaskStore(null);
@@ -25,7 +28,7 @@ test("peer work only admits a task for its owner in its original conversation", 
 });
 
 test("ordinary admission binds the exact source task, never another doing task in the conversation", () => {
-  const dir = mkdtempSync(join(tmpdir(), "execution-binding-"));
+  const dir = tempDir("execution-binding-");
   try {
     const tasks = new TaskStore(join(dir, "tasks.jsonl"));
     const wrong = tasks.create({ title: "Other job", requester: "p", assigneeId: "a", conversation: "chat" })!;
@@ -44,7 +47,7 @@ test("ordinary admission binds the exact source task, never another doing task i
 });
 
 test("a selection boundary survives restart and in-place attempts keep their own observation identity", () => {
-  const dir = mkdtempSync(join(tmpdir(), "execution-record-"));
+  const dir = tempDir("execution-record-");
   try {
     const path = join(dir, "turns.jsonl"), turns = new TurnLedger(path);
     turns.begin({ id: "turn", agentId: "a", about: "unbound", attempt: 1, executionId: "first" });
@@ -61,7 +64,7 @@ test("a selection boundary survives restart and in-place attempts keep their own
 
 test("Goal continuation and verifier attribution require the registered work and verification conversation", async () => {
   const { newPursuit } = await import("./goal-mode.ts");
-  const dir = mkdtempSync(join(tmpdir(), "execution-goal-binding-"));
+  const dir = tempDir("execution-goal-binding-");
   try {
     const tasks = new TaskStore(join(dir, "tasks.jsonl"));
     const task = tasks.create({ title: "Goal", requester: "p", assigneeId: "a", conversation: "chat",

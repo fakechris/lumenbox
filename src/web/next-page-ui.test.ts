@@ -2,22 +2,27 @@
  * The rebuilt page (INV-1825): that it is a page at all in both languages, that its script names no
  * element the markup lacks, and that the few decisions it makes for itself are the ones docs/99 §4 lists.
  */
+import { UI_NEXT_STALL } from "../i18n/ui-next-stall.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import markdownit from "markdown-it";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
 import { ASK_SENTENCES, askProse, askShown, splitAsk } from "../host/person-ask.ts";
+import { deliveredFiles } from "../host/delivered-files.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
+import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { MARKDOWN_OPTIONS } from "./markdown.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
 import { drawFirstScreen, pageFunctions, texts, type Fake as PageFake } from "./testing/first-screen-page.ts";
@@ -51,7 +56,7 @@ test("work process distinguishes delivered files from a task metadata update fai
     tag, cls, text, kids: [] as unknown[],
     appendChild(child: unknown) { this.kids.push(child); },
   });
-  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" } });
+  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" }, DELIVERED_WORK: "/home/box/work" });
   vm.runInContext(NEXT_PANEL_JS, context);
   vm.runInContext(`panel.steps = [
     { name: "Tasks", detail: "update", metadataUpdate: true, outcome: "failed" },
@@ -76,7 +81,12 @@ test("Files opens in the main view and downloads from the selected box", async (
   const node = (tag: string, cls = "", text = "") => ({
     tag, cls, text, kids: [] as unknown[], classList: { add() {} },
     appendChild(child: unknown) { this.kids.push(child); },
-    addEventListener(event: string, run: () => void) { if (event === "click") clicks.set(text, run); },
+    addEventListener(event: string, run: () => void) {
+      if (event === "click") {
+        const childText = this.kids.map((child: unknown) => (child as { text?: string }).text || "").find(Boolean);
+        clicks.set(text || childText || "", run);
+      }
+    },
     setAttribute() {},
   });
   let view = node("main");
@@ -86,6 +96,7 @@ test("Files opens in the main view and downloads from the selected box", async (
     getJson: (path: string) => new Promise(resolve => pending.push({ path, resolve })),
     render: () => { view = node("main"); vm.runInContext("renderFiles(view)", Object.assign(context, { view })); },
   });
+  vm.runInContext(NEXT_FILE_ICONS_JS, context);
   vm.runInContext(NEXT_FILES_JS, context);
   vm.runInContext("render()", context);
   assert.equal(pending[0]!.path, "/api/files?boxId=private");
@@ -94,6 +105,17 @@ test("Files opens in the main view and downloads from the selected box", async (
   pending[0]!.resolve({ root: "/work", path: "/work", entries: [{ name: "private.md", type: "file", size: 1 }] });
   pending[1]!.resolve({ root: "/work", path: "/work", entries: [
     { name: "one turn.md", type: "file", size: 47 },
+    { name: "readme-47.txt", type: "file", size: 48 },
+    { name: "picture-47.png", type: "file", size: 48 },
+    { name: "letter-47.docx", type: "file", size: 49 },
+    { name: "budget-47.xlsx", type: "file", size: 50 },
+    { name: "slides-47.pptx", type: "file", size: 51 },
+    { name: "manual-47.pdf", type: "file", size: 52 },
+    { name: "sound-47.mp3", type: "file", size: 53 },
+    { name: "clip-47.mp4", type: "file", size: 54 },
+    { name: "bundle-47.tar.gz", type: "file", size: 55 },
+    { name: "source-47.ts", type: "file", size: 56 },
+    { name: "mystery-47.bin", type: "file", size: 57 },
     { name: "latest.md", type: "symlink", target_in_work: true, target_type: "file" },
     { name: "archive-link", type: "symlink", target_in_work: true, target_type: "directory" },
     { name: "outside.md", type: "symlink", target_in_work: false },
@@ -106,9 +128,25 @@ test("Files opens in the main view and downloads from the selected box", async (
   assert.match(JSON.stringify(view), /latest\.md.*\/api\/file\?boxId=shared&path=%2Fwork%2Flatest\.md/);
   assert.doesNotMatch(JSON.stringify(view), /(?:outside|broken|unverified)\.md/);
   assert.doesNotMatch(JSON.stringify(view), /\/api\/file\?boxId=shared&path=%2Fwork%2Farchive-link/);
+  const fileList = JSON.stringify(view);
   assert.ok(clicks.has("archive-link/"), "an in-root directory alias is a folder button, not a download");
   clicks.get("archive-link/")!();
   assert.equal(pending[2]!.path, "/api/files?boxId=shared&dir=%2Fwork%2Farchive-link");
+  for (const kind of ["directory", "markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic"]) {
+    assert.match(fileList, new RegExp("file-type-icon--" + kind), "standalone Files draws the " + kind + " icon");
+  }
+  const documentIcon = vm.runInContext("fileTypeIcon('letter-47.docx', 'file').innerHTML", context) as string;
+  const genericIcon = vm.runInContext("fileTypeIcon('mystery-47.bin', 'file').innerHTML", context) as string;
+  assert.match(documentIcon, /M5\.2 7\.5h5\.6/, "documents retain a lined page icon");
+  assert.match(genericIcon, /<circle cx="8" cy="8" r="6\.3"\/>/, "unknown formats use a circled question mark");
+  assert.notEqual(documentIcon, genericIcon, "documents and unknown formats are visually distinct");
+  const kindOf = (name: string, type: string) => vm.runInContext("fileTypeKind(" + JSON.stringify(name) + ", " + JSON.stringify(type) + ")", context);
+  assert.deepEqual([
+    kindOf("guide-47.markdown", "file"), kindOf("image-47.avif", "file"), kindOf("letter-47.odt", "file"),
+    kindOf("budget-47.tsv", "file"), kindOf("deck-47.key", "file"), kindOf("manual-47.pdf", "file"),
+    kindOf("sound-47.wav", "file"), kindOf("clip-47.webm", "file"), kindOf("archive-47.7z", "file"),
+    kindOf("source-47.rs", "file"), kindOf("readme-47.txt", "file"), kindOf("unknown-47.bin", "file"), kindOf("directory-47.md", "directory"),
+  ], ["markdown", "image", "document", "spreadsheet", "presentation", "pdf", "audio", "video", "archive", "code", "text", "generic", "directory"]);
 });
 
 test("automation refresh shows discovery, ignores an old response and renders the new paused routine", async () => {
@@ -290,6 +328,94 @@ test("progress is shown only where something was counted, and never from a stale
   assert.deepEqual(nextLogic.nextAgo(new Date(Date.now() - 5 * 60_000).toISOString(), Date.now()), { key: "minutes", n: 5 });
 });
 
+test("message time has a live relative label, an accessible exact local time, and no invented legacy value", () => {
+  const translate = (key: string, vars?: { n?: number }) => `${key}:${vars?.n ?? ""}`;
+  const renderTime = pageFunction("messageTime", { el: fakeEl, t: translate, nextAgo: nextLogic.nextAgo, document: { documentElement: { lang: "en" } } });
+  const at = new Date(Date.now() - 5 * 60_000).toISOString();
+  const rendered = renderTime(at) as Fake;
+  const summary = rendered.kids[0]!, relative = summary.kids[0]!, exact = rendered.kids[1]!;
+  assert.match(relative.text, /^ui\.next\.time\./);
+  assert.equal(relative.attrs.datetime, at);
+  assert.ok(relative.attrs.title, "precise local date and time is available on the time element");
+  assert.equal(summary.attrs["aria-label"], `${relative.text}, ${relative.attrs.title}`);
+  assert.equal(exact.text, relative.attrs.title, "the details disclosure exposes the exact local time when opened");
+  assert.equal(renderTime(undefined), null);
+  assert.equal(renderTime("not-a-date"), null);
+
+  const refreshed = fakeEl("time", "msg-time-relative"), timeSummary = fakeEl("summary", "msg-time-summary");
+  const fixedAt = "2026-12-03T10:00:00.000Z";
+  refreshed.setAttribute("datetime", fixedAt);
+  refreshed.setAttribute("title", "Dec 3, 2026, 10:00:00 AM UTC");
+  refreshed.title = refreshed.attrs.title;
+  timeSummary.appendChild(refreshed);
+  const refresh = pageFunction("refreshMessageTimes", {
+    document: { querySelectorAll: () => [refreshed] }, next: { view: "chat" }, t: translate, nextAgo: nextLogic.nextAgo,
+  });
+  refresh(Date.parse("2026-12-03T10:05:00.000Z"));
+  assert.equal((refreshed as Fake & { textContent: string }).textContent, "ui.next.time.minutes:5");
+  assert.equal(timeSummary.attrs["aria-label"], `ui.next.time.minutes:5, ${refreshed.attrs.title}`);
+});
+
+test("a redraw preserves only the opened and focused message's time disclosure", () => {
+  type Disclosure = Fake & { open: boolean; parentNode?: Disclosure };
+  type View = { querySelectorAll(selector: string): Fake[]; contains(node: Fake): boolean };
+  let active: Fake | null = null;
+  const document = { get activeElement() { return active; } };
+  const renderTime = pageFunction("messageTime", {
+    el: fakeEl, t: () => "5 minutes ago", nextAgo: () => ({ key: "minutes", n: 5 }),
+    document: { documentElement: { lang: "en" } },
+  }) as (at: string, entry: unknown) => Disclosure;
+  const foldKey = pageFunction("foldKey", {}) as (summary: Fake & { parentNode: Disclosure }) => string;
+  const keepEdits = pageFunction("keepEdits", { document, eachField: () => {}, foldKey }) as (view: View) => { open: Set<string> };
+  const restoreEdits = pageFunction("restoreEdits", { document, eachField: () => {}, foldKey }) as (view: View, kept: { open: Set<string> }) => void;
+  const at = "2026-12-03T10:00:00.000Z";
+  // INV-2681: one message is drawn from three sources in turn — the page's own copy while it is sent, the queue's entry
+  // while it waits unread, the record's once a turn took it in — and its fold is the same fold in all of them.
+  const entryA = { role: "user", sending: true, causedBy: ["message-a"], messageId: "message-a", messageAt: at, at: "2026-12-03T09:59:59.900Z", text: "A" };
+  const queuedA = { role: "user", unread: true, causedBy: ["message-a"], messageAt: at, text: "A" };
+  const recordedA = { role: "user", causedBy: ["message-a"], turnId: "turn-1", executionId: "run-1", textThrough: 124, messageAt: at, at: "2026-12-03T10:00:04.000Z", text: "A" };
+  const entryB = { role: "user", causedBy: ["message-b"], at, text: "B" };
+  const attachSummary = (details: Disclosure[]) => details.forEach(detail => {
+    const summary = detail.kids[0] as Fake & { textContent: string; parentNode: Disclosure };
+    summary.textContent = summary.kids[0]!.text;
+    summary.parentNode = detail;
+  });
+  const view = (details: Disclosure[]): View => ({
+    querySelectorAll(selector) {
+      const selected = selector.includes("[open]") ? details.filter(detail => detail.open) : details;
+      return selected.map(detail => detail.kids[0]!);
+    },
+    contains(node) { return details.some(detail => detail.kids[0] === node); },
+  });
+  const oldA = renderTime(at, entryA), oldB = renderTime(at, entryB);
+  oldA.open = true; oldB.open = false; attachSummary([oldA, oldB]);
+  const oldSummary = oldA.kids[0] as Fake & { focus: () => void };
+  Object.assign(oldSummary, { parentNode: oldA, focus: () => { active = oldSummary; } });
+  active = oldSummary;
+  assert.equal(oldA.kids[0]!.kids[0]!.text, oldB.kids[0]!.kids[0]!.text, "two messages can share a relative-age label");
+  const kept = keepEdits(view([oldA, oldB]));
+  assert.equal(renderTime(at, queuedA).dataset.foldKey, oldA.dataset.foldKey, "waiting unread, it is the fold it was while it was sent");
+  const newA = renderTime(at, recordedA), newB = renderTime(at, entryB);
+  newA.open = false; newB.open = false; attachSummary([newA, newB]);
+  const newSummary = newA.kids[0] as Fake & { focus: () => void };
+  Object.assign(newSummary, { parentNode: newA, focus: () => { active = newSummary; } });
+  restoreEdits(view([newA, newB]), kept);
+  assert.deepEqual([newA.open, newB.open], [true, false]);
+  assert.equal(active, newSummary, "keyboard focus follows the same message's time disclosure across a redraw, taken in since");
+  const reply = { role: "assistant", causedBy: ["message-a"], turnId: "turn-1", executionId: "run-1", messageAt: at };
+  assert.notEqual(renderTime(at, { ...reply, textThrough: 10 }).dataset.foldKey, renderTime(at, { ...reply, textThrough: 20 }).dataset.foldKey, "two things the agent said in one turn stay two folds");
+});
+
+test("relative message age refreshes immediately when a hidden document becomes visible", () => {
+  const refreshed: number[] = [], refresh = (now: number) => refreshed.push(now);
+  const hidden = pageFunction("refreshVisibleMessageTimes", { document: { hidden: true }, refreshMessageTimes: refresh, Date: { now: () => 123 } });
+  hidden();
+  assert.deepEqual(refreshed, [], "a hidden page does not refresh on its visibility event");
+  const visible = pageFunction("refreshVisibleMessageTimes", { document: { hidden: false }, refreshMessageTimes: refresh, Date: { now: () => 456 } });
+  visible();
+  assert.deepEqual(refreshed, [456], "returning to the page refreshes relative age immediately");
+});
+
 test("with no choice the page is the rebuilt one; the page somebody switched to is the one they come back to", async () => {
   const { pageChoice, APP_PAGE } = await import("./page-locale.ts");
   const ask = (path: string, cookie?: string) => pageChoice({ headers: cookie ? { cookie } : {} } as never, new URL(path, "http://127.0.0.1"));
@@ -309,14 +435,14 @@ test("with no choice the page is the rebuilt one; the page somebody switched to 
 /** A stand-in for a page element: what was put in it, what it was told, and what a press on it runs. */
 interface Fake {
   cls: string; text: string; kids: Fake[]; childNodes: Fake[]; dataset: Record<string, string>; attrs: Record<string, string>; value: string; placeholder?: string; href?: string; press?: () => void; swapped?: Fake;
-  title?: string; more?: Fake; // a button's title (what pressing it does); a card's folded part (next-dock-ui.ts cardMore)
-  appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; setAttribute(name: string, value: string): void; replaceWith(other: Fake): void;
+  title?: string; more?: Fake; parentElement?: Fake; // a button's title (what pressing it does); a card's folded part (next-dock-ui.ts cardMore)
+  appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; setAttribute(name: string, value: string): void; getAttribute(name: string): string | null; replaceWith(other: Fake): void;
 }
 const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
   const kids: Fake[] = [];
   const node: Fake = {
     cls, text, kids, childNodes: kids, dataset: {}, attrs: {}, value: "",
-    appendChild(kid) { kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, setAttribute(name, value) { node.attrs[name] = value; }, replaceWith(other) { node.swapped = other; },
+    appendChild(kid) { kids.push(kid); kid.parentElement = node; }, addEventListener(_name, run) { node.press = run; }, setAttribute(name, value) { node.attrs[name] = value; }, getAttribute(name) { return node.attrs[name] ?? null; }, replaceWith(other) { node.swapped = other; },
   };
   return node;
 };
@@ -349,7 +475,7 @@ test("the working line says what the tool is doing in the reader's language, nev
   const recorded = toDisplayEntries([{ role: "user", text: "你可以创建agent吗", fromPerson: true, at: "t" }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "先看参数。" }, { type: "tool_use", id: "1", name: "Tasks", input: {} }] },
     { role: "user", kind: "results", at: "t", blocks: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "能建。我先看一下任务板。" }, { type: "tool_use", id: "2", name: "Tasks", input: {} }] }] as never, []);
   assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
-  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) as (target: Fake, entries: unknown[]) => unknown;
+  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), drawnSaid: pageFunction("drawnSaid", { bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
   drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
   assert.deepEqual(thread.kids.map(node => node.text), ["能建。我先看一下任务板。"], "drawn as said; commentary nobody was shown stays out");
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
@@ -400,6 +526,7 @@ function chatComposerTest() {
     sayNeed: (row: { id: string }, text: string, attachments?: string[]) => postJson("/api/tasks/update", { id: row.id, note: text, ...(attachments ? { attachments } : {}) }),
     postJson, render: () => {}, failed: () => {},
     el: (tag: string, cls?: string, text?: string) => fakeEl(tag, cls, text ?? ""), document: { createTextNode: (text: string) => ({ text }), querySelector: () => main },
+    setTimeout: () => 1, clearTimeout: () => {},
     XMLHttpRequest, boxById: () => ({ id: "own", ...sandbox }), boxes: { own: "own", starting: false }, canOperateInstallation: () => true, startBox: () => {},
     bytes: (size: number) => `${size} B`,
     t: (key: string, args?: { error: string }) => args?.error && key.endsWith("sendRefused") ? key + ": " + args.error : key,
@@ -625,27 +752,18 @@ test("drafts follow the exact agent and conversation, including explicit @ routi
   f.go("ada"); assert.equal(f.input.value, "");
 });
 
-test("an offline send preserves the exact draft and existing turn; retry uses the same Send (INV-2107)", async () => {
+test("navigator.onLine=false does not block a send to the reachable backend (INV-2625)", async () => {
   const f = chatComposerTest();
   const existingLive = { text: "Already responding" }, existingEntries = [{ text: "Already sent" }];
   f.chat.live = existingLive; f.chat.entries = existingEntries;
-  f.input.value = "  Retry this  "; f.navigator.onLine = false;
-  await f.press();
-  assert.equal(f.posts.length, 0, "the fetch is never attempted when the browser is already offline");
-  assert.equal(f.input.value, "  Retry this  ");
-  assert.equal(f.status.textContent, "ui.next.chat.sendOffline");
-  assert.equal(f.status.hidden, false);
-  assert.equal(f.chat.live, existingLive);
-  assert.equal(f.chat.entries, existingEntries);
-  f.go("rex"); assert.equal(f.status.hidden, true);
-  f.go("ada"); assert.equal(f.status.hidden, false);
-  f.navigator.onLine = true;
-  const retry = f.press(); await f.settle();
-  await f.press();
-  assert.equal(f.posts.length, 1);
+  f.input.value = "  Send to the reachable local backend  "; f.navigator.onLine = false;
+  const sent = f.press(); await f.settle();
+  assert.equal(f.posts.length, 1, "the browser's offline hint does not suppress the backend request");
+  assert.equal(f.posts[0]!.path, "/api/prompt");
+  assert.equal((f.posts[0]!.body as { text: string }).text, "Send to the reachable local backend");
   assert.equal(f.send.disabled, true);
-  assert.equal(f.input.value, "  Retry this  ", "the draft stays until acceptance");
-  f.posts[0]!.accept(); await retry;
+  assert.equal(f.input.value, "  Send to the reachable local backend  ", "the draft stays until acceptance");
+  f.posts[0]!.accept(); await sent;
   assert.equal(f.input.value, "");
   assert.equal(f.send.disabled, false);
   assert.equal(f.status.hidden, true);
@@ -666,7 +784,7 @@ test("a sent message shows until the record holds it, by id, only in its own con
     { agentId: "rex", conversation: "main", messageId: "m3", text: "to Rex", at: "2026-11-29T10:26:31Z" },
   ];
   const before = withSent(older, sent, "ada", "main");
-  assert.deepEqual(plain(before.entries.slice(2)), [{ kind: "text", role: "user", text: "测试一下", at: "2026-11-29T10:26:31Z", sending: true }], "before the turn writes it, the message is still on screen, after what the record holds");
+  assert.deepEqual(plain(before.entries.slice(2)), [{ kind: "text", role: "user", text: "测试一下", at: "2026-11-29T10:26:31Z", sending: true, causedBy: ["m1"] }], "before the turn writes it, the message is still on screen, after what the record holds");
   assert.equal(before.sent.length, 3, "nothing is forgotten before its record arrives; another conversation's or agent's is kept for when it is opened");
   const recorded = older.concat([{ kind: "text", role: "user", text: "测试一下", causedBy: ["m1"] } as never]);
   const after = withSent(recorded, before.sent, "ada", "main");
@@ -711,7 +829,7 @@ test("a message the agent has not taken in says so until the queue lets it go, e
     return node;
   };
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
-  const bubble = pageFunction("bubble", { el, t, markdown: null }) as (entry: unknown, bare?: boolean) => Node;
+  const bubble = pageFunction("bubble", { el, t, markdown: null, messageTime: () => null }) as (entry: unknown, bare?: boolean) => Node;
   const drawn = (unread: unknown[], running: boolean) => {
     const thread = el("div", "thread");
     (pageFunction("unreadBubbles", { chat: { unread }, t, el, bubble: (entry: unknown) => bubble(entry, true) }) as (thread: unknown, agent: unknown) => void)(thread, { name: "Ada", running });
@@ -830,12 +948,12 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
   assert.equal(typeof handlers["window:focus"], "function", "focusing the window is a return too");
 });
 
-test("a lost response is uncertain, and a late response cannot clear another chat's draft (INV-2107)", async () => {
+test("a real request failure while navigator.onLine=false keeps a recoverable draft (INV-2107, INV-2625)", async () => {
   const f = chatComposerTest();
-  f.input.value = "First message";
+  f.input.value = "First message"; f.navigator.onLine = false;
   const lost = f.press(); await f.settle();
+  assert.equal(f.posts.length, 1, "the request is attempted despite the offline hint");
   f.go("rex"); f.input.value = "Rex's draft";
-  f.navigator.onLine = false;
   f.posts[0]!.reject(new TypeError("Failed to fetch")); await lost;
   assert.equal(f.input.value, "Rex's draft");
   assert.equal(f.status.hidden, true);
@@ -902,6 +1020,112 @@ function pageFunction(name: string, globals: Record<string, unknown>): (...args:
   }
   return vm.runInNewContext(`(${script.slice(start, end)})`, globals) as (...args: unknown[]) => unknown;
 }
+
+test("staging refreshes an open same-agent template panel without switching details", async () => {
+  type UiNode = {
+    tag: string; cls: string; text: string; kids: UiNode[]; dataset: Record<string, string>;
+    href: string; disabled: boolean; hidden: boolean; open: boolean; value: string;
+    refresh?: () => void; querySelector?: (selector: string) => UiNode | null;
+    appendChild(child: UiNode): void; replaceChildren(...children: UiNode[]): void; addEventListener(event: string, handler: () => void): void;
+  };
+  const makeNode = (tag: string, cls = "", text = ""): UiNode => ({
+    tag, cls, text, kids: [], dataset: {}, href: "", disabled: false, hidden: false, open: false, value: "",
+    appendChild(child) { this.kids.push(child); },
+    replaceChildren(...children) { this.kids = children; },
+    addEventListener() {},
+  });
+  const agentConfig = { forId: "cedar", template: null as null | { versions: { version: number; name: string; stagedAt: string }[] }, templateRequest: 0 };
+  const member = { id: "cedar", open: "template" };
+  const requests: { path: string; resolve: (value: unknown) => void }[] = [];
+  const lazyFold = pageFunction("lazyFold", { member, el: makeNode, t: (key: string) => key }) as
+    (title: string, key: string, draw: (body: UiNode) => void) => UiNode;
+  let memberRenders = 0;
+  const unsavedModel = makeNode("input");
+  unsavedModel.value = "unsaved model edit";
+  const templateFold = pageFunction("templateFold", {
+    agentConfig, member, lazyFold, el: makeNode, t: (key: string) => key,
+    getJson: (path: string) => new Promise<unknown>(resolve => requests.push({ path, resolve })),
+    renderMember() { memberRenders++; unsavedModel.value = "saved model"; },
+    postJson() { return Promise.resolve({}); }, toast() {}, failed() {}, fact: () => makeNode("div"), encodeURIComponent,
+  }) as (agent: { id: string; name: string }) => UiNode;
+  const template = templateFold({ id: "cedar", name: "Cedar" });
+  assert.equal(requests.length, 1, "opening the template fold starts its initial request");
+  member.open = "history";
+  const history = lazyFold("History", "history", body => body.replaceChildren(makeNode("p", "", "history")));
+  const memberPanel = makeNode("aside");
+  memberPanel.appendChild(unsavedModel);
+  memberPanel.appendChild(template);
+  memberPanel.appendChild(history);
+  memberPanel.querySelector = selector => {
+    assert.equal(selector, 'details[data-lazy-fold="template"]');
+    return template.dataset.lazyFold === "template" ? template : null;
+  };
+  const invalidateAgentTemplate = pageFunction("invalidateAgentTemplate", {
+    agentConfig, member, $: () => memberPanel, renderMember() { memberRenders++; unsavedModel.value = "saved model"; },
+  });
+  const eventStream: { onmessage?: (message: { data: string; lastEventId: string }) => void } = {};
+  const next = { view: "chat", agents: {} };
+  const root = { addEventListener() {} };
+  const nextStart = pageFunction("nextStart", {
+    getJson: () => new Promise(() => {}),
+    document: { querySelectorAll: () => [], body: { classList: { add() {} } } },
+    window: { addEventListener() {} },
+    $: () => root,
+    location: { search: "" },
+    navigator: { userAgent: "" },
+    URLSearchParams,
+    next,
+    panel: { taskId: "", task: null },
+    settings: { pane: "" },
+    EventSource: function (path: string) { assert.equal(path, "/api/events"); return eventStream; },
+    readViewAddress() {}, panelStart() {}, dockStart() {}, composerStart() {}, chatStart() {}, threadStart() {},
+    screenStart() {}, memberStart() {}, cardsStart() {}, localStart() {}, attachStart() {}, refresh() {},
+    refreshSoon() {}, panelChanged() {}, chatEvent() {}, cardsEvent() {}, boxSetupEvent() {}, directoryEvent() {},
+    invalidateAgentTemplate,
+  });
+  nextStart();
+  assert.ok(eventStream.onmessage);
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "other" }), lastEventId: "" });
+  assert.equal(agentConfig.template, null, "another agent's event does not change this agent's cache");
+  assert.equal(requests.length, 1, "another agent's event does not refresh the open fold");
+  assert.equal(agentConfig.templateRequest, 1, "another agent's event does not invalidate this request");
+  assert.equal(member.id, "cedar", "another agent's stage does not switch the selected agent");
+
+  assert.equal(template.open, true);
+  assert.equal(history.open, true, "both folds can remain open even though history was opened last");
+  assert.equal(member.open, "history", "the last-open scalar does not describe the template fold");
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
+  assert.equal(requests.length, 2, "staging refreshes the actually open template fold despite history being last opened");
+  assert.equal(memberRenders, 0, "staging does not rebuild the whole settings panel");
+  assert.equal(unsavedModel.value, "unsaved model edit", "an unrelated unsaved setting remains untouched");
+  assert.equal(member.id, "cedar", "refreshing keeps the staged agent selected");
+
+  const staged = { versions: [{ version: 1, name: "Cedar", stagedAt: "2026-12-02T08:00:00Z" }] };
+  requests[1]!.resolve(staged);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const nodes = (node: UiNode): UiNode[] => [node, ...node.kids.flatMap(nodes)];
+  assert.equal(agentConfig.template, staged);
+  assert.equal(nodes(template).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
+  assert.equal(unsavedModel.value, "unsaved model edit", "updating the fold body preserves unsaved sibling fields");
+  assert.equal(template.open, true);
+  assert.equal(history.open, true);
+
+  requests[0]!.resolve({ versions: [{ version: 0, name: "Stale", stagedAt: "2026-12-02T07:00:00Z" }] });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(agentConfig.template, staged, "an in-flight response from before staging cannot replace the staged data");
+  assert.equal(nodes(template).find(node => node.tag === "a")?.href, "/api/templates/download?agent=cedar&version=1");
+
+  memberPanel.hidden = true;
+  agentConfig.template = { versions: [] };
+  eventStream.onmessage({ data: JSON.stringify({ type: "template_staged", agentId: "cedar" }), lastEventId: "" });
+  assert.equal(agentConfig.template, null, "a closed panel still invalidates stale data for its next open");
+  assert.equal(requests.length, 2, "a closed panel is not redrawn");
+  assert.equal(memberRenders, 0);
+
+  const agentConfigFor = pageFunction("agentConfigFor", { agentConfig, STANDING_NAMES: ["AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md"] });
+  agentConfigFor("cedar");
+  assert.equal(agentConfig.template, null, "reopening the same agent retains the invalidated state");
+});
 
 test("opening Computers refreshes inventory even if the tab was already open", () => {
   const next = { view: "work" }, settings = { pane: "team" }, visits: string[] = [];
@@ -1207,7 +1431,7 @@ test("a result waiting for the person says where it came from and what was repor
   const reportBlock = pageFunction("reportBlock", { el, t, rich }) as (report: unknown, keys: readonly string[]) => Fake;
   const need = { refusing: "", previews: {} };
   const fileRow = pageFunction("fileRow", { el, t, need, encodeURIComponent, PREVIEW_KIND: { md: "text" }, failed: () => {} });
-  const embedInto = pageFunction("embedInto", { el, t, need, fileRow });
+  const embedInto = pageFunction("embedInto", { el, t, need, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
   const laterButton = pageFunction("laterButton", { el, t, nextLaterTimes: nextLogic.nextLaterTimes, postJson: () => Promise.resolve({}), toast: () => {}, failed: () => {} });
   const askBrief = pageFunction("askBrief", { el, t, rich, askProse });
   const resultGlobals = {
@@ -1217,14 +1441,14 @@ test("a result waiting for the person says where it came from and what was repor
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
   };
   const resultCard = pageFunction("resultCard", { ...resultGlobals, resultActs: pageFunction("resultActs", resultGlobals) });
-  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["files", "remarked"] };
+  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["blocks", "undecided"], blocks: ["t7", "t8"] };
   const card = resultCard(row) as Fake;
   const chips = (from: Fake) => seen(from).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
   // Folded above the box you type in (INV-2422), the card is what to decide and its buttons; the rest is one "Show more" away.
   assert.deepEqual(card.kids.map(kid => kid.cls), ["card-head", "more", "acts"], "the title, what it folds, the buttons: no paragraph under them");
   const work = seen(card).find(kid => kid.text === "October report · ui.next.origin.feishu · 3d")!;
   assert.equal(work.cls, "elsewhere", "which work, and where the request came from, in one line that opens it");
-  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.files6", "ui.next.because.remarked"], "why it waits for the person (INV-1904)");
+  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.blocks2", "ui.next.because.undecided"], "why it waits for the person (INV-1904), never that files were handed over (docs/121 §5)");
   assert.ok(seen(card).some(kid => kid.cls === "report" && kid.text.includes("cannot be accepted")), "what was reported is on the card");
   assert.equal(chips(card).filter(kid => kid.cls === "chip-file").length, 4, "the files are names in one row, not a box each");
   assert.ok(chips(card).some(kid => kid.text === "ui.next.chat.moreFiles2"), "the rest are counted, not listed");
@@ -1278,9 +1502,9 @@ test("a result waiting for the person says where it came from and what was repor
 });
 
 test("a draft waiting to be sent and a proposal to close are decided on their inbox rows", async () => {
-  interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; replaceChildren(): void; querySelectorAll(): Fake[] }
+  interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; dataset: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; replaceChildren(): void; querySelectorAll(): Fake[] }
   const el = (_tag: string, _cls = "", text = ""): Fake => {
-    const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, style: {}, appendChild(kid) { node.kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, replaceChildren() {}, querySelectorAll: () => [] };
+    const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, style: {}, dataset: {}, appendChild(kid) { node.kids.push(kid); }, addEventListener(_name, run) { node.press = run; }, replaceChildren() {}, querySelectorAll: () => [] };
     return node;
   };
   const posted: unknown[] = [];
@@ -1299,22 +1523,72 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   assert.equal(buttons("review").length, 0, "a row with nothing to decide on it has no buttons");
   assert.deepEqual([buttons("question", "t5").map(kid => kid.text), buttons("review", "t6").map(kid => kid.text)], [["needActs t5"], ["resultActs t6"]], "what its card asks, answered here");
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
-  const opened: string[] = [];
+  const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
   const placed = pageFunction("inboxRow", {
     el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: pageFunction("inboxPlace", {
-      INBOX_PLACES: { "box-update": ["settings", "boxes"], "routine-paused": ["auto", ""] }, INBOX_AGENT_KINDS: ["spend-limit"], next: { agents: { mia: {} } }, agentName: () => "Mia",
-      t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
-      openSettingsPane: (pane: string) => opened.push("settings " + pane), navigateView: (view: string) => opened.push(view), openChat: (id: string) => opened.push("chat " + id),
+      next: { agents: { mia: {} } }, agentName: () => "Mia", t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+      // The place is the item's own (host/attention.ts, INV-2739); the page only goes there.
+      placeOf: pageFunction("placeOf", {
+        next: { agents: { mia: {} } }, agentName: () => "Mia", auto: routines, canOperateInstallation: () => true, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+        openSettingsPane: (pane: string) => opened.push("settings " + pane), navigateView: (view: string) => opened.push(view), openChat: (id: string) => opened.push("chat " + id),
+      }),
     }),
   }) as (item: unknown) => Fake;
-  const update = placed({ kind: "box-update", ref: "box", title: "The box can be updated" });
+  const update = placed({ kind: "box-update", ref: "box", title: "The box can be updated", place: { view: "settings", pane: "boxes" } });
   const go = update.kids.slice(1).flatMap(kid => kid.kids)[0]!;
   assert.equal(go.text, "ui.next.inbox.go(ui.pane.boxes)", "the button names the place");
   go.press!(); update.kids[0]!.press!();
-  placed({ kind: "routine-paused", ref: "t12", title: "x" }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
-  placed({ kind: "spend-limit", ref: "mia", title: "x" }).kids[0]!.press!();
+  placed({ kind: "routine-paused", ref: "t12", title: "x", place: { view: "auto", routine: "t12" } }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
+  placed({ kind: "spend-limit", ref: "mia", title: "x", place: { view: "chat", agentId: "mia" } }).kids[0]!.press!();
   assert.deepEqual(opened, ["settings boxes", "settings boxes", "auto", "chat mia"]);
+  assert.equal(routines.open, "t12", "the routine's own row is the one opened");
+
+  // A routine whose windows keep being skipped (INV-2646): the row says it in the page's language and goes to what is in the way.
+  const said = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const stallWay = pageFunction("stallWay", { t: said }) as (stall: unknown, who?: string) => string;
+  const stallTitle = pageFunction("stallTitle", { t: said, agoText: () => "3 h ago" }) as (stall: unknown) => string;
+  const busy = { name: "Inbox watch", code: "member_busy", count: 9, since: "2026-12-03T11:54:00.000Z", reason: "raw", card: { id: "t12", title: "Host work" } };
+  const pausedStall = { name: "Inbox watch", code: "member_paused", count: 23, since: "2026-12-03T04:10:00.000Z", reason: "raw", by: "LumenBox (spend limit)" };
+  assert.equal(stallTitle(busy), "ui.next.stall.title(Inbox watch|9|3 h ago)", "which routine, how many windows, since when");
+  assert.equal(stallWay(busy, "Mia"), "ui.next.stall.member_busy(Mia||t12 “Host work”|raw)", "the card in the way, by id and title");
+  assert.equal(stallWay(pausedStall, "Mia"), "ui.next.stall.member_paused(Mia|ui.next.stall.by(LumenBox (spend limit))|ui.next.stall.earlier|raw)", "who paused the agent");
+  assert.match(stallWay({ ...busy, code: "missing_credentials", held: true }), /^ui\.next\.stall\.held\(/, "a cause the page has no sentence for says the host's reason");
+  for (const code of ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner", "held", "other", "title", "by", "earlier", "itsAgent"])
+    assert.ok(UI_NEXT_STALL[`ui.next.stall.${code}`]?.every(words => words.trim() !== ""), `both languages have ui.next.stall.${code}`);
+  const stalled = pageFunction("inboxRow", {
+    el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
+    inboxPlace: pageFunction("inboxPlace", { placeOf: () => null, next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
+      openPanel: (id: string) => opened.push("panel " + id), openChat: (id: string) => opened.push("chat " + id) }),
+  }) as (item: unknown) => Fake;
+  const behindCard = stalled({ kind: "exception", ref: "x1", title: "the server's English", detail: "", agentId: "mia", with: "Mia", stall: busy });
+  assert.deepEqual(behindCard.kids[0]!.kids[1]!.kids.map(kid => kid.text), ["ui.next.stall.title(Inbox watch|9|3 h ago)", "ui.next.stall.member_busy(Mia||t12 “Host work”|raw)"], "the page's words, not the server's");
+  opened.length = 0;
+  behindCard.kids[0]!.press!();
+  stalled({ kind: "exception", ref: "x2", title: "x", detail: "", agentId: "mia", with: "Mia", stall: pausedStall }).kids[0]!.press!();
+  assert.deepEqual(opened, ["panel t12", "chat mia"], "behind a card it opens the card; behind a paused agent, the agent");
+  // The same entry in the list of what went wrong (INV-2676): the card it names opens from there too, where it is stopped.
+  const wrongRow = pageFunction("exceptionRow", {
+    el, t: said, stallWay, stallTitle, agentName: () => "Mia", initial: () => "M", agoText: () => "3 h ago", isTask: (ref: string) => /^t\d+$/.test(ref),
+    openPanel: (id: string) => opened.push("panel " + id), postJson: () => Promise.resolve({}), loadSystem: () => {}, failed: () => {},
+  }) as (entry: unknown) => Fake;
+  const goes = (entry: unknown) => wrongRow(entry).kids[2]!.kids.filter(kid => kid.text.startsWith("ui.next.inbox.go"));
+  opened.length = 0;
+  goes({ id: "x1", agent: "mia", at: "", skip: busy })[0]!.press!();
+  assert.deepEqual(opened, ["panel t12"], "the entry that names a card opens it");
+  assert.equal(goes({ id: "x2", agent: "mia", at: "", skip: pausedStall }).length, 0, "an entry that names no card offers none");
+
+  const questionRoute: string[] = [];
+  const questionRow = pageFunction("inboxRow", {
+    el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
+    failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), inboxPlace: () => ({ go: () => questionRoute.push("place"), label: "other place" }),
+    landOn: (question: { at: { question: string } }) => questionRoute.push("question " + question.at.question),
+    questionAnswerForm: () => el("div"), next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
+  }) as (item: unknown) => Fake;
+  const question = questionRow({ kind: "question", ref: "t12", title: "Which region?", answer: { agentId: "ada", questionId: "q-12" }, at: { agentId: "ada", conversation: "main", question: "q-12" } });
+  question.kids[0]!.press!();
+  assert.equal(question.dataset.questionId, "q-12");
+  assert.deepEqual(questionRoute, ["question q-12"], "the message it is about wins over both a place and its work reference");
 });
 
 test("a turn's process is one line saying how long it took, a teammate's messages one line saying who and how many; a click opens all of it", () => {
@@ -1323,7 +1597,8 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const document = { createTextNode: (text: string) => fakeEl("#text", "", text) };
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
   const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
-  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) };
+  const bubble = (entry: { text: string }) => fakeEl("div", "msg", entry.text);
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
   const long = "Checked the DST branch. ".repeat(20).trim();
   const entries = [
@@ -1378,8 +1653,102 @@ test("a turn's process is one line saying how long it took, a teammate's message
   assert.equal(asked.lastAsk, question);
   assert.equal((drawEntries(fakeEl("div", "thread"), [{ kind: "tools", tools: [question] }, { kind: "text", role: "user", text: "ops.md" }]) as { lastAsk: unknown }).lastAsk, null);
   assert.equal((drawEntries(fakeEl("div", "thread"), [{ kind: "tools", tools: [{ ...question, isError: true }] }]) as { lastAsk: unknown }).lastAsk, null, "a question the tools refused was never asked");
-  const waits = (mine: unknown[]) => (pageFunction("questionWaits", { next: { mine }, chat: { agentId: "ada", conversation: "main" } }) as () => boolean)();
-  assert.deepEqual([waits([{ kind: "question", agentId: "ada", answer: { conversation: "main" } }]), waits([{ kind: "question", agentId: "bob", answer: { conversation: "main" } }]), waits([])], [true, false, false], "and it shows while the inbox says it still waits");
+  const pending = { kind: "question", answer: { agentId: "ada", conversation: "main", questionId: "q-template" } };
+  const waits = (mine: unknown[], questionId?: string) => (pageFunction("questionWaits", { next: { mine }, chat: { agentId: "ada", conversation: "main", focus: "" } }) as (id?: string) => boolean)(questionId);
+  assert.deepEqual([waits([pending]), waits([pending], "q-other"), waits([{ kind: "question", answer: { agentId: "bob", conversation: "main", questionId: "q-template" } }]), waits([])], [true, false, false, false], "recipient-specific canonical pending state drives the question card");
+  const activeCard = fakeEl("div", "ask");
+  const activeTarget = fakeEl("div", "thread");
+  const activeWaits = pageFunction("questionWaits", { next: { mine: [pending] }, chat: { agentId: "ada", conversation: "main", focus: "" } });
+  const activeDraw = pageFunction("drawEntries", { ...shared, next: { mine: [pending], agents: { ada: { name: "Ada" } } }, chat: { agentId: "ada", conversation: "main", focus: "" }, askCard: () => activeCard, questionWaits: activeWaits, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => { lastAsk: unknown };
+  const activeQuestion = { ...question, question: { ...question.question, questionId: "q-template" } };
+  const afterOtherPerson = activeDraw(activeTarget, [{ kind: "tools", tools: [activeQuestion] }, { kind: "text", role: "user", text: "somebody else's later message" }]);
+  assert.equal(afterOtherPerson.lastAsk, null);
+  assert.equal(activeTarget.kids.includes(activeCard), true, "another person's later message does not hide the original pending question");
+});
+
+test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
+  const item = { kind: "question", ref: "feishu-oc_7", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" }, at: { agentId: "ada", conversation: "feishu-oc_7", question: "q-7" } };
+  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
+  const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
+  // An AskUser question is one case of landing on an item's message (next-land-ui.ts, INV-2739).
+  const landOn = pageFunction("landOn", {
+    next, chat, isTask: (ref: string) => /^t\d+$/.test(ref), questionWaits: pageFunction("questionWaits", { next, chat }),
+    openChat: (agentId: string) => { opened.push("agent " + agentId); focusAtOpen.push(chat.focus); },
+    showConversation: (agentId: string, conversation: string) => opened.push(`conversation ${agentId}/${conversation}`),
+    render: () => opened.push("render"),
+    failed: (error: unknown) => failed.push(error), refreshSoon: () => opened.push("refresh"),
+    t: (key: string) => key, Error,
+  }) as (question: typeof item) => void;
+  landOn(item);
+  assert.deepEqual(opened, ["agent ada", "conversation ada/feishu-oc_7"]);
+  assert.deepEqual(focusAtOpen, ["feishu-oc_7"], "the target conversation is set before openChat renders the pending question");
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" });
+  assert.equal((pageFunction("anchorQuery", { chat, encodeURIComponent }) as () => string)(), "&questionId=q-7", "the read is centred on the question, as before");
+  assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
+  chat.loadedFor = "ada"; chat.entries = ["old"];
+  let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
+  const sendQuestionAnswer = pageFunction("sendQuestionAnswer", {
+    next, chat, loadThread: () => { loads++; }, openTopic: (conversation: string, quiet: boolean) => { topicReads.push([conversation, quiet]); },
+    postJson: (path: string, body: unknown) => { posts.push([path, body]); return posts.length === 1 ? Promise.reject({ status: 503, error: "offline" }) : posts.length === 2 ? Promise.reject({ status: 409, error: "resolved" }) : Promise.resolve({}); },
+    failed: (error: unknown) => failed.push(error), refreshSoon: () => { refreshes++; },
+  }) as (question: typeof item, text: string, controls: { disabled: boolean }[], onSent: () => void) => void;
+  const field = { disabled: false, value: "Europe, because the data is there." }, button = { disabled: false };
+  sendQuestionAnswer(item, field.value, [field, button], () => {});
+  assert.deepEqual([field.disabled, button.disabled], [true, true], "controls cannot double-submit while a reply is pending");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([field.disabled, button.disabled, field.value], [false, false, "Europe, because the data is there."], "a transient failure restores the controls and keeps the typed answer");
+  sendQuestionAnswer(item, field.value, [field, button], () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [
+    ["/api/prompt", { agent: "ada", conversation: "feishu-oc_7", questionId: "q-7", text: "Europe, because the data is there." }],
+    ["/api/prompt", { agent: "ada", conversation: "feishu-oc_7", questionId: "q-7", text: "Europe, because the data is there." }],
+  ], "each retry stays bound to the original agent, conversation and question");
+  assert.equal(refreshes, 1, "a stale response refreshes the pending list");
+  assert.equal(failed.length, 2);
+  let sent = 0;
+  sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([next.view, chat.loadedFor, chat.anchor, chat.entries.length, loads, sent], ["inbox", "", null, 0, 0, 1], "an Inbox answer stays in the Inbox, clears its resolved focus and invalidates the matching chat snapshot");
+  assert.deepEqual(topicReads, [["feishu-oc_7", true]], "an already-open topic is quietly reloaded after the answer");
+  next.view = "chat"; chat.loadedFor = "ada"; chat.entries = ["old"];
+  sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([chat.anchor, chat.loadedFor, chat.entries.length, loads, sent], [null, "", 0, 1, 2], "answering in chat reloads the exact question thread without stale question focus");
+  assert.deepEqual(topicReads, [["feishu-oc_7", true], ["feishu-oc_7", true]]);
+});
+
+test("AskUser choices disable together and keep the rendered non-main target", () => {
+  const el = (_tag: string, cls = "", text = "") => {
+    const kids: any[] = [], node: any = { cls, text, kids, childNodes: kids, dataset: {}, disabled: false, appendChild(kid: any) { kids.push(kid); }, addEventListener(_name: string, run: () => void) { node.press = run; } };
+    return node;
+  };
+  let controls: { disabled: boolean }[] = [], submitted: unknown;
+  const chat = { agentId: "ada", conversation: "main", focus: "other-topic" };
+  const askCard = pageFunction("askCard", {
+    el, t: (key: string) => key, chat,
+    sendQuestionAnswer: (item: { answer: { agentId: string; conversation: string; questionId: string } }, answer: string, group: { disabled: boolean }[]) => {
+      submitted = { ...item.answer, text: answer }; controls = group; group.forEach(button => { button.disabled = true; });
+    },
+    settle: () => {}, refreshSoon: () => {}, questionAnswerForm: () => el("div"),
+  }) as (tool: unknown, agent: { name: string }, agentId: string, conversation: string) => any;
+  const card = askCard({ question: { question: "Which region?", questionId: "q-1", options: ["EU", "US"] } }, { name: "Ada" }, "ada", "inbox-isolation-topic");
+  chat.agentId = "bob"; chat.conversation = "main"; chat.focus = "changed-after-render";
+  const buttons = card.kids.find((kid: { cls: string }) => kid.cls === "acts").kids as { disabled: boolean; press?: () => void }[];
+  buttons[0]!.press!();
+  assert.equal(controls.length, 2);
+  assert.deepEqual(buttons.map(button => button.disabled), [true, true]);
+  assert.deepEqual(submitted, { agentId: "ada", conversation: "inbox-isolation-topic", questionId: "q-1", text: "EU" });
+});
+
+test("an open non-main topic refreshes on turn events while Inbox stays selected", () => {
+  const next = { view: "inbox" }, chat = { agentId: "ada", conversation: "main" }, seen: string[] = [];
+  const topicEvent = (event: { type: string }) => seen.push(event.type);
+  const applyChatEvent = pageFunction("applyChatEvent", { next, chat, topicEvent }) as (event: unknown) => void;
+  const chatEvent = pageFunction("chatEvent", { next, chat, topicEvent, chatSendNowEvent: () => {} }) as (event: unknown) => void;
+  const finished = { agentId: "ada", conversation: "inbox-isolation-topic", type: "turn_finished" };
+  applyChatEvent(finished); chatEvent(finished);
+  assert.deepEqual(seen, ["turn_finished", "turn_finished"], "both live-event paths refresh topic state in the background");
+  assert.equal(next.view, "inbox", "refreshing the topic does not navigate away from Inbox");
 });
 
 test("a conversation exported is what was said, by whom, in order; steps and asides stay behind", () => {
@@ -1536,6 +1905,73 @@ test("a template file is refused by kind and by size before it is sent; a zip go
   assert.deepEqual(plain(templateFileBody("big.zip", 700 * 1024 + 1, "", "")), { problem: "ui.next.new.tooBig" });
 });
 
+test("a duplicate template name can be changed on the preview without changing its document", async () => {
+  type NameInput = Fake & { id?: string; required?: boolean; disabled?: boolean; reportValidity?: () => boolean };
+  const document = "{\n  \"format\": \"lumenbox-template/1\",\n  \"profile\": {\"name\": \"Ada\"}\n}";
+  let validations = 0;
+  const el = (tag: string, cls = "", text = "") => {
+    const node = fakeEl(tag, cls, text) as NameInput;
+    node.reportValidity = () => { validations += 1; return false; };
+    return node;
+  };
+  const all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
+  const inputOf = (root: Fake) => all(root).find(node => (node as NameInput).id === "template-import-name") as NameInput;
+  const buttonOf = (root: Fake) => all(root).find(node => node.cls === "act-primary") as NameInput;
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const errors: string[] = [], created: string[] = [];
+  const member = { boxId: "sandbox" };
+  const makeBlock = (
+    shelf: { shared: unknown; incoming: unknown; importName: string | null },
+    respond: (count: number) => Promise<unknown>
+  ) => pageFunction("importBlock", {
+    el, shelf, member, t: (key: string) => key, clip: (text: string) => text,
+    templateHolds: () => "", memberTargetReady: () => true,
+    postJson: (path: string, body: unknown) => {
+      posts.push({ path, body: JSON.parse(JSON.stringify(body)) as Record<string, unknown> });
+      return respond(posts.length);
+    },
+    shelfMade: (rows: { name: string }[]) => { created.push(rows[0]!.name); },
+    failed: (error: Error) => { errors.push(error.message); },
+  }) as () => Fake;
+  const incoming = (name: string, document: string) => ({ name, document, description: "", skills: [], routines: [], connectors: [] });
+  const state = { shared: null, incoming: incoming("Ada", document), importName: null as string | null };
+  const block = makeBlock(state, count => count === 1
+    ? Promise.reject(new Error("Ada already exists here; pass another name"))
+    : Promise.resolve({ id: "copy", name: "Ada copy", waiting: [] }));
+  let panel = block(), name = inputOf(panel), go = buttonOf(panel);
+  assert.equal(name.value, "Ada");
+  assert.equal(name.required, true);
+  name.value = "   "; name.press!(); go.press!();
+  assert.equal(posts.length, 0, "whitespace is not sent as an import name");
+  assert.equal(name.value, "");
+  assert.equal(validations, 1);
+  go.press!();
+  assert.equal(posts.length, 0, "an empty name is not sent");
+  assert.equal(validations, 2);
+  name.value = "Ada"; name.press!(); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[0], { path: "/api/templates/import", body: { template: document, boxId: "sandbox", name: "Ada" } });
+  assert.deepEqual(errors, ["Ada already exists here; pass another name"]);
+  assert.equal(go.disabled, false, "the failed import can be retried");
+
+  panel = block(); name = inputOf(panel); go = buttonOf(panel);
+  assert.equal(name.value, "Ada", "the editable name survives a redraw after the conflict");
+  name.value = "Ada copy"; name.press!(); go.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[1], { path: "/api/templates/import", body: { template: document, boxId: "sandbox", name: "Ada copy" } });
+  assert.deepEqual(created, ["Ada copy"]);
+  assert.equal(state.incoming, null);
+  assert.equal(state.importName, null);
+
+  const otherDocument = "{\"template\":\"unchanged\"}";
+  const otherState = { shared: null, incoming: incoming("Vera", otherDocument), importName: null as string | null };
+  const otherPostsStart = posts.length;
+  const otherBlock = makeBlock(otherState, () => Promise.resolve({ id: "vera", name: "Vera", waiting: [] }));
+  panel = otherBlock(); name = inputOf(panel); go = buttonOf(panel);
+  go.press!(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(posts[otherPostsStart], { path: "/api/templates/import", body: { template: otherDocument, boxId: "sandbox", name: "Vera" } }, "a non-conflicting import still uses the previewed name and document");
+});
+
 test("the plus opens on the three ways to make an agent; each way is its own page, and a shared link arrives at Import", () => {
   const made: string[] = [], inner = fakeEl("div"), title = fakeEl("h2");
   const member = { id: "", creating: true, way: "", boxId: "box", paused: {}, allTools: [], open: "" };
@@ -1590,9 +2026,368 @@ test("a managed row says its state, where it came from and when it next acts, an
   assert.equal(manageNote({ state: "running", source: "" }), "Running", "a code the page has words for is said in them");
 });
 
-test("a file is shown in place as a picture or as text, and one that cannot be shown says so", () => {
+test("sandbox file links open in the current conversation's Files pane with rendered Markdown, raw view, and downloads", async () => {
+  type FakeNode = {
+    tag: string; cls: string; text: string; kids: FakeNode[]; events: Record<string, () => void>;
+    href?: string; src?: string; alt?: string; target?: string; rel?: string; download?: string; textContent?: string; innerHTML?: string;
+    appendChild(child: FakeNode): void; addEventListener(event: string, run: () => void): void; setAttribute(name: string, value: string): void;
+    querySelectorAll(selector: string): { getAttribute(name: string): string | null; setAttribute?(name: string, value: string): void; target?: string; rel?: string }[];
+  };
+  const previewLink = { href: "https://example.test/preview", target: "", rel: "", getAttribute(name: string) { return name === "href" ? this.href : null; } };
+  const previewImage = (src: string) => ({
+    src,
+    getAttribute(name: string) { return name === "src" ? this.src : null; },
+    setAttribute(name: string, value: string) { if (name === "src") this.src = value; },
+  });
+  const previewImages = [previewImage("../images/cover-47.png"), previewImage("https://example.test/remote-47.png")];
+  const el = (tag: string, cls = "", text = ""): FakeNode => {
+    const node: FakeNode = {
+      tag, cls, text, kids: [], events: {},
+      appendChild(child) { this.kids.push(child); },
+      addEventListener(event, run) { this.events[event] = run; },
+      setAttribute() {},
+      querySelectorAll(selector) {
+        if (cls !== "report") return [];
+        if (selector === "a[href]") return [previewLink];
+        return selector === "img[src]" ? previewImages : [];
+      },
+    };
+    return node;
+  };
+  type Listing = { root: string; path: string; entries: { name: string; type: string; size?: number }[] };
+  const makeHarness = () => {
+    const objectUrls: { href: string; blob: Blob }[] = [], revokedUrls: string[] = [], timers: { run: () => void; delay: number }[] = [];
+    class PreviewURL extends URL {
+      static override createObjectURL(blob: Parameters<typeof URL.createObjectURL>[0]) {
+        const href = "blob:preview-" + (objectUrls.length + 1); objectUrls.push({ href, blob: blob as Blob }); return href;
+      }
+      static override revokeObjectURL(href: string) { revokedUrls.push(href); }
+    }
+    const screen2 = {
+      open: false, tab: "desktop", box: "", dir: "", root: "", entries: [] as Listing["entries"], error: "", errorCode: "",
+      filesRequest: 0, preview: "", previewRequest: 0, previewRaw: false, previewLoading: false, previewError: "", previewFailure: "", previewReady: false, previewTruncated: false,
+      previewObjectUrl: "", previewObjectUrlUsed: false, text: null as string | null,
+    };
+    const chat = { agentId: "ada" }, boxes = { own: "box-a", list: [{ id: "box-a" }, { id: "box-b" }] };
+    const next = { agents: { ada: { boxId: "box-a" }, bea: { boxId: "box-b" } } };
+    const listings: { url: string; resolve: (result: Listing) => void; reject: (error: Error) => void }[] = [];
+    const contents: { url: string; resolve: (result: { ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }) => void }[] = [];
+    const globals = {
+      screen2, chat, boxes, next,
+      URL: PreviewURL,
+      boxById: (id: string) => boxes.list.find(box => box.id === id),
+      getJson: (url: string) => new Promise<Listing>((resolve, reject) => listings.push({ url, resolve, reject })),
+      fetch: (url: string) => new Promise<{ ok: boolean; status?: number; text: () => Promise<string>; blob?: () => Promise<unknown> }>(resolve => contents.push({ url, resolve })),
+      markdown: markdownit(MARKDOWN_OPTIONS), el, t: (key: string) => key, bytes: (size: number) => size + " B",
+      setTimeout: (run: () => void, delay: number) => { timers.push({ run, delay }); return timers.length; },
+      renderScreen() {},
+    };
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const ui = {
+      loadFiles: functions.loadFiles!,
+      openSandboxFile: functions.openSandboxFile!,
+      selectScreenFile: functions.selectScreenFile!,
+      previewKind: functions.previewKind!,
+      previewBlock: functions.previewBlock!,
+      filesBlock: functions.filesBlock!,
+      fileTypeKind: functions.fileTypeKind!,
+    };
+    return { screen2, chat, boxes, listings, contents, objectUrls, revokedUrls, timers, ui };
+  };
+  const find = (node: FakeNode, predicate: (candidate: FakeNode) => boolean): FakeNode | undefined => predicate(node) ? node : node.kids.map(child => find(child, predicate)).find(Boolean);
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  const failPreview = async (code: string, status: number) => {
+    const page = makeHarness();
+    page.ui.openSandboxFile("/work/reports/failure-47.md");
+    page.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "failure-47.md", type: "file" }] });
+    await settle();
+    const loading = page.ui.previewBlock() as FakeNode;
+    assert.equal(loading.kids.some(item => item.cls === "acts"), false, "preview actions stay hidden until the file is readable");
+    page.contents[0]!.resolve({ ok: false, status, text: async () => JSON.stringify({ code, error: "/fs/download: invented path does not exist. The box hit an internal error mid-request, so the effect is unknown." }) });
+    await settle();
+    return { page, shown: page.ui.previewBlock() as FakeNode };
+  };
+  const fileListPage = makeHarness();
+  fileListPage.screen2.box = "box-a"; fileListPage.screen2.dir = "/work"; fileListPage.screen2.root = "/work";
+  fileListPage.screen2.entries = [
+    { name: "folder-47", type: "directory" },
+    { name: "note-47.md", type: "file", size: 47 },
+    { name: "readme-47.txt", type: "file", size: 48 },
+    { name: "image-47.png", type: "file", size: 48 },
+    { name: "manual-47.pdf", type: "file", size: 49 },
+  ];
+  const fileListView = fileListPage.ui.filesBlock() as FakeNode, fileListText = JSON.stringify(fileListView);
+  for (const kind of ["directory", "markdown", "text", "image", "pdf"]) {
+    assert.match(fileListText, new RegExp("file-type-icon--" + kind), "sandbox Files draws the " + kind + " icon");
+  }
+  assert.deepEqual([
+    fileListPage.ui.fileTypeKind("guide-47.md", "file"),
+    fileListPage.ui.fileTypeKind("readme-47.txt", "file"),
+    fileListPage.ui.fileTypeKind("source-47.ts", "file"),
+    fileListPage.ui.fileTypeKind("unknown-47.bin", "file"),
+    fileListPage.ui.fileTypeKind("folder-47", "directory"),
+  ], ["markdown", "text", "code", "generic", "directory"]);
+  const folderRow = find(fileListView, item => item.tag === "button" && item.kids.some(child => child.text === "folder-47/"))!;
+  folderRow.events.click!();
+  assert.equal(fileListPage.listings[0]!.url, "/api/files?boxId=box-a&dir=%2Fwork%2Ffolder-47", "folder icon leaves directory navigation intact");
+  const noteRow = find(fileListView, item => item.tag === "button" && item.kids.some(child => child.text === "note-47.md"))!;
+  noteRow.events.click!();
+  assert.equal(fileListPage.screen2.preview, "/work/note-47.md", "file icon leaves selection intact");
+  const page = makeHarness(), content = "## Invented result 47\n\n**Ready**\n\n[External documentation](https://example.test/preview)\n\n![Sibling image](../images/cover-47.png)\n\n![Remote image](https://example.test/remote-47.png)\n\n<img src=x onerror=alert(1)>";
+  assert.equal(page.ui.previewKind("notes-47.md"), "markdown");
+  assert.equal(page.ui.previewKind("notes-47.markdown"), "markdown");
+  assert.equal(page.ui.openSandboxFile("relative/notes-47.md"), false);
+  assert.equal(page.ui.openSandboxFile("/work/invalid\u0000name.md"), false);
+  page.boxes.own = ""; page.chat.agentId = "unknown";
+  assert.equal(page.ui.openSandboxFile("/work/reports/notes-47.md"), false, "no current conversation Box is not opened");
+  page.boxes.own = "box-a"; page.chat.agentId = "ada";
+  assert.equal(page.ui.openSandboxFile("/work/reports/notes-47.md"), true);
+  assert.deepEqual([page.screen2.open, page.screen2.tab, page.screen2.box, page.screen2.dir], [true, "files", "box-a", "/work/reports"]);
+  assert.equal(page.listings[0]!.url, "/api/files?boxId=box-a&dir=%2Fwork%2Freports");
+  page.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "notes-47.md", type: "file" }] });
+  await settle();
+  page.screen2.text = content;
+  let shown = page.ui.previewBlock() as FakeNode;
+  let rendered = find(shown, item => item.cls === "report")!;
+  assert.match(rendered.innerHTML!, /<h2>Invented result 47<\/h2>/);
+  assert.match(rendered.innerHTML!, /<a href="https:\/\/example\.test\/preview">External documentation<\/a>/);
+  assert.match(rendered.innerHTML!, /<img src="\.\.\/images\/cover-47\.png" alt="Sibling image">/);
+  assert.match(rendered.innerHTML!, /&lt;img src=x/);
+  assert.doesNotMatch(rendered.innerHTML!, /<img src=x/);
+  assert.equal(previewLink.target, "_blank", "an external Markdown link leaves the current preview and composer open");
+  assert.equal(previewLink.rel, "noopener noreferrer");
+  assert.equal(previewImages[0]!.src, "/api/file?boxId=box-a&path=%2Fwork%2Fimages%2Fcover-47.png", "a sibling image resolves from the Markdown file's directory via the current Box");
+  assert.equal(previewImages[1]!.src, "https://example.test/remote-47.png", "external image URLs remain external");
+  let acts = shown.kids[1]!;
+  assert.equal(acts.kids[0]!.text, "ui.next.screen.showRaw");
+  assert.equal(acts.kids[1]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=0");
+  assert.equal(acts.kids[2]!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fnotes-47.md&download=1");
+  acts.kids[0]!.events.click!();
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.equal(shown.kids[1]!.kids[0]!.text, "ui.next.screen.showRendered");
+  assert.equal(find(shown, item => item.tag === "pre")!.textContent, content);
+  shown.kids[1]!.kids[0]!.events.click!();
+  assert.ok(find(page.ui.previewBlock() as FakeNode, item => item.cls === "report"), "Markdown returns to rendered view");
+  const missingPreview = await failPreview("file-not-found", 404);
+  assert.equal(missingPreview.page.screen2.previewFailure, "file-not-found");
+  assert.equal(find(missingPreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileNotFound");
+  assert.equal(find(missingPreview.shown, item => item.tag === "a" || item.cls === "acts"), undefined, "missing files have no Open, Download, or raw-view action");
+  assert.equal(find(missingPreview.shown, item => item.text === "ui.next.screen.retryFile"), undefined, "a missing file offers Back rather than a futile retry");
+  assert.doesNotMatch(JSON.stringify(missingPreview.shown), /\/fs\/download|effect is unknown/);
+  const deniedPreview = await failPreview("file-access-denied", 403);
+  assert.equal(deniedPreview.page.screen2.previewFailure, "file-access-denied");
+  assert.equal(find(deniedPreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileAccessDenied");
+  assert.ok(find(deniedPreview.shown, item => item.text === "ui.next.screen.retryFile"), "access can be retried after permission is restored");
+  const offlinePreview = await failPreview("file-unavailable", 503);
+  assert.equal(offlinePreview.page.screen2.previewFailure, "file-unavailable");
+  assert.equal(find(offlinePreview.shown, item => item.cls === "why")!.text, "ui.next.screen.fileUnavailable");
+  assert.ok(find(offlinePreview.shown, item => item.text === "ui.next.screen.retryFile"), "an unavailable Box can be retried");
+  const oldBox = makeHarness();
+  oldBox.ui.openSandboxFile("/work/reports/notes-47.md");
+  oldBox.listings[0]!.reject(Object.assign(new Error("Update the sandbox to browse subfolders in its work folder."), {
+    status: 503, data: { code: "work-browsing-needs-update", root: "/work" },
+  }));
+  await settle();
+  const oldBoxError = oldBox.ui.filesBlock() as FakeNode;
+  assert.equal(find(oldBoxError, item => item.tag === "p" && item.text !== "ui.next.screen.filesNote")?.text, "Update the sandbox to browse subfolders in its work folder.");
+  assert.equal(find(oldBoxError, item => item.text === "ui.next.screen.fileUnavailable"), undefined, "an explicit version requirement is not an offline Box");
+  const traverseOnly = makeHarness();
+  traverseOnly.ui.openSandboxFile("/work/private-47/report-47.txt");
+  traverseOnly.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  traverseOnly.ui.filesBlock();
+  assert.equal(traverseOnly.contents.length, 1, "a denied parent listing does not prevent reading a reachable artifact");
+  assert.equal(traverseOnly.contents[0]!.url, "/api/file?boxId=box-a&path=%2Fwork%2Fprivate-47%2Freport-47.txt");
+  traverseOnly.contents[0]!.resolve({ ok: true, text: async () => "Readable through execute-only parent" });
+  await settle();
+  let traverseView = traverseOnly.ui.filesBlock() as FakeNode;
+  assert.equal(find(traverseView, item => item.tag === "pre")?.textContent, "Readable through execute-only parent");
+  find(traverseView, item => item.tag === "button" && item.text.includes("report-47.txt"))!.events.click!();
+  traverseView = traverseOnly.ui.filesBlock() as FakeNode;
+  assert.equal(find(traverseView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back retains the listing error");
+  assert.ok(find(traverseView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back exposes Up to a readable parent");
+  const readablePdf = makeHarness();
+  readablePdf.ui.openSandboxFile("/work/private-47/readable-47.pdf");
+  readablePdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  let readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
+  assert.equal(readablePdf.contents.length, 1, "a PDF behind a non-listable parent is read before actions are offered");
+  assert.equal(find(readablePdfView, item => item.cls === "acts"), undefined, "a traversable PDF has no actions while its read is pending");
+  readablePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["%PDF-1.4"], { type: "application/pdf" }) });
+  await settle();
+  readablePdfView = readablePdf.ui.filesBlock() as FakeNode;
+  const readablePdfActions = find(readablePdfView, item => item.cls === "acts")!.kids;
+  const pdfOpen = readablePdfActions[0]!, pdfDownload = readablePdfActions[1]!;
+  assert.match(pdfOpen.href!, /^blob:/, "the readable PDF Open action reuses the checked bytes");
+  assert.equal(pdfDownload.href, pdfOpen.href, "Open and Download use the same checked bytes");
+  assert.equal(pdfDownload.download, "readable-47.pdf", "the blob download retains the filename");
+  assert.deepEqual(readablePdf.objectUrls.map(item => item.blob.type), ["application/pdf"], "the blob preserves the response MIME type");
+  assert.equal(readablePdf.contents.length, 1, "creating actions does not fetch the PDF a second time");
+  assert.equal(pdfOpen.target, "_blank");
+  assert.equal(pdfOpen.rel, "noopener");
+  pdfOpen.events.click!();
+  readablePdf.ui.selectScreenFile("");
+  assert.equal(readablePdf.revokedUrls.length, 0, "navigation gives an opened PDF time to finish loading");
+  assert.equal(readablePdf.timers[0]!.delay, 60000);
+  readablePdf.timers[0]!.run();
+  assert.deepEqual(readablePdf.revokedUrls, [pdfOpen.href]);
+  const deniedPdf = makeHarness();
+  deniedPdf.ui.openSandboxFile("/work/private-47/denied-47.pdf");
+  deniedPdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  let deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(deniedPdf.contents.length, 1, "the PDF read is checked even when its parent cannot be listed");
+  assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "an unreadable PDF has no actions while its read is pending");
+  deniedPdf.contents[0]!.resolve({ ok: false, status: 403, text: async () => JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+  await settle();
+  deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(deniedPdf.screen2.previewFailure, "file-access-denied");
+  assert.equal(find(deniedPdfView, item => item.cls === "acts"), undefined, "a denied PDF has no Open or Download action");
+  assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied");
+  assert.ok(find(deniedPdfView, item => item.text === "ui.next.screen.retryFile"), "a denied PDF can be retried after permission is restored");
+  assert.equal(deniedPdf.objectUrls.length, 0, "a denied response creates no blob URL");
+  find(deniedPdfView, item => item.tag === "button" && item.text === "ui.next.screen.retryFile")!.events.click!();
+  deniedPdf.ui.previewBlock();
+  assert.equal(deniedPdf.contents.length, 2, "Retry performs a fresh readable-file check");
+  deniedPdf.contents[1]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["restored"], { type: "application/pdf" }) });
+  await settle();
+  deniedPdfView = deniedPdf.ui.previewBlock() as FakeNode;
+  assert.equal(deniedPdf.objectUrls.length, 1, "the restored PDF receives a usable blob URL");
+  assert.equal(find(deniedPdfView, item => item.tag === "a" && item.target === "_blank")?.href, deniedPdf.objectUrls[0]!.href);
+  find(deniedPdfView, item => item.tag === "button" && item.text.includes("denied-47.pdf"))!.events.click!();
+  deniedPdfView = deniedPdf.ui.filesBlock() as FakeNode;
+  assert.equal(find(deniedPdfView, item => item.text === "ui.next.screen.fileAccessDenied")?.text, "ui.next.screen.fileAccessDenied", "Back restores the parent listing error");
+  assert.ok(find(deniedPdfView, item => item.tag === "button" && item.text === "‹ /private-47"), "Back retains Up recovery for the denied parent listing");
+  assert.equal(deniedPdf.objectUrls.length, 1, "only the successful retry created a blob URL");
+  assert.deepEqual(deniedPdf.revokedUrls, [deniedPdf.objectUrls[0]!.href], "Back revokes an unused URL immediately");
+  const stalePdf = makeHarness();
+  stalePdf.ui.openSandboxFile("/work/private-47/stale-47.pdf");
+  stalePdf.listings[0]!.reject(Object.assign(new Error("permission denied"), {
+    status: 403, data: { code: "file-access-denied", root: "/work" },
+  }));
+  await settle();
+  stalePdf.ui.filesBlock();
+  stalePdf.ui.selectScreenFile("/work/private-47/current-47.pdf");
+  stalePdf.ui.previewBlock();
+  stalePdf.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["stale"], { type: "application/pdf" }) });
+  await settle();
+  assert.equal(stalePdf.screen2.preview, "/work/private-47/current-47.pdf");
+  assert.equal(stalePdf.screen2.previewReady, false, "a stale PDF response cannot ready the new selection");
+  assert.equal(stalePdf.objectUrls.length, 0, "a stale PDF response creates no object URL");
+  stalePdf.contents[1]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["current"], { type: "application/pdf" }) });
+  await settle();
+  const currentPdfView = stalePdf.ui.previewBlock() as FakeNode;
+  assert.equal(stalePdf.objectUrls.length, 1);
+  assert.equal(find(currentPdfView, item => item.tag === "a" && item.target === "_blank")?.href, stalePdf.objectUrls[0]!.href);
+  page.ui.selectScreenFile("/work/reports/photo-47.png");
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.equal(find(shown, item => item.tag === "img")!.src, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Fphoto-47.png");
+  assert.equal(find(shown, item => item.cls === "acts"), undefined, "an image is not actionable until it loads");
+  find(shown, item => item.tag === "img")!.events.load!();
+  shown = page.ui.previewBlock() as FakeNode;
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "a readable image keeps its Download action");
+  const decodeFailure = makeHarness(); decodeFailure.screen2.box = "box-a"; decodeFailure.ui.selectScreenFile("/work/reports/photo-47.png");
+  shown = decodeFailure.ui.previewBlock() as FakeNode;
+  find(shown, item => item.tag === "img")!.events.error!();
+  assert.equal(decodeFailure.contents.length, 1, "an image decode error verifies whether the file bytes were readable");
+  decodeFailure.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => ({}) });
+  await settle();
+  shown = decodeFailure.ui.previewBlock() as FakeNode;
+  assert.equal(decodeFailure.screen2.previewFailure, "file-render-failed");
+  assert.equal(find(shown, item => item.text === "ui.next.screen.imagePreviewFailed")?.text, "ui.next.screen.imagePreviewFailed");
+  assert.ok(!!find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=1")), "readable image bytes remain downloadable if decoding fails");
+  assert.equal(find(shown, item => item.tag === "a" && !!item.href && item.href.endsWith("&download=0")), undefined, "an undecodable image has no Open action");
+  const unreadableImage = async (code: string, status: number) => {
+    const image = makeHarness(); image.screen2.box = "box-a"; image.ui.selectScreenFile("/work/reports/photo-47.png");
+    const view = image.ui.previewBlock() as FakeNode; find(view, item => item.tag === "img")!.events.error!();
+    image.contents[0]!.resolve({ ok: false, status, text: async () => JSON.stringify({ code, error: "file read refused" }) });
+    await settle();
+    return { image, shown: image.ui.previewBlock() as FakeNode };
+  };
+  for (const [code, status] of [["file-not-found", 404], ["file-access-denied", 403]] as const) {
+    const unreadable = await unreadableImage(code, status);
+    assert.equal(unreadable.image.screen2.previewFailure, code);
+    assert.equal(find(unreadable.shown, item => item.tag === "a" || item.cls === "acts"), undefined, code + " image has no Download or Open action");
+  }
+  const tooLarge = makeHarness(); tooLarge.screen2.box = "box-a"; tooLarge.ui.selectScreenFile("/work/reports/large-47.md");
+  tooLarge.ui.previewBlock();
+  tooLarge.contents[0]!.resolve({ ok: false, status: 413, text: async () => JSON.stringify({ code: "file-too-large", error: "Archive or split this file before previewing it." }) });
+  await settle();
+  const tooLargeView = tooLarge.ui.previewBlock() as FakeNode;
+  assert.equal(tooLarge.screen2.previewFailure, "file-too-large");
+  assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.fileTooLarge")?.text, "ui.next.screen.fileTooLarge");
+  assert.equal(find(tooLargeView, item => item.text === "ui.next.screen.retryFile"), undefined, "a fixed size limit is not recoverable by retrying");
+  assert.equal(find(tooLargeView, item => item.cls === "acts"), undefined, "an oversized unreadable preview has no file actions");
+  const binary = makeHarness(); binary.screen2.box = "box-a"; binary.screen2.preview = "/work/reports/archive-47.zip";
+  shown = binary.ui.previewBlock() as FakeNode;
+  assert.equal(binary.contents.length, 1, "normal binary actions wait for a successful read");
+  assert.equal(find(shown, item => item.cls === "acts"), undefined);
+  binary.contents[0]!.resolve({ ok: true, text: async () => "", blob: async () => new Blob(["zip"], { type: "application/zip" }) });
+  await settle();
+  shown = binary.ui.previewBlock() as FakeNode;
+  const binaryActions = find(shown, item => item.cls === "acts")!.kids;
+  assert.match(binaryActions[1]!.href!, /^blob:/, "normal binary downloads reuse the checked bytes");
+  assert.equal(binaryActions[1]!.download, "archive-47.zip");
+  assert.equal(binary.contents.length, 1, "the normal binary file is transferred once");
+
+  const longPreview = makeHarness(), longContent = "invented-47 ".repeat(20001);
+  longPreview.ui.openSandboxFile("/work/reports/long-47.txt");
+  longPreview.listings[0]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "long-47.txt", type: "file" }] });
+  await settle();
+  longPreview.ui.previewBlock();
+  assert.equal(longPreview.contents[0]!.url, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt");
+  longPreview.contents[0]!.resolve({ ok: true, text: async () => longContent });
+  await settle();
+  shown = longPreview.ui.previewBlock() as FakeNode;
+  assert.equal(longPreview.screen2.previewTruncated, true);
+  assert.equal(find(shown, item => item.text === "ui.next.screen.previewTruncated")!.text, "ui.next.screen.previewTruncated");
+  assert.equal(find(shown, item => item.tag === "pre")!.textContent, longContent.slice(0, 200000) + "\n…");
+  assert.equal(shown.kids[1]!.kids.find(item => item.tag === "a" && item.href?.endsWith("&download=1"))!.href, "/api/file?boxId=box-a&path=%2Fwork%2Freports%2Flong-47.txt&download=1");
+
+  const race = makeHarness();
+  race.ui.openSandboxFile("/work/reports/preview-47.md");
+  race.chat.agentId = "bea"; race.ui.loadFiles("/work");
+  race.chat.agentId = "ada"; race.ui.loadFiles("/work");
+  race.listings[0]!.resolve({ root: "/work", path: "/work/stale-47", entries: [{ name: "stale-47.md", type: "file" }] });
+  await settle();
+  assert.equal(race.screen2.dir, "", "a stale response cannot replace the current Box's root directory");
+  assert.equal(race.screen2.entries.length, 0);
+  race.listings[2]!.resolve({ root: "/work", path: "/work", entries: [{ name: "current-47.md", type: "file" }] });
+  await settle();
+  race.listings[1]!.resolve({ root: "/work", path: "/work/stale-box-47", entries: [{ name: "stale-box-47.md", type: "file" }] });
+  await settle();
+  assert.equal(race.screen2.entries.length, 1);
+  assert.equal(race.screen2.entries[0]!.name, "current-47.md", "a response from the previous box is ignored");
+  race.ui.openSandboxFile("/work/reports/preview-47.md");
+  race.listings[3]!.resolve({ root: "/work", path: "/work/reports", entries: [{ name: "preview-47.md", type: "file" }] });
+  await settle();
+  race.ui.previewBlock();
+  assert.equal(race.contents.length, 1);
+  race.chat.agentId = "bea"; race.ui.loadFiles("/work");
+  race.chat.agentId = "ada"; race.ui.loadFiles("/work");
+  race.contents[0]!.resolve({ ok: true, text: async () => "stale preview 47" });
+  await settle();
+  assert.equal(race.screen2.preview, "", "the old selection is cleared across a box change");
+  assert.equal(race.screen2.text, null, "a late preview response cannot populate the same path after switching away and back");
+
+  const denied = makeHarness();
+  denied.ui.openSandboxFile("/outside/private-47.md");
+  denied.listings[0]!.reject(new Error("browse-outside-work"));
+  await settle();
+  const errorView = denied.ui.filesBlock() as FakeNode;
+  assert.match(JSON.stringify(errorView), /browse-outside-work/);
+  assert.equal(denied.contents.length, 0, "a refused parent listing prevents the content request");
+});
+
+test("a file that cannot be previewed says so", () => {
   const previewKind = pageFunction("previewKind", {});
-  assert.deepEqual(["chart.PNG", "notes.md", "data.jsonl", "report.pdf", "archive.tar.gz", "Makefile"].map(name => previewKind(name)), ["image", "text", "text", "other", "other", "text"]);
+  assert.deepEqual(["chart.PNG", "data.jsonl", "report.pdf", "archive.tar.gz", "Makefile"].map(name => previewKind(name)), ["image", "text", "other", "other", "text"]);
 });
 
 test("saving the model sends a key only when one was typed, clears what was emptied, and touches web search only when it changed", () => {
@@ -1653,7 +2448,8 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   const row = (id: string, at: string, extra: Record<string, unknown> = {}) => ({ id, lastAt: at, firstLine: `asked in ${id}`, ...extra });
   const chat = { agentId: "bob", conversation: "main", conversations: [] as { id: string }[], conversationsTotal: 0, topicsFor: "bob", topics: {} as Record<string, { entries?: unknown[] }>,
     topicExtra: [], topicAsked: 0, olderPending: false, focus: "", entries: [] as unknown[] };
-  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {} };
+  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
+    anchorQuery: pageFunction("anchorQuery", { chat, encodeURIComponent }) };
 
   const load = pageFunction("loadConversations", globals);
   chat.conversations = [row("main", "1"), row("t9", "2"), row("t8", "1")]; // t8 came from an older page the person asked for
@@ -1737,7 +2533,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const receiptSaid = pageFunction("receiptSaid", {});
   const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
   const fileRow = pageFunction("fileRow", { ...shared, PREVIEW_KIND: { png: "image" } });
-  const embedInto = pageFunction("embedInto", { ...shared, fileRow });
+  const embedInto = pageFunction("embedInto", { ...shared, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
   const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
   const sayNeed = pageFunction("sayNeed", shared);
   let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
@@ -1768,7 +2564,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual(seen(acting).find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The invoice header."], "what it did not verify is not folded into it");
   assert.ok(!seen(acting).some(kid => kid.cls === "parts"), "no label over each sentence on the card");
   const strip = seen(acting).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
-  assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "download"], ["ui.next.need.check.failed", "said"]], "a picture opens where it stands, a sheet is downloaded, and the check's conclusion closes the row");
+  assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "false"], ["ui.next.need.check.failed", "said"]], "every file opens where it stands, a sheet as well, with its download inside (INV-2740), and the check's conclusion closes the row");
   assert.deepEqual(buttons(acting).map(kid => [kid.text, kid.title]), [["ui.next.need.done", "ui.next.need.title.done(Mia)"],
     ["ui.next.need.reply", "ui.next.need.title.reply"], ["ui.next.act.snooze", "ui.next.need.title.later"]], "Done, Reply, Remind me later: each says in its title what follows; no Skip, which posted a canned message and started a turn (INV-2491)");
   await press(buttons(acting)[1]!);
@@ -1978,15 +2774,57 @@ test("an answered consent is one line saying what, for how long, who and when; p
   assert.deepEqual(card.kids.map(kid => kid.cls), ["", "more", "acts"], "folded, the action and its buttons; the rest one \"Show more\" away");
   for (const key of ["exact", "allowed", "refused", "expired", "withdrawn", "scope.once", "scope.session", "scope.always", "you", "someone", "door.phone", "door.app", "reason"]) for (const locale of ["zh", "en"] as const) assert.ok(MESSAGES[locale][`ui.next.consent.${key}`], `${locale} ${key}`);
 
-  // Answered here, in a chat or by the host: its card leaves the poll, and the conversation is read again to show the line.
-  const reads: string[] = [], chat = { agentId: "ada" }, cards = { approvals: [{ id: "a1", agentId: "ada" }], secrets: [], handovers: [] };
-  let policy = { pending: [{ id: "a1", agentId: "ada" }] as unknown[] };
-  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON,
-    Promise, getJson: (path: string) => Promise.resolve(path === "/api/policy" ? policy : {}) }) as () => void;
-  loadCards(); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads, [], "still waiting: nothing to read again");
-  policy = { pending: [] }; loadCards(); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads, ["thread"]);
+  // A poll that began before another page's save can finish with its old snapshot; the queued poll catches up.
+  const reads: string[] = [], chat = { agentId: "ada" };
+  const firstApproval = { id: "a1", agentId: "ada" }, nextApproval = { id: "a2", agentId: "ada" };
+  const firstSecret = { id: "FAKE_KEY", group: "ask-old" }, nextSecret = { id: "FAKE_KEY", group: "ask-new" };
+  const firstHandover = { id: "h1", agentId: "ada" }, nextHandover = { id: "h2", agentId: "ada" };
+  type Snapshot = { policy: { pending: unknown[] }; secrets: { requests: unknown[] }; handover: { pending: unknown[] } };
+  let snapshot: Snapshot = { policy: { pending: [firstApproval] }, secrets: { requests: [firstSecret] }, handover: { pending: [firstHandover] } };
+  const calls: { path: string; resolve: (value: unknown) => void; value: unknown }[] = [];
+  const cards = { approvals: [] as unknown[], secrets: [] as unknown[], handovers: [] as unknown[] };
+  const loadCards = pageFunction("loadCards", { cards, chat, next: { view: "chat" }, secretListSequence: 0, secretListError: false, cardRefreshInFlight: false, cardRefreshQueued: false,
+    render: () => {}, loadThread: () => reads.push("thread"), loadThisComputer: () => {}, localAvailable: () => false, JSON, Promise,
+    getJson: (path: string) => new Promise(resolve => {
+      const value = path === "/api/policy" ? snapshot.policy : path === "/api/secrets/requests" ? snapshot.secrets : snapshot.handover;
+      calls.push({ path, resolve, value });
+    }) }) as (invalidate?: boolean) => void;
+  const settleBatch = async (start: number) => {
+    const batch = calls.slice(start, start + 3);
+    assert.deepEqual(batch.map(call => call.path), ["/api/secrets/requests", "/api/policy", "/api/handover"]);
+    batch.forEach(call => { call.resolve(call.value); });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+
+  loadCards();
+  await settleBatch(0);
+  assert.deepEqual(cards.approvals.map(row => (row as typeof firstApproval).id), ["a1"]);
+  assert.deepEqual(cards.secrets.map(row => (row as typeof firstSecret).group), ["ask-old"]);
+  assert.deepEqual(cards.handovers.map(row => (row as typeof firstHandover).id), ["h1"]);
+  assert.deepEqual(reads, [], "an unchanged approval is still pending");
+
+  const polls: (() => void)[] = [];
+  const cardsStart = pageFunction("cardsStart", { loadCards, document: { visibilityState: "visible", addEventListener: () => {} }, closeSplitMenus: () => {},
+    setInterval: (tick: () => void, milliseconds: number) => { assert.equal(milliseconds, 5000); polls.push(tick); return 1; } }) as () => void;
+  cardsStart();
+  assert.equal(calls.length, 6, "cardsStart began one poll batch");
+
+  snapshot = { policy: { pending: [nextApproval] }, secrets: { requests: [nextSecret] }, handover: { pending: [nextHandover] } };
+  for (let index = 0; index < 5; index++) polls[0]!();
+  assert.equal(calls.length, 6, "five 5-second ticks do not overlap the slow batch");
+  await settleBatch(3);
+  assert.deepEqual(cards.secrets.map(row => (row as typeof firstSecret).group), ["ask-old"], "the older in-flight snapshot may finish before the next refresh");
+  assert.equal(calls.length, 9, "a queued fresh batch starts after the old snapshot completes");
+
+  for (let index = 0; index < 5; index++) polls[0]!();
+  assert.equal(calls.length, 9, "ticks during the fresh slow batch coalesce too");
+  await settleBatch(6);
+  assert.deepEqual(cards.approvals.map(row => (row as typeof nextApproval).id), ["a2"]);
+  assert.deepEqual(cards.secrets.map(row => (row as typeof nextSecret).group), ["ask-new"]);
+  assert.deepEqual(cards.handovers.map(row => (row as typeof nextHandover).id), ["h2"]);
+  assert.deepEqual(reads, ["thread"], "a settled approval still rereads its conversation");
+  assert.equal(calls.length, 12, "one coalesced poll runs after the second slow batch");
+  await settleBatch(9);
 });
 
 // INV-2379: words said on a card are the person's bubble, quoting the work; a person's own words are never read as markdown.
@@ -1998,8 +2836,11 @@ test("a person's words are their bubble as typed, and words said on a card quote
       querySelectorAll: () => [], appendChild: (kid: Node) => { node.kids.push(kid); }, insertBefore: (kid: Node) => { node.kids.unshift(kid); }, addEventListener: () => {} };
     return node;
   };
-  const draw = pageFunction("bubble", { el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), clip: (text: string) => text,
-    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => el("div", "msg-tools"), doorMark: () => null }) as (entry: unknown, bare?: boolean) => Node;
+  const draw = pageFunction("bubble", {
+    el, messageTime: () => null,
+    t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), clip: (text: string) => text,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => el("div", "msg-tools"), doorMark: () => null,
+  }) as (entry: unknown, bare?: boolean) => Node;
   const typed = draw({ kind: "text", role: "user", text: "**not bold**" }, true);
   assert.deepEqual([typed.cls, typed.text, typed.html], ["msg-me", "**not bold**", undefined], "as typed, never rendered");
   const answered = draw({ kind: "text", role: "user", text: "模板在 templates/ops.md", answers: { task: "t1", title: "你可以创建agent吗", what: "answered" } }, true);
@@ -2012,7 +2853,8 @@ test("a person's words are their bubble as typed, and words said on a card quote
 test("the panel's result is what the agent said, in the order it said it, without the request standing above it", () => {
   const t = (key: string) => key, el = fakeEl, names: Record<string, string> = { ada: "Ada" };
   const resultBlock = pageFunction("resultBlock", { el, t, section: (title: string) => el("section", "", title), agentName: (id: string) => names[id] ?? id, agoText: (at: string) => at,
-    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String }) as (task: unknown) => Fake;
+    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String,
+    deliveredInto: () => ({ files: [], evidence: [] }) }) as (task: unknown) => Fake;
   const ask = "需要你：把你做好的那个 template 贴给我\n发生了什么：我没在工作区找到模板。";
   const task = { id: "t1", assigneeId: "ada", createdAt: "0", ask: { title: "把你做好的那个 template 贴给我" }, report: { at: "4", by: "web:chris", note: "你能够访问我们 local的文件吗" }, history: [
     { at: "0", by: "web:chris", note: "created" }, { at: "1", by: "ada", note: "先看 CreateAgent 的参数。" }, { at: "2", by: "ada", status: "blocked", note: ask },
@@ -2126,21 +2968,37 @@ test("a viewer's composer says they can watch and not act, and takes nothing; no
 test("the work panel's foot says what a person can decide, as buttons that say what they lead to; there is no status to pick (INV-2189)", () => {
   // A status picker (open, doing, blocked, review, done, dropped) was the panel's way to decide, and nobody knew why they would use it.
   const changes: Record<string, unknown>[] = [];
+  let admin = true;
+  const tk = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const roles = { canOperateInstallation: () => admin, canDriveAgents: () => true, settings: { me: { role: "driver", identity: "web:me" } } };
   const stopBlock = pageFunction("stopBlock", {
-    el: fakeEl, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), agentName: () => "Mia", encodeURIComponent, Date,
-    updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf, getJson: () => new Promise(() => {}), postJson: () => Promise.resolve({}),
+    el: fakeEl, t: tk, agentName: () => "Mia", encodeURIComponent, Date, ...roles,
+    updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
+    // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
+    mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"),
   }) as (task: unknown) => Fake;
-  const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main" });
+  const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me" });
   const acts = foot.kids.find(kid => kid.cls === "acts")!;
-  assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["ui.next.act.stop", "act-danger"]]);
+  assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["…", "split-act"]], "stop is not a button of its own");
   assert.equal(foot.kids.find(kid => kid.cls === "why")!.text, "ui.next.panel.footHint(Mia)", "and one line says what each leads to");
   acts.kids[0]!.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ status: "done" }], "the person's word that it is finished");
-  const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
-  assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "ui.next.act.stop"], "put off is offered once, by the request above");
+  const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", requester: "web:me", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
+  assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "…"], "put off is offered once, by the request above");
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
+  // INV-2679: only an admin can stop a record the host opened for itself; the server refuses anyone else.
+  const hostWork = { id: "t5", status: "blocked", assigneeId: "mia", requester: "host", ask: { kind: "do" } };
+  const actsOf = (node: Fake) => node.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text);
+  assert.ok(actsOf(stopBlock(hostWork)).includes("…"), "an admin is offered the stop");
+  admin = false;
+  const member = stopBlock(hostWork);
+  assert.ok(!actsOf(member).includes("…"), "a person who is not an admin is not offered a stop the server refuses");
+  assert.ok(member.kids.some(kid => kid.text === "ui.next.panel.stopAdminOnly"), "and is told who can stop it");
+  assert.ok(actsOf(stopBlock({ ...hostWork, requester: "web:me" })).includes("…"), "their own work they still stop");
+  const others = stopBlock({ ...hostWork, requester: "web:other" });
+  assert.ok(!actsOf(others).includes("…") && others.kids.some(kid => kid.text === "ui.next.stopWork.notYours"), "another person's work is theirs or an admin's to stop, and the panel says so");
 });
 
 test("this computer in the conversation: two chips then +N, a grey one offline; a command card names where, what and which sites, and \"always\" offers the exact text or the host's pattern (INV-2394)", () => {
@@ -2326,7 +3184,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual(onceCard.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.cls), ["act-primary", "act"], "onceOnly shows no split menu");
   // Approvals route to inlineApprovalCards rather than pendingCards (dock).
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
-  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
+  const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretListError: false, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
   assert.deepEqual([inlineApprovalCards({ id: "ada", name: "Ada" }).length, pendingCards({ id: "ada", name: "Ada" }).length], [1, 0]);
   // Dismissing split menus clears both cards.splitOpen and localUi.always and hides menus even if splitOpen was already cleared.
   const localUiState = { always: "ap2" };
@@ -2340,20 +3198,21 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   closeSplitMenus();
   assert.deepEqual([cardsState.splitOpen, localUiState.always, menu.hidden, caretBtn.attrs["aria-expanded"]], ["", "", true, "false"]);
 
-  // 3. Long user message (>8 lines or >500 chars) folds with Read more and preserves open state across redraws.
+  // 3. Long user messages and routine briefs fold with Read more and preserve open state across redraws.
   const chatState = { expandedMsgs: {} as Record<string, boolean> };
   const makeEl = (_tag: string, cls = "", text = "") => {
     const classes = new Set(cls ? cls.split(" ") : []);
     const node = Object.assign(fakeEl(_tag, cls, text), {
       querySelectorAll: () => [],
+      insertBefore(kid: Fake) { node.kids.unshift(kid); },
       classList: { toggle(name: string, force?: boolean) { if (force === undefined ? !classes.has(name) : force) classes.add(name); else classes.delete(name); node.cls = [...classes].join(" "); } },
     });
     Object.defineProperty(node, "textContent", { get: () => node.text, set: (value: string) => { node.text = value; } });
     return node;
   };
   const drawBubble = pageFunction("bubble", {
-    el: makeEl, t, chat: chatState, clip: (text: string) => text,
-    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: () => null,
+    el: makeEl, t, chat: chatState, clip: (text: string) => text, messageTime: () => null,
+    markdown: { render: (text: string) => `<p>${text}</p>` }, openPanel: () => {}, messageTools: () => makeEl("div", "msg-tools"), doorMark: (source: string) => source === "routine" ? makeEl("div", "routine-source") : null,
   }) as (entry: unknown, bare?: boolean) => Fake;
   const longText = Array.from({ length: 10 }, (_, i) => `Line ${i + 1}: handoff context`).join("\n");
   const entry = { kind: "text", role: "user", text: longText, at: "2026-11-30T10:00:00.000Z" };
@@ -2365,6 +3224,31 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual([folded.cls, folded.kids[1]!.text, folded.kids[1]!.attrs["aria-expanded"]], ["msg-me", "ui.next.chat.readLess", "true"]);
   const redrawn = drawBubble(entry, true);
   assert.equal(redrawn.cls, "msg-me", "expanded state survives thread redraw");
+
+  const scheduledText = "[scheduled] Synthetic routine brief: review the fictional queue and draft a daily summary.";
+  const routineEntry = { kind: "text", role: "user", source: "routine", text: scheduledText, at: "2026-11-30T10:01:00.000Z" };
+  const routine = drawBubble(routineEntry, true);
+  const routineSummary = routine.kids.find(kid => kid.cls === "msg-routine-summary")!;
+  const routineBody = routine.kids.find(kid => kid.cls === "msg-body")!;
+  const routineToggle = routine.kids.find(kid => kid.cls === "msg-more")!;
+  assert.equal(routine.cls, "msg-scheduled-hint msg-folded");
+  assert.equal(routine.kids.some(kid => kid.cls === "routine-source"), false, "the scheduled label is its provenance, without a duplicate routine badge");
+  assert.deepEqual([routineSummary.text, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden], ["ui.next.chat.scheduledInstructions", false, true], "scheduled instructions start as a one-line hint with details hidden");
+  assert.equal((routineToggle as Fake & { type?: string }).type, "button", "native button activation keeps the toggle keyboard-accessible");
+  assert.deepEqual([routineToggle.text, routineToggle.attrs["aria-expanded"]], ["ui.next.chat.readMore", "false"]);
+  routineToggle.press!();
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineBody.text, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-scheduled-hint", true, false, scheduledText, "ui.next.chat.readLess", "true"]);
+  routineToggle.press!();
+  assert.deepEqual([routine.cls, (routineSummary as Fake & { hidden?: boolean }).hidden, (routineBody as Fake & { hidden?: boolean }).hidden, routineToggle.text, routineToggle.attrs["aria-expanded"]], ["msg-scheduled-hint msg-folded", false, true, "ui.next.chat.readMore", "false"]);
+
+  const markerText = "[scheduled] Synthetic user note: " + "example ".repeat(70);
+  const markedUser = drawBubble({ kind: "text", role: "user", text: markerText, at: "2026-11-30T10:02:00.000Z" }, true);
+  assert.deepEqual([markedUser.cls, markedUser.kids[0]!.text], ["msg-me msg-folded", markerText], "ordinary user text is not classified by a similar marker");
+  const otherRoutineText = "Synthetic webhook notice: the fictional queue was updated.";
+  const otherRoutine = drawBubble({ kind: "text", role: "user", source: "routine", text: otherRoutineText, at: "2026-11-30T10:03:00.000Z" }, true);
+  assert.deepEqual([otherRoutine.cls, otherRoutine.text], ["msg-me", otherRoutineText], "non-scheduled routine messages remain unchanged");
+  const taskResult = drawBubble({ kind: "text", role: "assistant", source: "routine", text: "Synthetic result: the example routine completed." }, true) as Fake & { innerHTML?: string };
+  assert.deepEqual([taskResult.cls, taskResult.innerHTML], ["msg", "<p>Synthetic result: the example routine completed.</p>"], "task results remain ordinary assistant messages");
 });
 
 test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks retry, and sidebar previews pending + today counts (INV-2546)", async () => {
@@ -2401,6 +3285,9 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   };
   world.openFocusNeed = pageFunction("openFocusNeed", world);
   world.closeFocusNeed = pageFunction("closeFocusNeed", world);
+  // The pill lands on the message of the item it shows (INV-2739); with none held for it, it opens the card.
+  const landed: unknown[] = [], anchored: Record<string, unknown> = {};
+  world.pressNeedPill = pageFunction("pressNeedPill", { landingFor: (ref: string) => anchored[ref] ?? null, landOn: (item: unknown) => landed.push(item), openFocusNeed: (id?: string) => (world.openFocusNeed as (id?: string) => void)(id) });
   const renderFocusNeed = pageFunction("renderFocusNeed", world) as (agent: unknown) => boolean;
   world.renderFocusNeed = renderFocusNeed;
   const placeDock = pageFunction("placeDock", world) as (dock: unknown, agent: unknown) => void;
@@ -2431,6 +3318,10 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   needState.focusOpen = true;
   nav.kids[2]!.press!(); // close ×
   assert.deepEqual([needState.focusOpen, needState.replying], [false, ""]);
+  anchored.t2 = { ref: "t2", at: { agentId: "ada", conversation: "main", turn: "turn-2" } }; needState.page.ada = "t2";
+  placeDock(fakeEl("div", "needdock"), { id: "ada", name: "Ada" });
+  pillBar.kids[0]!.press!();
+  assert.deepEqual([landed, needState.focusOpen], [[anchored.t2], false], "the item the pill shows is about a message: it lands there, and no card covers it");
 
   // 3. Inline decision checkpoints: live task matching strikes through settled tasks; partial -> Needs you; all done -> Addressed.
   const opened: string[] = [];
@@ -2472,11 +3363,13 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   const sideBox = makeBox(), sideNeeds = makeBox(), sideList = makeBox(), sideMeta = makeBox();
   const jumped: string[] = [];
   const nowIso = new Date().toISOString();
+  const goToItem = pageFunction("goToItem", { landOn: (item: { ref: string }) => jumped.push(`land:${item.ref}`), inboxPlace: (item: { place?: { view: string } }) => (item.place ? { go: () => jumped.push(`place:${item.place!.view}`) } : null) });
   const renderSideNeeds = pageFunction("renderSideNeeds", {
     el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "",
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
     next: {
       mine: [{ ref: "t1", title: "Approve 0.4.19 release" }],
+      unread: [{ ref: "t9", title: "Close the old thread?", kind: "close-proposal" }], // to read: said beside, never counted (INV-2738)
       rows: [
         { id: "t1", assigneeId: "ada" },
         { id: "t2", assigneeId: "ada", snoozeUntil: "2999-01-01T00:00:00.000Z" },
@@ -2486,12 +3379,20 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
     openChat: (id: string) => jumped.push(`chat:${id}`),
     openFocusNeed: (id: string) => jumped.push(`focus:${id}`),
     navigateView: (v: string) => jumped.push(`nav:${v}`),
+    goToItem,
   }) as () => void;
   renderSideNeeds();
   assert.deepEqual([sideBox.hidden, sideList.kids.length, sideList.kids[0]!.kids[0]!.text], [false, 1, "Approve 0.4.19 release"]);
-  assert.deepEqual(sideMeta.kids.map(k => k.text), ["ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]);
+  assert.deepEqual([(sideNeeds as { textContent?: string }).textContent, sideMeta.kids.map(k => k.text)], ["ui.next.side.needs(1)", ["ui.next.side.toRead(1)", "ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]]);
   sideList.kids[0]!.press!();
-  assert.deepEqual(jumped, ["chat:ada", "focus:t1"]);
+  assert.deepEqual(jumped, ["chat:ada", "focus:t1"], "an item that says neither where its message is nor its place opens its agent and card, as before");
+  // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
+  const sideNext = { mine: [{ ref: "t1", title: "a", at: { agentId: "ada", conversation: "main", turn: "x" } }, { ref: "r", title: "b", place: { view: "auto" } }], rows: [] };
+  (pageFunction("renderSideNeeds", { el: fakeEl, t, putOff: () => false, owedText: () => "", next: sideNext, goToItem,
+    $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
+  jumped.length = 0;
+  for (const kid of sideList.kids) kid.press!();
+  assert.deepEqual(jumped, ["land:t1", "place:auto"]);
 });
 
 test("in-conversation entity pills, structured Review / Diff pane, and local host status + CLI fallback (INV-2547)", () => {
@@ -2542,6 +3443,10 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
     reportBlock: (report: { note?: string; parts?: Array<{ key: string; text: string }> }) => makeEl("div", "parts", report.parts ? report.parts.map(p => p.text).join(" | ") : (report.note || "")),
     openReviewPane: (ref: string) => { screen2.reviewRef = ref; },
     chat: { entries: [] }, next: { rows: [] },
+    deliveredInto: (box: Fake, task: { id: string; deliverables: { name: string }[] }) => {
+      box.appendChild(makeEl("div", "delivered", `${task.id}: ${task.deliverables.map(file => file.name).join(", ")}`));
+      return { files: task.deliverables, evidence: [] };
+    },
   };
   reviewGlobals.extractEntityRefs = extractEntityRefs;
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
@@ -2607,9 +3512,9 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   assert.equal(filled.kids[0]!.kids[0]!.text, "lumenbox#1000");
   assert.equal(filled.kids[1]!.kids[1]!.text, "Delivered review tab | 552 tests pass");
   assert.equal(filled.kids[2]!.text, "ui.next.review.showAll");
-  const deliverableLink = filled.kids[3]!.kids[1]! as Fake & { href?: string };
-  assert.equal(deliverableLink.text, "report.md");
-  assert.equal(deliverableLink.href, "/api/tasks/deliverable?task=t1&id=d1");
+  // The files are the work panel's entries, drawn by the same function (next-delivered-ui.ts, INV-2740), counted per file.
+  const delivered = filled.kids[3]! as Fake, heading = delivered.kids[0]! as Fake & { textContent?: string };
+  assert.deepEqual([heading.textContent, delivered.kids[1]!.text], ["ui.next.review.deliverables(1)", "t1: report.md"]);
 
   // Conversation-wide view (empty reviewRef) shows only applied diffs, excluding error & incomplete edits.
   screen2.reviewRef = "";
@@ -2650,4 +3555,355 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   const folderCard = localCard({ id: "a9", local: { kind: "folder", folder: "/Users/c/repo", target: "README.md" } }, { id: "ada", name: "Ada" });
   const cliHint = folderCard.kids.find(kid => kid.cls === "local-cli-hint");
   assert.ok(cliHint && cliHint.text === "ui.local.cliFallback", "remote folder ask card shows CLI fallback hint");
+});
+
+test("inline parallel worker pills, idle background summary bar, and right-pane Handoff Contract inspector (INV-2604)", async () => {
+  const { NEXT_FORK_JS } = await import("./next-fork-ui.ts");
+  type Fake = {
+    tag: string; cls: string; text: string; kids: Fake[]; attrs: Record<string, string>;
+    readonly childNodes: Fake[];
+    dataset: Record<string, string>; hidden: boolean; open?: boolean; disabled?: boolean;
+    value: string; type?: string; onclick?: (() => void) | null;
+    listeners: Record<string, (() => void)[]>;
+    appendChild(c: Fake): Fake;
+    insertBefore(c: Fake, before: Fake | null): Fake;
+    replaceChild(c: Fake, before: Fake): Fake;
+    replaceChildren(...c: Fake[]): void;
+    setAttribute(k: string, v: string): void;
+    addEventListener(ev: string, fn: () => void): void;
+    focus(): void;
+  };
+  const makeEl = (tag: string, cls = "", text = ""): Fake => {
+    const node: Fake = {
+      tag, cls, text, kids: [], attrs: {}, dataset: {}, hidden: false, value: "", listeners: {},
+      get childNodes() { return node.kids; },
+      appendChild(c) { node.kids.push(c); return c; },
+      insertBefore(c, before) {
+        const index = before ? node.kids.indexOf(before) : -1;
+        if (index < 0) node.kids.push(c); else node.kids.splice(index, 0, c);
+        return c;
+      },
+      replaceChild(c, before) {
+        const index = node.kids.indexOf(before);
+        if (index >= 0) node.kids[index] = c;
+        return before;
+      },
+      replaceChildren(...c) { node.kids.length = 0; node.kids.push(...c); },
+      setAttribute(k, v) { node.attrs[k] = v; },
+      addEventListener(ev, fn) {
+        const list = node.listeners[ev] ?? [];
+        list.push(fn);
+        node.listeners[ev] = list;
+      },
+      focus() {},
+    };
+    return node;
+  };
+  const bgBar = makeEl("div", "bg-work-bar");
+  const composerInput = makeEl("textarea");
+  const posted: { url: string; body: unknown }[] = [];
+  const transcriptUrls: string[] = [];
+  const linkedWorkspaceTargets: { target: Fake; boxId: string }[] = [];
+  const spacedWorkerPath = "/home/box/work/maple folder/" + "weekly report with spaces ".repeat(7) + "maple report.txt";
+  const fakeFold = (summary: string, lines: { head: string; text: string; bad?: boolean }[]) => {
+    const box = makeEl("details", "fold"), list = makeEl("ul");
+    box.appendChild(makeEl("summary", "", summary));
+    lines.forEach(line => {
+      const item = makeEl("li", line.bad ? "bad" : "");
+      item.appendChild(makeEl("b", "", line.head));
+      item.appendChild(makeEl("#text", "", ` ${line.text}`));
+      list.appendChild(item);
+    });
+    box.appendChild(list);
+    return box;
+  };
+  const screen2 = { open: false, tab: "desktop" };
+  type ChatEntry = { kind: string; role?: string; text?: string; turnId?: string; tools?: { name: string; detail?: string; result?: string; turnId?: string; toolUseId?: string }[] };
+  type ChatFork = { id: string; child: string; parent: string; brief: string; title: string; status: string; [key: string]: unknown };
+  const chat: { agentId: string; conversation: string; live: null | { text: string }; entries: ChatEntry[]; forks: ChatFork[] } = {
+    agentId: "ada", conversation: "main", live: null as null | { text: string },
+    entries: [
+      { kind: "tools", tools: [{ name: "Fork", result: "pw-1: resumed the same fork session in the background with your guidance." }] },
+      { kind: "tools", tools: [{ name: "Fork", result: "Started 2 forks in the background. Fork IDs (for steer/cancel): pw-1 (iOS flows), pw-2 (Remaining iOS). Each reports here as a message when it lands." }] },
+      { kind: "text", role: "assistant", text: "I started both workers." },
+      { kind: "text", role: "assistant", text: "Correction received." },
+    ],
+    forks: [
+      {
+        id: "pw-1", child: "fork/main-1", parent: "main", brief: "Fix iOS flows", title: "iOS flows",
+        status: "running", scope: "Verify implemented iOS flows", doNotTouch: ["PR #15"], doneWhen: "Tests pass",
+        forwardedRequest: "Check iOS parity and keep PR #15 untouched.", doing: "Running simulator",
+      },
+      {
+        id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS",
+        status: "waiting", waitingFor: "Approve simulator run", scope: "Implement missing flows",
+      },
+    ],
+  };
+  const sandbox: Record<string, unknown> = {
+    el: makeEl,
+    fold: fakeFold,
+    linkifyWorkspacePaths: (target: Fake, boxId: string) => { linkedWorkspaceTargets.push({ target, boxId }); },
+    $: (id: string) => (id === "bg-work-bar" ? bgBar : id === "composer-text" ? composerInput : null),
+    t: (k: string, vars?: Record<string, unknown>) => (vars ? `${k}(${Object.values(vars).join(",")})` : k),
+    tCount: (k: string, n: number, vars?: Record<string, unknown>) => `${k}:${n}:${vars?.titles ?? ""}`,
+    clip: (s: string, n: number) => s.slice(0, n),
+    chat, next: { view: "chat" }, screen2,
+    watchOnly: () => false,
+    render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
+    chatTarget: () => '["ada","main"]',
+    setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
+    getJson: (url: string) => {
+      transcriptUrls.push(url);
+      return Promise.resolve({
+        entries: [
+          { kind: "tools", tools: [{ name: "read_file", detail: spacedWorkerPath, result: "three labels" }] },
+          { kind: "text", role: "assistant", text: 'Checked 4 screens cleanly.\nHANDOFF: {"status":"done","reason":"Index completed"}' },
+        ],
+        live: { text: "Maple scan in progress", doing: "Reading " + spacedWorkerPath },
+      });
+    },
+    postJson: (url: string, body: unknown) => { posted.push({ url, body }); return Promise.resolve({ ok: true }); },
+  };
+  const { runInNewContext } = await import("node:vm");
+  runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
+  runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
+  const visibleText = sandbox.forkVisibleText as (value: string) => string;
+  assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
+  assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
+  assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}'), "Findings");
+  assert.equal(visibleText('Findings\nHANDOFF: {"status":"unknown"}'), 'Findings\nHANDOFF: {"status":"unknown"}');
+  assert.equal(visibleText('Findings\nHANDOFF: {"status":"done","reason":"Index completed"}\nquoted suffix'), 'Findings\nHANDOFF: {"status":"done","reason":"Index completed"}\nquoted suffix');
+
+  // 1. Inline parallel worker strip renders both chips with status and live activity phrase.
+  const thread = makeEl("div", "thread");
+  const spawnReply = makeEl("div", "msg"); spawnReply.dataset.entry = "2";
+  const correctionReply = makeEl("div", "msg"); correctionReply.dataset.entry = "3";
+  thread.appendChild(spawnReply);
+  thread.appendChild(correctionReply);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(thread);
+  const strip = thread.kids[1]!;
+  assert.equal(strip.dataset.forkStrip, "1");
+  assert.equal(strip.kids.length, 2);
+  assert.equal(strip.kids[0]!.dataset.status, "running");
+  assert.equal(strip.kids[1]!.dataset.status, "waiting");
+  assert.equal(thread.kids[2], correctionReply, "the strip stays below the fork-spawning reply, not the newest reply");
+
+  const fallbackFork = {
+    id: "pw-unanchored", child: "fork/main-unanchored", parent: "main", brief: "Unknown spawn", title: "Unknown spawn", status: "running",
+  };
+  chat.forks = [fallbackFork];
+  chat.entries = [
+    { kind: "tools", tools: [{ name: "Fork", result: "pw-unanchored: resumed the same fork session in the background with your guidance." }] },
+    { kind: "text", role: "assistant", text: "Existing assistant reply." },
+  ];
+  const fallbackThread = makeEl("div", "thread"), fallbackReply = makeEl("div", "msg");
+  fallbackReply.dataset.entry = "1"; fallbackThread.appendChild(fallbackReply);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(fallbackThread);
+  assert.equal(fallbackThread.kids[0]!.dataset.forkStrip, "1", "a steer result that mentions an id does not count as a spawn");
+  assert.equal(fallbackThread.kids[1], fallbackReply);
+  chat.entries.push({ kind: "text", role: "assistant", text: "A later unrelated reply." });
+  const laterThread = makeEl("div", "thread"), earlier = makeEl("div", "msg"), later = makeEl("div", "msg");
+  earlier.dataset.entry = "1"; later.dataset.entry = "2"; laterThread.appendChild(earlier); laterThread.appendChild(later);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(laterThread);
+  assert.equal(laterThread.kids[0]!.dataset.forkStrip, "1", "the fallback stays before the transcript instead of jumping after a new reply");
+  chat.entries = [
+    { kind: "tools", turnId: "later-turn", tools: [{ name: "Fork", turnId: "spawn-turn", result: "Started 1 fork in the background. Fork IDs (for steer/cancel): pw-unanchored (Unknown spawn). Each reports here as a message when it lands." }] },
+    { kind: "text", role: "user", turnId: "later-turn", text: "A later request." },
+    { kind: "text", role: "assistant", turnId: "later-turn", text: "An unrelated response." },
+  ];
+  const unrelatedThread = makeEl("div", "thread"), laterUser = makeEl("div", "msg"), unrelatedReply = makeEl("div", "msg");
+  laterUser.dataset.entry = "1"; unrelatedReply.dataset.entry = "2";
+  unrelatedThread.appendChild(laterUser); unrelatedThread.appendChild(unrelatedReply);
+  (sandbox.renderConversationForkStrip as (n: Fake) => void)(unrelatedThread);
+  assert.equal(unrelatedThread.kids[0]!.dataset.forkStrip, "1", "a missing spawn reply falls back before later turns rather than anchoring to an unrelated reply");
+  assert.equal(unrelatedThread.kids[2], unrelatedReply);
+  chat.forks = [
+    {
+      id: "pw-1", child: "fork/main-1", parent: "main", brief: "Fix iOS flows", title: "iOS flows",
+      status: "running", scope: "Verify implemented iOS flows", doNotTouch: ["PR #15"], doneWhen: "Tests pass",
+      forwardedRequest: "Check iOS parity and keep PR #15 untouched.", doing: "Running simulator",
+    },
+    {
+      id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS",
+      status: "waiting", waitingFor: "Approve simulator run", scope: "Implement missing flows",
+    },
+  ];
+  chat.entries = [
+    { kind: "tools", tools: [{ name: "Fork", result: "pw-1: resumed the same fork session in the background with your guidance." }] },
+    { kind: "tools", tools: [{ name: "Fork", result: "Started 2 forks in the background. Fork IDs (for steer/cancel): pw-1 (iOS flows), pw-2 (Remaining iOS). Each reports here as a message when it lands." }] },
+    { kind: "text", role: "assistant", text: "I started both workers." },
+    { kind: "text", role: "assistant", text: "Correction received." },
+  ];
+
+  // 2. Idle-turn background summary bar shows active runs + waiting pill + ready hint without blocking composer.
+  chat.live = { text: "Parent turn still running" };
+  (sandbox.renderBackgroundForkBar as () => void)();
+  assert.equal(bgBar.hidden, true, "the summary bar waits until the parent turn is idle");
+  chat.live = null;
+  (sandbox.renderBackgroundForkBar as () => void)();
+  assert.equal(bgBar.hidden, false);
+  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-text" && k.text.includes("iOS flows")));
+  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-wait" && k.text.includes("1")));
+  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-hint"));
+
+  // 3. Clicking a chip opens the right-pane inspector with collapsible Handoff Contract + Stop & Guide controls.
+  strip.kids[0]!.listeners.click![0]!();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(screen2.open, true);
+  assert.equal(screen2.tab, "worker");
+  const pane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  const contract = pane.kids.find(k => k.cls === "fork-contract")!;
+  assert.equal(contract.open, true);
+  assert.ok(JSON.stringify(contract).includes("Check iOS parity and keep PR #15 untouched."));
+  assert.ok(JSON.stringify(contract).includes("PR #15"));
+  assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
+  assert.ok(JSON.stringify(pane).includes("read_file"));
+  assert.ok(JSON.stringify(pane).includes(spacedWorkerPath));
+  const toolFold = pane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  const pathCode = toolFold.kids[1]!.kids[0]!.kids[1]!;
+  assert.equal(pathCode.tag, "code");
+  assert.equal(pathCode.text, " " + spacedWorkerPath, "absolute read_file paths remain complete even when their details exceed the prose clip limit");
+  assert.ok(pane.kids.some(k => k.cls === "fork-stream") && JSON.stringify(pane).includes('"cls":"fold"'), "completed tool entries use the collapsible work UI");
+  assert.ok(linkedWorkspaceTargets.some(item => item.boxId === "box-ada"), "tool details are passed through the existing workspace path linkifier");
+  const firstToolFold = pane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  firstToolFold.open = true;
+  firstToolFold.listeners.toggle![0]!();
+  const refreshedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  const refreshedToolFold = refreshedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  assert.equal(refreshedToolFold.open, true, "an open tool fold survives a stream redraw");
+  assert.ok(linkedWorkspaceTargets.some(item => item.target === refreshedToolFold && item.boxId === "box-ada"), "redrawn tool folds are passed through the workspace path linkifier again");
+  assert.ok(JSON.stringify(pane).includes("Maple scan in progress"));
+  assert.ok(JSON.stringify(pane).includes("Reading " + spacedWorkerPath));
+  assert.doesNotMatch(JSON.stringify(pane), /HANDOFF/);
+  assert.ok(transcriptUrls[0]?.includes("sync=1"), "the inspector requests the live transcript snapshot");
+
+  // Guide action prefills main composer without adding a chat input inside the child pane.
+  const guideBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkGuide === "pw-1")!;
+  guideBtn.listeners.click![0]!();
+  assert.match(composerInput.value, /iOS flows/);
+
+  // Stop says first what becomes of what the run found and of the work it served (INV-2741); the second press calls
+  // POST /api/forks/cancel and the run is cancelled.
+  const stopBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkStop === "pw-1")!;
+  contract.open = false;
+  contract.listeners.toggle![0]!();
+  stopBtn.listeners.click![0]!();
+  assert.equal(posted.length, 0, "the first press stops nothing");
+  const asking = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  const words = asking.kids[0]!.kids.find(k => k.dataset.forkStopWords === "pw-1")!.text;
+  assert.match(words, /ui\.next\.stopWork\.fork\.findings\(Ada\)/, "it says what becomes of what the run found");
+  assert.match(words, /ui\.next\.stopWork\.fork\.(work|chat)/, "and of what it was sent out for");
+  assert.match(words, /ui\.next\.stopWork\.fork\.final/, "and that it cannot be resumed");
+  asking.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids.find(k => k.dataset.forkStopConfirm === "pw-1")!.listeners.click![0]!();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.url, "/api/forks/cancel");
+  assert.equal(chat.forks[0]!.status, "cancelled");
+  assert.equal(chat.forks[1]!.status, "waiting", "stopping one worker leaves the sibling's UI state unchanged");
+  const stoppedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  assert.equal(stoppedPane.kids.find(k => k.cls === "fork-contract")!.open, false, "status rerenders preserve the collapsed contract");
+  const stoppedToolFold = stoppedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
+  assert.equal(stoppedToolFold.open, true, "a completed tool fold stays open after Stop rerenders the inspector");
+  assert.ok(linkedWorkspaceTargets.some(item => item.target === stoppedToolFold && item.boxId === "box-ada"), "tool links are restored after Stop rerenders the inspector");
+  const stoppedActs = stoppedPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
+  assert.ok(!stoppedActs?.kids.some(k => k.dataset.forkGuide === "pw-1"), "a stopped fork has no actionable Guide control");
+
+  chat.forks[1]!.status = "done";
+  (sandbox.openForkInspector as (id: string) => void)("pw-2");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const donePane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
+  const doneActs = donePane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
+  assert.ok(!doneActs?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done fork has no actionable Guide control");
+
+  // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
+  (sandbox.handleForkEvent as (ev: unknown) => boolean)({
+    type: "fork_update", agentId: "ada", conversation: "main",
+    fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done" },
+  });
+  assert.equal(bgBar.hidden, true);
+
+  // 5. From the work (INV-2676): its panel lists the runs sent out for it; one opens the inspector on the conversation that
+  // sent it, and the inspector says which work the run is part of and opens that work again.
+  const { NEXT_PANEL_MORE_JS } = await import("./next-panel-more-ui.ts");
+  const went: string[] = [];
+  Object.assign(sandbox, {
+    section: (title: string) => makeEl("section", "", title), agoText: () => "2 min ago", MSG: { "ui.next.fork.step.reported": "said" },
+    showConversation: (agent: string, conversation: string) => went.push(`chat ${agent}/${conversation}`), openPanel: (id: string) => went.push("panel " + id),
+  });
+  (sandbox.next as { rows?: unknown[] }).rows = [];
+  runInNewContext(NEXT_PANEL_MORE_JS, sandbox);
+  const forksBlock = sandbox.forksBlock as (task: unknown) => Fake | null;
+  const sentOut = { id: "pw-9", agentId: "mia", parent: "topic-3", child: "fork/topic-3-1", brief: "Run it", title: "Simulator run", status: "done", lastAt: "2026-12-03T10:00:00Z" };
+  const work = { id: "t7", title: "Ship iOS parity", forks: [
+    { ...sentOut, reason: "All flows pass", steps: [{ event: "fork.reported", at: sentOut.lastAt }] },
+    { ...chat.forks[0]!, agentId: "ada", status: "running", lastAt: sentOut.lastAt, steps: [{ event: "fork.spawned", at: sentOut.lastAt }, { event: "fork.reported", at: sentOut.lastAt }] },
+  ] };
+  assert.equal(forksBlock({ id: "t8", title: "No runs" }), null, "work that sent out no run has no heading over nothing");
+  const listed = forksBlock(work)!;
+  assert.equal(listed.text, "ui.next.panel.forks(2)");
+  assert.deepEqual(listed.kids[0]!.kids.map(row => [row.kids[1]!.kids[0]!.text, row.kids[1]!.kids[1]!.text, row.kids[2]!.text]), [
+    ["Simulator run", "All flows pass · 2 min ago", "ui.next.fork.done"],
+    ["iOS flows", "ui.next.fork.step.reported · 2 min ago", "ui.next.fork.running"],
+  ], "each run: what it is called, what it did last and when, how it stands");
+  listed.kids[0]!.kids[0]!.listeners.click![0]!();
+  assert.deepEqual([went, screen2.tab, chat.forks.length], [["chat mia/topic-3"], "worker", 0], "the run opens beside the conversation that sent it, not over another conversation's runs");
+  const asked = transcriptUrls.length;
+  (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "mia", name: "Mia" });
+  assert.equal(transcriptUrls.length, asked, "nothing is read before that conversation's runs arrive");
+  chat.forks = [{ ...sentOut, taskId: "t7" }];
+  const fromWork = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "mia", name: "Mia" });
+  assert.ok(transcriptUrls.length === asked + 1 && transcriptUrls.at(-1)!.includes(encodeURIComponent("fork/topic-3-1")), "the run's steps are read once it is there");
+  const back = fromWork.kids[0]!.kids.find(kid => kid.dataset.forkWork === "t7")!;
+  assert.equal(back.text, "ui.next.fork.ofWork(Ship iOS parity)", "the inspector says which work the run belongs to");
+  back.listeners.click![0]!();
+  assert.equal(went.at(-1), "panel t7", "and leads back to it");
+});
+
+test("sidebar agents sort by latest message arrival (newest first) with name tie-breaker", () => {
+  const next = {
+    agents: {
+      jian: { id: "jian", name: "Jian", boxId: "b1", facts: { lastActivityAt: "2026-12-04T08:00:00Z" } },
+      mia: { id: "mia", name: "Mia", boxId: "b1", facts: {} },
+      pa: { id: "pa", name: "Personal affairs", boxId: "b1", facts: { lastActivityAt: "2026-12-04T10:30:00Z" } },
+      vic: { id: "vic", name: "Vic", boxId: "b1", facts: { lastActivityAt: "2026-12-04T09:15:00Z" } },
+      alpha: { id: "alpha", name: "Alpha", boxId: "b1" },
+    },
+  };
+  const agentsHere = pageFunction("agentsHere", { next, chat: { box: "b1" } }) as () => { id: string }[];
+  assert.deepEqual(
+    Array.from(agentsHere(), a => a.id),
+    ["pa", "vic", "jian", "alpha", "mia"],
+    "newest lastActivityAt comes first; agents without messages follow in alphabetical order",
+  );
+});
+
+test("fork inspector CSS keeps contract, stream, and read-only footer from shrinking into each other", async () => {
+  const { NEXT_FORK_CSS } = await import("./next-fork-ui.ts");
+  assert.match(NEXT_FORK_CSS, /\.fork-pane-head\s*\{[^}]*flex:\s*none/);
+  assert.match(NEXT_FORK_CSS, /\.fork-contract\s*\{[^}]*flex:\s*none/);
+  assert.match(NEXT_FORK_CSS, /\.fork-stream\s*\{[^}]*flex:\s*1 0 auto/);
+  assert.match(NEXT_FORK_CSS, /\.fork-readonly\s*\{[^}]*flex:\s*none/);
+});
+
+test("sizeChatComposer expands when wrapped placeholder overflows clientHeight", () => {
+  const sizeChatComposer = pageFunction("sizeChatComposer", {}) as (input: { value: string; scrollHeight: number; clientHeight: number; style: { height: string } }) => void;
+  const wrapped = { value: "", scrollHeight: 64, clientHeight: 42, style: { height: "" } };
+  sizeChatComposer(wrapped);
+  assert.equal(wrapped.style.height, "64px");
+  const single = { value: "", scrollHeight: 42, clientHeight: 42, style: { height: "64px" } };
+  sizeChatComposer(single);
+  assert.equal(single.style.height, "");
+});
+
+test("NEXT_PAGE includes unified control tokens and custom select chevron primitives", () => {
+  for (const html of [NEXT_PAGE("en"), NEXT_PAGE("zh")]) {
+    assert.match(html, /--ctrl-sm:\s*30px/);
+    assert.match(html, /--ctrl-md:\s*34px/);
+    assert.match(html, /--ctrl-lg:\s*44px/);
+    assert.match(html, /--ctrl-select-pr:\s*28px/);
+    assert.match(html, /appearance:\s*none/);
+    assert.ok(html.includes(".setting > .acts:has(> label)"));
+    assert.match(html, /\.files \.report \{[^}]*max-height:\s*none/);
+  }
 });

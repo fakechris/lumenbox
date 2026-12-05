@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -10,8 +9,12 @@ import { resolveProvider } from "../host/provider.ts";
 import { resetConfigEnvForTests } from "../config.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("missing model auth refuses before admission; configuring a model allows a real send and reply", async () => {
-  const home = mkdtempSync(join(tmpdir(), "model-readiness-"));
+  const home = tempDir("model-readiness-");
   const vars = ["HOME", "AGENTBOX_HOME", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
     "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_FEDERATION_RULE_ID", "AGENTBOX_MODEL", "AGENTBOX_BASE_URL"];
   const saved = new Map(vars.map(key => [key, process.env[key]]));

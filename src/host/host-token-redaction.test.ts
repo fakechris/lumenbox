@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -18,13 +17,17 @@ import type { BoxClient } from "../box/client.ts";
 import { fakeModelReplying } from "./testing/fake-model.ts";
 import { runTurn } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const TOKEN = "6c1d0e4f9a7b2c3d8e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d";
 
 const reply = (content: unknown[], stop: string) =>
   ({ id: "m", type: "message", role: "assistant", model: "x", content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as unknown as Anthropic.Message;
 
 test("a tool result that prints the host UI token reaches the model and the record with the token named, not shown", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-host-token-"));
+  const root = tempDir("agentbox-host-token-");
   process.env.AGENTBOX_HOME = root;
   process.env.AGENTBOX_UI_TOKEN = TOKEN;
   try {

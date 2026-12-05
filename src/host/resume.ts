@@ -52,6 +52,11 @@ export function turnLedgerPath(): string {
  */
 export const MAX_RESUMES = envNumber("AGENTBOX_MAX_RESUMES", 2);
 
+/** Whether an interrupted turn has been started again as often as it may be. A clean shutdown is not counted against it. */
+export function resumeSpent(turn: { attempt: number; cleanExit?: boolean }): boolean {
+  return turn.cleanExit !== true && turn.attempt >= MAX_RESUMES;
+}
+
 /**
  * The life of every turn, and it is not a queue either.
  *
@@ -76,6 +81,8 @@ interface BeginRecord {
   at: string;
   /** The turn this one is picking up, when it is a resumption. */
   resumeOf?: string;
+  /** Explicit human-response capability carried through recovery; never inferred from transcript history. */
+  personCanAnswer?: true;
   /**
    * The piece of work, as opposed to the attempt at it.
    *
@@ -198,6 +205,7 @@ export interface ResumeMarker {
   id: string;
   attempt: number;
   workId?: string;
+  personCanAnswer?: true;
   continues?: true;
   approval?: { id: string; how: "allowed" | "refused" | "gone" };
 }
@@ -207,6 +215,7 @@ export interface InterruptedTurn {
   audit?: AuditContext;
   taskBinding?: TaskBinding;
   principalId?: string;
+  personCanAnswer?: true;
   causedBy?: string[];
   id: string;
   agentId: string;
@@ -271,6 +280,7 @@ export class TurnLedger {
     resumeOf?: string;
     workId?: string;
     goal?: GoalMarker;
+    personCanAnswer?: boolean;
     attempt?: number;
     conversation?: string;
     model?: string;
@@ -300,6 +310,7 @@ export class TurnLedger {
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
       ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
+      ...(options.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
       attempt: options.attempt ?? 1,
       about: options.about.replace(/\s+/g, " ").trim().slice(0, 200),
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),
@@ -441,8 +452,8 @@ export class TurnLedger {
    */
   /**
    * Ends every open record in one conversation, for the fork ledger's startup sweep
-   * (docs/32 §1): a fork child interrupted by a restart is never resumed, so its record must
-   * not read as an interrupted turn. Returns how many were ended.
+   * (docs/32 §1): a fork child that does not go on after a restart must not read as an
+   * interrupted turn. Returns how many were ended.
    */
   endIn(conversation: string, how: string, now = new Date()): number {
     return this.endWhere(candidate => candidate === conversation, how, now);
@@ -478,6 +489,7 @@ export class TurnLedger {
           ...(record.contextMode !== undefined ? { contextMode: record.contextMode } : {}),
           ...(record.workId !== undefined ? { workId: record.workId } : {}),
           ...(record.goal !== undefined ? { goal: record.goal } : {}),
+          ...(record.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
         });
       } else if (record.event === "selection") {
         const turn = open.get(record.id);
@@ -491,9 +503,10 @@ export class TurnLedger {
         open.delete(record.id);
       }
     }
-    // A fork child's turn is never resumed across a restart: the fork ledger (docs/32) owns
-    // that conversation and settles it `dropped` before this is read. Skipped here as well,
-    // so a ledger that could not write is not a reason to resume a child nobody is joining.
+    // A fork child's turn is not resumed with the others: the fork ledger (docs/32) owns that
+    // conversation, ends the turn of every fork it drops before this is read, and asks for the
+    // ones it keeps by name (fork-recovery.ts, INV-2644). Skipped here, so a ledger that could
+    // not write is not a reason to resume a child nobody is joining.
     return [...open.values()].filter(
       turn => options.includeForks === true || !(turn.conversation ?? "").startsWith(FORK_CONVERSATION_PREFIX)
     );

@@ -2,12 +2,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type InboundMessage } from "./bus.ts";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const msg = (text: string) => ({ text });
 
@@ -24,7 +26,7 @@ test("a batch stops at the item or the byte limit, and a message larger than the
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test("scenario: 1,000 queued notices drain eight at a time, in order, none lost; a person's message mid-backlog goes next", async () => {
-  const root = mkdtempSync(join(tmpdir(), "turn-batch-"));
+  const root = tempDir("turn-batch-");
   try {
     const registry = new AgentRegistry(root);
     const bob = registry.create({ name: "Bob" });

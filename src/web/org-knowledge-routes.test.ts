@@ -5,8 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { versionOf } from "../host/memory-admin.ts";
@@ -17,8 +16,12 @@ import type { Task } from "../host/tasks.ts";
 import { mayEnterBox } from "../box/membership.ts";
 import { orgKnowledgeRoute } from "./org-knowledge-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("admin only; an Admin's promotion waits, names its readers, and a decision makes it live and pinned; review has no switch", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-org-routes-"));
+  const root = tempDir("agentbox-org-routes-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     registry.attachBox({ id: "box-sales", name: "sales", kind: "attached", displayFloor: 10, workDir: "/home/box/work", members: ["p-ann"], createdAt: "2026-11-07T00:00:00.000Z" } as never);

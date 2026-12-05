@@ -27,6 +27,7 @@ import type { FileAccess } from "./deliverables.ts";
 import type { DesktopAccess } from "./desktops.ts";
 import type { DecisionAccess } from "./inbox.ts";
 import type { PushAccess } from "./push.ts";
+import type { LedgerAccess } from "./ledgers.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -95,6 +96,10 @@ export interface ClientApiDeps {
   desktops: DesktopAccess;
   /** How a device asked to be woken (push.ts; the device store keeps it). */
   push: PushAccess;
+  /** The event ledger and routines' runs, as the page reads them (ledgers.ts); absent, those operations answer 404. */
+  ledgers?: LedgerAccess;
+  /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */
+  allowanceSpent?(agentId: string): boolean;
   /** The roster person with this id, now; undefined once they are gone. */
   person(id: string): ClientPerson | undefined;
   installationMode(): "single-machine" | "organisation";

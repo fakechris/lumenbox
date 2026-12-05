@@ -9,14 +9,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import type { MemoryRecord } from "../host/memory.ts";
 import { AgentRegistry } from "./registry.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a box's agents read their own box's shared memory and what predates boxes, and an old every-box record stays in its box", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-shared-box-"));
+  const root = tempDir("agentbox-shared-box-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });
@@ -56,7 +58,7 @@ test("a box's agents read their own box's shared memory and what predates boxes,
 
 // ── a topic inherits the room it opened in (INV-436) ────────────────────────────────
 test("a fresh thread is seeded from the room's recent chatter once, marked as from the room, and never again", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-thread-seed-"));
+  const root = tempDir("agentbox-thread-seed-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });

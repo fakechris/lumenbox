@@ -7,6 +7,10 @@ import assert from "node:assert/strict";
 import { optionLabel } from "./ask-options.ts";
 import { questionOf } from "../web/transcript.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("an option is a label whether it came as a string, an object, or a nest", () => {
   assert.equal(optionLabel("chat first"), "chat first");
   assert.equal(optionLabel({ label: "mcp", description: "direct" }), "mcp");
@@ -31,13 +35,14 @@ test("two questions in a row is the budget; the third is refused", async () => {
   const { join } = await import("node:path");
   const { AgentRegistry } = await import("../agents/registry.ts");
   const { dispatchTool, consecutiveQuestions } = await import("./tools.ts");
-  const root = mkdtempSync(join(tmpdir(), "agentbox-askbudget-"));
+  const root = tempDir("agentbox-askbudget-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });
     const asked: string[] = [];
     const context = {
       agent: ada, registry, bus: {} as never, box: undefined,
+      personCanAnswer: true,
       askUser: async (input: { question: string }) => { asked.push(input.question); return "in the app"; },
     } as unknown as Parameters<typeof dispatchTool>[2];
     const questionTurn = (q: string) => {

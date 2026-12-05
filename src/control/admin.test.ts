@@ -7,16 +7,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { adminRouteOf, handleAdmin, requireOwner } from "./admin.ts";
 import type { BoxAllocator, BoxHandle } from "./allocator.ts";
 import { SqliteControlStore } from "./store.ts";
 import type { Session } from "./gateway.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-admin-"));
+  const dir = tempDir("agentbox-admin-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const tenant = store.upsertTenant({ name: "acme", quota: { monthlyTokens: 5_000 } });
   const alice = store.upsertUser({ username: "alice" });
@@ -252,7 +255,7 @@ test("restarting keeps the volumes, and is audited before it happens", async () 
 });
 
 test("an allocator that cannot restart says so rather than pretending", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-admin-"));
+  const dir = tempDir("agentbox-admin-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   try {
     const tenant = store.upsertTenant({ name: "acme" });

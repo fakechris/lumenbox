@@ -17,7 +17,7 @@ export interface WakeTarget {
   readonly connId: string;
 }
 
-/** Quiet hours: local `HH:MM` in an IANA time zone; nothing wakes a phone from `from` until `until`. */
+/** Quiet hours: local `HH:MM` in an IANA time zone, from `from` until `until`. What they hold back is wake-rules.ts's. */
 export interface QuietHours {
   readonly from: string;
   readonly until: string;
@@ -57,7 +57,8 @@ const BATCH = 100;
  * retried, and the phone is not told.
  */
 export async function sendWakes(
-  gatewayUrl: string, targets: readonly WakeTarget[], seq: number, options: { gone?: (token: string) => void; fetchImpl?: typeof fetch } = {},
+  gatewayUrl: string, targets: readonly WakeTarget[], seq: number,
+  options: { gone?: (token: string) => void; ticket?: (token: string, ticket: PushTicket) => void; fetchImpl?: typeof fetch } = {},
 ): Promise<{ sent: number; gone: string[] }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   let sent = 0;
@@ -76,6 +77,7 @@ export async function sendWakes(
     if (!Array.isArray(tickets)) throw new Error("the push gateway answered without tickets");
     // A ticket per recipient, in the order they were sent.
     tickets.slice(0, batch.length).forEach((ticket, at) => {
+      options.ticket?.(batch[at]!.token, ticket);
       if (ticket.status === "ok") sent += 1;
       else if (ticket.details?.error === "DeviceNotRegistered") { gone.push(batch[at]!.token); options.gone?.(batch[at]!.token); }
     });

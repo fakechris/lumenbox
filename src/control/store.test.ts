@@ -9,14 +9,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SqliteControlStore, keyWarning, resolveEncryptionKey, type UsageRow } from "./store.ts";
 import { StaticAllocator } from "./allocator.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-control-"));
+  const dir = tempDir("agentbox-control-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   return {
     dir,
@@ -212,7 +215,7 @@ test("a stolen database file does not yield tokens", () => {
 });
 
 test("the store survives a restart, and refuses a token for a box that does not exist", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-control-"));
+  const dir = tempDir("agentbox-control-");
   try {
     const first = new SqliteControlStore({ path: join(dir, "control.db") });
     const created = first.upsertTenant({ name: "acme", quota: { boxes: 1 } });
@@ -439,7 +442,7 @@ test("a box and its credentials land together, or neither does", () => {
 
 
 test("settings round-trip: absent, written, overwritten, deleted", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-store-"));
+  const dir = tempDir("agentbox-store-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   try {
     assert.equal(store.getSetting("traceUrl"), undefined, "an unset key is absent, never empty");
@@ -460,7 +463,7 @@ test("settings round-trip: absent, written, overwritten, deleted", () => {
 });
 
 test("the store says where its key came from, and says so when it is beside the database (INV-579)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-control-"));
+  const dir = tempDir("agentbox-control-");
   const previous = process.env.AGENTBOX_CONTROL_KEY;
   delete process.env.AGENTBOX_CONTROL_KEY;
   try {
@@ -500,7 +503,7 @@ test("the store says where its key came from, and says so when it is beside the 
 
 test("a database from before estimated relay rows gains the columns, and its old rows read as measured (INV-814)", async () => {
   const { DatabaseSync } = await import("node:sqlite");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-store-old-"));
+  const dir = tempDir("agentbox-store-old-");
   try {
     const path = join(dir, "control.db");
     // The table as it shipped, with one row in it.
@@ -528,7 +531,7 @@ test("a database from before estimated relay rows gains the columns, and its old
 
 test("a start that died between the two relay column additions still adds the second (INV-814)", async () => {
   const { DatabaseSync } = await import("node:sqlite");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-store-half-"));
+  const dir = tempDir("agentbox-store-half-");
   try {
     const path = join(dir, "control.db");
     const half = new DatabaseSync(path);

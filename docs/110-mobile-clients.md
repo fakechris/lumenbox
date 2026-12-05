@@ -2,7 +2,7 @@
      title: Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push
      family: decision
      status: current
-     updated: 2026-11-28
+     updated: 2026-12-04
 -->
 # Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push
 
@@ -338,6 +338,10 @@ store identity):
 
 ### 5.1 As built (INV-2326)
 
+2026-12-04 (INV-2712): an urgent item — an urgent event, or the stall of a routine whose events are
+urgent — wakes a device inside its quiet hours and past its agent's daily allowance, and its
+notification says `urgent`; an ordinary needs-you keeps to the allowance (docs/118 §6).
+
 The server's half is wired: `PUT/DELETE /api/v1/devices/self/push` (a device credential, `devices:manage`)
 keeps the capability, `connId`, `level` (`needs-you`, `needs-you-and-completions`) and quiet hours
 (`quietFrom`, `quietUntil`, `timeZone`) on the device in `devices.json`; a new item in the person's
@@ -350,6 +354,11 @@ and are not woken (INV-2329). A question from a turn nobody signed in to is the 
 reaches its agent. A device's end, a
 person's removal and a `DeviceNotRegistered` ticket each forget the capability. The decisions are in
 docs/106 §8.1, **Push (INV-2326)**.
+
+Since 1.12 a notification's words carry what the inbox says to act on it (`actions`, `stepUpRequired`,
+the ids to open; INV-2704), so the notification extension draws its buttons from one request; quiet hours
+hold back completions only, and what needs the person arrives with `silent: true` (INV-2705, docs/101
+§2.1); and a device reads why it was or was not woken and can wake itself as a test (INV-2706).
 
 ## 6. Build order before client UI work
 

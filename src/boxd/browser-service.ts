@@ -29,6 +29,7 @@ import { realpathSync, statSync } from "node:fs";
 import { BOX_CDP_HOST, CdpError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
 import { sameEndpointBinding, type BrowserEndpointRegistry, type EndpointBinding } from "./browser-endpoints.ts";
 import { MAX_NODES, MAX_READ_CHARS, READ_SCRIPT, snapshotScript, findScript, MUTATIONS_SCRIPT, STALE_MUTATIONS } from "./browser-snapshot.ts";
+import { ActionabilityError, actionabilityRefusal, assertElementActionable } from "./browser-actionability.ts";
 
 /**
  * The desktop the upgrade check runs on.
@@ -941,34 +942,7 @@ class BrowserPage {
       if (reason !== undefined) throw new IrreversibleActionError(`IRREVERSIBLE: ${reason}`);
     }
 
-    // What is actually on top at that point. A cookie wall or a modal changes none of the
-    // things visibility is tested on — it is not hidden, the element under it still has a
-    // box — so the click dispatches at real coordinates and the overlay receives it, with
-    // nothing anywhere reporting the difference. This is the failure behind every "the
-    // agent kept clicking and nothing happened" on a consent-walled site.
-    //
-    // Main frame only: the box model is in page coordinates while elementFromPoint inside
-    // a frame is in that frame's, and a wrong comparison would refuse valid clicks.
-    if (!ref.includes("@")) {
-      const covered = (await this.session.send("Runtime.callFunctionOn", {
-        objectId,
-        arguments: [{ value: x }, { value: y }],
-        returnByValue: true,
-        functionDeclaration:
-          "function(x, y){ const hit = document.elementFromPoint(x, y);" +
-          " if (!hit || hit === this || this.contains(hit) || hit.contains(this)) return '';" +
-          " const name = hit.tagName.toLowerCase() + (hit.id ? '#' + hit.id : '');" +
-          " return name + ' ' + (hit.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60); }",
-      })) as { result?: { value?: string } };
-      const blocker = covered.result?.value ?? "";
-      if (blocker !== "") {
-        throw new CdpError(
-          `That click would land on "${blocker}" instead — something is covering the ` +
-            `element. Deal with what is on top first (a cookie banner, a modal, a sticky ` +
-            `header), then try again.`
-        );
-      }
-    }
+    await assertElementActionable(this.session, objectId, ref, "click");
 
     this.loaded = false;
     // A real mouse event rather than element.click(), so hover states, focus and handlers
@@ -1181,11 +1155,14 @@ class BrowserPage {
   async hover(ref: string): Promise<void> {
     const objectId = await this.resolve(ref);
     const { x, y } = await this.centreOf(objectId);
+    await assertElementActionable(this.session, objectId, ref, "hover");
     await this.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, buttons: 0 });
   }
 
   async type(ref: string, text: string, replace: boolean, confirmed = false, inputApproval?: SensitiveInputApproval): Promise<void> {
     const objectId = await this.resolve(ref);
+    await this.session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => {});
+    await assertElementActionable(this.session, objectId, ref, "type");
     if (inputApproval !== undefined) {
       const frame = this.frames.find(candidate => candidate.suffix === (ref.match(/@f[0-9a-z]+$/i)?.[0] ?? ""));
       const frameId = [...this.contexts].find(([, contextId]) => contextId === frame?.contextId)?.[0];
@@ -1925,6 +1902,9 @@ export class BrowserService {
     } catch (error) {
       // The irreversible gate runs before dispatch and still goes through host policy.
       if (error instanceof IrreversibleActionError || error instanceof StaleSnapshotError) throw error;
+      if (error instanceof ActionabilityError) {
+        return actionabilityRefusal(await page.report().catch(() => ({ url: "", title: "", snapshot: "" })), error);
+      }
       return {
         url: "", title: "", snapshot: "", outcome: "unknown",
         progress: { executed_count: executed ? 1 : 0, dispatch: executed ? "sent" : "partial", ...(executed ? {} : { failed_at: 0 }) },
@@ -2026,13 +2006,11 @@ export class BrowserService {
       // Closed even when the check failed: a failed upgrade should not also leave a tab
       // behind on somebody's desktop.
       await closeTarget(port, target.id, host);
-      // The tab existed while a popup sweep might have seen it, so it is registered as
-      // already-known rather than left to look new on the next action.
       this.knownTargets.get(display)?.add(target.id);
     }
   }
 
-  /** Drops the connection for a desktop, so the next call attaches afresh. */
+  async sessionCdp(display: number): Promise<CdpSession> { return (await this.pageFor(display)).session; }
   release(display: number): void {
     this.pages.get(display)?.close();
     this.pages.delete(display);

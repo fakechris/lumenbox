@@ -67,7 +67,9 @@ test("the policy gate is asked from the few places that act, and answered from o
   // host/operation-tool.ts asks once for a write operation's whole commit path (INV-1378).
   // host/computer-vision.ts asks for a desktop click the screen reading took for send/pay/delete (INV-1420).
   // host/org-correction-tool.ts asks before an agent retracts or supersedes the organisation's knowledge (INV-1730).
-  const allowed = new Set(["cli.ts", "host/delegated-consent.ts", "host/mcp-face.ts", "host/tools.ts", "host/turn.ts", "host/orchestrator.ts", "web/server.ts", "web/mcp-tools.ts", "host/operation-tool.ts", "host/computer-vision.ts", "host/org-correction-tool.ts"]);
+  // host/routine-check.ts asks before the host runs a routine's own check in its box, as that agent's `bash` (INV-2653):
+  // a script the host starts with no turn around it must pass the gate the agent's own shell would.
+  const allowed = new Set(["host/routine-check.ts", "cli.ts", "host/delegated-consent.ts", "host/mcp-face.ts", "host/tools.ts", "host/turn.ts", "host/orchestrator.ts", "web/server.ts", "web/mcp-tools.ts", "host/operation-tool.ts", "host/computer-vision.ts", "host/org-correction-tool.ts"]);
   const offenders = sources()
     .filter(file => /\.check\(\{\s*kind:/.test(file.text) && !allowed.has(file.path))
     .map(file => file.path);
@@ -371,13 +373,15 @@ test("whether something is this machine is decided in egress/loopback.ts and now
 test("the client API builds documented resources: client-api/ imports no internal route, page or server, and only schema.ts declares a resource (docs/106 §7, INV-2213)", () => {
   // A handler that imported a route's body type, or the server's, would be returning an internal object under a
   // v1 name, and the inside could no longer change without breaking a phone. What it reads comes through
-  // ClientApiDeps (frame.ts), wired in mount.ts; what it answers is declared once, in schema.ts.
+  // ClientApiDeps (frame.ts), wired in mount.ts; what it answers is declared once, in schema.ts — or in a part of it that
+  // schema.ts spreads into its tables (schema-push.ts) and the helpers they share (schema-types.ts): schema.ts is at the size limit.
   const apiFiles = sources().filter(file => file.path.startsWith("web/client-api/"));
   assert.ok(apiFiles.length > 0, "the client API is where this rule says");
   const internal = /from\s+"\.\.\/(?:[^"]*\/)?(?:[\w-]+-routes|[\w-]+-ui|server|app-html|[\w-]+-html)\.ts"/;
   assert.deepEqual(apiFiles.filter(file => internal.test(file.text)).map(file => file.path), [], "client-api/ imports an internal route, page or the server: read it through ClientApiDeps instead");
   const declares = /\btype:\s*"object"/;
-  assert.deepEqual(apiFiles.filter(file => file.path !== "web/client-api/schema.ts" && declares.test(file.text)).map(file => file.path), [], "a resource declared outside schema.ts: declare it there once");
+  const schemaParts = /^web\/client-api\/schema(-[a-z]+)?\.ts$/;
+  assert.deepEqual(apiFiles.filter(file => !schemaParts.test(file.path) && declares.test(file.text)).map(file => file.path), [], "a resource declared outside schema.ts: declare it there once");
   assert.deepEqual(sources().filter(file => !file.path.startsWith("web/client-api/") && /x-extensible-enum/.test(file.text)).map(file => file.path), [], "a second schema of the client API outside client-api/");
 });
 
@@ -497,6 +501,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/memory/team-review/setting": { acts: ["memory.team-review-setting"] },
   "POST /api/memory/team-review": { not: "the prefix team-memory-review-routes.ts matches on" },
   "POST /api/diagnostics/heap-snapshot": { acts: ["diagnostics.heap-snapshot"] },
+  "POST /api/browser-sessions/import": { acts: ["box.browser-session.import"] },
+  "POST /api/browser-sessions/revoke": { acts: ["box.browser-session.revoke"] },
   // Work (INV-2366): disposing of other people's work in bulk, and deciding whether a held reply is sent
   "POST /api/work-management/apply": { acts: ["work.dispose", "work.dispose-result"] },
   "POST /api/work-management/preview": { not: "shows what a disposal would do and holds that for ten minutes; nothing is barred or stopped" },
@@ -641,4 +647,75 @@ test("every Admin route that changes state writes the administration ledger firs
   assert.deepEqual(adminRouteProblems(unwritten, ADMIN_ROUTES), ["POST /api/work-management/apply (web/work-governance-routes.ts): never writes work.dispose"]);
   const quoted = [{ path: "web/server.ts", text: `if (route === "POST /api/new-thing") {\n  const marker = "}"; // }\n  if (refusedRole("admin")) return;\n  thing.change();\n}` }];
   assert.equal(adminRouteProblems(quoted, {}).length, 1, "a brace in a string or a comment does not end the handler");
+});
+
+test("a number, a list or a must in a tool's description is the one the code holds (INV-2656)", async () => {
+  // The model acts on the description; the host on the code. Seven of these had drifted apart: an
+  // action the dispatcher took that the enum never offered, "always give a default" beside a schema
+  // that did not ask for one, "two days" beside a configurable window, "wait with Jobs" beside a host
+  // that sends the result. Each fact below is read from the code and looked for in the words.
+  const { buildTools } = await import("./tools.ts");
+  const { FORK_ACTIONS, runForkTool } = await import("./fork-tool.ts");
+  const { ASYNC_CONTRACT } = await import("./async-contract.ts");
+  const { CLOSE_PROPOSAL_MS, TASK_NUDGES_BEFORE_ARCHIVE } = await import("./tasks.ts");
+  const { MAX_VERIFY_REJECTIONS } = await import("./goal-mode.ts");
+  type Schema = { properties: Record<string, { enum?: string[]; description?: string; items?: { anyOf?: { required?: string[] }[] } }>; required?: string[] };
+  const tool = (name: string) => {
+    const found = buildTools(true, true).find(candidate => candidate.name === name);
+    assert.ok(found, `${name} is offered`);
+    return { description: found.description ?? "", schema: found.input_schema as unknown as Schema };
+  };
+
+  // Fork: every action offered is taken, and one not offered is refused by name.
+  const fork = tool("Fork");
+  assert.deepEqual(fork.schema.properties.action!.enum, [...FORK_ACTIONS]);
+  const context = { conversation: "main", agent: { id: "a" } } as never;
+  for (const action of FORK_ACTIONS) assert.doesNotMatch((await runForkTool({ action }, context)).text, /Unknown Fork action/, `${action} is offered, so it is taken`);
+  assert.match((await runForkTool({ action: "resume" }, context)).text, /Unknown Fork action "resume"\. Use "spawn", "steer", "cancel"\./, "a paused fork is resumed by steer; a second name for it is a second home");
+  assert.deepEqual(fork.schema.properties.briefs!.items!.anyOf![1]!.required, ["scope", "done_when"], "a structured brief says what done is; a string brief is unaffected");
+
+  // Work that outlives the call: both tools carry the one sentence, and neither tells the model to wait for a result that is sent.
+  for (const name of ["Fork", "Delegate"]) assert.ok(tool(name).description.includes(ASYNC_CONTRACT), `${name} says how its result comes back`);
+  assert.doesNotMatch(tool("Delegate").description, /to\s+wait for it/, "the host sends a delegated job's result; Jobs is for looking in");
+
+  // AskUser: the words ask for a default every time, so the schema requires it.
+  assert.deepEqual(tool("AskUser").schema.required, ["question", "default"]);
+
+  // Tasks and Goal: the counts and the window are the constants, and what is exempt is named.
+  const tasks = tool("Tasks").schema.properties;
+  assert.match(tasks.due!.description!, new RegExp(`after ${TASK_NUDGES_BEFORE_ARCHIVE} nudges with no movement an open or doing task is archived`));
+  for (const kept of ["blocked", "review", "waiting_on", "goal"]) assert.match(tasks.due!.description!, new RegExp(`${kept}[^.]* stays open`), `${kept} is never archived by the sweep, and the description says so`);
+  assert.match(tasks.reason!.description!, new RegExp(`${CLOSE_PROPOSAL_MS / 3_600_000} hours to object`));
+  assert.match(tasks.reason!.description!, /except a goal/, "silence does not close a goal");
+  assert.match(tool("Goal").description, new RegExp(`${MAX_VERIFY_REJECTIONS} rejections in a row`));
+});
+test("the image work directory (/home/box/work) is defined in box-paths.ts and never hardcoded in host runtime logic (INV-2723)", () => {
+  // Custom AGENTBOX_WORK_DIR broke DeliverFile and host path helpers whenever runtime code
+  // hardcoded "/home/box/work" instead of reading DOCKER_WORK or workDir(box) from box-paths.ts.
+  // Prompt/template prose rewritten by inBox() and test/eval fixtures are explicitly listed below.
+  const literal = /\/home\/box\/work\b/;
+  assert.ok(literal.test('const p = "/home/box/work/report.md";'), "the pattern catches a hardcoded work dir");
+  const allowed = new Set([
+    "host/box-paths.ts", // canonical DOCKER_WORK definition and inBox() rewriter
+    // Prompt and standing-order templates rewritten at render time by inBox()
+    "host/prompt.ts",
+    "host/prompt-computer.ts",
+    "host/memory.ts",
+    "host/standing.ts",
+    "host/starter-team.ts",
+    // Eval harnesses, fixtures, and scenarios
+    "host/crash-sweep.sweep.ts",
+    "host/golden.ts",
+    "host/journeys.ts",
+    "host/memory-fixtures.ts",
+    "host/scenario.ts",
+    "host/starter-skills.ts",
+    "host/teach-evals.ts",
+    "host/testing/six-identities.ts",
+  ]);
+  const offenders = sources()
+    .filter(file => file.path.startsWith("host/") && !allowed.has(file.path))
+    .filter(file => literal.test(withoutComments(file.text)))
+    .map(file => file.path);
+  assert.deepEqual(offenders, [], "use DOCKER_WORK or workDir(box) from src/host/box-paths.ts instead of hardcoding /home/box/work");
 });

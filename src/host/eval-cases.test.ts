@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AnswerReviewer, guestAnswerReview } from "./answer-review.ts";
 import { evalCasePath, parseEvalCase, readEvalCases, writeEvalCase } from "./eval-cases.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a reply judged bad is kept once as a case with its labels and version, and reads back; a person's Expected survives (INV-1474)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "evals-"));
+  const dir = tempDir("evals-");
   try {
     const c = {
       agent: "Ada", messageId: "msg/1", conversation: "main", at: "2026-11-01T10:00:00.000Z",
@@ -52,7 +55,7 @@ test("the reviewer hands a non-PASS reply to the case keeper with its text, and 
   assert.deepEqual(recorded, []);
   assert.deepEqual(kept.map(c => `${c.messageId} ${c.category}`), ["m1 NON_ANSWER"]);
   assert.equal(kept[0]!.answer, "later", "the keeper gets the text the record only hashes");
-  const dir = mkdtempSync(join(tmpdir(), "evals-"));
+  const dir = tempDir("evals-");
   try {
     assert.ok(existsSync(writeEvalCase(dir, { ...kept[0]!, agent: "Ada", at: "2026-11-01T10:00:00.000Z", request: "how much?", confidence: 0.9, reason: "no figure" })!));
   } finally {

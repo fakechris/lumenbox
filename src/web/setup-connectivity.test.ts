@@ -1,15 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 for (const backend of ["docker", "kubernetes"]) test(`${backend}: an open page is notified when the own box starts externally and when it stops`, { timeout: 15_000 }, async () => {
-  const home = mkdtempSync(join(tmpdir(), "setup-connectivity-"));
+  const home = tempDir("setup-connectivity-");
   let online = false;
   const daemon = createServer((req, res) => {
     res.setHeader("content-type", "application/json");

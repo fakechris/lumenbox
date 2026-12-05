@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { asModelSees, CHANNELS, entryChannel, givesTasks, inboundChannel, inputGuide, unregisteredInjections } from "./model-text.ts";
 import { buildSystemPrompt } from "./prompt.ts";
+import { triggerPrompt } from "./schedule.ts";
 
 test("the table is closed and complete: unique ids, a standing each, and only a person's words give tasks", () => {
   const ids = CHANNELS.map(entry => entry.id);
@@ -35,6 +36,12 @@ test("one place decides a text's channel: person, teammate, host by origin or by
   assert.equal(entryChannel({ role: "user", text: "Audit", at: "", host: true } as never), "host");
   assert.equal(entryChannel({ role: "user", text: "[last round] You have one response left in this turn", at: "" } as never), "host");
   assert.equal(entryChannel({ role: "user", text: "what the person said", at: "" } as never), "person");
+  // A routine's brief has the same standing recorded as queued: were the record to read "host", the run's own
+  // authorisation would move to the classifier's untrusted side the moment the turn wrote it down (INV-2637).
+  const brief = triggerPrompt("Inbox sweep", "/work/skills/inbox-sweep/SKILL.md", "every 10 minutes");
+  assert.equal(inboundChannel({ fromId: "user", text: brief }), "person");
+  assert.equal(entryChannel({ role: "user", text: brief, at: "" } as never), "person");
+  assert.equal(entryChannel({ role: "user", text: brief, at: "", host: true } as never), "host", "a host stamp still decides");
 });
 
 test("a host-origin message is labelled exactly as INV-1571 labelled it", () => {

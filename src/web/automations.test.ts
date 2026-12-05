@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -10,8 +9,12 @@ import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { startWebServer } from "./server.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("new routines stay paused until explicitly turned on, then reach preflight (INV-1969); a hook's secret is an Admin's, its mode a driver's (INV-2352)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-automations-"));
+  const home = tempDir("agentbox-automations-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const files = new Map<string, string>();

@@ -8,16 +8,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ingress, LEDGER_KIND as INGRESS_KIND } from "../channels/ingress.ts";
 import { TurnLedger, LEDGER_KIND as TURNS_KIND } from "./resume.ts";
 import { PolicyGate, LEDGER_KIND as POLICY_KIND } from "./policy.ts";
 import { archivedLines, archivePathFor, archivePaths, archiveSettled } from "./jsonl.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function dir(): { path: string; cleanup: () => void } {
-  const path = mkdtempSync(join(tmpdir(), "agentbox-ledger-"));
+  const path = tempDir("agentbox-ledger-");
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }
 

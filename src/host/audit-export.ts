@@ -24,6 +24,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
 import { CREDENTIAL_PATTERNS, MIN_EXACT_LENGTH } from "./secret-scan.ts";
 import { ADMINISTRATION_LEDGER } from "./admin-ledger.ts";
+import { routineConversations } from "./routine-session.ts";
 
 export interface ExportOptions {
   /** ~/.agentbox, where the host's ledgers are. */
@@ -280,7 +281,7 @@ export function exportAudit(options: ExportOptions): ExportManifest {
   const conversationIds = new Set<string>();
 
   for (const agent of agents) {
-    const conversations = registry.listConversations(agent.id).flatMap(({ id }) => {
+    const conversations = [...registry.listConversations(agent.id).map(row => row.id), ...routineConversations(registry, agent.id)].flatMap(id => {
       const store = registry.contextStore(agent.id, id);
       return store.versions().map(epoch => ({ name: id, epoch, path: store.path("transcript", epoch) }));
     });

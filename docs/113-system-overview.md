@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: architecture
-     updated: 2026-11-30
+     updated: 2026-12-03
 -->
 # The whole system: who reaches what, what runs where, and where data lives
 
@@ -328,7 +328,7 @@ sequenceDiagram
 | "Waiting on you" | server | `attentionFor` in `src/host/attention.ts` via `decisionsFor` in `src/web/decisions.ts`; page `GET /api/attention`; `/api/v1` `GET /inbox` in `src/web/client-api/inbox.ts`; the change ledger noted every 5 seconds (`noteInbox` in `src/web/client-api/mount.ts`); chat card `channels.notifyApproval` in `src/channels/manager.ts` |
 | Decided on the page or a phone | server | `POST /api/approve`, `/api/deny` and `POST /api/v1/approvals/{id}` (`decideApproval` in `src/web/client-api/inbox.ts`, refuses `always`, checks step-up) → `answerApproval` in `src/web/approval-answer.ts` |
 | The agent goes on | server | `deliverSystem` in `src/web/approval-answer.ts`; after a restart a parked turn resumes (`continueParked` in `src/host/orchestrator.ts`) |
-| Expiry | server | 24 hours, or no open turn waiting: `src/host/approval-wait.ts` |
+| Expiry | server | 24 hours; stopping the work withdraws its approvals sooner: `src/host/approval-wait.ts`, `src/host/work-control.ts` |
 
 A decision made in a chat (a card button or a one-word reply) does **not** take this path today: it
 calls `policy.grant` / `deny` directly with the decider `"channel"` and asks the person to send another

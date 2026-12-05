@@ -6,8 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { BoxClient } from "../box/client.ts";
@@ -18,6 +17,10 @@ import { ownRun } from "./run-result.ts";
 import { PolicyGate } from "./policy.ts";
 import { ThisComputer } from "./this-computer.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a pattern is the program and its subcommand, and never covers shell syntax", () => {
   assert.deepEqual(commandPrefix("npm test -- --reporter=dot"), ["npm", "test"]);
@@ -49,7 +52,7 @@ interface World {
 }
 
 function world(): World {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "local-tools-")));
+  const home = realpathSync(tempDir("local-tools-"));
   const disk = join(home, "disk");
   const folder = (name: string) => { const path = join(disk, name); mkdirSync(path, { recursive: true }); return path; };
   const project = folder("项目A"), contracts = folder("合同"), pictures = folder("素材");
@@ -236,7 +239,7 @@ test("run without asking: this agent, this folder; the card goes, the record nam
 });
 
 test("the old host door's directory becomes one folder the default agent may change, once", () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "local-migrate-")));
+  const home = realpathSync(tempDir("local-migrate-"));
   try {
     const work = join(home, "work");
     mkdirSync(work);

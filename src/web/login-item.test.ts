@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 type LoginApp = {
   getLoginItemSettings(): { openAtLogin: boolean };
@@ -26,7 +30,7 @@ function fakeApp(openAtLogin: boolean) {
 }
 
 function configWith(t: { after(fn: () => void): void }, body: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "login-item-"));
+  const dir = tempDir("login-item-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "config.json");
   writeFileSync(file, body);

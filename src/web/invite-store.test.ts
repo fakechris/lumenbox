@@ -1,14 +1,17 @@
 /** Invitation codes survive a restart, as hashes only, and still work once (INV-2082). */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { InviteStore } from "./invite-store.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a code made before a restart works once after it; expired codes are dropped; the file never holds a code", () => {
-  const dir = mkdtempSync(join(tmpdir(), "invites-"));
+  const dir = tempDir("invites-");
   try {
     const path = join(dir, "invites.json"), now = Date.now();
     const before = new InviteStore(path);
@@ -39,7 +42,7 @@ test("a code made before a restart works once after it; expired codes are droppe
 });
 
 test("a person's codes go with them; an unreadable file is kept, not overwritten", () => {
-  const dir = mkdtempSync(join(tmpdir(), "invites-"));
+  const dir = tempDir("invites-");
   try {
     const path = join(dir, "invites.json");
     const store = new InviteStore(path);

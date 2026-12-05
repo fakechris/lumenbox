@@ -1,12 +1,15 @@
 import { claimAccountOf } from "./claim-account.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
-import { MAX_VERIFY_REJECTIONS, VERIFIER_TOOLS, newPursuit, parseGoalVerdict, type ChecklistItem, type GoalMarker } from "./goal-mode.ts";
+import { MAX_VERIFY_REJECTIONS, VERIFIER_TOOLS, goalCommand, newPursuit, parseGoalVerdict, type ChecklistItem, type GoalMarker } from "./goal-mode.ts";
 import { GoalGate, commandIsConfirmed, manifestHashOf, verifierConversation, type GoalGateDeps } from "./goal-gate.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const CHECKLIST: ChecklistItem[] = [
   { id: "c1", text: "report exists", check: { kind: "artifact", path: "/home/box/work/q3.md" } },
@@ -19,7 +22,7 @@ const REPORT_PASS = "Status: complete\nIntegrity: clean\nContract audit: aligned
 const REPORT_FAIL = "Status: incomplete\nIntegrity: clean\nContract audit: aligned\nItem c1: proven — q3.md exists\nItem c2: contradicted — exit 1: 3 errors\nItem c3: unverified\nItem c4: incomplete — section 3 is a stub\nNext action: fix the three lint errors and finish section 3";
 
 function harness(over: Partial<GoalGateDeps> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-goal-gate-"));
+  const dir = tempDir("agentbox-goal-gate-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let manifest = new Map<string, string>([["/home/box/work/q3.md", "aaa"]]);
   let todos: { status: string; text: string }[] = [];
@@ -167,6 +170,17 @@ test("a rejection returns the goal to active with the next action; the third in 
     assert.equal(h.pursuit().pausedReason, "needs_person");
     assert.equal(h.tasks.get(h.task.id)!.status, "blocked");
     assert.match(h.told.at(-1) ?? "", /验证连续 3 次没通过，需要你来判断[\s\S]*c2 contradicted、c3 unverified、c4 incomplete/);
+    // "In a row" is since the person last looked (INV-2656). The count used to run on past their resume, so
+    // the fourth rejection, and every one after it, paused the goal again at once: three chances became one.
+    const resumed = goalCommand(
+      { tasks: h.tasks, mayUse: () => true, contextMode: () => "normal", blockers: () => [] },
+      { agentId: "nova", conversation: "feishu-private", requester: "principal-user", operationId: "m-resume", privateChat: true, text: "/goal resume" }
+    );
+    assert.match(resumed.text, /继续推进/);
+    assert.equal(h.pursuit().spent.rejections, 0, "their resume starts the row again");
+    await h.gate.claim(h.task.id, "nova", EVIDENCE, ACCOUNT);
+    await h.gate.verifierEnded({ marker: h.wakes.at(-1)!.goal!, how: "done", worked: true, finalText: REPORT_FAIL });
+    assert.equal(h.pursuit().status, "active", "one rejection after a resume goes back to the loop, not to the person");
   } finally { h.cleanup(); }
 });
 

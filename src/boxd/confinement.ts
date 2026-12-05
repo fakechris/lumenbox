@@ -41,7 +41,7 @@ import { basename, dirname, join } from "node:path";
 import { HostSandbox, sandboxViolations, type WrappedCommand } from "../host/host-sandbox.ts";
 import { HOW_TO_GRANT } from "../host/host-sandbox-reads.ts";
 import { mirrorOnUnixSocket } from "../host/host-egress.ts";
-import { STATE_VARIABLES, stateName } from "../host/box-paths.ts";
+import { STATE_VARIABLES, stateName, toolsDir } from "../host/box-paths.ts";
 import type { Repository, Roots } from "./headless.ts";
 import { SCREEN_PROGRAMS, SCREEN_SERVICES, SCREEN_USER_CLIENTS } from "../cua/macos-executor.ts";
 
@@ -204,6 +204,8 @@ export function confinementFor(options: ConfinementOptions): Confine | undefined
       }
       const wrapped = sandbox.wrap(command, args, { ...rules(context), ...(context.cwd !== undefined ? { runIn: context.cwd } : {}) });
       const env = stateEnvironment(join(stateRoot(), stateName(context.actor)));
+      // Where a program the agent installs, and its state, are kept: what a Docker box's image sets (INV-2745).
+      if (options.workDir !== undefined && options.workDir !== "") env.LUMENBOX_TOOLS = toolsDir({ kind: "host", workDir: options.workDir });
       options.log(`confinement: ${who(context)} under ${wrapped.mechanism}`);
       return { command: wrapped.command, args: wrapped.args, wrapped, env };
     },

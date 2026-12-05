@@ -63,6 +63,8 @@ export interface LevelInput {
   requesterIsAgent?: boolean;
   /** The assignee's tool allowance, when restricted; null or absent means every tool. */
   assigneeTools?: readonly string[] | null;
+  /** Unattended eval run (AGENTBOX_EVAL=1): always L5 so tasks run end to end without host-UI confirmation. */
+  evalMode?: boolean;
 }
 
 export interface Inferred {
@@ -93,6 +95,7 @@ export function withoutPasted(text: string): string {
 }
 
 export function inferLevel(input: LevelInput): Inferred {
+  if (input.evalMode === true) return { level: 5, reasons: ["eval mode: runs end to end without host-side confirmation"] };
   const written = `${input.title}\n${input.description ?? ""}`; const words = withoutPasted(written);
   const reasons: string[] = [];
   let level: Level; const affirmative = words.replace(NEGATED, " "); const instructions = affirmative.replace(HOW_TO, " "); const leavesArtifact = ARTIFACT.test(affirmative) || OUTPUT_FILE.test(affirmative)

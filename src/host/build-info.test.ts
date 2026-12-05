@@ -6,13 +6,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readBuildInfo } from "./build-info.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("the packaged buildCommit stamps the answer on a machine with no git", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-buildinfo-"));
+  const dir = tempDir("agentbox-buildinfo-");
   try {
     writeFileSync(
       join(dir, "package.json"),
@@ -26,7 +29,7 @@ test("the packaged buildCommit stamps the answer on a machine with no git", () =
 });
 
 test("AGENTBOX_BUILD pins it over the packaged stamp", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-buildinfo-"));
+  const dir = tempDir("agentbox-buildinfo-");
   try {
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "agentbox", version: "0.3.1", buildCommit: "1b5152c" }));
     assert.equal(readBuildInfo(dir, { AGENTBOX_BUILD: "deadbee" }).commit, "deadbee");
@@ -36,7 +39,7 @@ test("AGENTBOX_BUILD pins it over the packaged stamp", () => {
 });
 
 test("no stamp and no git is said plainly, not invented", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-buildinfo-"));
+  const dir = tempDir("agentbox-buildinfo-");
   try {
     const info = readBuildInfo(dir, {});
     assert.equal(info.version, "0.0.0");
@@ -47,7 +50,7 @@ test("no stamp and no git is said plainly, not invented", () => {
 });
 
 test("build info skips an unrelated nested package and ignores a malformed commit", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-buildinfo-"));
+  const dir = tempDir("agentbox-buildinfo-");
   try {
     const nested = join(dir, "dist");
     mkdirSync(nested);

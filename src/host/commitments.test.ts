@@ -7,11 +7,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { CommitmentLedger, bindingsOf, describeGaps, matches, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { dedupeKey } from "./memory.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const RETRO = `周报・9/7 ~ 9/13
 
@@ -38,7 +41,7 @@ test("the commitments block is found under its heading, with dates in three spel
   assert.deepEqual(parseCommitments("No block here.\n- a bullet", 2026), []);
 });
 
-test("a commitment is held by a card with a due date, or an @at routine; what is missing is named", () => {
+test("a commitment is held by a card with a due date, an @at routine, or a reminder the agent set; what is missing is named", () => {
   const items = parseCommitments(RETRO, 2026);
   const checks = reconcileCommitments(
     items,
@@ -58,13 +61,19 @@ test("a commitment is held by a card with a due date, or an @at routine; what is
   assert.match(gaps.cue ?? "", /^\[commitments\] The report you just delivered lists 3 commitment\(s\); 2 of them are not held by anything:/);
   assert.match(gaps.cue ?? "", /create a task card for each with Tasks/);
   assert.deepEqual(describeGaps(reconcileCommitments([items[0]!], [{ id: "t183", title: "close t12", status: "open", due: "2026-09-19T00:00:00Z" }], [])), {}, "all held: silence");
+  // A reminder the agent set for itself holds the item too (INV-2652) — when it is about it and due by the day the item names.
+  const q = [items[1]!], card = [{ id: "t190", title: "Q1-Q5 default proposal card to the person", status: "open" }];
+  const reminded = (due: string, text = "Send the person the Q1-Q5 default proposal card") => reconcileCommitments(q, card, [], undefined, undefined, [{ id: "pw-1", text, due }])[0]!;
+  assert.deepEqual([reminded("2026-09-17T09:00:00Z").reminder, reminded("2026-09-17T09:00:00Z").missing], [{ kind: "reminder", ref: "pw-1" }, ["due"]]);
+  assert.equal(reminded("2026-09-18T09:00:00Z").reminder, undefined, "a day late is not by then");
+  assert.equal(reminded("2026-09-17T09:00:00Z", "Look at the April export").reminder, undefined, "nor is a reminder about something else");
   assert.equal(matches("close t12 — t183 done before 9/19", "anything at all", "t183"), true, "the id named in the item is a match");
   assert.equal(matches("close 2 items in the review queue", "close the review queue items"), true);
   assert.equal(matches("send a reminder", "write the changelog"), false);
 });
 
 test("the ledger keeps each run's commitments, and the next run opens with where they stand", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-commitments-"));
+  const dir = tempDir("agentbox-commitments-");
   try {
     const ledger = new CommitmentLedger(join(dir, "commitments.jsonl"));
     assert.equal(priorCommitmentsPrompt(ledger.lastFor("weekly-retro"), []), undefined);
@@ -109,7 +118,7 @@ test("a finished or dropped card does not carry this week's commitment, and a de
 });
 
 test("a commitment keeps the card it was bound to, and one nobody restated is still carried (INV-534)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-commitments-carry-"));
+  const dir = tempDir("agentbox-commitments-carry-");
   try {
     const ledger = new CommitmentLedger(join(dir, "commitments.jsonl"));
     const week1 = [{ text: "send the weekly reminder", due: "2026-09-11" }, { text: "close t12", due: "2026-09-19" }];

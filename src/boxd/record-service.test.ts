@@ -11,11 +11,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const recordingsDir = mkdtempSync(join(tmpdir(), "agentbox-rec-"));
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+const recordingsDir = tempDir("agentbox-rec-");
 process.env.BOXD_RECORDINGS_DIR = recordingsDir;
 
 const { RecordService, RecordingError, buildFfmpegArgs, pruneRecordings, recordingRetentionFrom, sanitizeName } = await import(
@@ -255,7 +258,7 @@ test("retention defaults to 14 days and 2 GB per box, and is configurable (INV-1
 });
 
 test("recordings past the retention period are deleted; younger ones and other files stay", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-rec-age-"));
+  const dir = tempDir("agentbox-rec-age-");
   const now = Date.UTC(2026, 10, 19);
   recordingAt(dir, "old.mp4", 10, now, 15 * DAY);
   recordingAt(dir, "young.mp4", 10, now, 13 * DAY);
@@ -268,7 +271,7 @@ test("recordings past the retention period are deleted; younger ones and other f
 });
 
 test("over the per-box ceiling the oldest recordings go first, until the rest fit", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-rec-size-"));
+  const dir = tempDir("agentbox-rec-size-");
   const now = Date.UTC(2026, 10, 19);
   recordingAt(dir, "a-oldest.mp4", 400, now, 3 * DAY);
   recordingAt(dir, "b-older.mp4", 400, now, 2 * DAY);

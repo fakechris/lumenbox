@@ -70,6 +70,7 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
     registry: {} as never,
     bus: {} as never,
     box: undefined,
+    personCanAnswer: true,
     askUser: async (input: { question: string; options?: string[] }) => {
       asked.push({ question: input.question, ...(input.options ? { options: input.options } : {}) });
       return "feishu:ou_chris";
@@ -128,6 +129,42 @@ test("AskUser hands the question to a person and stops, rather than guessing or 
   );
   assert.ok(!objects.isError);
   assert.deepEqual(asked[0]?.options, ["用你已有的飞书身份读", "把正文粘给我", "跳过这篇", "直接问作者"]);
+});
+
+test("person-response tools refuse forged calls without current human ingress", async () => {
+  const effects: string[] = [];
+  const context = {
+    agent: { id: "a1", profile: { name: "Ada" } },
+    registry: { boxOf: () => ({ id: "b1", name: "box" }) } as never,
+    bus: {} as never,
+    box: {},
+    personCanAnswer: false,
+    askUser: async () => { effects.push("AskUser"); return "in the app"; },
+    askSecret: (input: { withdraw: string[] | "all" } | { items: unknown[] }) => {
+      if ("withdraw" in input) { effects.push("AskSecret:withdraw"); return input.withdraw === "all" ? "API_KEY" : input.withdraw.join(","); }
+      effects.push("AskSecret:create");
+      return "in the app";
+    },
+    showUI: async (input: { close?: boolean }) => { effects.push(input.close === true ? "ShowUI:close" : "ShowUI:display"); return { where: "in the app" }; },
+    handOver: () => { effects.push("HandOverDesktop"); return "in the app"; },
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const calls = await Promise.all([
+    dispatchTool("AskUser", { question: "Should I proceed?" }, context),
+    dispatchTool("AskSecret", { id: "API_KEY", description: "Required to continue." }, context),
+    dispatchTool("ShowUI", { surface: "approval", components: [{ id: "root", component: "Button", action: { event: { name: "approve" } } }] }, context),
+    dispatchTool("HandOverDesktop", { instruction: "Please sign in.", reason: "auth" }, context),
+  ]);
+  assert.ok(calls.every(call => call.isError));
+  assert.ok(calls.every(call => /without a live person/.test(call.text)));
+  assert.deepEqual(effects, [], "no request-creating callback ran");
+
+  const withdrawn = await dispatchTool("AskSecret", { withdraw: true, items: [{ id: "API_KEY" }] }, context);
+  const display = await dispatchTool("ShowUI", { surface: "status", components: [{ id: "root", component: "Text", text: "Still working" }] }, context);
+  const closed = await dispatchTool("ShowUI", { surface: "status", close: true }, context);
+  assert.ok(!withdrawn.isError && /Withdrew/.test(withdrawn.text));
+  assert.ok(!display.isError && /Shown/.test(display.text));
+  assert.ok(!closed.isError && /Closed/.test(closed.text));
+  assert.deepEqual(effects, ["AskSecret:withdraw", "ShowUI:display", "ShowUI:close"]);
 });
 
 test("searching is offered only where it can work, and is a tool the team knows about", async () => {
@@ -229,7 +266,7 @@ import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { parseSkillFile } from "./skills.ts";
 
-test("during a template setup turn a routine the bot writes starts paused and says where it came from; outside one nothing is touched", async () => {
+test("during a template setup turn a routine the bot writes starts paused and says where it came from; outside one it carries no template's mark and starts in observe", async () => {
   const files = new Map<string, string>();
   const box = {
     readFile: async () => {
@@ -256,12 +293,16 @@ test("during a template setup turn a routine the bot writes starts paused and sa
   assert.equal(files.get("/home/box/work/notes.md"), routine);
 
   const ordinary = base as unknown as Parameters<typeof dispatchTool>[2];
-  await dispatchTool("write_file", { path: "/home/box/work/skills/digest/SKILL.md", content: routine }, ordinary);
-  assert.equal(files.get("/home/box/work/skills/digest/SKILL.md"), routine, "an ordinary turn writes what it wrote");
+  const said = await dispatchTool("write_file", { path: "/home/box/work/skills/digest/SKILL.md", content: routine }, ordinary);
+  const own = parseSkillFile(files.get("/home/box/work/skills/digest/SKILL.md")!).meta;
+  assert.deepEqual([own.paused, own.authored_by, own.mode], [undefined, undefined, "observe"], "an ordinary turn's new routine is nobody's template and is not paused: it is observed (INV-2654)");
+  assert.match(said.text, /^Wrote \d+ bytes to .*SKILL\.md\.\n\nThis routine starts in `mode: observe`/, "and the write's own result tells the agent so");
+  await dispatchTool("write_file", { path: "/home/box/work/skills/plain/SKILL.md", content: "---\nname: p\ndescription: d\n---\nbody\n" }, ordinary);
+  assert.equal(files.get("/home/box/work/skills/plain/SKILL.md"), "---\nname: p\ndescription: d\n---\nbody\n", "a skill that is no routine is written as it was written");
 });
 
 test("a memory kept during a template setup turn is sourced to the template and is about nobody", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tpl-mem-"));
+  const root = tempDir("agentbox-tpl-mem-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const vera = registry.create({ name: "Vera" });
@@ -292,7 +333,7 @@ test("a memory kept during a template setup turn is sourced to the template and 
 });
 
 test("PackTemplate packs from the live files and stages a version the bot cannot publish", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-tpl-pack-"));
+  const root = tempDir("agentbox-tpl-pack-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada", title: "转写", avatarColor: "brown" });
@@ -374,7 +415,7 @@ test("a reviewer that has checked nothing this turn cannot accept a task", async
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-review-gate-"));
+  const dir = tempDir("agentbox-review-gate-");
   try {
     const tasks = new TaskStore(join(dir, "tasks.jsonl"));
     tasks.create({ title: "Ship it", requester: "web", assigneeId: "ada", reviewerId: "bob" });
@@ -434,7 +475,7 @@ test("a skill that names the host's ledgers is not written, and a reviewer's acc
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-checked-"));
+  const dir = tempDir("agentbox-checked-");
   try {
     const tasks = new TaskStore(join(dir, "tasks.jsonl"));
     tasks.create({ title: "Ship it", requester: "web", assigneeId: "ada", reviewerId: "bob" });
@@ -464,6 +505,7 @@ test("an agent asks on one card for a secret and a setting, and hands its deskto
     agent: { id: "a1", profile: { name: "Ada" } },
     registry: { boxOf: () => ({ id: "b1", name: "box" }) } as never,
     bus: {} as never,
+    personCanAnswer: true,
     vault: { covers: (id: string, _caller: unknown, _now: Date, where: string) => held.has(`${id}@${where}`) },
     askSecret: (input: Ask) => { asked.push(input); return "withdraw" in input ? "MINIMAX_API_KEY" : "in the app"; },
     handOver: (input: { instruction: string; reason: string }) => { handed.push(input); return "in the app"; },
@@ -943,6 +985,10 @@ import { mkdtempSync as mkLearn, rmSync as rmLearn } from "node:fs";
 import { tmpdir as tmpLearn } from "node:os";
 import { join as joinLearn } from "node:path";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a learning is kept under its host and shown the next time the site is opened", async () => {
   const dir = mkLearn(joinLearn(tmpLearn(), "agentbox-tool-learnings-"));
   try {
@@ -1039,7 +1085,7 @@ test("an assignee reads current task details through Tasks without searching hos
 
 test("Tasks prefers a same-name teammate over the caller and preserves explicit self IDs", async () => {
   const { TaskStore } = await import("./tasks.ts");
-  const root = mkdtempSync(join(tmpdir(), "agentbox-task-assignee-"));
+  const root = tempDir("agentbox-task-assignee-");
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const agent = registry.create({ name: "Ada" }), teammate = registry.create({ name: "Ada" });
@@ -1087,7 +1133,7 @@ test("WebFetch keeps the whole page on the host and ends its result with a point
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { readFrontmatter } = await import("./fetched.ts");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webfetch-"));
+  const home = tempDir("agentbox-webfetch-");
   try {
     const long = "word ".repeat(12_000);
     const context = {
@@ -1226,7 +1272,8 @@ test("the tool list names the box's own work directory on a host box, and is the
   const image = JSON.stringify(tools);
   assert.ok(image.includes("detail in a file under /home/box/work and point at it"), "SetPlan, as written for the image");
   assert.equal(toolsInBox(tools, { kind: "docker" }), tools);
-  assert.equal(toolsInBox(tools, { kind: "attached", workDir: "/elsewhere" }), tools);
+  assert.equal(toolsInBox(tools, { kind: "attached" }), tools);
+  assert.ok(JSON.stringify(toolsInBox(tools, { kind: "attached", workDir: "/workspace" })).includes("The file's absolute path, under /workspace/."), "attached box custom workDir (INV-2723)");
   const work = "/Users/ada/lumenbox";
   const host = JSON.stringify(toolsInBox(tools, { kind: "host", workDir: work }));
   assert.doesNotMatch(host, /\/home\/box\/work/);

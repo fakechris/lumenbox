@@ -7,8 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import { DingTalkChannel } from "../channels/dingtalk.ts";
@@ -23,11 +22,15 @@ import { PushBudget } from "./push-budget.ts";
 import { QuietQueue, quietChatDoor } from "./quiet-delivery.ts";
 import { PersonReach } from "./reach-person.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const OTO = "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend";
 
 /** Ana and Dan, activated on the DingTalk door with a box asked for each; Dan by the upgrade's migration. Eve is on the roster another way. */
 function organisation(t: { after(fn: () => void): void }) {
-  const home = mkdtempSync(join(tmpdir(), "inv2220-told-"));
+  const home = tempDir("inv2220-told-");
   const registry = new AgentRegistry(join(home, "agents")), principals = new Principals(join(home, "principals.json"));
   principals.save(["ana", "dan", "eve"].map(id => ({ id: `ding:${id}`, name: id[0]!.toUpperCase() + id.slice(1), role: "driver" as const, identities: [`ding:${id}`] })));
   const source = directorySource("ding", 1, "ding-app", "dingtalk"), activations = new Activations(join(home, "activations.jsonl"));

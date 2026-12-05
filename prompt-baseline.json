@@ -1,27 +1,27 @@
 {
   "single": {
-    "stable": 24189,
-    "volatile": 16298,
+    "stable": 21667,
+    "volatile": 14784,
     "tools": 44093
   },
   "team-member": {
-    "stable": 24189,
-    "volatile": 17068,
+    "stable": 21667,
+    "volatile": 15554,
     "tools": 44093
   },
   "desktop": {
-    "stable": 24189,
-    "volatile": 16298,
+    "stable": 23989,
+    "volatile": 14784,
     "tools": 49950
   },
   "unattended": {
-    "stable": 23689,
-    "volatile": 17653,
+    "stable": 21167,
+    "volatile": 16139,
     "tools": 37096
   },
   "this-computer": {
-    "stable": 24189,
-    "volatile": 16298,
+    "stable": 21667,
+    "volatile": 14784,
     "tools": 46854
   }
 }

@@ -10,8 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -144,7 +143,7 @@ test("statuses are checked, not trusted", () => {
 
 /** A registry and a tool context over it, for the dispatch tests below. */
 function toolFixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-durable-"));
+  const root = tempDir("agentbox-durable-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Ada" });
   const context: ToolContext = {
@@ -344,7 +343,7 @@ test("two agents claiming one task: the second is refused, through the tool", as
     const rex = registry.create({ name: "Rex" });
     const claims = new Claims(null);
     // A real file would be better but the class is covered directly; here the wiring is on test.
-    const shared = new Claims(join(mkdtempSync(join(tmpdir(), "agentbox-claims-tool-")), "c.jsonl"));
+    const shared = new Claims(join(tempDir("agentbox-claims-tool-"), "c.jsonl"));
     void claims;
 
     const ada = { ...context, claims: shared };
@@ -420,6 +419,10 @@ test("a read that fails is not treated as the file being absent", async () => {
 
 // ── checkpoints: a result written down the moment it exists (INV-410) ─────────────────
 import { checkpointSummary, validateCheckpoint, withCheckpoint, MAX_CHECKPOINTS, MAX_CHECKPOINT_CHARS } from "./durable.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a checkpoint is named, capped, replaced by name, and summarised for a stopped turn", () => {
   assert.equal(validateCheckpoint("prices so far", "12 rows"), undefined);

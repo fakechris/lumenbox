@@ -5,19 +5,23 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import { HostSandbox, sandboxViolations } from "./host-sandbox.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const run = promisify(execFile);
 const live = new HostSandbox();
 const unavailable = live.unavailableReason();
 
 function home(): { home: string; cwd: string; dispose(): void } {
-  const root = mkdtempSync(join(tmpdir(), "host-sandbox-"));
+  const root = tempDir("host-sandbox-");
   const homeDir = join(root, "home");
   const cwd = join(homeDir, "work");
   mkdirSync(join(homeDir, ".ssh"), { recursive: true });
@@ -97,7 +101,7 @@ test("the rules are written in words and in the profile: cwd and tmp writable, t
 test("on Linux a box command gets a /tmp of its own: the shared one, and every socket the person opens there, is not bound in; the egress bridge is, read-only (INV-1724)", async () => {
   const h = home();
   const { createServer } = await import("node:net");
-  const systemTmp = realpathSync(mkdtempSync(join(tmpdir(), "hs-systmp-")));
+  const systemTmp = realpathSync(tempDir("hs-systmp-"));
   const own = join(h.cwd, ".tmp");
   mkdirSync(own, { recursive: true });
   const servers = [join(systemTmp, "ssh-abc", "agent.1"), join(systemTmp, "agentbox-host-port-8791.sock")].map(path => {

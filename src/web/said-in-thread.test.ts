@@ -17,6 +17,22 @@ test("a delivered Tell survives snapshots before its slow tool batch has results
   ] } as never);
   raw.push({ role: "user", text: "P", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:05Z" });
   assert.deepEqual(words(), ["A", "B", "P"], "results never duplicate or relocate the delivered message");
+  const legacyTellAt = "2026-12-01T00:00:02Z";
+  const legacyBatch = [
+    { role: "user", text: "A", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:00Z" },
+    { role: "assistant", kind: "blocks", turnId: "turn", at: "2026-12-01T00:00:01Z", blocks: [{ type: "tool_use", id: "tell", name: "Tell", input: { text: "B" } }] },
+    { role: "user", text: "P", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:03Z" },
+    { role: "user", kind: "results", turnId: "turn", at: "2026-12-01T00:00:04Z", blocks: [{ type: "tool_result", tool_use_id: "tell", content: "delivered" }] },
+  ];
+  const legacyProjection = toDisplayEntries(legacyBatch, [], undefined, undefined, undefined, () => [
+    { turnId: "turn", conversation: "main", kind: "told", text: "B", at: legacyTellAt },
+  ]);
+  const legacyTell = legacyProjection.find(entry => entry.kind === "text" && entry.text === "B");
+  assert.deepEqual({
+    messages: legacyProjection.filter(entry => entry.kind === "text").map(entry => entry.kind === "text" && entry.text),
+    at: legacyTell?.kind === "text" ? legacyTell.at : undefined,
+    messageAt: legacyTell?.kind === "text" ? legacyTell.messageAt : undefined,
+  }, { messages: ["A", "B", "P"], at: legacyTellAt, messageAt: legacyTellAt }, "a legacy Tell stays at delivery time when later tool results arrive after a newer topic");
   const tied = "2026-12-01T00:00:05Z";
   const mixed = [
     { role: "user", text: "A", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:00Z" },

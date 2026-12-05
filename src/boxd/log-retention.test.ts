@@ -2,15 +2,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { JobService } from "./job-service.ts";
 import { jobLimitsFrom } from "./job-limits.ts";
 import { logLimitsFrom, type LogLimits } from "./log-retention.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function service(logs: Partial<LogLimits>) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-log-retention-"));
+  const dir = tempDir("agentbox-log-retention-");
   const jobs = new JobService(dir, jobLimitsFrom({}), { ...logLimitsFrom({}), ...logs });
   return { dir, jobs, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }

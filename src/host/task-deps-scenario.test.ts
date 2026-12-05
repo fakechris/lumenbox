@@ -7,8 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -17,6 +16,10 @@ import { TASK_DEPS_JS } from "../web/task-deps-ui.ts";
 import { runEpisode, type Script, type ScriptContext } from "./scenario.ts";
 import { dependencyView } from "./task-deps.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** The text of the newest message in the call: the tool result just returned, or what opened the turn. */
 function latest(context: ScriptContext): string {
@@ -55,7 +58,7 @@ const script: Script = context => {
 };
 
 test("A ← B ← C: taking follows the dependencies, each release wakes the next assignee, and a person's edit takes effect at once", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-deps-ep-"));
+  const dir = tempDir("agentbox-deps-ep-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   let beforeEdit: { t4: string; t6: string } | undefined;
   const episode = await runEpisode({

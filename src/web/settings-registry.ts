@@ -44,7 +44,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     about: "The box and every machine attached to it, personal-box limits, host execution, the startup item, box image updates, resource diagnostics, an organisation's nodes, and the private sites the browser may open.",
     aboutZh: "这台 box 和接入的每台机器、个人 box 限额、在本机执行命令、开机启动、box 镜像更新、资源诊断、组织的节点，以及浏览器可打开的内网站点。",
     config: ["boxImage", "boxCpus", "boxes", "personalBoxQuota", "personBoxQuotas", "departmentBoxQuotas", "hostExec", "startupItem", "upgradeHour"],
-    apis: ["/api/box/up", "/api/boxes", "/api/quotas", "/api/directories", "/api/box/image", "/api/diagnostics/resources", "/api/nodes", "/api/browser-sites"],
+    apis: ["/api/box/up", "/api/boxes", "/api/quotas", "/api/directories", "/api/box/image", "/api/diagnostics/resources", "/api/nodes", "/api/browser-sites", "/api/browser-sessions"],
     mounted: "page",
   },
   {

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +31,12 @@ const developerId = {
 const otherTeam = { code: 0, output: developerId.output.replaceAll("A69VRB2X6U", "Q7ZX4KJ2PL") };
 
 test("a Developer ID app of the project's team that verifies deep and strict is accepted", () => {
-  assert.deepEqual(signatureVerdict(verified, developerId), { ok: true, problems: [], causes: [] });
+  assert.deepEqual(signatureVerdict(verified, developerId), {
+    ok: true,
+    problems: [],
+    causes: [],
+    identity: { signature: "Developer ID", teamIdentifier: "A69VRB2X6U", authority: "present" },
+  });
 });
 
 test("an explicit own-team signature must match the configured team, never the internal one", () => {
@@ -48,11 +53,32 @@ test("an explicit own-team signature must match the configured team, never the i
 test("ad-hoc mode requires a verifying signature with no certificate authority", () => {
   const policy = macSigningPolicy({ LUMENBOX_MAC_SIGNING: "adhoc" });
   const sealedAdhoc = { code: 0, output: "Signature=adhoc\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=7768\n" };
-  assert.deepEqual(signatureVerdict(verified, sealedAdhoc, policy), { ok: true, problems: [], causes: [] });
+  assert.deepEqual(signatureVerdict(verified, sealedAdhoc, policy), {
+    ok: true,
+    problems: [],
+    causes: [],
+    identity: { signature: "adhoc", teamIdentifier: "not set", authority: "none" },
+  });
+  const companyTeam = signatureVerdict(verified, {
+    code: 0,
+    output: sealedAdhoc.output.replace("TeamIdentifier=not set", "TeamIdentifier=A69VRB2X6U"),
+  }, policy);
+  assert.equal(companyTeam.ok, false);
+  assert.match(companyTeam.problems[0], /TeamIdentifier=not set.*A69VRB2X6U/);
+  assert.deepEqual(companyTeam.identity, { signature: "adhoc", teamIdentifier: "A69VRB2X6U", authority: "none" });
+  assert.equal(signatureVerdict(verified, {
+    code: 0,
+    output: sealedAdhoc.output.replace("TeamIdentifier=not set", "TeamIdentifier="),
+  }, policy).ok, true);
   assert.deepEqual(signatureVerdict(noResources, adhoc, policy).causes, ["invalid"]);
   assert.match(signatureVerdict(verified, developerId, policy).problems[0], /expected an ad-hoc signature.*Developer ID Application/);
   assert.equal(signatureVerdict(verified, { code: 0, output: sealedAdhoc.output + developerId.output }, policy).ok, false);
   assert.equal(signatureVerdict(verified, { code: 0, output: "" }, policy).ok, false);
+  const unsigned = { code: 1, output: "/x/LumenBox.app: code object is not signed at all\n" };
+  const unsignedAdhoc = signatureVerdict(unsigned, unsigned, policy);
+  assert.equal(unsignedAdhoc.ok, false);
+  assert.match(unsignedAdhoc.problems[0], /^not signed/);
+  assert.deepEqual(unsignedAdhoc.causes, ["adhoc"]);
 });
 
 test("ad-hoc, missing resources and the wrong team are each refused, saying what was found and why", () => {
@@ -79,6 +105,16 @@ test("ad-hoc, missing resources and the wrong team are each refused, saying what
 function fakeTools(answers, calls = []) {
   return (command, args) => {
     calls.push([command, ...args]);
+    if (command === "unzip") {
+      const zip = args[1];
+      if (args[0] === "-Z1") return { code: 0, output: "LumenBox.app/Contents/Info.plist\n" };
+      const extraction = args[args.indexOf("-d") + 1];
+      const app = join(extraction, "LumenBox.app");
+      mkdirSync(join(app, "Contents"), { recursive: true });
+      writeFileSync(join(app, "Contents", "Info.plist"), "");
+      answers[app] = answers[zip];
+      return { code: 0, output: "" };
+    }
     if (command === "hdiutil" && args[0] === "attach") {
       const mount = args[args.indexOf("-mountpoint") + 1];
       mkdirSync(join(mount, "LumenBox.app"));
@@ -112,6 +148,78 @@ test("the app inside a dmg is read from a read-only mount that is detached after
   assert.match(adhocFound.problems[0], /LumenBox-0\.4\.12-arm64\.dmg.*expected an ad-hoc signature/);
 });
 
+test("the app inside each macOS zip is verified strictly without shell interpolation and the extraction is removed", () => {
+  const dist = mkdtempSync(join(tmpdir(), "signature-zip-"));
+  const tempRoot = mkdtempSync(join(tmpdir(), "signature-zip-temp-"));
+  const zip = join(dist, "LumenBox-0.4.12-mac ; touch marker.zip");
+  const calls = [];
+  try {
+    const found = signatureProblems([{ kind: "zip", path: zip }], dist, {
+      mode: "adhoc",
+      run: fakeTools({ [zip]: [verified, adhoc] }, calls),
+      tempRoot,
+    });
+    assert.deepEqual(found.problems, []);
+    assert.deepEqual(found.identities, [{
+      artifact: "LumenBox-0.4.12-mac ; touch marker.zip (its LumenBox.app)",
+      signature: "adhoc",
+      teamIdentifier: "not set",
+      authority: "none",
+    }]);
+    assert.ok(calls.some(call => call[0] === "unzip" && call[1] === "-Z1" && call[2] === zip));
+    assert.ok(calls.some(call => call[0] === "unzip" && call[1] === "-q" && call[2] === zip));
+    assert.ok(calls.some(call => call[0] === "codesign" && call[1] === "--verify" &&
+      call[2] === "--deep" && call[3] === "--strict" && call.at(-1).endsWith("/LumenBox.app")));
+    assert.deepEqual(readdirSync(tempRoot), []);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("ZIP signature verification cleans temporary extraction after extraction or signature failures and rejects traversal", () => {
+  for (const failure of ["extract", "signature", "traversal"]) {
+    const dist = mkdtempSync(join(tmpdir(), "signature-zip-fail-"));
+    const tempRoot = mkdtempSync(join(tmpdir(), "signature-zip-fail-temp-"));
+    const zip = join(dist, "LumenBox-0.4.12-mac.zip");
+    const calls = [];
+    let extraction;
+    const run = (command, args) => {
+      calls.push([command, ...args]);
+      if (command === "unzip" && args[0] === "-Z1") {
+        return { code: 0, output: failure === "traversal"
+          ? "../outside\nLumenBox.app/Contents/Info.plist\n"
+          : "LumenBox.app/Contents/Info.plist\n" };
+      }
+      if (command === "unzip") {
+        extraction = args[args.indexOf("-d") + 1];
+        if (failure === "extract") return { code: 1, output: "archive failed" };
+        mkdirSync(join(extraction, "LumenBox.app", "Contents"), { recursive: true });
+        return { code: 0, output: "" };
+      }
+      if (command === "codesign") return args[0] === "--verify" ? noResources : adhoc;
+      throw new Error("unexpected command " + command);
+    };
+    try {
+      const found = signatureProblems([{ kind: "zip", path: zip }], dist, { mode: "adhoc", run, tempRoot });
+      assert.ok(found.problems.length > 0);
+      if (failure === "traversal") {
+        assert.match(found.problems[0], /non-relative member path/);
+        assert.equal(calls.some(call => call[0] === "unzip" && call[1] === "-q"), false);
+      } else {
+        assert.ok(extraction);
+        assert.deepEqual(readdirSync(tempRoot), []);
+        if (failure === "extract") assert.equal(calls.some(call => call[0] === "codesign"), false);
+        else assert.ok(calls.some(call => call[0] === "codesign" && call[1] === "--verify"));
+      }
+      assert.deepEqual(readdirSync(tempRoot), []);
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+});
+
 test("dist fails a --mac build that is not Developer-ID signed, unless DIST_SKIP_SIGNING_CHECK=1 says it is never published", () => {
   const dist = mkdtempSync(join(tmpdir(), "dist-signing-"));
   writeFileSync(join(dist, "LumenBox-0.4.12-arm64.dmg"), "");
@@ -123,10 +231,69 @@ test("dist fails a --mac build that is not Developer-ID signed, unless DIST_SKIP
   assert.match(signingFailure({}, join(dist, "absent"), "0.4.12", refuse), /no LumenBox 0\.4\.12 app or dmg/);
 });
 
+test("release workflow runs Mac artifact checks before every image push and release", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const workflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+  assert.match(workflow, /^  mac:\n    needs: preflight\n    runs-on: macos-15$/m);
+  assert.match(workflow, /^  image:\n    needs: \[preflight, mac\]$/m);
+  assert.match(workflow, /^  image-manifest:\n    needs: image$/m);
+  assert.match(workflow, /^  release:\n    needs: \[mac, image-manifest\]$/m);
+  const imageStart = workflow.indexOf("\n  image:\n");
+  const imageEnd = workflow.indexOf("\n  image-manifest:\n", imageStart + 1);
+  assert.doesNotMatch(workflow.slice(imageStart, imageEnd), /\n    if:\s*always\(\)/);
+  const manifestStart = imageEnd;
+  const macStart = workflow.indexOf("\n  mac:\n", manifestStart + 1);
+  assert.doesNotMatch(workflow.slice(manifestStart, macStart), /\n    if:\s*always\(\)/);
+  const releaseStart = workflow.indexOf("\n  release:\n");
+  assert.doesNotMatch(workflow.slice(releaseStart), /\n    if:\s*always\(\)/);
+});
+
 test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set", { timeout: 120_000 }, () => {
   // The script itself, with a codesign on PATH that answers as 0.4.12's app did: the skip that every
   // release on the publishing machine sets must not reach this gate.
   const root = fileURLToPath(new URL("..", import.meta.url));
+  const workflow = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+  const step = name => {
+    const marker = `      - name: ${name}`;
+    const start = workflow.indexOf(marker);
+    assert.notEqual(start, -1, `missing release workflow step: ${name}`);
+    const end = workflow.indexOf("\n      - ", start + marker.length);
+    return workflow.slice(start, end === -1 ? undefined : end);
+  };
+  const buildStep = step("Build and sign the Apple Silicon Mac installers");
+  const checkStep = step("Check the packaged apps");
+  const collectStep = step("Collect the Apple Silicon installers, checksums and licenses");
+  assert.match(buildStep, /LUMENBOX_MAC_SIGNING: adhoc/);
+  assert.doesNotMatch(buildStep, /^\s+CSC_(?:LINK|KEY_PASSWORD|NAME):/m);
+  assert.match(checkStep, /LUMENBOX_MAC_SIGNING: adhoc/);
+  assert.match(checkStep, /node scripts\/release-check\.mjs/);
+  assert.match(checkStep, /RELEASE_CHECK_SKIP_IMAGE: '1'/);
+  assert.doesNotMatch(checkStep, /RELEASE_CHECK_SKIP_FRAGMENTS/);
+  assert.doesNotMatch(checkStep, /RELEASE_CHECK_SKIP_NOTARIZE/);
+  assert.doesNotMatch(workflow, /arch -x86_64|Intel app/);
+  assert.match(collectStep, /LumenBox-\$VERSION-arm64\.dmg/);
+  assert.match(collectStep, /LumenBox-\$VERSION-arm64-mac\.zip/);
+  assert.match(collectStep, /for name in "LumenBox-\$VERSION-arm64\.dmg" "LumenBox-\$VERSION-arm64-mac\.zip"/);
+  assert.match(collectStep, /test ! -e "dist-app\/LumenBox-\$VERSION\.dmg"/);
+  assert.match(collectStep, /test ! -e "dist-app\/LumenBox-\$VERSION-mac\.zip"/);
+  assert.match(workflow, /release-assets\/"LumenBox-\$VERSION-arm64\.dmg"/);
+  assert.match(workflow, /release-assets\/"LumenBox-\$VERSION-arm64-mac\.zip"/);
+  assert.doesNotMatch(workflow, /release-assets\/"LumenBox-\$VERSION(?:\.dmg|-mac\.zip)"/);
+  const macTargets = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).build.mac.target;
+  assert.deepEqual(macTargets.map(({ target, arch }) => [target, arch]), [["dmg", ["arm64"]], ["zip", ["arm64"]]]);
+  const checkWorkflow = readFileSync(join(root, ".github", "workflows", "mac-package-check.yml"), "utf8");
+  assert.match(checkWorkflow, /permissions:\n  contents: read/);
+  assert.match(checkWorkflow, /runs-on: macos-15/);
+  assert.equal((checkWorkflow.match(/^      - "scripts\/build-boxd\.mjs"$/gm) ?? []).length, 2);
+  assert.match(checkWorkflow, /LUMENBOX_MAC_SIGNING: adhoc/);
+  assert.match(checkWorkflow, /- name: Build and ad-hoc sign Apple Silicon installers\n        env:\n          LUMENBOX_MAC_SIGNING: adhoc\n          CSC_FOR_PULL_REQUEST: 'true'/);
+  assert.match(checkWorkflow, /node scripts\/release-check\.mjs/);
+  assert.match(checkWorkflow, /- name: Check the packaged app and signatures\n        env:\n          LUMENBOX_MAC_SIGNING: adhoc\n          RELEASE_CHECK_SKIP_IMAGE: '1'\n          RELEASE_CHECK_SKIP_WALK: '1'\n          RELEASE_CHECK_SKIP_FRAGMENTS: '1'/);
+  assert.match(checkWorkflow, /shasum -a 256 -c SHA256SUMS/);
+  assert.match(checkWorkflow, /test ! -e "dist-app\/LumenBox-\$version\.dmg"/);
+  assert.match(checkWorkflow, /test ! -e "dist-app\/LumenBox-\$version-mac\.zip"/);
+  assert.doesNotMatch(checkWorkflow, /secrets\.|docker\/login|docker push|gh release/);
+  assert.doesNotMatch(workflow, /secrets\.(?:MACOS_CERTIFICATE_P12_BASE64|MACOS_CERTIFICATE_PASSWORD|APPLE_API_KEY_P8|APPLE_API_KEY_ID|APPLE_API_ISSUER)/);
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const dist = mkdtempSync(join(tmpdir(), "release-check-signing-"));
   const resources = join(dist, "mac-arm64", "LumenBox.app", "Contents", "Resources", "app");
@@ -157,13 +324,14 @@ test("release:check refuses an ad-hoc app with RELEASE_CHECK_SKIP_NOTARIZE=1 set
   });
   const run = check();
   assert.equal(run.status, 1);
-  assert.match(run.stdout, /FAIL every macOS app and dmg of this version is signed with the Developer ID of team A69VRB2X6U/);
+  assert.match(run.stdout, /FAIL every macOS app, dmg and zip of this version is signed with the Developer ID of team A69VRB2X6U/);
   assert.match(run.stdout, /mac-arm64\/LumenBox\.app: ad-hoc signed \(Signature=adhoc, TeamIdentifier=not set\)/);
   assert.match(run.stdout, /notarization gate skipped \(spctl and stapler only/);
   const brokenAdhoc = check({ LUMENBOX_MAC_SIGNING: "adhoc" });
-  assert.match(brokenAdhoc.stdout, /FAIL every macOS app and dmg of this version is signed with an ad-hoc signature/);
+  assert.match(brokenAdhoc.stdout, /FAIL every macOS app, dmg and zip of this version is signed with an ad-hoc signature/);
   writeFileSync(`${answers}.verify`, "");
   const validAdhoc = check({ LUMENBOX_MAC_SIGNING: "adhoc", RELEASE_CHECK_SKIP_NOTARIZE: "0" });
-  assert.match(validAdhoc.stdout, /ok +every macOS app and dmg of this version is signed with an ad-hoc signature/);
+  assert.match(validAdhoc.stdout, /ok +every macOS app, dmg and zip of this version is signed with an ad-hoc signature/);
+  assert.match(validAdhoc.stdout, /mac-arm64\/LumenBox\.app: Signature=adhoc, TeamIdentifier=not set, Authority=none, verifies deep and strict/);
   assert.match(validAdhoc.stdout, /Ad-hoc signing — notarization gate skipped/);
 });

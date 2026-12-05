@@ -1,9 +1,8 @@
 /** The app's supervision process (INV-1527): its settings, its own token, the run queue, and a run start to end. */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { TaskStore } from "../host/tasks.ts";
@@ -17,8 +16,12 @@ import { notifyLine, Supervision } from "./main.ts";
 import { enqueue, listRuns, readStatus, requestStop, runDir, takeNext } from "./queue.ts";
 import { ensureToken, SUPERVISION_TOKEN_LABEL, tokenFile } from "./token.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): string {
-  const dir = mkdtempSync(join(tmpdir(), "supervision-"));
+  const dir = tempDir("supervision-");
   writeFileSync(join(dir, "principals.json"), JSON.stringify({ principals: [{ id: "p-chris", name: "Chris", role: "admin" }] }));
   return dir;
 }

@@ -41,13 +41,14 @@
  *   synced when it comes back), and the drift found by the last sync.
  */
 
+import { posix } from "node:path";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { BusEvent } from "../agents/bus.ts";
 import type { ExecResult } from "../protocol/index.ts";
-import { type BoxPlace, orgSkillsDir, skillsDir, workDir } from "./box-paths.ts";
-import { OrgSkillSetup, type SetupBox } from "./org-skill-setup.ts";
+import { type BoxPlace, orgSkillsDir, skillsDir, toolsDir, workDir } from "./box-paths.ts";
+import { type DeclaredSetup, OrgSkillSetup, type SetupBox } from "./org-skill-setup.ts";
 import type { OrgSkill, OrgSkills, SkillFiles } from "./org-skills.ts";
-import { type OrgSkillRoot, parseSkillFile, SKILL_FILENAME, skillSetupFrom } from "./skills.ts";
+import { type OrgSkillRoot, parseSkillFile, type Skill, SKILL_FILENAME, skillSetupFrom } from "./skills.ts";
 
 /** Just enough of the box client to place a directory of skills. */
 export interface OrgSkillBox {
@@ -351,7 +352,8 @@ export interface OrgSkillsHost {
     readTranscript(agentId: string, conversation?: string): unknown[];
   };
   boxClientById(boxId: string): (OrgSkillBox & SetupBox) | undefined;
-  skillsFor(boxId: string): { refresh(force?: boolean): Promise<unknown> };
+  /** The box's skills as its loader reads them: its own are checked from what it read (INV-2746). */
+  skillsFor(boxId: string): { refresh(force?: boolean): Promise<{ skills: readonly Skill[] } | undefined> };
   orgSkillRoot: (boxId: string) => OrgSkillRoot | undefined;
   boxConnected: (boxId: string) => void;
   busNoted: (event: BusEvent) => void;
@@ -376,16 +378,28 @@ function personOpened(transcript: readonly unknown[]): boolean {
   return false;
 }
 
+/** A box's own skills that declare a set-up, as the host checks them: in their own directory, with no consent (INV-2746). */
+function ownDeclared(skills: readonly Skill[]): DeclaredSetup[] {
+  return skills.filter(skill => skill.origin !== "organisation" && skill.setup !== undefined)
+    .map(skill => ({ slug: skill.slug, setup: skill.setup!, own: { root: posix.dirname(posix.dirname(skill.path)) } }));
+}
+
 /**
  * Attaches the library to a running host: every box's loader reads the organisation's directory
  * as a second root, a box is synced when it connects and when the library changes, a box's
- * skills are read again once a sync changed them, and what the required skills ask of a box is
- * checked after it is synced and said to its agents once. On a personal installation there are no
- * boxes to sync and no second root: nothing is placed and nothing is read.
+ * skills are read again once a sync changed them, and what the required skills and the box's own
+ * ask of a box is checked after it is synced and said to its agents once per failure. On a personal
+ * installation there are no boxes to sync and no second root: nothing is placed, and a box's own
+ * skills are checked when it connects.
  */
-export function attachOrgSkills(host: OrgSkillsHost, library: OrgSkills, log: (line: string) => void, options: OrgSkillsOptions = {}): { sync: OrgSkillSync; setup: OrgSkillSetup } {
+export function attachOrgSkills(
+  host: OrgSkillsHost, library: OrgSkills, log: (line: string) => void, options: OrgSkillsOptions = {}
+): { sync: OrgSkillSync; setup: OrgSkillSetup; check: (boxId: string) => Promise<void> } {
   const organisation = () => library.mode() !== "single-machine";
-  const place = (boxId: string) => ({ work: workDir(host.registry.boxById(boxId)), root: orgSkillsDir(host.registry.boxById(boxId)) });
+  const place = (boxId: string) => {
+    const box = host.registry.boxById(boxId);
+    return { work: workDir(box), root: orgSkillsDir(box), tools: toolsDir(box) };
+  };
   const setup = new OrgSkillSetup(options.setupLedger, {
     mayConsent: options.mayConsent ?? (() => false),
     consented: async boxId => { await host.skillsFor(boxId).refresh(true); },
@@ -400,25 +414,35 @@ export function attachOrgSkills(host: OrgSkillsHost, library: OrgSkills, log: (l
     const parsed = skillSetupFrom(skill.slug, parseSkillFile(library.filesOf(skill)?.[SKILL_FILENAME] ?? "").meta);
     return { slug: skill.slug, version: skill.version, publishedBy: options.nameOf?.(skill.by) ?? skill.by, ...("setup" in parsed && parsed.setup !== undefined ? { setup: parsed.setup } : {}) };
   });
+  /**
+   * Every skill's checks in one box, the organisation's and its own together (one `check` holds a box's whole account), then
+   * read again. Not a host box's own: their lines are an agent's, and there they would run on the person's computer
+   * outside the gate its own commands pass.
+   */
+  const checkBox = async (boxId: string) => {
+    const loaded = host.registry.boxById(boxId)?.kind === "host" ? undefined : await host.skillsFor(boxId).refresh(true);
+    const own = ownDeclared(loaded?.skills ?? []);
+    await setup.check(boxId, [...(organisation() ? declared() : []), ...own]);
+    await host.skillsFor(boxId).refresh(true);
+  };
   const sync = new OrgSkillSync({
     library,
     boxes: () => (organisation() ? host.registry.listBoxes().map(box => ({ id: box.id, name: box.name, root: orgSkillsDir(box), skills: skillsDir(box) })) : []),
     client: boxId => host.boxClientById(boxId),
     placed: boxId => { void host.skillsFor(boxId).refresh(true); },
-    synced: async boxId => {
-      await setup.check(boxId, declared());
-      await host.skillsFor(boxId).refresh(true);
-    },
+    synced: async boxId => { await checkBox(boxId); },
     log,
   });
   // No second root while there is nothing in it: an organisation with no skills reads its boxes exactly as a personal installation does.
+  // The box's own skills are told what is owed either way.
   host.orgSkillRoot = boxId => (organisation() && library.list().length > 0
     ? { root: orgSkillsDir(host.registry.boxById(boxId)), required: library.required(), due: skill => setup.due(boxId, skill) }
-    : undefined);
-  host.boxConnected = () => { void sync.syncDue(); };
-  host.busNoted = event => { if (event.type === "turn_finished") setup.noteTurn(event); };
+    : { required: new Set(), due: skill => setup.due(boxId, skill) });
+  // An organisation's box is checked when it is synced; a personal installation's when it connects.
+  host.boxConnected = boxId => { void sync.syncDue(); if (!organisation()) void checkBox(boxId); };
+  host.busNoted = event => { if (event.type === "turn_finished") void setup.noteTurn(event); };
   host.turnOpening = (agentId, inbound) => setup.noteInbound(agentId, inbound);
   // A required mark changes what is owed without changing what is placed: the boxes are looked at whole again.
   library.changed = () => { sync.forget(); void sync.syncDue(); };
-  return { sync, setup };
+  return { sync, setup, check: checkBox };
 }

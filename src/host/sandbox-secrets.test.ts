@@ -5,16 +5,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchTool } from "./tools.ts";
 import { Vault } from "./vault.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const FAKE = "FAKE-KEY-0123456789abcdef";
 
 function world() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sandbox-secrets-"));
+  const dir = tempDir("agentbox-sandbox-secrets-");
   const audit = join(dir, "vault-audit.jsonl");
   const vault = new Vault(join(dir, "vault.json"), audit);
   const sent: { command: string; env?: Record<string, string>; stdinEnv?: string; background?: boolean }[] = [];
@@ -78,6 +81,23 @@ test("another agent, an agent never granted it, and an agent granted it for this
     assert.match(hostOnly.text, /never ask them to type it into the chat or a terminal/);
     assert.match((await dispatchTool("bash", { command: "env", secrets: ["$(id)"] }, context("ada"))).text, /is not a secret's name/);
     assert.equal(sent.length, 0, "nothing reached the box");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a worker cannot create AskSecret requests, and a parent without a live person cannot create one either", async () => {
+  const { context, cleanup } = world();
+  let asks = 0;
+  const askSecret = () => { asks += 1; return "sent"; };
+  try {
+    const worker = { ...context("ada"), conversation: "fork/main-1", personCanAnswer: true, askSecret };
+    const workerResult = await dispatchTool("AskSecret", { items: [{ id: "MISSING_CONFIG", description: "Service credential" }] }, worker);
+    assert.match(workerResult.text, /AskSecret is not available in a fork/);
+    const backgroundParent = { ...context("ada"), conversation: "main", personCanAnswer: false, askSecret };
+    const parentResult = await dispatchTool("AskSecret", { items: [{ id: "MISSING_CONFIG", description: "Service credential" }] }, backgroundParent);
+    assert.match(parentResult.text, /AskSecret is unavailable without a live person on this turn/);
+    assert.equal(asks, 0, "neither blocked request reached the person");
   } finally {
     cleanup();
   }

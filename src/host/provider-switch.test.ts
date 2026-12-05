@@ -9,8 +9,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -18,12 +16,16 @@ import { Orchestrator } from "./orchestrator.ts";
 import { resolveProvider } from "./provider.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const reply = (content: unknown[], stop: "end_turn" | "tool_use"): Anthropic.Message =>
   ({ id: "m", type: "message", role: "assistant", model: "fake", content, stop_reason: stop, stop_sequence: null,
     usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as Anthropic.Message;
 
 test("a running turn keeps the model it started with; the next turn and the housekeeping calls take the new one", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-switch-"));
+  const dir = tempDir("agentbox-switch-");
   const saved = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = dir;
   try {

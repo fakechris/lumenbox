@@ -8,13 +8,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
 import { JobService } from "./job-service.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function service(): { jobs: JobService; dir: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-jobs-"));
+  const dir = tempDir("agentbox-jobs-");
   return {
     jobs: new JobService(dir),
     dir,
@@ -142,7 +144,7 @@ test("a caller-minted id is honoured and idempotent; an exit file is written; a 
 });
 
 test("a running process is adopted as a job (INV-1461): the head of its output leads the log, its exit is recorded like any job's", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-jobs-adopt-"));
+  const dir = tempDir("agentbox-jobs-adopt-");
   try {
     const { spawn } = await import("node:child_process");
     const jobs = new JobService(dir);

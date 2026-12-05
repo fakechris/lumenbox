@@ -25,7 +25,7 @@
 import { AGENT_WAKE_CUE } from "../agents/bus.ts";
 import { TEMPLATE_CUE } from "./template.ts";
 import type { HistoryEntry } from "./compaction.ts";
-import { isHostAuthored } from "./legacy-host-prompts.ts";
+import { isHostAuthored, isRoutineTrigger } from "./legacy-host-prompts.ts";
 
 /** The hidden cue for an agent's first turn (prompt.ts firstRunCue). Its home is here so the table can name it. */
 export const FIRST_RUN_CUE = "[first run]";
@@ -130,7 +130,8 @@ export function inboundChannel(message: { fromId: string; origin?: string; text:
 
 /** The channel of a transcript entry the model will read as a user message. */
 export function entryChannel(entry: HistoryEntry): ChannelId {
-  if (isHostAuthored(entry)) return "host";
+  // A routine's trigger is the host's wording and still the person's standing (PERSON_VOICE "routine"): it reads here as it is queued.
+  if (isHostAuthored(entry) && !isRoutineTrigger(entry)) return "host";
   const text = (entry as { text?: unknown }).text;
   return typeof text === "string" ? (textChannel(text) ?? "person") : "person";
 }
@@ -207,7 +208,7 @@ function statementAround(lines: readonly string[], index: number): string {
 export const HOST_ORIGINS: ReadonlySet<string> = new Set(["audit", "commitments", "fork", "jobs", "orchestrate", "pause", "questions", "reminder", "retry", "superseded-result"]);
 
 /** `<host_notification source="…">` wrappers the host writes into turns. */
-export const NOTIFICATION_SOURCES: ReadonlySet<string> = new Set(["box", "goal", "pause"]);
+export const NOTIFICATION_SOURCES: ReadonlySet<string> = new Set(["box", "goal", "pause", "urgent-event"]);
 
 /**
  * Synthetic prompts that keep the person's voice on purpose, each with why (marked at the call site
@@ -215,7 +216,7 @@ export const NOTIFICATION_SOURCES: ReadonlySet<string> = new Set(["box", "goal",
  * able to ask the person something.
  */
 export const PERSON_VOICE: ReadonlySet<string> = new Set([
-  "routine", // a routine's prompt is the person's own text, run on their schedule
+  "routine", // a routine's prompt starts the work its person set up, on their schedule; the wording is the host's, which compaction is told (ROUTINE_TRIGGERS)
   "resume", // restarting a turn the person started
   "continuation", // continuing a turn the person started
   "goal", // a goal the person set: its continuation and its verifier speak for that goal

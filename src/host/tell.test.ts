@@ -4,9 +4,10 @@ import { satisfies } from "./action-claims.ts";
 import { GOAL_BOOKKEEPING_TOOLS } from "./goal-mode.ts";
 import { PushBudget } from "./push-budget.ts";
 import { QuietQueue } from "./quiet-delivery.ts";
-import { admitTell, awaitingAnswer, tellTool, TELL, Teller, TELLS_PER_TURN, type TellRequest } from "./tell.ts";
+import { admitTell, awaitingAnswer, fileTold, tellTool, TELL, Teller, TELLS_PER_TURN, type TellRequest } from "./tell.ts";
 import { BOOKKEEPING_TOOLS, PERSON_FACING_TOOLS } from "./tools.ts";
 import type { TurnEvent } from "./turn-events.ts";
+import type { SaidRow } from "../agents/heard-record.ts";
 
 const MINUTE = 60_000;
 const quiet = { told: 0, now: 10 * MINUTE, gapMs: 2 * MINUTE, waited: true };
@@ -83,7 +84,15 @@ function desk(options: { chat?: string; fails?: string; budget?: PushBudget; clo
 
 test("a Tell reaches the page; from a chat's turn it reaches that chat first, with its files staged for the chat's outbox", async () => {
   const web = desk();
-  assert.deepEqual(await web.teller.tell(web.request({ text: "The key sk-live-1 is rejected." })), { delivered: true, where: "in the app", text: "The key [held] is rejected.", files: [], unsent: [] });
+  const delivered = await web.teller.tell(web.request({ text: "The key sk-live-1 is rejected." }));
+  if (!delivered.delivered || !("at" in delivered)) assert.fail("a delivered Tell has its host timestamp");
+  assert.deepEqual({ delivered: delivered.delivered, where: delivered.where, text: delivered.text, files: delivered.files, unsent: delivered.unsent },
+    { delivered: true, where: "in the app", text: "The key [held] is rejected.", files: [], unsent: [] });
+  assert.equal(web.page[0]?.type === "told" ? web.page[0].at : undefined, delivered.at, "the live message and its delivery receipt share the host time");
+  let recordedAt: string | undefined;
+  const heard = { said: (_agentId: string, _conversation: string, _turnId: string, _text: string, _kind: SaidRow["kind"], _root?: string, _files?: SaidRow["files"], _callId?: string, at?: string) => { recordedAt = at; } };
+  fileTold({ heard } as never, { agentId: "a1", agentName: "Ada", conversation: "main", turnId: "turn-1", text: delivered.text, files: [], at: delivered.at });
+  assert.equal(recordedAt, delivered.at, "the persisted SaidRow keeps the live message time");
   assert.deepEqual(web.page.map(event => event.type === "told" && [event.conversation, event.text]), [["main", "The key [held] is rejected."]], "held values are scrubbed on the way out");
   assert.deepEqual(web.chat, [], "a conversation of the page's own goes to no chat");
 

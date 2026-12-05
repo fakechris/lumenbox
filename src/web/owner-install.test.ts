@@ -5,15 +5,18 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { OWNER_ID } from "../host/installation.ts";
 import { installWatchdog } from "../watchdog/install.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("desktop first start: one Owner, tokens and the watchdog are theirs, and every add-person path is refused", async () => {
-  const home = mkdtempSync(join(tmpdir(), "owner-install-"));
+  const home = tempDir("owner-install-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

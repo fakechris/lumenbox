@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { McpFace, expandRequested, faceBaseUrl, IN_FLIGHT_LIMIT, LEASE_MS, ROUTE_PATH } from "./mcp-face.ts";
 import { PolicyGate } from "./policy.ts";
 import { handleMcpRequest } from "../web/mcp-server.ts";
 import { PRESETS, presetNamed } from "./presets.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function fakeManager(names: string[], call = async (name: string, input: unknown) => `${name}(${JSON.stringify(input)})`) {
   return {
@@ -71,7 +74,7 @@ test("authentication is one answer for every way to be wrong, and the lease foll
 });
 
 test("a route's call runs the gate as delegated (no approval reuse, no input in the log), the call, the clamp and the audit line", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-face-"));
+  const root = tempDir("agentbox-face-");
   try {
     const policy = new PolicyGate({ path: join(root, "policy.jsonl"), limits: { approvalRequiredTools: ["a__danger"], approvalRequiredCommands: [], maxRoundsPerTurn: 400, maxTurnsPerHour: 1000 } as never });
     const calls: string[] = [];
@@ -229,7 +232,7 @@ test("Delegate with tools: the file is written before the job starts, the token 
   const { dispatchTool } = await import("./tools.ts");
   const { AgentRegistry } = await import("../agents/registry.ts");
   const { AgentBus } = await import("../agents/bus.ts");
-  const root = mkdtempSync(join(tmpdir(), "agentbox-delegate-face-"));
+  const root = tempDir("agentbox-delegate-face-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
@@ -293,7 +296,7 @@ test("Delegate records the job before the box hears of it, under an id the host 
   const { AgentRegistry } = await import("../agents/registry.ts");
   const { AgentBus } = await import("../agents/bus.ts");
   const { PendingWork } = await import("./pending-work.ts");
-  const root = mkdtempSync(join(tmpdir(), "agentbox-delegate-ledger-"));
+  const root = tempDir("agentbox-delegate-ledger-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
@@ -336,7 +339,7 @@ test("an engine's permission prompt is answered by the gate: allowed calls pass,
   assert.equal(mapEngineTool("Write", { file_path: "x" }), "write_file");
   assert.equal(mapEngineTool("Grep", {}), "engine:Grep");
 
-  const root = mkdtempSync(join(tmpdir(), "agentbox-face-permission-"));
+  const root = tempDir("agentbox-face-permission-");
   try {
     const policy = new PolicyGate({
       path: join(root, "policy.jsonl"),

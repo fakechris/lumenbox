@@ -7,8 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import { DingTalkChannel, TOPIC } from "../channels/dingtalk.ts";
@@ -21,11 +20,15 @@ import { PushBudget } from "./push-budget.ts";
 import { QuietQueue, quietChatDoor } from "./quiet-delivery.ts";
 import { PersonReach } from "./reach-person.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const OTO = "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend";
 
 /** Two members with a box and an agent each, one on a DingTalk door and one on a Feishu door, and a shared box. */
 function organisation(t: { after(fn: () => void): void }, options: { dingStatus?: number; lastPersonAt?: (conversation: string) => number | undefined } = {}) {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-reach-"));
+  const home = tempDir("inv2221-reach-");
   const door = { incarnation: 1 }; // the DingTalk door's, as the server's roster asks it
   const registry = new AgentRegistry(join(home, "agents")), principals = new Principals(join(home, "principals.json"), { incarnationOf: identity => identity.startsWith("ding:") ? door.incarnation : 1 });
   principals.save([

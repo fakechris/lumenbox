@@ -5,9 +5,15 @@ import { envNumber } from "../config.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
 import { parseDeliverWhen } from "./routine-resolve.ts";
+import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from "./skill-authoring-skill.ts";
+import { setupDueLines } from "./skill-setup-due.ts";
+import { routineCheckFrom } from "./routine-check.ts";
+import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
+import { declaresDesktop } from "./desktop-tools.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
+import { type Urgency, urgencyOf } from "./event-urgency.ts";
 
 /**
  * Where skills live inside a Docker or attached box: the work volume, for the reasons in docs/93 §1.
@@ -132,6 +138,12 @@ export interface Skill {
   whenIdle?: "run";
   /** How the routine may act (INV-1458); absent means auto. */
   mode?: "off" | "observe" | "auto";
+  /** `urgency: urgent` — what this routine is fired by, finds, or stops for takes attention (event-intake.ts, INV-2643). */
+  urgency?: Urgency;
+  /** When a scheduled routine is over: `until:`, `max_runs:`, `for:` (routine-end.ts, INV-2654). */
+  end?: RoutineEnd;
+  /** `check: check.sh` — a script in this skill's folder the host runs before each timed window; nothing new, no turn (routine-check.ts, INV-2653). */
+  check?: string;
   /**
    * The tools this skill says it needs (`allowed-tools:`), in this installation's names (INV-691).
    *
@@ -155,7 +167,7 @@ export interface Skill {
   shadows?: string;
   /** What the skill says must be installed and signed in to before it works (INV-2222, docs/93 §2a). A statement; the agent does the work. */
   setup?: SkillSetup;
-  /** What of that set-up this box still owes and has not been told of yet, as the sentence the index carries; set by the loader for an organisation's required skill. */
+  /** What of that set-up this box still owes and has not been told of yet, as the sentence the index carries; set by the loader for a required organisation skill or the box's own (INV-2746). */
   setupDue?: string;
 }
 
@@ -188,9 +200,10 @@ export function skillSetupFrom(slug: string, meta: Record<string, string>): { se
  * places them in, and the slugs an Admin marked required.
  */
 export interface OrgSkillRoot {
-  root: string;
+  /** Absent on a personal installation: no second root, only `due` for the box's own skills. */
+  root?: string;
   required: ReadonlySet<string>;
-  /** What this box still owes of a required skill's set-up and has not been told of (`org-skill-setup.ts`), or undefined. */
+  /** What this box still owes of a required or its own skill's set-up and has not been told of (`org-skill-setup.ts`), or undefined. */
   due?: (skill: Skill) => string | undefined;
 }
 
@@ -220,6 +233,8 @@ export type SkillScope = "global" | "agent";
  *   live evals found the model ignoring (docs/43, INV-693).
  * - A skill that runs unattended — a schedule, a listener, a webhook — reads nothing of the
  *   conversation it was written in, so a body that points at "the above" points at nothing.
+ * - The same skill has a desktop only when `allowed-tools:` names a desktop tool (borrowed-desktop.ts,
+ *   INV-2684), so a body that speaks of the screen and declares none of it will not find one.
  *
  * Advice only: a hint never stops a skill from loading or a draft from being published.
  */
@@ -233,9 +248,14 @@ export function authoringHints(parsed: ParsedSkill): string[] {
   if (unattended && PRIOR_CONTEXT.test(parsed.body)) {
     hints.push("it runs unattended but its body refers to earlier conversation (\"as above\", \"刚才\"…); a run sees none of it — write out what it needs");
   }
+  if (unattended && DESKTOP_WORDING.test(parsed.body) && !declaresDesktop(allowedToolsFrom(parsed.meta["allowed-tools"] ?? "").tools)) {
+    hints.push("it runs unattended and its body speaks of the desktop, but a routine has a desktop only when it declares one — name the desktop tools it uses " +
+      "(`computer`, the `browser_…` tools) in `allowed-tools:`, beside every other tool it uses; each run then borrows a desktop with the agent's browser logins copied in");
+  }
   return hints;
 }
 
+const DESKTOP_WORDING = /\b(?:desktop|screenshot|on (?:the|your) screen|computer tool)\b|`computer`|桌面|截图|屏幕/i;
 const WHEN_WORDING = /\b(use when|use it when|when (?:someone|the person|you|asked)|for when)\b|何时|什么时候用|当.{0,12}(时|的时候)|用于|适用于/i;
 const PRIOR_CONTEXT = /\bas (?:above|discussed|mentioned)\b|\bearlier in (?:this|the) (?:conversation|chat)\b|\bthe conversation above\b|上文|刚才|前面(?:说|提到)的|如上所述/i;
 
@@ -286,6 +306,11 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "chat",
   "paused",
   "when_idle",
+  "urgency",
+  "until",
+  "max_runs",
+  "for",
+  "check",
   "allowed-tools",
   "connectors",
   "secrets",
@@ -511,8 +536,15 @@ export function skillFrom(
     return { problem: `${slug}: when_idle must be "run" or "pause", not "${whenIdle}".` };
   }
 
-  const setup = skillSetupFrom(slug, parsed.meta);
+  // How much its events may take (INV-2643, event-intake.ts). Absent is normal.
+  const urgencyText = parsed.meta.urgency?.trim() ?? "", urgency = urgencyOf(urgencyText);
+  if (urgencyText !== "" && urgency === undefined) return { problem: `${slug}: urgency must be "normal" or "urgent", not "${urgencyText}".` };
+
+  const setup = skillSetupFrom(slug, parsed.meta), ending = routineEndFrom(slug, parsed.meta, schedule !== undefined);
   if ("problem" in setup) return { problem: setup.problem };
+  if ("problem" in ending) return { problem: ending.problem };
+  const checking = routineCheckFrom(slug, parsed.meta, schedule !== undefined);
+  if ("problem" in checking) return { problem: checking.problem };
 
   return {
     skill: {
@@ -535,6 +567,9 @@ export function skillFrom(
       ...(parsed.meta.paused?.trim() === "true" ? { paused: true } : {}),
       ...(whenIdle === "run" ? { whenIdle: "run" as const } : {}),
       ...(mode !== undefined ? { mode } : {}),
+      ...(urgency === "urgent" ? { urgency } : {}),
+      ...(ending.end !== undefined ? { end: ending.end } : {}),
+      ...(checking.check !== undefined ? { check: checking.check } : {}),
       ...(allowed !== undefined ? { allowedTools: allowed.tools } : {}),
       ...(skillNeedsFrom(parsed.meta) !== undefined ? { needs: skillNeedsFrom(parsed.meta)! } : {}),
       ...(setup.setup !== undefined ? { setup: setup.setup } : {}),
@@ -610,8 +645,7 @@ export function renderSkills(skills: readonly Skill[]): string {
     );
   }
   // Said while it is owed and not yet said (org-skill-setup.ts): nothing for a box that owes nothing.
-  const due = skills.filter(skill => skill.setupDue !== undefined);
-  if (due.length > 0) lines.push("", SETUP_DUE_HEAD, ...due.map(skill => `- **${skill.name}** (\`${skill.path}\`): ${skill.setupDue}`));
+  lines.push(...setupDueLines(skills));
   const organisation = skills.find(skill => skill.origin === "organisation");
   if (organisation !== undefined) {
     lines.push("", `Skills under \`${posix.dirname(posix.dirname(organisation.path))}\` are the organisation's: the same in every box and read-only here. Use them as written; an Admin changes them.`);
@@ -638,51 +672,10 @@ export function renderSkills(skills: readonly Skill[]): string {
     "",
     "### Writing routines",
     "",
-    "**A skill with a `schedule:` runs by itself, and you may write one.** Be proactive about",
-    "these: the moment a request is recurring, time-based, or a \"let me know when\" / \"keep an eye",
-    "on\" kind of need — every morning, each Monday, a digest, a monitor — a routine is the right",
-    "tool, not doing it once or asking them to remind you. When it is unambiguous, create it and",
-    "say so; when unsure it is wanted, offer one in a sentence. Say who wrote it and why:",
-    "",
-    "```",
-    "schedule: \"0 9 * * 1\"",
-    "timezone: America/New_York",
-    "agent: Ada",
-    "deliver: feishu:oc_…",
-    "authored_by: Ada",
-    "because: they asked for this three Mondays running",
-    "```",
-    "",
-    "schedule is cron or @daily / @every 30m; timezone an IANA name (omit for this",
-    "machine's clock); deliver the chat it reports to (omit and no chat hears it);",
-    "deliver_when: always to deliver every run — without it a run whose result is the same as",
-    "last time's, or that had nothing to say, is kept on the results ledger and not delivered;",
-    "authored_by is you when it was your idea. No inline # comments in frontmatter.",
-    "`mode: observe` makes a routine record what it would have run instead of running it, so a",
-    "new routine can be watched for a few days on the automations page before `mode: auto` lets",
-    "it act; `mode: off` switches it off. Write mode: observe on every routine you create.",
-    "`paused: true` keeps a routine off until a person turns it on from the automations list;",
-    "a routine you were handed by a template starts that way, and you do not remove the line",
-    "yourself — ask, and let them switch it on.",
-    "",
-    "For \"let me know when someone says X\" use a listener instead of (or as well as) a schedule:",
-    "`trigger: message` with `match: /deploy failed/i` (a /regex/, or a plain phrase matched",
-    "case-insensitively) and optionally `chat: feishu:oc_…` to listen in one chat only. It fires",
-    "once per matching message from a person and replies where it was said.",
-    "",
-    "Two things to hold onto when you do. A routine is a *standing* commitment — it costs its run",
-    "every time, forever, whether or not anyone reads it — so give it a real reason and delete it when",
-    "the reason stops being true. And you are spending inside an allowance, not out of nobody's",
-    "pocket: if a routine of yours is what is exhausting it, that is the one to stop.",
+    ROUTINE_WHEN,
+    skills.some(skill => skill.slug === SKILL_AUTHORING.slug) ? ROUTINE_POINTER : ROUTINE_GUIDE,
   ].join("\n");
 }
-
-/** What opens the set-up an organisation's required skills declare (docs/109 §5). The rule about passwords is docs/15's, said where it applies. */
-export const SETUP_DUE_HEAD =
-  "**Set-up the organisation asks for in this box.** Nothing a skill below declares runs here until the person has agreed to it. " +
-  "Where it asks for agreement: show them exactly the lines it names, ask once in this reply, and run nothing of it. " +
-  "Where they agreed: run the install, say in one line that you did, and offer the sign-in — start it and give them the link or code it prints, or hand over the desktop. " +
-  "Never ask for a password and never type one. If they would rather not, leave it; you will not be reminded.";
 
 /** What the index says of whose a skill is: nothing for a box's own with no namesake, which is every skill of an installation with no organisation skills. */
 function whoseOf(skill: Skill): string {
@@ -763,7 +756,7 @@ export async function loadSkills(
   const skills: Skill[] = [];
   const problems: string[] = [];
   const seen = new Map<string, string>();
-  const fromOrg = (root: string) => org !== undefined && root === org.root;
+  const fromOrg = (root: string) => org?.root !== undefined && root === org.root;
   const readRoot = async (root: string, list: { name: string; type: string }[]) => {
     for (const entry of list) {
       if (entry.type !== "directory") continue;
@@ -801,7 +794,7 @@ export async function loadSkills(
       const result = skillFrom(entry.name, parseSkillFile(text), helpers, root);
       if ("skill" in result) {
         const mine: Skill = fromOrg(root) ? { ...result.skill, origin: "organisation", ...(org!.required.has(entry.name) ? { required: true as const } : {}) } : result.skill;
-        const due = mine.required === true ? org?.due?.(mine) : undefined;
+        const due = mine.origin !== "organisation" || mine.required === true ? org?.due?.(mine) : undefined;
         skills.push(due === undefined ? mine : { ...mine, setupDue: due });
         seen.set(entry.name, root);
         if (result.note !== undefined) problems.push(result.note);
@@ -812,7 +805,7 @@ export async function loadSkills(
   // and the box's own is not; any other organisation skill gives way to the box's own, as an
   // installed one always has. An organisation's directory that is not there yet is a box not
   // synced yet, or an organisation with no skills: nothing, and nothing to say.
-  const orgList = org === undefined ? [] : await source.listDir(org.root).then(listed => listed.entries, () => []);
+  const orgList = org?.root === undefined ? [] : await source.listDir(org.root).then(listed => listed.entries, () => []);
   await readRoot(org?.root ?? dir, orgList.filter(entry => org!.required.has(entry.name)));
   await readRoot(dir, entries);
   await readRoot(org?.root ?? dir, orgList.filter(entry => !org!.required.has(entry.name)));

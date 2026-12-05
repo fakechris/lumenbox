@@ -1,8 +1,7 @@
 /** The runner end to end on a stand-in, the cache, and what a summary and its page may claim (INV-1772). */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,6 +13,10 @@ import { renderReport, renderTrend, reportName } from "./report.ts";
 import { callBudget, type EvalRun, runEval, type Tier } from "./runner.ts";
 import { SUBJECT_TABLE } from "./subjects.ts";
 import { scorecardModelSection, summarise } from "./summary.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const corpus = loadCorpus(join(root, "evals/corpus"));
@@ -36,7 +39,7 @@ const text = (body: string, usage = { input_tokens: 2000, output_tokens: 500 }):
   ({ id: "m", type: "message", role: "assistant", model: "x", content: [{ type: "text", text: body }], stop_reason: "end_turn", stop_sequence: null, usage }) as unknown as Anthropic.Message;
 
 test("a stand-in run crosses every subject, grades gold answers as passes and wrong ones as failures, and a second run makes no call", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1772-cache-"));
+  const dir = tempDir("inv1772-cache-");
   try {
     const cache = new FileCache(dir);
     const right = await runEval({ tasks: sample, split: "test", k: 2, subjects: SUBJECT_TABLE, tiers: tiers(), fake: { wrongShare: 0 }, cache, meta });

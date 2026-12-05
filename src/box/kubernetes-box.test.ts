@@ -7,8 +7,7 @@
 import { quantityBytes } from "../control/policy.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BoxEntry } from "./boxes.ts";
 import { BOX_VOLUMES, KubernetesBoxDriver, provisionedBoxDriver } from "./kubernetes-box.ts";
@@ -22,8 +21,12 @@ import { BoxdTokens } from "../boxd/token-store.ts";
 import { boxTokenRoute } from "../web/box-token-routes.ts";
 import type { RotatableBox } from "./token-rotation.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(fake = fakeKubeApi(), image = "fakechris/lumenbox:0.3.28", log?: (line: string) => void) {
-  const home = mkdtempSync(join(tmpdir(), "kube-org-boxes-"));
+  const home = tempDir("kube-org-boxes-");
   const entries: BoxEntry[] = [];
   const kube = new KubeBoxes({ api: fake.api, namespace: "org", defaultImage: () => image, volumes: BOX_VOLUMES, pollIntervalMs: 1, startTimeoutMs: 50 });
   const driver = new KubernetesBoxDriver({ boxes: kube, image, decision: staticDecision({ memory: "2Gi", storage: "1Gi" }), log });
@@ -286,7 +289,7 @@ test("kubernetes is a server's backend: the desktop app refuses it, and docker s
   assert.throws(() => provisionedBoxDriver(false, { api, env: { AGENTBOX_BOX_BACKEND: "nomad" } }), /docker or kubernetes/);
   // INV-2349: what the server's own driver asks a cluster for — two claims and two mounts, no hostd.
   const cluster = fakeKubeApi();
-  const home = mkdtempSync(join(tmpdir(), "kube-org-driver-"));
+  const home = tempDir("kube-org-driver-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   writeFileSync(join(home, "token"), "box-token");
   const record = { id: "box_1", owner: "alice", request: "r", name: "personal-1", tokenFile: join(home, "token"), status: "ready" as const, createdAt: "" };
@@ -323,7 +326,7 @@ test("INV-2349: an organisation box made with a hostd claim is recreated without
     live.set(key, body as Record<string, unknown>);
     return body;
   };
-  const home = mkdtempSync(join(tmpdir(), "kube-org-upgrade-"));
+  const home = tempDir("kube-org-upgrade-");
   try {
     writeFileSync(join(home, "token"), "box-token");
     const record = { id: "box_1", owner: "alice", request: "r", name: "personal-1", tokenFile: join(home, "token"), status: "ready" as const, createdAt: "" };

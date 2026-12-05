@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-11-28
+     updated: 2026-12-05
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -145,7 +145,12 @@ refused, because the description is the only thing read when choosing a skill.
 | `chat` | With `trigger: message`, the one chatKey (or its threads) to listen in. | Every chat. | — (ignored without a listener). |
 | `paused` | `true`: off until a person turns it on. | Not paused. Only the exact word `true` pauses. | — |
 | `when_idle` | `run`: the routine keeps its schedule when nobody has written to the box for days (a weekly report). `pause`: it stops with the rest and resumes when a person writes (docs/04 §14, INV-741). | `pause`. | Any other word. |
+| `urgency` | `urgent`: what fires the routine, what it reports and that it stopped running take attention — background work makes way, the person is told at once past the quiet window and the daily allowance, and it leads "Needs you" (docs/118, INV-2643). Only a person sets it: an agent's write that adds the line loses it. | `normal`. | Any word but `normal` or `urgent`. |
 | `mode` | `off`, `observe` or `auto`: how a routine may act (§4). | `auto`. | Any other word — "observe" misspelt must not mean "run". |
+| `until` | The last day a scheduled routine runs (`2026-12-16`, read in its `timezone`), or an instant (`2026-12-16T18:00+08:00`). After it the routine is ended (§4). | It never ends by date. | Not a day or an instant; set without a `schedule`. |
+| `max_runs` | How many timed runs a scheduled routine has before it is ended (§4). | It never ends by count. | Not a whole number from 1; set without a `schedule`. |
+| `for` | The id of the task a scheduled routine serves (`t12`); the routine is ended when that task is done or dropped (§4). | It serves no task. | More than one id; set without a `schedule`. |
+| `check` | A script in the skill's own folder (`check.sh`, `scripts/check.sh`) the host runs in the box before each timed window; when it says nothing changed, no turn starts (§4). | Every window runs. | A path outside the skill's folder, or one that would need quoting; set without a `schedule`. |
 | `authored_by` | Who wrote it, when an agent did. Provenance, not a permission; turns on the authoring hints. | — | — |
 | `because` | Why it exists, in the author's words. Shown wherever the routine is listed. | — | — |
 | `allowed-tools` | The tools the skill needs, comma- or space-separated, optionally in `[…]`. Claude Code names map through `engine-tools.ts`; `mcp__server__tool` is our `server__tool`. When the skill runs unattended, the turn is offered only tools the agent already had **and** the skill named — a narrowing, never a grant. A turn a person drives is not narrowed. | No narrowing. | — (an unknown name is reported in a note and contributes nothing). |
@@ -170,17 +175,27 @@ The image does not carry every tool an organisation uses. A skill that needs one
 five keys above: two shell lines for the tool (`install`, `installed`) and a name and two shell lines
 for the sign-in (`sign_in`, `sign_in_start`, `signed_in`). Each line is run in the skill's own
 directory with `LUMENBOX_WORK` exported as the box's work directory — `/home/box/work` on the
-image, the box's own on a host box — so one skill names a kept place on every kind of box.
+image, the box's own on a host box — and `LUMENBOX_TOOLS` as the tools directory in it
+(`<work>/.lumenbox/tools`, `toolsDir` in `src/host/box-paths.ts`), so one skill names a kept place
+on every kind of box.
 
 - **What survives an image update** is the work volume and `~/.config` (docs/12 §1; both are
   volumes in `src/box/docker.ts` and in the Kubernetes pod, `src/control/kube-box.ts`). A host box
-  has only its work directory. An install goes under `$LUMENBOX_WORK` (`$LUMENBOX_WORK/.tools/` by
-  convention), and so do the tool's credentials, or `~/.config`.
+  has only its work directory.
+- **Where a tool goes (INV-2745): one place for each part.** The program in
+  `$LUMENBOX_TOOLS/bin/<name>` (on PATH in the image, INV-2732; `npm -g` and `uv tool install` land
+  in the same directory). Its sign-in and settings in `$LUMENBOX_TOOLS/state/<slug>`, which is made
+  before each line runs, or in `~/.config` for a tool that follows XDG — never the `~/.<name>` a tool
+  picks by itself, which a rebuild loses even when the program survived. A wrapper `scripts/<name>`
+  in the skill sets the tool's config-directory variable to that state directory and `exec`s the
+  program; the skill's lines and its body run the wrapper. `installed:` checks the program and
+  `signed_in:` the state. The example is `src/host/fixtures/org-skill-hello`. An agent installing a
+  program for itself is told the same in the box section of its prompt.
 - **Checked at publish, not refused.** An install line, or the script it runs, that uses `sudo`, a
-  system package manager, a global npm or a pip install with no target, a system directory, or a
-  place in the home directory that is neither `work` nor `.config` is published with a warning the
-  Admin sees (`setupWarnings`, `src/host/org-skill-setup.ts`). A line of shell cannot be read for
-  certain, so it is never a refusal.
+  system package manager, a pip install with no target, a system directory, or a place in the home
+  directory that is neither `work` nor `.config` (a tool's state in `~/.<name>`) is published with a
+  warning the Admin sees (`setupWarnings`, `src/host/org-skill-setup.ts`). A line of shell cannot be
+  read for certain, so it is never a refusal.
 - **Nothing runs in a box until its person agrees** (decided 2026-11-28). A personal box holds its
   member's own sign-ins, and an Admin cannot enter it; a required skill whose lines ran there by
   themselves would be an Admin's code over everybody's credentials. So, per box and per skill, the
@@ -213,8 +228,21 @@ image, the box's own on a host box — so one skill names a kept place on every 
   and the links go when the skill is withdrawn. An engine reads it through the link and cannot
   write it: the modes are the target's. LumenBox's own loader lists directories, not links, so it
   meets each skill once, where it really is.
-- Only an organisation's required skills ask, and are offered, this way. A box's own skill may carry the same
-  keys; they document it, and nothing is run for it.
+- **Every skill in the box declares the same way** (INV-2746). A box's own skill — written here, brought by a
+  template, a hub package, or put there by a tool — carries the same keys and is checked the same way: when the
+  box connects (and on every sync of an organisation's box) and at the end of a turn that carried what is owed,
+  a timed run's included. It asks no consent: the box's person or their agent put it there, so the host runs
+  its check lines as they are. The install line is still the agent's to run, never the host's. Its owed lines
+  are under their own head in the index.
+- **Three states, three actions.** `installed:` failing is *not installed*: the agent runs the install line.
+  `signed_in:` failing is *not signed in*: only the person can; the agent starts the sign-in, gives them its link
+  or code, and stops. `signed_in:` exiting 77 (EX_NOPERM) is *not permitted*: signed in to an account without
+  the access the skill needs, which only an Admin of that service can grant. A timed run's index carries the
+  same lines; only a turn a person opened writes them down as told.
+- **Writing one.** A skill that needs an outside program declares `install:` + `installed:`; one that needs a
+  sign-in declares the three sign-in keys; the checks cover both the program and its saved state. The
+  skill-authoring starter and a teaching draft say so, and turn a `command -v X || install X` in a body into
+  the two keys.
 
 ## 3. Where skills come from
 
@@ -257,9 +285,65 @@ Two switches, for two different reasons:
 - **`mode`** is how far a routine is trusted to act (INV-1458). `off` is never evaluated.
   `observe` records "would have run as …" at every trigger — schedule, listener match, webhook
   call — on the run history and `policy.jsonl`, and runs nothing and tells no chat. `auto`
-  runs. Agents write `mode: observe` on every routine they create, so it can be watched for a
-  few days before `auto`; the Automations row switches it (`POST /api/schedules/mode`). "Run
-  now" is a person's explicit act and runs in any mode.
+  runs. A routine an agent creates starts in `observe`, and the host is what holds that
+  (`routine-written.ts`, INV-2654): when an agent's tool call writes a file that becomes a
+  routine — it was not there, or had no schedule and no trigger — and says no `mode:`, the host
+  writes `mode: observe` into the file. A routine that was already there keeps the mode it had
+  through an agent's rewrite, including none, so absent still means `auto` for every file on
+  disk and nothing changes at an upgrade. The Automations row switches it
+  (`POST /api/schedules/mode`). "Run now" is a person's explicit act and runs in any mode.
+- **`until`, `max_runs`, `for`** are when a scheduled routine is over (`routine-end.ts`,
+  INV-2654). The tick reads them against the clock, the run ledger's count of timed runs and the
+  board, and does not run a routine that has reached one. The first time, it writes one `ended`
+  line to the run ledger, closes any stall, leaves one closed entry on the exception list and
+  tells the chat the routine reports to — else its agent's person, else the Admins — once. An
+  ended routine is not held and not paused: changing the line in its file has it back at its
+  next window. "Run now" refuses it. A recurring routine an agent creates with none of the three
+  is reminded once in the write's result, and not refused.
+- **`check`** is the routine's own answer to "is there anything new" (`routine-check.ts`,
+  INV-2653), asked before a timed window and without a model call. The host runs the script in
+  the routine's box as `sh <script> <dir>` (an executable file runs itself), from the skill's
+  folder, with 30 seconds to finish. `<dir>` is `<work>/.lumenbox/routine-state/<slug>`: the
+  script's own, under the work directory, so what it saw last time outlives a rebuild of the
+  box. Its last line of output is the answer:
+  - `skip`, or `skip: <note>` — nothing changed. One `unchanged` line on the run ledger and no
+    turn. It is not a skip, so it is no stall; not a failure, so it is not in the failure streak;
+    and not a run, so it is not one of `max_runs`.
+  - `run`, or `run: <what is new>` — the turn starts, and its opening carries the line as the
+    host's note, cut to one line of 300 characters and marked as the script's output, not an
+    instruction.
+  - anything else — a non-zero exit, a timeout, another last line, a box that is not connected, a
+    refusal by the gate — is the check failing. **A failing check runs the turn**, and both the
+    turn and its line on the run list say the check failed and why: a broken script is never the
+    reason a routine went quiet. Failing as many times in a row as pause a routine (§4, K) skips
+    that window and holds the routine with `check_failing`, said like any other hold, because a
+    broken check costs the whole turn at every window again.
+
+  What a check found is owed until a run of the routine ends without failing. A turn that never
+  started, was cut off by an urgent event or failed has not handled the change, and the script's
+  cursor is already past it: the next run, whatever starts it, is told, and the next window runs
+  whatever the check answers then.
+
+  The check stands before a timed window only. A call to the routine's URL, a matching message,
+  "Run now" and the host's retry are each their own reason to run, so an urgent event (docs/118)
+  never waits on a script.
+
+  It is relied on only once it has been tried and seen to answer both ways. Until then a window
+  is skipped with `check_untried` — an ordinary stall, told once, with the way out — and the
+  script is not run against the routine's own directory. `POST /api/schedules/check` (the
+  Automations row's *Try the check*, a driver's call) runs it twice against an empty directory
+  under `/tmp`: with nothing seen, and again straight after. A script that keeps a cursor says
+  `run` and then `skip`; one that keeps nothing is tried again when the world differs. Each
+  answer is a `tried` line on the run ledger, which is what makes the check relied on, across a
+  restart too. The proof belongs to the routine's name, not to the script's bytes: a script
+  rewritten afterwards is not tried again by the host.
+
+  It has the routine's authority and no more. It runs as the agent the routine runs as, in that
+  agent's box and under its sandbox, after the policy gate has been asked for that agent's `bash`
+  with the exact line (so a rule that refuses or asks for the agent's shell refuses or asks here,
+  and each check is a row on the policy ledger); only where the routine's `allowed-tools` name
+  `bash` or name nothing; and never on a box that is the person's own machine. It has no tools,
+  no model and none of the turn's granted secrets. A host that cannot run it treats it as failing.
 
 What a webhook URL is and how its secret is kept is docs/44; the secret is never in the skill
 file, because skill files travel. What may and may not travel with a routine in a template —

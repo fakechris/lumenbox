@@ -7,9 +7,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IdempotencyStore } from "../idempotency.ts";
 import type { ClientCredential } from "../mcp-tokens.ts";
@@ -22,18 +21,23 @@ import { personActions } from "../person-actions.ts";
 import { inboxChanges } from "./inbox.ts";
 import type { Task } from "../../host/tasks.ts";
 
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 // Ann answers from her phone, a device with a step-up key (docs/110 §4); Dee with a personal token.
 const deviceKey = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const credential = (id: string): ClientCredential => ({ id, kind: id === "dev_ann" ? "device" : "personal", principalId: id === "dev_ann" ? "ann" : "dee", label: "t", scopes: ["work:decide"], createdAt: "2026-11-28T00:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" });
 
 async function api(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "inbox-secret-"));
+  const home = tempDir("inbox-secret-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const pending = new Map<string, SecretRequest>([["GITHUB_TOKEN", { id: "GITHUB_TOKEN", agentId: "a1", agentName: "Writer", description: "to push the site", at: "2026-11-28T00:00:00.000Z" }]]);
   const vault: { id: string; value?: string; grants?: { holder: string }[] }[] = [], told: string[] = [], logs: string[] = [];
   const secretDeps = { pending, vault: { setSecret: (input: { id: string; value?: string; grants?: { holder: string }[] }) => { vault.push(input); } }, deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => logs.push(line) };
   const decisions = {
-    inbox: async () => ({ items: [], approvals: [], drafts: [], tasks: [], secrets: [...pending.values()] }),
+    // The items as attention.ts lists a secret request (decisions.ts), beside the records they were made from.
+    inbox: async () => ({ items: [...pending.values()].map(request => ({ kind: "secret", ref: request.id, title: `Give ${request.agentName} the secret ${request.id}`, detail: request.description, agentId: request.agentId })), approvals: [], drafts: [], tasks: [], secrets: [...pending.values()] }),
     saveSecret: (id: string, value: string, by: string, forAgent: string) => answerSecret(secretDeps, id, value, by, forAgent),
     stepUpKeyOf: (id: string) => (id === "dev_ann" ? { id: "key-1", publicKey: deviceKey.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } : undefined),
   } as unknown as DecisionAccess;
@@ -144,8 +148,8 @@ test("what the review found: a question settles only once its answer is admitted
     paused: () => [{ fromId: "a1", fromName: "A", toId: "a2", toName: "B", hops: 9, at: "2026-11-28T00:00:00.000Z" }], nameOf: (id: string) => id, personIds: () => new Set<string>(), agentIds: () => new Set(["a1", "a2"]),
     chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as DecisionWorld;
   const viewing = (reached: string) => ({ principalId: "dee", identities: [], all: false, sees: { agent: (id: string) => id === reached, box: () => true, task: () => true } });
-  assert.deepEqual((await decisionsFor(world, viewing("a9"))).mine.map(item => item.kind), [], "neither agent");
-  assert.deepEqual((await decisionsFor(world, viewing("a2"))).mine.map(item => item.kind), ["paused"], "one of them");
+  assert.deepEqual((await decisionsFor(world, viewing("a9"))).unread.map(item => item.kind), [], "neither agent");
+  assert.deepEqual((await decisionsFor(world, viewing("a2"))).unread.map(item => item.kind), ["paused"], "one of them: to read, stopped is the safe state");
 
   // One sandbox everyone may enter, two people in it (INV-2329): a question put to Dee is hers alone, on the page and in /inbox
   // alike; one put to nobody in particular waits on both.

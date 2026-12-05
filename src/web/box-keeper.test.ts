@@ -2,10 +2,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { BoxKeeper, type KeeperDeps } from "./box-keeper.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function world(over: Partial<{ held: boolean; recreating: boolean; startFails: boolean; identityChanged: boolean }> = {}) {
   let up = true, state = "running", clock = 0;
@@ -76,7 +79,7 @@ test("an update or reset recreating the box is downtime somebody chose: nothing 
 });
 
 test("the marker: box down holds it, box up releases it, and an unreadable marker still holds", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-held-"));
+  const root = tempDir("agentbox-held-");
   process.env.AGENTBOX_HOME = root;
   try {
     const { boxHeldDown, holdBoxDown, releaseBoxDown } = await import("../box/held-down.ts");

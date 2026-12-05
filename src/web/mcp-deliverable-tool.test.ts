@@ -1,8 +1,7 @@
 /** fetch_deliverable (INV-1668): a task's handed-over file through the side door, under the board's own read rule. */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { digestOf, writeSnapshot } from "../host/task-deliverables.ts";
@@ -10,8 +9,12 @@ import { TaskStore } from "../host/tasks.ts";
 import { DELIVERABLE_BASE64_MAX } from "./mcp-deliverable-tool.ts";
 import { mcpServerTools } from "./mcp-tools.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-mcp-deliverable-"));
+  const dir = tempDir("agentbox-mcp-deliverable-");
   const board = new TaskStore(join(dir, "tasks.jsonl"));
   const task = board.create({ title: "Look into X", requester: "p-chris", assigneeId: "a-ada" })!;
   const deliver = (name: string, bytes: Buffer, note = "") => {

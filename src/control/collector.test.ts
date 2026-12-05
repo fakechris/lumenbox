@@ -9,14 +9,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { SqliteControlStore } from "./store.ts";
 import { Collector, meterTenants } from "./collector.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-collector-"));
+  const dir = tempDir("agentbox-collector-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   return {
     store,

@@ -3,16 +3,22 @@
  * Secondary by design — the main line is the conversation (next-chat-ui.ts) — but one click away.
  *
  * Default level only (docs/99 §6): a state and a reason per row. Anything richer is the panel's.
- * The inbox is `/api/attention`'s `mine`; the work list is `/api/tasks/list?records=user` — the same
- * two reads the classic page makes, shown without the rest.
+ * The inbox is `/api/attention`'s `mine` — only what needs the person (docs/121 §3) — and, under it, its
+ * `unread`: what is only to read, each with its default; the work list is `/api/tasks/list?records=user`.
  */
 export const NEXT_VIEWS_JS = `
-var next = { view: "chat", layout: "list", agents: {}, mine: [], rows: [], loading: false, refreshAgain: false };
+var next = { view: "chat", layout: "list", agents: {}, mine: [], unread: [], rows: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
 function initial(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
 function agoText(iso) { var ago = nextAgo(iso, Date.now()); return t("ui.next.time." + ago.key, { n: ago.n }); }
 function isTask(ref) { return /^t\\d+$/.test(ref); }
+
+/** What happens if the person does nothing (docs/121 §4), in the page's words and the person's clock. */
+function ignoredLine(ignored) {
+  var at = ignored.at ? new Date(ignored.at).toLocaleString() : "";
+  return t("ui.next.ignored." + ignored.code, { at: at, who: ignored.who || t("ui.next.stall.itsAgent"), value: ignored.value || "" });
+}
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
@@ -21,10 +27,44 @@ function owedText(item) {
     var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0], because = row ? signOffLines(row) : [];
     return because.length ? because[0].textContent : t("ui.next.chat.review");
   }
-  if (item.kind === "nudged") return t("ui.next.inbox.nudged");
+  // Said plainly when silence archives it, and when (INV-2680): the chat's nudge says so, and this row is the same ask.
+  if (item.kind === "nudged") return item.archiveAt ? t("ui.next.inbox.nudgedArchive", { when: new Date(item.archiveAt).toLocaleString() }) : t("ui.next.inbox.nudged");
+  if (item.stall) return stallWay(item.stall, item.with);
+  if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
   return item.detail || "";
+}
+
+/**
+ * A routine whose windows keep being skipped, in the page's own words (INV-2646): how many and since when, then what is in
+ * the way and what ends it. The server's sentence says the same in English; this is the one a person reads here.
+ */
+function stallTitle(stall) { return t("ui.next.stall.title", { name: stall.name, n: stall.count, since: agoText(stall.since) }); }
+function stallWay(stall, who) {
+  var known = ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner"].indexOf(stall.code) >= 0;
+  var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
+  return t("ui.next.stall." + (known ? stall.code : stall.held ? "held" : "other"), {
+    agent: who || t("ui.next.stall.itsAgent"), by: stall.by ? t("ui.next.stall.by", { by: stall.by }) : "", card: card, reason: stall.reason,
+  });
+}
+
+/**
+ * The records nobody asked for that hold a conversation with this agent (INV-2676), one line each on its page. The entry
+ * above the box shows a person's own waiting work; a record the host opened is not theirs and was shown nowhere, while
+ * nothing else was let into the conversation behind it. They are the ones "Needs you" lists (attention.ts, holds), so the
+ * two cannot differ; pressing one opens its panel, where it is stopped.
+ */
+function heldLines() {
+  return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId; }).map(function (item) {
+    var pin = el("button", "pin"), body = el("span", "body");
+    pin.dataset.holds = item.ref;
+    body.appendChild(el("div", "title", item.title));
+    body.appendChild(el("div", "why", owedText(item)));
+    pin.appendChild(chip({ tone: "need", key: "waiting" })); pin.appendChild(body);
+    pin.addEventListener("click", function () { openPanel(item.ref); });
+    return pin;
+  });
 }
 
 function chip(state) { return el("span", "chip " + state.tone, t("ui.next.state." + state.key)); }
@@ -77,7 +117,36 @@ function findWork(text) {
   }, 250);
 }
 
+/**
+ * What LumenBox and the agents opened themselves (INV-2676). Nobody asked for these, so they are not on the list a person
+ * reads first; but one of them waiting can hold a conversation and every routine in it, and what can do that has to be
+ * somewhere it can be opened and stopped. The unfinished ones, unless the finished are asked for too.
+ */
+function loadSystemWork() {
+  var ended = next.systemEnded;
+  getJson("/api/tasks/list?records=internal&limit=100" + (ended ? "" : "&open=1")).then(function (got) {
+    if (next.systemEnded !== ended) return;
+    next.system = got.tasks || [];
+    if (next.view === "work") render();
+  }, failed);
+}
+function showSystemWork(on) {
+  next.records = on ? "system" : "user";
+  if (on) loadSystemWork();
+  if (next.view === "work") render(); else navigateView("work");
+}
+function systemWorkFoot() {
+  var acts = el("div", "acts"), more = el("button", "act", t(next.systemEnded ? "ui.next.work.systemOpenOnly" : "ui.next.work.systemEnded"));
+  more.dataset.systemEnded = "1";
+  more.addEventListener("click", function () { next.systemEnded = !next.systemEnded; loadSystemWork(); });
+  acts.appendChild(more);
+  return acts;
+}
+
 function renderWork(view) {
+  var system = next.records === "system";
+  $("work-system").setAttribute("aria-pressed", String(system));
+  if (system) $("view-hint").textContent = t("ui.next.work.systemHint");
   if (next.search) {
     var hits = el("div", "list");
     hits.appendChild(el("h2", "group", next.found ? t("ui.next.work.found", { n: next.found.length }) : t("ui.next.work.searching")));
@@ -87,9 +156,14 @@ function renderWork(view) {
   }
   var groups = {};
   WORK_GROUPS.forEach(function (name) { groups[name] = []; });
-  next.rows.forEach(function (row) { groups[nextGroupOf(nextStateOf(row).key)].push(row); });
-  groups.done = groups.done.slice(0, 10);
-  if (next.rows.length === 0) { view.appendChild(el("p", "empty", t("ui.next.work.empty"))); return; }
+  var rows = system ? next.system || [] : next.rows;
+  rows.forEach(function (row) { groups[nextGroupOf(nextStateOf(row).key)].push(row); });
+  if (!system) groups.done = groups.done.slice(0, 10);
+  if (rows.length === 0) {
+    view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
+    if (system && next.system) view.appendChild(systemWorkFoot());
+    return;
+  }
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
     if (next.layout === "list" && groups[name].length === 0) return;
@@ -99,42 +173,43 @@ function renderWork(view) {
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);
+  if (system) view.appendChild(systemWorkFoot());
 }
 
 var INBOX_GROUPS = ["answer", "approve", "review", "stuck", "other"];
 
 /**
- * Where a row that is not about one piece of work is dealt with: a Settings pane, the automations, or the agent it names.
- * Without it the row said the way in words ("Settings → Boxes → Apply update") and pressing it did nothing.
+ * Where a row that is not about a message is dealt with: the card a stalled routine waits behind, or the place the item
+ * names (next-land-ui.ts, placeOf). Without it the row said the way in words ("Settings → Boxes → Apply update") and
+ * pressing it did nothing. The place, the words on its button; none where the row opens what it is about itself.
  */
-var INBOX_PLACES = { "box-update": ["settings", "boxes"], "provider-resting": ["settings", "model"], "team-memory": ["settings", "team"], "routine-paused": ["auto", ""] };
-var INBOX_AGENT_KINDS = ["spend-limit", "boundary-probe"];
-/** The place a row goes to, with the words on its button; none where the row opens what it is about itself. */
 function inboxPlace(item) {
-  var place = INBOX_PLACES[item.kind];
-  if (place) {
-    var where = place[0] === "settings" ? t("ui.pane." + place[1]) : t("ui.next.nav." + place[0]);
-    return { go: function () { if (place[0] === "settings") openSettingsPane(place[1]); else navigateView(place[0], place[1]); }, label: t("ui.next.inbox.go", { place: where }) };
-  }
-  if (INBOX_AGENT_KINDS.indexOf(item.kind) >= 0 && next.agents[item.ref]) return { go: function () { openChat(item.ref); }, label: t("ui.next.inbox.go", { place: agentName(item.ref) }) };
-  return null;
+  // A stalled routine goes to what is in its way: the card it waits behind, else the agent that has to be resumed.
+  var card = item.stall && item.stall.card && isTask(item.stall.card.id) ? item.stall.card.id : "";
+  if (card) return { go: function () { openPanel(card); }, label: t("ui.next.inbox.go", { place: card }) };
+  // A record nobody asked for that holds a conversation (INV-2676) goes to its own panel, where it is stopped.
+  if (item.holds) return { go: function () { openPanel(item.ref); }, label: t("ui.next.inbox.go", { place: item.ref }) };
+  if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
+  return placeOf(item);
 }
 
 function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
 
 function inboxRow(item) {
   var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
-  body.appendChild(el("div", "title", item.title));
+  if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
+  body.appendChild(el("div", "title", item.stall ? stallTitle(item.stall) : item.title));
   body.appendChild(el("div", "why", owedText(item)));
+  if (item.ignored) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
   open.appendChild(el("span", "who", initial(item.with || item.title)));
   open.appendChild(body);
-  // A row with a place goes there and nowhere else (a routine's slug can look like a work id); else it opens the work
-  // when it is about work, or the conversation with the agent that asked.
-  var place = inboxPlace(item);
-  if (place) open.addEventListener("click", place.go);
+  // A row about a message lands on it (INV-2739); one with a place goes there and nowhere else (a routine's slug can look
+  // like a work id); else it opens the work when it is about work, or the conversation with the agent that asked.
+  var place = item.at ? null : inboxPlace(item);
+  if (item.at) open.addEventListener("click", function () { landOn(item); });
+  else if (place) open.addEventListener("click", place.go);
   else if (isTask(item.ref)) open.addEventListener("click", function () { openPanel(item.ref); });
   else if (item.answer) open.addEventListener("click", function () { openChat(item.answer.agentId); });
-  else if (item.kind === "verification") open.addEventListener("click", function () { window.open("/verification/" + encodeURIComponent(item.ref), "_blank", "noopener"); }); // its report page (INV-1925)
   if (place) {
     var go = el("button", "act-primary", place.label);
     go.addEventListener("click", place.go);
@@ -178,12 +253,19 @@ function inboxRow(item) {
     var pick = el("button", "act", option);
     pick.addEventListener("click", function () {
       acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
-      postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, text: option }).then(function () {
-        settle(node, t("ui.next.done.sent", { name: item.with || "" }));
-      }, function (error) { failed(error); render(); });
+      if (item.answer.questionId) {
+        sendQuestionAnswer(item, option, Array.prototype.slice.call(acts.querySelectorAll("button")), function () { settle(node, t("ui.next.done.sent", { name: item.with || "" })); });
+      } else {
+        postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, text: option }).then(function () {
+          settle(node, t("ui.next.done.sent", { name: item.with || "" }));
+        }, function (error) { failed(error); render(); });
+      }
     });
     acts.appendChild(pick);
   });
+  if (item.kind === "question" && item.answer && item.answer.questionId && !((item.answer.options || []).length)) {
+    under.appendChild(questionAnswerForm(item, function () { settle(node, t("ui.next.done.sent", { name: item.with || "" })); }));
+  }
   if (acts.childNodes.length) node.appendChild(acts);
   if (item.deadline) node.appendChild(el("span", "when", agoText(item.deadline)));
   // Work that waits on the person is answered on its row with the buttons its card has, and the line saying what each
@@ -197,8 +279,40 @@ function inboxRow(item) {
   return node;
 }
 
+function sendQuestionAnswer(item, text, controls, onSent) {
+  var answer = String(text || "").trim();
+  if (!answer || !item.answer || !item.answer.questionId) return;
+  controls.forEach(function (control) { control.disabled = true; });
+  postJson("/api/prompt", { agent: item.answer.agentId, conversation: item.answer.conversation, questionId: item.answer.questionId, text: answer }).then(function () {
+    onSent();
+    refreshSoon();
+    var conversation = item.answer.conversation || "main";
+    if (chat.agentId === item.answer.agentId) {
+      if (chat.anchor && chat.anchor.question === item.answer.questionId) chat.anchor = null;
+      if (chat.topics && chat.topics[conversation]) openTopic(conversation, true);
+      if ((chat.focus || chat.conversation || "main") === conversation) {
+        chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
+        if (next.view === "chat") loadThread();
+      }
+    }
+  }, function (error) {
+    controls.forEach(function (control) { control.disabled = false; });
+    failed(error);
+    if (error && (error.status === 403 || error.status === 409)) refreshSoon();
+  });
+}
+
+function questionAnswerForm(item, onSent) {
+  var form = el("div", "question-answer"), input = el("textarea"), send = el("button", "act-primary", t("ui.next.act.send"));
+  input.placeholder = t("ui.next.teach.answerPlaceholder"); input.setAttribute("aria-label", input.placeholder);
+  send.type = "button";
+  send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
+  form.appendChild(input); form.appendChild(send);
+  return form;
+}
+
 function renderInbox(view) {
-  if (next.mine.length === 0) { view.appendChild(el("p", "empty", t("ui.next.inbox.empty"))); return; }
+  if (next.mine.length === 0) view.appendChild(el("p", "empty", t("ui.next.inbox.empty")));
   var list = el("div", "list");
   INBOX_GROUPS.forEach(function (name) {
     var items = next.mine.filter(function (item) { return nextInboxGroupOf(item.kind) === name; });
@@ -206,7 +320,14 @@ function renderInbox(view) {
     list.appendChild(el("h2", "group", t("ui.next.group." + name)));
     items.forEach(function (item) { list.appendChild(inboxRow(item)); });
   });
-  view.appendChild(list);
+  // What is only to read, under its own heading and counted nowhere: each says what happens by itself, with its one button (docs/121 §3).
+  if (next.unread.length) {
+    var told = el("h2", "group", t("ui.next.inbox.toRead"));
+    told.dataset.toRead = "1";
+    list.appendChild(told);
+    next.unread.forEach(function (item) { var row = inboxRow(item); row.dataset.toRead = "1"; list.appendChild(row); });
+  }
+  if (list.childNodes.length) view.appendChild(list);
 }
 
 /**
@@ -229,21 +350,30 @@ function eachField(view, visit) {
   });
 }
 function foldKey(summary) {
+  var foldKey = summary.parentNode.dataset.foldKey;
+  if (foldKey !== undefined) return "fold:" + foldKey;
   var boxId = summary.parentNode.dataset.boxId;
   return boxId === undefined ? "summary:" + summary.textContent : "box:" + boxId;
 }
 function keepEdits(view) {
-  var kept = { fields: {}, open: new Set() };
+  var kept = { fields: {}, open: new Set(), focusedFold: "" };
   if (!view) return kept;
   eachField(view, function (node, key) {
     if (node.dataset.edited) kept.fields[key] = { value: node.value, checked: node.checked, focus: document.activeElement === node, at: node.selectionStart };
   });
   view.querySelectorAll("details[open] > summary").forEach(function (summary) { kept.open.add(foldKey(summary)); });
+  var active = document.activeElement;
+  if (active && view.contains(active) && active.parentNode && active.parentNode.dataset.foldKey && active.parentNode.dataset.foldKey.indexOf("message-time:") === 0) kept.focusedFold = foldKey(active);
   return kept;
 }
 function restoreEdits(view, kept) {
   if (!view || !kept) return;
-  view.querySelectorAll("details > summary").forEach(function (summary) { if (kept.open.has(foldKey(summary))) summary.parentNode.open = true; });
+  var focusedFold = null;
+  view.querySelectorAll("details > summary").forEach(function (summary) {
+    var key = foldKey(summary);
+    if (kept.open.has(key)) summary.parentNode.open = true;
+    if (kept.focusedFold === key) focusedFold = summary;
+  });
   eachField(view, function (node, key) {
     var was = kept.fields[key];
     if (!was) return;
@@ -251,6 +381,7 @@ function restoreEdits(view, kept) {
     node.dataset.edited = "1";
     if (was.focus) { node.focus(); try { node.selectionStart = node.selectionEnd = was.at; } catch (error) {} }
   });
+  if (focusedFold) focusedFold.focus();
 }
 
 function render() {
@@ -305,7 +436,7 @@ function refresh() {
     var first = Object.keys(next.agents).length === 0;
     next.agents = {}; member.allTools = got[0].allTools || [];
     (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
-    next.mine = got[1].mine || [];
+    next.mine = got[1].mine || []; next.unread = got[1].unread || [];
     next.rows = got[2].tasks || [];
     comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no
@@ -313,6 +444,7 @@ function refresh() {
     if (chat.agentId && !next.agents[chat.agentId]) chat.agentId = "";
     if (chat.agentId && next.agents[chat.agentId]) chat.box = next.agents[chat.agentId].boxId || chat.box;
     render();
+    if (next.records === "system" && next.view === "work") loadSystemWork(); // what was stopped from its panel leaves this list too
     // Work opened from a link was drawn before anybody's name was known.
     if (first && panel.task) renderPanel();
   }, failed).finally(function () {
@@ -380,6 +512,7 @@ function nextStart() {
     settings.pane = ""; writeViewAddress("chat", "");
   });
   $("work-find").addEventListener("input", function () { findWork($("work-find").value.trim()); });
+  $("work-system").addEventListener("click", function () { showSystemWork(next.records !== "system"); });
   document.querySelectorAll("[data-layout]").forEach(function (button) {
     button.addEventListener("click", function () { next.layout = button.dataset.layout; render(); });
   });
@@ -422,7 +555,9 @@ function nextStart() {
   events.onmessage = function (message) {
     var event; try { event = JSON.parse(message.data); } catch (error) { return; }
     var kind = event && event.type;
-    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
+    if (kind === "template_staged") invalidateAgentTemplate(event.agentId);
+    if (["box_status", "task_changed", "approval_pending", "approval_settled", "question", "prompt", "told", "turn_finished", "turn_failed", "reset"].includes(kind)) refreshSoon(); // prompt: a reply may answer what waited (INV-2398)
+    if (kind === "error") refreshSoon(); // a host notice may be about something that waits on the person now: a routine that stopped running (INV-2646)
     if (kind === "tool_end" && event.tool === "SetTodos") refreshSoon(); // a member moved through its list: its row's line is what it marked doing
     if (next.view === "files" && (kind === "turn_finished" || kind === "box_status") && workFiles.box === (event.boxId || next.agents[event.agentId]?.boxId)) {
       readWorkFiles(workFiles.box, workFiles.dir); render();

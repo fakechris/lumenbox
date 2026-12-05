@@ -8,13 +8,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DESCRIPTION_LIMIT, TaskStore, describeTask } from "./tasks.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempStore(): { path: string; store: TaskStore; reopen: () => TaskStore; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-"));
+  const dir = tempDir("agentbox-tasks-");
   const path = join(dir, "tasks.jsonl");
   return {
     path,

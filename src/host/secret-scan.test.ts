@@ -10,8 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   MIN_EXACT_LENGTH,
@@ -20,6 +19,10 @@ import {
   scanText,
   type ScanResult,
 } from "./secret-scan.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("the two real false positives still match, because they are the evidence", () => {
   // Verbatim from this installation's records, 2026-08-26. A URL query parameter that
@@ -105,7 +108,7 @@ test("the credential store is not reported as a leak of its own credentials", ()
   // The first real run said "rotate FEISHU_APP_SECRET, it appears in config.json" — which
   // is where it is kept. A tool that cries wolf about its own source of truth teaches
   // people to ignore it, and the one time it matters they will.
-  const home = mkdtempSync(join(tmpdir(), "lumen-scan-"));
+  const home = tempDir("lumen-scan-");
   try {
     const secret = "s3cr3t-value-long-enough";
     writeFileSync(join(home, "config.json"), JSON.stringify({ env: { TOKEN: secret } }));

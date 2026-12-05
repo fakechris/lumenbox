@@ -14,13 +14,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GovernanceLedger, WorkGovernance, type GovernanceAdapter, type GovernedResource } from "../host/work-governance.ts";
 import { governanceRoute } from "./work-governance-routes.ts";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { administrationLedger, type AdminAct } from "../host/admin-ledger.ts";
 import { auditTimeline } from "../host/audit-timeline.ts";
 import { exportOrganisation } from "../host/org-audit-export.ts";
 import { verifyAuditPackage } from "../host/audit-verify.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ROW: GovernedResource = {
   key: '["message","m1"]', kind: "message", title: "Install the requested skill", section: "future", state: "queued", source: "unknown",
@@ -74,7 +77,7 @@ test("past operations and one operation's detail answer the Admin who made them,
 });
 
 test("a bulk disposal is on the administration ledger before it bars anything, another Admin finds it with its items, the export carries it, and no line means no disposal", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-work-dispose-"));
+  const home = tempDir("agentbox-work-dispose-");
   try {
     const ledger = join(home, "administration.jsonl"), service = new WorkGovernance(new GovernanceLedger(join(home, "work-governance.jsonl")));
     const lines = () => readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line) as AdminAct);

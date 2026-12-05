@@ -459,6 +459,8 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.routine-runs.next": ["下次", "Next"],
   "ui.routine-runs.no-runs-recorded-yet": ["还没有运行记录。", "No runs recorded yet."],
   "ui.routine-runs.observed": ["仅观察", "observed"],
+  "ui.routine-runs.ended": ["已结束", "ended"],
+  "ui.routine-runs.unchanged": ["没有新内容", "nothing new"],
   "ui.routine-runs.partial": ["部分完成", "partial"],
   "ui.routine-runs.pause-after-failures-in-a": ["连续失败几次后暂停", "Pause after failures in a row"],
   "ui.routine-runs.reading-the-runs": ["正在读取运行记录…", "Reading the runs…"],

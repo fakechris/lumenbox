@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore, type Task } from "./tasks.ts";
 import { executionDisagreement, executionOf } from "./work-execution.ts";
 import { followRoot } from "./work-root-store.ts";
 import type { CurrentWork } from "../agents/work-attention.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const rooted = (status: Task["status"], root: Partial<CurrentWork>, extra: Partial<Task> = {}): Task =>
   ({ id: "t1", title: "t", status, history: [], workRoot: { state: { id: "w1", owner: "a", conversation: "main", generation: 1, epoch: 0, messages: [], peers: [], awaiting: [], status: "running", ...root } as CurrentWork, automatic: true }, ...extra }) as unknown as Task;
@@ -41,7 +44,7 @@ test("a card follows its root: started is not open, stopped is not on the board;
 });
 
 test("a person's request is on the board as started once its turn begins, for every reader of the status", () => {
-  const home = mkdtempSync(join(tmpdir(), "work-execution-"));
+  const home = tempDir("work-execution-");
   try {
     const tasks = new TaskStore(join(home, "tasks.jsonl"));
     const task = tasks.create({ title: "Summarise the report", requester: "web:chris", assigneeId: "a", conversation: "main", origin: { kind: "user" } })!;

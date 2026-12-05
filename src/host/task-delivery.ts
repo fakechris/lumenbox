@@ -1,6 +1,7 @@
 /** Explicit delivery intentions. Rejections are receipts, never implicit review submissions. */
 import type { Task, TaskStore, TaskChange } from "./tasks.ts";
 import { evidenceDigest } from "./review-dispatch.ts";
+import { splitAsk } from "./person-ask.ts";
 
 export const DELIVERY_ACTIONS = ["submit", "request_check", "accept", "handoff"] as const;
 export type DeliveryAction = typeof DELIVERY_ACTIONS[number];
@@ -8,6 +9,21 @@ export interface DeliveryRecord { action: DeliveryAction; version: string; by: s
 export interface DeliveryOptions { note?: string; evidence?: string[]; checked?: string[]; expectedVersion?: string; generation?: number; epoch?: number }
 export interface DeliveryResult { task: Task; outcome: "applied" | "unchanged" | "refused"; coerced?: string }
 export function isDeliveryAction(value: unknown): value is DeliveryAction { return DELIVERY_ACTIONS.includes(value as DeliveryAction); }
+
+/**
+ * Work handed back unfinished is a choice put to the person, never a result to accept (docs/121 §5): it waits blocked,
+ * saying where it stopped and why (the hand-back's own words), and offers continue, change the plan or stop. A hand-back
+ * the agent already wrote as a request for the person (person-ask.ts) is that request, as it was written.
+ */
+export function handedBack(task: Pick<Task, "title">, note: string | undefined): { note: string; options?: string[] } {
+  const said = note?.trim() ?? "";
+  if (splitAsk(said).ask !== undefined) return { note: said };
+  const zh = /[\u3400-\u9fff]/.test(task.title + said);
+  const ask = zh
+    ? { line: "没做完就停下了。继续、改计划，还是停下？", options: ["继续", "改计划", "停下"] }
+    : { line: "It stopped before finishing. Continue, change the plan, or stop?", options: ["Continue", "Change the plan", "Stop"] };
+  return { note: said === "" ? ask.line : `${said}\n${ask.line}`, options: ask.options };
+}
 
 export function deliverTask(board: TaskStore, id: string, action: DeliveryAction, by: string, options: DeliveryOptions = {}, run?: string, now = new Date()): DeliveryResult | undefined {
   const task = board.get(id);
@@ -31,9 +47,10 @@ export function deliverTask(board: TaskStore, id: string, action: DeliveryAction
   const checkRequested = previous?.checkRequested ?? previous?.action === "request_check";
   if (action === "request_check" && previous?.action === "handoff" && !submitted) return refused("This execution handed back incomplete work; submit a result before requesting a check.");
   if (action === "submit" && submitted || action === "request_check" && checkRequested) return task.status === "review" ? { task, outcome: "unchanged" } : refused("This evidence was already submitted. Update the evidence before submitting again.");
-  if (previous?.action === action && (action === "accept" && task.status === "done" || action === "handoff" && task.status === "review" && options.note === task.history.at(-1)?.note)) return { task, outcome: "unchanged" };
+  const handed = action === "handoff" ? handedBack(task, options.note) : undefined;
+  if (previous?.action === action && (action === "accept" && task.status === "done" || handed !== undefined && task.status === "blocked" && handed.note === task.history.at(-1)?.note)) return { task, outcome: "unchanged" };
   const delivery: DeliveryRecord = { action, version, by, at: now.toISOString(), ...(submitted || action === "submit" ? { submitted: true } : {}), ...(checkRequested || action === "request_check" ? { checkRequested: true } : {}) };
-  const updated = board.update(id, { status: action === "accept" ? "done" : "review", ...options, ...(evidence ? { evidence } : {}), delivery }, by, run, now);
+  const updated = board.update(id, { status: action === "accept" ? "done" : handed ? "blocked" : "review", ...options, ...handed, ...(evidence ? { evidence } : {}), delivery }, by, run, now);
   if (!updated) return undefined;
   return { ...updated, outcome: updated.coerced ? "refused" : "applied" };
 }

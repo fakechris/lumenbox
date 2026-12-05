@@ -5,15 +5,18 @@
  * daemon is this-computer-app.test.ts's.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { folderRefusal, isSecretPath, localAccess } from "./local-access.ts";
 import { ThisComputer, ThisComputerRefused } from "./this-computer.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function place() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "this-computer-")));
+  const root = realpathSync(tempDir("this-computer-"));
   const home = join(root, "home"), installation = join(home, ".agentbox");
   const project = join(home, "Projects", "projectA"), contracts = join(home, "Documents", "contracts"), outside = join(home, "Downloads");
   for (const dir of [installation, project, contracts, outside, join(home, ".ssh")]) mkdirSync(dir, { recursive: true });

@@ -5,13 +5,15 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runEpisode, type Script } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
 import { reportCounts, reportsDir, VerificationReports } from "./verification-report.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const script: Script = ({ messages }) => {
   const done = JSON.stringify(messages).split('"tool_result"').length - 1;
@@ -30,7 +32,7 @@ const script: Script = ({ messages }) => {
 };
 
 test("a member verifies two scenarios with one failure; the report's counts, failure and timestamps hold", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-verify-ep-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-verify-ep-"), "tasks.jsonl"));
   const recordings: string[] = [];
   const episode = await runEpisode({
     team: [{ name: "Ada" }], says: ["Please verify the CSV export."], tasks, script,

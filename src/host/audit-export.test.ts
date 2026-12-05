@@ -6,13 +6,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
 import { administrationLedger, AuditLedger, revokes } from "./admin-ledger.ts";
 import { describeExport, exportAudit, heldValues, readAuditExport, redactLine } from "./audit-export.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SECRET = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";
 const PASSWORD = "hunter2-very-long-password";
@@ -30,7 +33,7 @@ test("audit export retains both sides of an epoch switch without treating the do
 });
 
 function home(): { root: string; registry: AgentRegistry; ada: string; bob: string; grokId: string } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-audit-export-"));
+  const root = tempDir("agentbox-audit-export-");
   const registry = new AgentRegistry(join(root, "agents"));
   const tokenFile = join(root, "grok.token");
   writeFileSync(tokenFile, "tok\n");

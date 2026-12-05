@@ -8,10 +8,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildScorecard, compareModelSections, describeScorecard, exitCodeFor, passRates, type EvalNumbers, type ModelSection, type ScorecardInput } from "./scorecard.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ran = (rates: Record<string, boolean[]>, extra: Partial<ModelSection> = {}): ModelSection => ({
   status: "ran",
@@ -118,7 +121,7 @@ test("an evaluation record fills the model section: REVIEW only for a drop beyon
 });
 
 test("the script reads --eval: a stand-in's record leaves the model section SKIPPED and says why", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-scorecard-eval-"));
+  const dir = tempDir("agentbox-scorecard-eval-");
   try {
     const record = { format: "lumenbox-eval/1", at: "2026-11-19T10:00:00.000Z", commit: "abc", dirty: false, split: "test", corpus: { version: "v", tasks: 0 }, k: 3, fake: true, models: {}, calls: { made: 0, cached: 0 }, tasks: [] };
     writeFileSync(join(dir, "eval.json"), JSON.stringify(record));
@@ -133,7 +136,7 @@ test("the script reads --eval: a stand-in's record leaves the model section SKIP
 });
 
 test("A3: the script with an injected failure writes a FAIL card and exits 1; without it, INCOMPLETE and 2", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-scorecard-"));
+  const dir = tempDir("agentbox-scorecard-");
   try {
     const script = new URL("../../scripts/scorecard.mjs", import.meta.url).pathname;
     const run = (extra: string[]) =>

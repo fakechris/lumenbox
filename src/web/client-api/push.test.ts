@@ -1,9 +1,10 @@
 /**
  * Wake-only push on a real server (docs/110 §5, INV-2326), with a stand-in gateway on loopback: a phone asks to be woken,
  * something comes to wait on its person or work they asked for ends, and the gateway is sent `{ to, connId, seq }` and
- * nothing else — only for phones whose person it concerns, by their level and quiet hours. The words come from
- * `GET /notifications/{seq}` while it still concerns them. A capability the gateway says is gone, a device removed and a
- * person who left are woken no more.
+ * nothing else — only for phones whose person it concerns, by their level and quiet hours, which hold back completions
+ * only (INV-2705). The words come from `GET /notifications/{seq}` while it still concerns them, with what the inbox says
+ * to act on it (INV-2704). A capability the gateway says is gone, a device removed and a person who left are woken no more;
+ * each phone can read what became of its wakes, and wake itself as a test (INV-2706).
  */
 
 import { test } from "node:test";
@@ -19,7 +20,7 @@ const quietNow = () => {
   return { quietFrom: clock(-3_600_000), quietUntil: clock(3_600_000), timeZone: "UTC" };
 };
 
-test("a phone is woken with { to, connId, seq } and nothing else, for what concerns its person, by its level and quiet hours; the words while it still concerns them; dead, removed and departed phones are woken no more", async t => {
+test("a phone is woken with { to, connId, seq } and nothing else, for what concerns its person, by its level, and through quiet hours for what needs them; the words while it still concerns them; dead, removed and departed phones are woken no more", async t => {
   const box = await server(t, { door: true });
   const { gateway, op, call } = box;
   const register = async (token: string, body: Record<string, unknown>) => {
@@ -64,13 +65,16 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   // sandbox and reads the exchange in the conversation, but it does not wait on her and does not wake her (INV-2329).
   const [question] = await next(1, from);
   const seq = question![0]!.seq;
-  assert.deepEqual(question, [{ to: tokenOf("A"), connId: "conn_all", seq }, { to: tokenOf("B"), connId: "conn_needs", seq }], "Dee's two phones not in quiet hours; not Ivy's, whom it does not concern");
+  assert.deepEqual(question, [{ to: tokenOf("A"), connId: "conn_all", seq }, { to: tokenOf("B"), connId: "conn_needs", seq }, { to: tokenOf("C"), connId: "conn_quiet", seq }],
+    "Dee's three phones, the one in quiet hours too: it needs her; not Ivy's, whom it does not concern");
   assert.deepEqual(Object.keys(question![0]!).sort(), ["connId", "seq", "to"], "no title, no text, no address: only who and which change");
   // The words, on the phone, while it waits on her; to anybody else it is not there.
   const words = await call(op("getNotification"), { token: dee, id: String(seq) });
   const said = await words.json() as { kind: string; title: string };
   assert.equal(words.status, 200, JSON.stringify(said));
   assert.deepEqual([said.kind, said.title], ["question", "Which font, serif or sans?"]);
+  const hushed = await (await call(op("getNotification"), { token: quiet.tokens.accessToken, id: String(seq) })).json() as { silent?: boolean };
+  assert.deepEqual([(said as { silent?: boolean }).silent, hushed.silent], [false, true], "shown without sound on the phone in its quiet hours");
   assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(seq) })).status, 404, "Dee's question is not Ivy's to read on her lock screen");
   const inboxOf = async (token: string) => ((await (await call(op("listInbox"), { token })).json()) as { items: { kind: string; title: string }[] }).items.filter(item => item.kind === "question").map(item => item.title);
   assert.deepEqual(await inboxOf(dee), ["Which font, serif or sans?"], "her inbox lists the one question, as her phone was woken for one");
@@ -84,7 +88,7 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   for (let tries = 0; tries < 100 && box.model.requests.filter(request => /"tu-ask"/.test(request.last)).length < 2; tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
   await look();
   const shared = (await next(1, from))[0]!;
-  assert.deepEqual(shared.map(wake => wake.to), [tokenOf("A"), tokenOf("B"), tokenOf("I")], "Dee's phones and Ivy's");
+  assert.deepEqual(shared.map(wake => wake.to), [tokenOf("A"), tokenOf("B"), tokenOf("C"), tokenOf("I")], "Dee's phones and Ivy's");
   assert.equal((await call(op("getNotification"), { token: ivy.tokens.accessToken, id: String(shared[0]!.seq) })).status, 200);
   assert.equal((await inboxOf(ivy.tokens.accessToken)).filter(title => title === "Which font, serif or sans?").length, 1, "Ivy may answer it");
 
@@ -109,9 +113,17 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   await operator({ id: box.ids.t4, status: "done" });
   const [ended] = await next(1, from);
   const endSeq = ended![0]!.seq;
-  assert.deepEqual(ended, [{ to: tokenOf("A"), connId: "conn_all", seq: endSeq }]);
+  assert.deepEqual(ended, [{ to: tokenOf("A"), connId: "conn_all", seq: endSeq }], "a completion: not the phone that asked only for what needs her, nor the one in quiet hours");
   const done = await (await call(op("getNotification"), { token: dee, id: String(endSeq) })).json() as Record<string, unknown>;
   assert.deepEqual([done.kind, done.itemId, done.title, done.work], ["work", box.ids.t4, "Find a photographer", { id: box.ids.t4, state: "done" }]);
+  assert.deepEqual(["actions", "stepUpRequired", "agentId", "agentName", "conversationId", "workId"].filter(field => field in done), [], "nothing to act on in a completion");
+  // Each phone can say why: sent, held back for its level, held back for quiet hours — and only its own.
+  const latest = async (token: string) => ((await (await call(op("getPushDiagnostics"), { token })).json()) as { items: { seq?: number; kind?: string; outcome: string; reason: string }[] }).items[0];
+  const sent = await latest(dee);
+  assert.deepEqual([sent?.seq, sent?.kind, sent?.outcome], [endSeq, "work", "sent"]);
+  assert.match(sent?.reason ?? "", /\S/, "with a sentence for a person");
+  assert.deepEqual([(await latest(needs.tokens.accessToken))?.outcome, (await latest(quiet.tokens.accessToken))?.outcome], ["level", "quiet-hours"]);
+  assert.equal((await latest(ivy.tokens.accessToken))?.seq, shared[0]!.seq, "Ivy's phone was not told of Dee's work, and says nothing of it");
   await operator({ id: box.ids.t4, status: "open" });
   assert.equal((await call(op("getNotification"), { token: dee, id: String(endSeq) })).status, 404, "reopened: it no longer concerns her as ended work");
 
@@ -127,6 +139,7 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   for (let tries = 0; tries < 100 && (await pushOf())[all.tokens.deviceId] !== false; tries += 1) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal((await pushOf())[all.tokens.deviceId], false, "DeviceNotRegistered: the capability is forgotten");
   assert.equal((await pushOf())[needs.tokens.deviceId], true);
+  assert.equal((await latest(dee))?.outcome, "device-not-registered", "and the phone that was gone can read why it went quiet");
 
   // A phone that says stop, one removed, and one whose person left: none of their capabilities is kept.
   const stopped = await (await call(op("clearDevicePush"), { token: quiet.tokens.accessToken })).json();
@@ -146,4 +159,61 @@ test("a phone is woken with { to, connId, seq } and nothing else, for what conce
   const answered = await call(op("answerInboxItem"), { token: dee, id: mine.id, body: { action: "answer", text: "Serif." } });
   assert.equal(answered.status, 200, await answered.text());
   assert.deepEqual((await rows()).map(item => item.question!.conversation), ["anyone"], "answered by the person it was put to: gone at once");
+});
+
+test("a phone wakes itself as a test through the same path, and reads what became of its own recent wakes — sent, held back, refused, unreachable, gone, unregistered — never a token, the words or the gateway's address (INV-2706)", async t => {
+  const box = await server(t, { door: true });
+  const { gateway, op, call } = box;
+  const phone = async (unionId?: string) => (await box.phone(unionId)).tokens;
+  const [mine, other, ivy] = [await phone(), await phone(), await phone("union-ivy")];
+  const register = async (token: string, letter: string, extra: Record<string, unknown> = {}) => {
+    const answer = await call(op("setDevicePush"), { token, body: { pushToken: tokenOf(letter), connId: `conn_${letter}`, ...extra } });
+    assert.equal(answer.status, 200, await answer.text());
+  };
+  type Dispatch = { seq?: number; kind?: string; outcome: string; gatewayError?: string; reason: string };
+  const test = async (token: string) => { const answer = await call(op("testDevicePush"), { token }); assert.equal(answer.status, 200); return await answer.json() as Dispatch; };
+  const diagnostics = async (token: string) => { const answer = await call(op("getPushDiagnostics"), { token }); assert.equal(answer.status, 200); return await answer.json() as Record<string, unknown> & { items: Dispatch[] }; };
+
+  // Not registered yet: nothing goes to the gateway, and the phone is told why.
+  const before = gateway.sent.length;
+  assert.equal((await test(mine.accessToken)).outcome, "not-registered");
+  assert.equal(gateway.sent.length, before, "nothing sent for a phone with no token here");
+
+  // Registered, in quiet hours that hold now: a test is never held back, goes as any wake goes, and its words are this phone's alone.
+  await register(mine.accessToken, "M", { level: "needs-you-and-completions", ...quietNow() });
+  await register(ivy.accessToken, "V");
+  const woke = await test(mine.accessToken);
+  assert.deepEqual([woke.kind, woke.outcome], ["test", "sent"]);
+  assert.deepEqual(gateway.sent.at(-1), [{ to: tokenOf("M"), connId: "conn_M", seq: woke.seq }], "{ to, connId, seq } and nothing else, to this phone only");
+  const words = await (await call(op("getNotification"), { token: mine.accessToken, id: String(woke.seq) })).json() as Record<string, unknown>;
+  assert.deepEqual([words.kind, words.itemId, words.silent], ["test", `test:${woke.seq}`, true], "a test, shown silently in quiet hours");
+  assert.ok(typeof words.title === "string" && words.title !== "" && typeof words.body === "string" && words.body !== "");
+  for (const token of [other.accessToken, ivy.accessToken]) assert.equal((await call(op("getNotification"), { token, id: String(woke.seq) })).status, 404, "another phone's test is not this one's to read");
+  const changes = await (await call(op("getChanges"), { token: mine.accessToken, query: `?since=${woke.seq! - 1}` })).json() as { items: { seq: number }[]; durableSeq: number };
+  assert.ok(!changes.items.some(item => item.seq === woke.seq) && changes.durableSeq >= woke.seq!, "nobody is told of a test as a change, and the cursor still moves past it");
+
+  // The gateway refuses it, then cannot be reached, then says the app is gone: each said, and the last forgets the token.
+  gateway.refused.add(tokenOf("M"));
+  assert.deepEqual([(await test(mine.accessToken)).outcome, (await diagnostics(mine.accessToken)).items[0]?.gatewayError], ["gateway-refused", "InvalidCredentials"]);
+  gateway.refused.clear();
+  gateway.state.down = true;
+  assert.equal((await test(mine.accessToken)).outcome, "gateway-unreachable");
+  gateway.state.down = false;
+  gateway.gone.add(tokenOf("M"));
+  assert.equal((await test(mine.accessToken)).outcome, "device-not-registered");
+  const seen = await diagnostics(mine.accessToken);
+  // What waits on Dee woke this phone too, as the tests went on; its tests, newest first:
+  assert.deepEqual(seen.items.filter(item => item.kind === "test").map(item => item.outcome), ["device-not-registered", "gateway-unreachable", "gateway-refused", "sent", "not-registered"]);
+  assert.deepEqual([seen.registered, seen.pushOn], [false, true], "the token is forgotten; push itself is on");
+  assert.ok(seen.items.every(item => typeof item.reason === "string" && item.reason !== ""));
+  assert.equal((await test(mine.accessToken)).outcome, "not-registered", "and a test now says so");
+
+  // Only this phone's own: another of Dee's phones and Ivy's say nothing of it.
+  assert.deepEqual((await diagnostics(other.accessToken)).items, []);
+  assert.deepEqual((await diagnostics(ivy.accessToken)).items.filter(item => item.kind === "test"), [], "Ivy's phone has its own wakes, none of Dee's tests");
+  // Nothing in it a thief could use or a bystander should read: no token, no gateway address, no title.
+  const said = JSON.stringify(seen);
+  for (const secret of ["LumenPushToken", tokenOf("M"), new URL(box.url()).host, "127.0.0.1", String(words.title), "the provider said no"]) assert.ok(!said.includes(secret), `not ${secret}`);
+  // Every request the gateway was ever sent here: { to, connId, seq } and nothing else.
+  for (const batch of gateway.sent as Record<string, unknown>[][]) for (const wake of batch) assert.deepEqual(Object.keys(wake).sort(), ["connId", "seq", "to"]);
 });

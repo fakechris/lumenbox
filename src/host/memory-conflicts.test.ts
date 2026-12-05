@@ -10,8 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -27,6 +26,10 @@ import { Rememberer } from "./remember.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { runTurn } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const NOW = new Date("2026-11-07T12:00:00.000Z");
 
 const orgItem = (text: string, extra: Partial<OrgKnowledgeItem> = {}): OrgKnowledgeItem => ({
@@ -36,7 +39,7 @@ const orgItem = (text: string, extra: Partial<OrgKnowledgeItem> = {}): OrgKnowle
 const fact = (text: string, at: string, extra: Partial<MemoryRecord> = {}): MemoryRecord => ({ at, kind: "fact", text, from: ["c1@2026-11-05T09:00:00Z"], ...extra });
 
 function fixture(mode: InstallationMode = "organisation") {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-memory-conflicts-"));
+  const root = tempDir("agentbox-memory-conflicts-");
   const registry = new AgentRegistry(join(root, "agents"));
   const state = { mode };
   const org = new OrgKnowledge(join(root, "org-knowledge.jsonl"), { mode: () => state.mode, boxes: () => registry, now: () => NOW });

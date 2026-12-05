@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { macArtifacts, notarizationVerdict } from "./notarization.mjs";
+import { macArtifacts, macZipArtifacts, notarizationVerdict } from "./notarization.mjs";
 
 // Captured from the 0.3.8 arm64 artifacts, which were signed but not notarized.
 const unstapled = { code: 65, output: "Processing: /x/LumenBox.app\nLumenBox.app does not have a ticket stapled to it.\n" };
@@ -51,12 +51,17 @@ test("a stapled ticket does not outvote Gatekeeper, and an unexpected tool error
   assert.deepEqual(notarizationVerdict({ code: 1, output: "Processing: /x\nCould not validate ticket\n" }, notarized).problems, ["stapler validate failed: Could not validate ticket"]);
 });
 
-test("the artifacts read are this version's dmgs and the staged apps of this version only", () => {
+test("the artifacts read are this version's dmgs, staged apps and release zips only", () => {
   const dist = mkdtempSync(join(tmpdir(), "notarize-"));
   for (const dir of ["mac-arm64", "mac"]) mkdirSync(join(dist, dir, "LumenBox.app"), { recursive: true });
-  for (const name of ["LumenBox-0.3.9-arm64.dmg", "LumenBox-0.3.9.dmg", "LumenBox-0.3.8.dmg", "LumenBox-0.3.9-mac.zip"]) writeFileSync(join(dist, name), "");
+  for (const name of ["LumenBox-0.3.9-arm64.dmg", "LumenBox-0.3.9.dmg", "LumenBox-0.3.8.dmg", "LumenBox-0.3.9-mac.zip", "LumenBox-0.3.8-arm64-mac.zip"]) writeFileSync(join(dist, name), "");
   const versions = { [join(dist, "mac-arm64", "LumenBox.app")]: "0.3.9", [join(dist, "mac", "LumenBox.app")]: "0.3.8" };
   const found = macArtifacts(dist, "0.3.9", app => versions[app]).map(a => `${a.kind}:${a.path.slice(dist.length + 1)}`).sort();
   assert.deepEqual(found, ["app:mac-arm64/LumenBox.app", "dmg:LumenBox-0.3.9-arm64.dmg", "dmg:LumenBox-0.3.9.dmg"]);
+  writeFileSync(join(dist, "LumenBox-0.3.9-arm64-mac.zip"), "");
+  assert.deepEqual(macZipArtifacts(dist, "0.3.9").map(a => a.kind + ":" + a.path.slice(dist.length + 1)), [
+    "zip:LumenBox-0.3.9-mac.zip",
+    "zip:LumenBox-0.3.9-arm64-mac.zip",
+  ]);
   assert.deepEqual(macArtifacts(join(dist, "absent"), "0.3.9"), []);
 });

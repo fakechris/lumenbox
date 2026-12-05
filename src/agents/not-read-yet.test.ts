@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
@@ -15,10 +14,14 @@ import { Inbox } from "./inbox.ts";
 import { clearPause, writePause } from "./pause.ts";
 import { notReadYet } from "./not-read-yet.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function world() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-unread-"));
+  const root = tempDir("agentbox-unread-");
   const registry = new AgentRegistry(root), ada = registry.create({ name: "Ada" });
   const gates: (() => void)[] = [], events: BusEvent[] = [];
   const runner = async (_agent: unknown, _inbound: readonly InboundMessage[]) => { await new Promise<void>(resolve => gates.push(resolve)); };
@@ -33,10 +36,13 @@ test("a message sent while a turn runs is unread until the turn takes it as stee
     const bus = w.busOn();
     bus.sendFromUser(w.ada.id, "long task"); void bus.wake(w.ada.id); await tick();
     assert.deepEqual(w.unread(bus), [], "an idle agent takes a message before anyone could ask");
-    bus.sendFromUser(w.ada.id, "also do X", { messageId: "m-x" });
+    let queuedAt: string | undefined;
+    bus.sendFromUser(w.ada.id, "also do X", { messageId: "m-x", onQueued: (_id, at) => { queuedAt = at; } });
     bus.sendFromUser(w.ada.id, "and Y");
     assert.deepEqual(w.unread(bus), ["also do X", "and Y"], "each one sent while the turn runs is unread");
-    assert.equal(notReadYet(bus.snapshot().queued, w.ada.id, "main")[0]!.messageId, "m-x", "by the id the transcript's causedBy will name");
+    const pending = notReadYet(bus.snapshot().queued, w.ada.id, "main")[0]!;
+    assert.equal(pending.messageId, "m-x", "by the id the transcript's causedBy will name");
+    assert.equal(pending.at, queuedAt, "the UI's admission event and unread queue share one host timestamp");
     assert.deepEqual(w.unread(bus, "telegram-1"), [], "and only in its own conversation");
     bus.takeSteering(w.ada.id);
     assert.deepEqual(w.unread(bus), []);

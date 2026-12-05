@@ -22,7 +22,7 @@ function loadSystem() {
     system.failed = got[0] === null;
     if (got[0] !== null) system.state = got[0];
     system.meta = got[4];
-    system.exceptions = got[1]; system.history = got[2]; system.archive = got[3];
+    system.exceptions = got[1]; system.history = got[2]; system.archive = got[3]; eventsUi.list = null; eventsUi.failed = false;
     if (next.view === "system") render();
   });
 }
@@ -35,10 +35,19 @@ function fact(label, value) {
 
 function exceptionRow(entry) {
   var row = el("div", "row"), body = el("span", "body"), acts = el("span", "acts");
-  body.appendChild(el("div", "title", entry.subject));
-  body.appendChild(el("div", "why", entry.reason + (entry.attempt > 1 ? " ×" + entry.attempt : "") + (entry.handedAt ? " · " + t("ui.next.system.handed", { name: entry.handedBy || "" }) : "")));
+  // A routine's skipped windows say how many in their own sentence (INV-2646); a failure says its reason and how many times.
+  var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : entry.reason + (entry.attempt > 1 ? " ×" + entry.attempt : "");
+  body.appendChild(el("div", "title", entry.skip ? stallTitle(entry.skip) : entry.subject));
+  body.appendChild(el("div", "why", why + (entry.handedAt ? " · " + t("ui.next.system.handed", { name: entry.handedBy || "" }) : "")));
   row.appendChild(el("span", "who", initial(agentName(entry.agent))));
   row.appendChild(body);
+  // The card a routine waits behind opens from the entry that names it (INV-2676): it is stopped on its panel.
+  var card = entry.skip && entry.skip.card && isTask(entry.skip.card.id) ? entry.skip.card.id : "";
+  if (card) {
+    var open = el("button", "act-primary", t("ui.next.inbox.go", { place: card }));
+    open.addEventListener("click", function () { openPanel(card); });
+    acts.appendChild(open);
+  }
   // Taking it on yourself is offered once: an entry somebody already took says who.
   [["retry", t("ui.next.system.retry")]].concat(entry.handedAt ? [] : [["hand", t("ui.next.system.hand")]]).concat([["dismiss", t("ui.next.card.dismiss")]]).forEach(function (pair) {
     var button = el("button", "act", pair[1]);
@@ -84,6 +93,7 @@ function renderSystem(view) {
   else if (open.length === 0) wrong.appendChild(el("p", "why", t("ui.next.system.nothingWrong")));
   open.slice(0, 30).forEach(function (entry) { wrong.appendChild(exceptionRow(entry)); });
   view.appendChild(wrong);
+  view.appendChild(eventsBlock()); // what happened and how each was handled (INV-2695)
 
   view.appendChild(activityBlock());
   view.appendChild(manageBlock2());
@@ -92,6 +102,10 @@ function renderSystem(view) {
   var kept = el("section", "setting"), total = (system.history && system.history.total) || 0;
   kept.appendChild(el("h2", "group", t("ui.next.system.history")));
   kept.appendChild(el("p", "", system.history === null ? t("ui.next.system.unreadable") : t("ui.next.system.historyNote", { n: total })));
+  // The ones not finished can be opened and stopped: they are a filter of "All work" (INV-2676).
+  var unfinished = el("button", "act", t("ui.next.work.system"));
+  unfinished.addEventListener("click", function () { showSystemWork(true); });
+  kept.appendChild(unfinished);
   var ended = (system.archive && system.archive.ended) || 0;
   if (ended > 0 || system.archived) kept.appendChild(archiveActs(ended));
   view.appendChild(kept);

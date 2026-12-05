@@ -3,8 +3,7 @@
  */
 
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TeachDrafts } from "./teach-drafts.ts";
 import { TeachQueue } from "../boxd/teach-service.ts";
@@ -36,7 +35,7 @@ test("the trace parses past a torn line, renders one line per event, and summari
 });
 
 test("external teaching uses its captured agent and does not let an old unbound recording block the queue", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-external-"));
+  const root = tempDir("teach-external-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const queue = new TeachQueue(join(root, "queue"));
   const common = { display: 21, startedAt: "2026-09-15T00:00:00Z", eventsPath: "/fixture/events.jsonl", counts: { clicks: 0, keyBursts: 0, snapshots: 0, execs: 0 } };
@@ -85,7 +84,7 @@ test("the cue carries the discipline: inputs vs constants, stable targets, no cr
 });
 
 test("the runner claims, prompts the desktop's agent with the trace, marks done; a failed turn is kept for review, not retried; no owner leaves it queued", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-runner-"));
+  const root = tempDir("teach-runner-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const log: string[] = [];
   const prompted: { agentId: string; text: string }[] = [];
@@ -160,6 +159,10 @@ test("the runner claims, prompts the desktop's agent with the trace, marks done;
 });
 
 import { credentialKindsIn, redactCredentials, type TraceEvent } from "./teach.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("the trace reaches the teaching model with credential-shaped values replaced by their kind (INV-1368)", () => {
   const token = `ghp_${"a".repeat(36)}`;

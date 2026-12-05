@@ -2,15 +2,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_GUEST_TURNS_PER_DAY, DEFAULT_GUEST_WINDOW, GENERAL_COLLECTION, GUEST_WINDOW_LIMIT, GuestDesk } from "./guests.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const turn = { turnId: "guest-1", agentId: "ada", agentName: "Ada", door: "feishu", chatKey: "feishu:oc_g", identity: "feishu:ou_x", senderLabel: "x", question: "q", answer: "a", offered: [], calls: [], rounds: 1, inputTokens: 1, outputTokens: 1, outcome: "answered" as const };
 
 test("an agent answers members only until an Admin says otherwise, and the setting survives a restart", () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1708-desk-"));
+  const dir = tempDir("inv1708-desk-");
   try {
     const paths = { settings: join(dir, "guests.jsonl"), turns: join(dir, "guest-turns.jsonl") };
     const desk = new GuestDesk(paths);
@@ -38,7 +41,7 @@ test("an agent answers members only until an Admin says otherwise, and the setti
 });
 
 test("past the day's cap a group chat is told once, then silence; the next day it starts again, and a restart keeps the count", () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1708-cap-"));
+  const dir = tempDir("inv1708-cap-");
   try {
     const clock = { now: new Date(2026, 10, 7, 10, 0, 0) };
     const paths = { settings: join(dir, "guests.jsonl"), turns: join(dir, "guest-turns.jsonl") };
@@ -64,7 +67,7 @@ test("past the day's cap a group chat is told once, then silence; the next day i
 });
 
 test("the short window is one guest's in one group chat: the last 5 exchanges or 30 minutes, an Admin can turn it off or extend it to the hard cap, and a restart forgets it (INV-1713)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1713-window-"));
+  const dir = tempDir("inv1713-window-");
   try {
     const clock = { now: new Date(2026, 10, 7, 10, 0, 0) };
     const paths = { settings: join(dir, "guests.jsonl"), turns: join(dir, "guest-turns.jsonl"), reviews: join(dir, "guest-reviews.jsonl") };
@@ -101,7 +104,7 @@ test("the short window is one guest's in one group chat: the last 5 exchanges or
 });
 
 test("knowledge collections: the old single list becomes 组织通用, each agent reads only what it ticked, and a removed collection takes its entries with it (INV-1713)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1713-sets-"));
+  const dir = tempDir("inv1713-sets-");
   try {
     const paths = { settings: join(dir, "guests.jsonl") };
     // A ledger written before collections: one entry with no collection.
@@ -137,7 +140,7 @@ test("knowledge collections: the old single list becomes 组织通用, each agen
 });
 
 test("reviews: the audit list narrows by group chat, agent, time and the red flag; a held answer is approved once, and only then enters the guest's window (INV-1713)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1713-audit-"));
+  const dir = tempDir("inv1713-audit-");
   try {
     const clock = { now: new Date(2026, 10, 7, 10, 0, 0) };
     const paths = { settings: join(dir, "guests.jsonl"), turns: join(dir, "guest-turns.jsonl"), reviews: join(dir, "guest-reviews.jsonl") };

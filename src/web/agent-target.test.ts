@@ -7,14 +7,21 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { AgentRegistry } from "../agents/registry.ts";
+import type { BoxClient } from "../box/client.ts";
+import type { BoxProvisioner } from "../box/provisioner.ts";
 import { Principals } from "../host/principals.ts";
 import { CATALOG_CREWS } from "../host/catalog.ts";
+import { catalogMembers } from "../host/catalog-install.ts";
+import { recipeDirFor } from "../host/template.ts";
 import { agentTarget } from "./agent-target.ts";
 import { startWebServer } from "./server.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("nobody named a sandbox: the person's own, else the installation's, else the first that runs — never one that does not", () => {
   const { defaultTargetOf, targetRefusalOf } = agentTarget;
@@ -27,7 +34,7 @@ test("nobody named a sandbox: the person's own, else the installation's, else th
 });
 
 test("the routes that make an agent use the page's rule: their own sandbox by default, a stopped one refused in words, a team template too", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agent-target-"));
+  const home = tempDir("agent-target-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -39,7 +46,24 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     const grok = registry.attachBox({ id: "grok", name: "grok", kind: "attached", members: "everyone", displayFloor: 1, workDir: "/work", createdAt: "2026-11-30" });
     registry.create({ name: "Bot Boss", boxId: grok.id });
     let base = "";
-    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "target-fixture", useBox: false, onLog: () => {}, onReady: url => { base = url; } });
+    const files = new Map<string, string>();
+    const writes: string[] = [];
+    const box = new Proxy({
+      health: async () => ({ ok: true, resolution: undefined, contract: undefined }),
+      listDir: async (path: string) => {
+        const entries = new Map<string, string>();
+        for (const file of files.keys()) {
+          if (!file.startsWith(`${path}/`)) continue;
+          const rest = file.slice(path.length + 1);
+          entries.set(rest.split("/")[0]!, rest.includes("/") ? "directory" : "file");
+        }
+        return { path, entries: [...entries].map(([name, type]) => ({ name, type, size: 0 })) };
+      },
+      exec: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+      writeFile: async (path: string, content: string) => { writes.push(path); files.set(path, content); return { path, bytes_written: content.length }; },
+    }, { get: (target, key) => key === "then" ? undefined : key in target ? target[key as keyof typeof target] : async () => ({}) }) as unknown as BoxClient;
+    const boxProvisioner = { kind: "docker", label: "fake", boxName: "agentbox-box", endpoint: async () => undefined, connect: async () => box } satisfies BoxProvisioner;
+    stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "target-fixture", useBox: true, boxProvisioner, onLog: () => {}, onReady: url => { base = url; } });
     const call = async (path: string, body?: unknown, lang = "en") => {
       const response = await fetch(`${base}${path}?lang=${lang}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: "Bearer target-fixture", "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: response.status, data: await response.json() as Record<string, unknown> };
@@ -61,6 +85,21 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     const created = team.data.created as { id: string }[];
     assert.equal(created.length, crew.members.length);
     assert.deepEqual([...new Set(created.map(row => boxOf(row.id)))], [registry.box.id], "every member of the team in the person's own sandbox");
+
+    const conflictCrew = CATALOG_CREWS.find(candidate => candidate.slug === "sales-desk")!;
+    const conflictMember = catalogMembers(conflictCrew.slug)![1]!;
+    const conflictDir = recipeDirFor(conflictMember.template.profile.name, registry.defaultBox());
+    files.set(`${conflictDir}/recipe.json`, "stamp sentinel bytes");
+    const beforeConflictAgents = new AgentRegistry(join(home, "agents")).list().map(agent => agent.id);
+    const beforeConflictFiles = [...files];
+    const beforeConflictWrites = writes.length;
+    const refusedTeam = await call("/api/templates/stamp", { catalogSlug: conflictCrew.slug });
+    assert.equal(refusedTeam.status, 409);
+    assert.match(String(refusedTeam.data.error), /Nothing was changed/);
+    assert.deepEqual(new AgentRegistry(join(home, "agents")).list().map(agent => agent.id), beforeConflictAgents);
+    assert.deepEqual([...files], beforeConflictFiles);
+    assert.equal(files.get(`${conflictDir}/recipe.json`), "stamp sentinel bytes");
+    assert.equal(writes.length, beforeConflictWrites);
 
     // "Team sandbox" is said only when more than one person can enter: the owner alone is not a team.
     const shared = async () => ((await call("/api/boxes")).data.boxes as { id: string; shared?: boolean }[]).map(box => box.shared === true);

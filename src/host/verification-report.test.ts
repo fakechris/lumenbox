@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { BoxClient } from "../box/client.ts";
@@ -8,10 +6,14 @@ import { TaskStore } from "./tasks.ts";
 import type { ToolContext } from "./tools.ts";
 import { reportAttention, reportCard, reportCounts, reportsDir, VerificationReports, verifyTool } from "./verification-report.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const AGENT = "a-ada";
 
 function setup() {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-verify-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-verify-"), "tasks.jsonl"));
   const task = tasks.create({ title: "Ship the export", requester: "p-chris", assigneeId: AGENT, conversation: "main" })!;
   const recorder: { started: number[]; stopped: (string | undefined)[]; failNext: boolean } = { started: [], stopped: [], failNext: false };
   const box = {

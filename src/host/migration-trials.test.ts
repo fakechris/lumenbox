@@ -8,12 +8,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendLearning } from "./learnings.ts";
 import { WORKFLOWS, judgeTrial, trialReport, type TrialOutcome } from "./migration-trials.ts";
 import { runEpisode, type EpisodeResult } from "./scenario.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const outcomes: TrialOutcome[] = [];
 
@@ -25,7 +28,7 @@ for (const workflow of WORKFLOWS) {
   for (const input of workflow.inputs) {
     for (const taught of [true, false]) {
       test(`${workflow.id} / ${input.id} / ${taught ? "taught" : "untaught"}`, async () => {
-        const learnings = mkdtempSync(join(tmpdir(), "agentbox-trial-learn-"));
+        const learnings = tempDir("agentbox-trial-learn-");
         const previous = process.env.AGENTBOX_LEARNINGS;
         process.env.AGENTBOX_LEARNINGS = learnings;
         if (taught && workflow.learning !== undefined) {

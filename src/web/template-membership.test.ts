@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Principals } from "../host/principals.ts";
@@ -10,11 +9,15 @@ import { catalogTemplate } from "../host/template.ts";
 import { CATALOG_EXPERTS } from "../host/catalog.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 // These requests carry identity the way the hosted gateway sends it, so this file runs as a box behind one (INV-1543).
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
 
 test("template reads and installation respect both source and target box membership", async () => {
-  const home = mkdtempSync(join(tmpdir(), "template-membership-"));
+  const home = tempDir("template-membership-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -68,9 +71,13 @@ test("template reads and installation respect both source and target box members
     }
     assert.equal((await request("/api/templates/stamp", { agentId: privateAgent.id, boxId: registry.box.id })).status, 403, "shared destination does not authorize a private source");
     assert.equal(count(), before, "denied writes created no agents");
-    assert.equal((await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: "alice-private" }, "feishu:alice")).status, 200);
-    assert.equal((await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: registry.box.id })).status, 200);
-    assert.equal(count(), before + 2, "same catalog share in different boxes creates independent agents");
+    const privateOffline = await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: "alice-private" }, "feishu:alice");
+    assert.equal(privateOffline.status, 503);
+    assert.match(privateOffline.text, /Start Box, then retry/);
+    const sharedOffline = await request("/api/catalog/install", { slug: CATALOG_EXPERTS[0]!.slug, boxId: registry.box.id });
+    assert.equal(sharedOffline.status, 503);
+    assert.match(sharedOffline.text, /Start Box, then retry/);
+    assert.equal(count(), before, "an authorized catalog install with an offline target creates no agents");
     const own = new AgentRegistry(join(home, "agents"));
     own.updateBox(own.box.id, { members: ["alice"] });
     // Server's in-memory registry is updated through its own API as well.
@@ -85,7 +92,7 @@ test("template reads and installation respect both source and target box members
 
 
 test("a remote template fetch cannot outlive revocation of target membership", { timeout: 10000 }, async () => {
-  const home = mkdtempSync(join(tmpdir(), "template-revocation-"));
+  const home = tempDir("template-revocation-");
   const previous = { home: process.env.AGENTBOX_HOME, control: process.env.AGENTBOX_CONTROL_URL, token: process.env.BOXD_TOKEN };
   process.env.AGENTBOX_HOME = home;
   process.env.BOXD_TOKEN = "fixture-box-token";

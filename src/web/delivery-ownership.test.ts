@@ -11,13 +11,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a chat another box has been driven from is that box's room", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-delivery-"));
+  const home = tempDir("agentbox-delivery-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   try {

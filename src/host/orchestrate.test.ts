@@ -4,18 +4,21 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { itemBrief, Orchestrations, parsePlan, planCalls, type OrchestrationPlan } from "./orchestrate.ts";
 import { PendingWork } from "./pending-work.ts";
 import { PolicyGate } from "./policy.ts";
 import { dispatchTool, readHandoff } from "./tools.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 type RunChild = (agentId: string, conversation: string, brief: string) => Promise<string>;
 
 function harness(confirmAt = 20) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-orchestrate-"));
+  const dir = tempDir("agentbox-orchestrate-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] },

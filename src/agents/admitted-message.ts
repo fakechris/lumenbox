@@ -2,9 +2,10 @@
 import type { TaskBinding } from "../host/execution-binding.ts";
 import type { GoalMarker } from "../host/goal-mode.ts";
 import type { ResumeMarker } from "../host/resume.ts";
-import type { Lane } from "./bus.ts";
+import type { Lane } from "./admission-options.ts";
 
 export interface InboundMessage {
+  jobBatch?: import("./job-receipt.ts").JobBatch;
   /** Explicit transport relation; no component infers task ownership from conversation activity. */
   workRelation?: "new" | "continue";
   /** Host-stamped root work. Agent tools cannot choose its identity or participants. */

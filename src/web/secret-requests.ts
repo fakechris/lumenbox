@@ -38,8 +38,12 @@ export interface SecretAnswerDeps {
 }
 
 /** One item answered: a value, and for a secret where it may be used (absent: this computer only). */
-export interface SecretAnswer {
+export interface SecretRequestReference {
   id: string;
+  group?: string;
+}
+
+export interface SecretAnswer extends SecretRequestReference {
   value: string;
   scope?: SecretUse;
 }
@@ -71,13 +75,15 @@ function savedLine(request: SecretRequest, scope: SecretUse): string {
  */
 export function answerSecrets(
   deps: SecretAnswerDeps,
-  input: { answers: readonly SecretAnswer[]; skipped?: readonly string[]; note?: string },
+  input: { answers: readonly SecretAnswer[]; skipped?: readonly (string | SecretRequestReference)[]; note?: string },
   by: string,
   forAgent?: string
 ): { outcome: "saved" | "unknown" | "empty"; saved: { id: string; scope?: SecretUse }[] } {
   if (input.answers.some(answer => answer.value.trim() === "")) return { outcome: "empty", saved: [] };
-  const ids = [...input.answers.map(answer => answer.id), ...(input.skipped ?? [])];
-  const requests = ids.map(id => deps.pending.get(id));
+  const skipped = (input.skipped ?? []).map(item => typeof item === "string" ? { id: item } : item);
+  const references: SecretRequestReference[] = [...input.answers, ...skipped];
+  const requests = references.map(reference => deps.pending.get(reference.id));
+  if (references.some((reference, index) => reference.group !== undefined && requests[index]?.group !== reference.group)) return { outcome: "unknown", saved: [] };
   const agentId = forAgent ?? requests.find(request => request !== undefined)?.agentId;
   if (agentId === undefined || requests.some(request => request === undefined || request.agentId !== agentId)) return { outcome: "unknown", saved: [] };
   const lines: string[] = [];
@@ -100,14 +106,14 @@ export function answerSecrets(
     saved.push({ id: request.id, scope });
     deps.log(`secret ${request.id} saved for ${request.agentName} (${scope === "sandbox" ? "this computer and its sandbox" : "this computer"}) by ${by}`);
   }
-  const skipped = (input.skipped ?? []).map(id => { const request = deps.pending.get(id)!; deps.pending.delete(id); return request.id; });
-  if (skipped.length > 0) deps.log(`asks ${skipped.join(", ")} of ${requests[0]!.agentName} put off by ${by}`);
+  const skippedIds = skipped.map(item => { const request = deps.pending.get(item.id)!; deps.pending.delete(item.id); return request.id; });
+  if (skippedIds.length > 0) deps.log(`asks ${skippedIds.join(", ")} of ${requests[0]!.agentName} put off by ${by}`);
   const first = requests[0]!;
   const note = input.note !== undefined && input.note.trim() !== "" ? ` They said: ${input.note.trim().slice(0, 300)}` : "";
   const body = [
     "[The person answered your request.",
     ...lines,
-    skipped.length > 0 ? `Not now: ${skipped.join(", ")}. Do without ${skipped.length === 1 ? "it" : "them"}, or say plainly what cannot be done.` : "",
+    skippedIds.length > 0 ? `Not now: ${skippedIds.join(", ")}. Do without ${skippedIds.length === 1 ? "it" : "them"}, or say plainly what cannot be done.` : "",
     saved.some(item => item.scope !== undefined) ? "You never see a secret's value; confirm it by its effect, never by printing it." : "",
   ].filter(line => line !== "");
   deps.deliverSystem(agentId, `${body.join("\n")}${note}]`, first.conversation ?? MAIN_CONVERSATION, first.work);

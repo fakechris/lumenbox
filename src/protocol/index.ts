@@ -518,10 +518,10 @@ export interface ListDirResult {
 export interface HealthResult {
   /** Identity embedded in the daemon artifact; absent on older daemons. */
   build?: { version: string; commit: string };
-  /** Explicit opt-in contract discovery; absence identifies legacy desktop behavior. */
+  /** Opt-in contract discovery; absence means legacy desktop. */
   desktop_driver?: DesktopCapabilities;
   desktop_contract?: { version: 1; snapshot_refs: true; final_observation: true; batch_progress: true };
-  ok: boolean;
+  ok: boolean; work_dir?: string;
   version: string;
   /**
    * What the image was built with (`/etc/lumenbox/contract.json`): the engines it carries,
@@ -904,13 +904,15 @@ export type { ClipboardReadRequest, ClipboardWriteRequest, ClipboardResult } fro
  * what does the page look like now — and a separate result type per verb would say the
  * same thing four times.
  */
+import type { SiteSessionPayload } from "./browser-session.ts";
+
 export interface BrowserRequest extends DisplayGuardProjection {
   display?: number;
   owner?: string;
   /** The call this action runs for (INV-784), as on ExecRequest: the browser's connections while it runs are attributed to it. */
   call?: string;
-  /** What to do: open, snapshot, read, act, scroll, upload, wait, fill_secret, pages, switch or close. */
   op: string;
+  session?: SiteSessionPayload;
   /** For `open` (which page to open in), `switch` and `close`: a page label from `pages`, e.g. p2 (INV-408). */
   page?: string;
   /**

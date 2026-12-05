@@ -11,6 +11,8 @@
  *
  * The routes decide who may; the page only offers what they would allow.
  */
+import { NEXT_AUTO_CHECK_JS } from "./next-auto-check-ui.ts";
+
 export const NEXT_AUTO_HOOKS_CSS = `
 .hook { margin: 4px 0 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .hook .why { white-space: normal; } .hook .acts { flex-wrap: wrap; margin-top: 6px; align-items: center; }
@@ -106,6 +108,7 @@ function autoHookBlock(routine) {
 
 /** The mode as a chip on the row, when it is not the plain "runs". */
 function autoModeChip(routine) {
+  if (routine.ended) return el("span", "chip", t("ui.next.auto.end.chip"));
   if (routine.mode !== "observe" && routine.mode !== "off") return null;
   return el("span", "chip", t("ui.next.auto.mode.chip." + routine.mode));
 }
@@ -137,10 +140,27 @@ function autoModeBlock(routine) {
   return line;
 }
 
+/** The end its file declares (until a day, for so many runs, while a task is open), or the one it has reached and that it runs no more (INV-2654). */
+function autoEndBlock(routine) {
+  var end = routine.end, ended = routine.ended;
+  if (!end) return null;
+  var line = el("div"), parts = [];
+  line.className = "fact auto-end";
+  if (end.until) parts.push(t("ui.next.auto.end.until", { value: end.until }));
+  if (end.maxRuns) parts.push(t("ui.next.auto.end.max_runs", { value: end.maxRuns, n: routine.runsCounted || 0 }));
+  if (end.for) parts.push(t("ui.next.auto.end.for", { value: end.for }));
+  line.appendChild(el("span", "why", ended ? t("ui.next.auto.end.ended", { why: t("ui.next.auto.end.why." + ended.code, { value: ended.value }) }) : t("ui.next.auto.end.declared", { ends: parts.join(" · ") })));
+  return line;
+}
+
 /** What an open routine shows above its runs. */
 function autoDetailHead(box, routine) {
   box.appendChild(autoModeBlock(routine));
+  var ending = autoEndBlock(routine);
+  if (ending) box.appendChild(ending);
+  var checking = autoCheckBlock(routine);
+  if (checking) box.appendChild(checking);
   var hook = autoHookBlock(routine);
   if (hook) box.appendChild(hook);
 }
-`;
+${NEXT_AUTO_CHECK_JS}`;

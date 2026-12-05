@@ -1,14 +1,12 @@
 /**
  * A task that ends in a file, on the real stack (INV-1663): the scripted agent takes the task,
- * writes the report, marks it with DeliverFile and submits for review. The task's card lists the
+ * writes the report, marks it with DeliverFile and submits it, which ends it on delivery. The task's card lists the
  * file, and the download route serves the bytes it was delivered with — after the box has moved on.
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -18,6 +16,10 @@ import { localizeScript } from "../web/page-locale.ts";
 const DELIVERABLES_JS = localizeScript(DELIVERABLES_JS_TEMPLATE, "en");
 import { runEpisode, type Script } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const REPORT = "# Q3 summary\n\nRevenue grew 12%; churn fell to 3%.\n";
 const PATH = "/home/box/work/reports/q3-summary.md";
@@ -35,14 +37,15 @@ const script: Script = ({ messages }) => {
 };
 
 test("an agent delivers the file its task was for; the card lists it and the download is the delivered bytes", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-deliver-ep-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-deliver-ep-"), "tasks.jsonl"));
   tasks.create({ title: "Write the Q3 summary", requester: "p-chris", conversation: "main" });
   const episode = await runEpisode({ team: [{ name: "Ada" }], says: ["Please do t1, the Q3 summary."], tasks, script });
   try {
     assert.deepEqual(episode.score.refusals, []);
     assert.ok(episode.score.trail.includes("Ada:DeliverFile"), episode.score.trail.join(" "));
+    await new Promise(resolve => setImmediate(resolve)); // the settle rule has had its look (INV-1904)
     const task = tasks.get("t1")!;
-    assert.equal(task.status, "review");
+    assert.deepEqual([task.status, task.history.at(-1)!.closed], ["done", "delivery"], "a file handed over is worth a look, not a sign-off (docs/121 §5)");
     assert.equal(task.deliverables?.length, 1);
     assert.equal(task.deliverables![0]!.name, "q3-summary.md");
 

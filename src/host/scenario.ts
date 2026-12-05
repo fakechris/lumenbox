@@ -33,8 +33,11 @@ import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { settleDelivered } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
+import type { DisplayLease } from "../box/display-lease.ts";
+import { turnDesktop } from "./borrowed-desktop.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import type { HistoryEntry } from "./compaction.ts";
+import { ConversationRollover } from "./conversation-rollover.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import type { GoalLoop, GoalTurnReport } from "./goal-loop.ts";
 import type { JobWatch } from "./job-watch.ts";
@@ -60,6 +63,7 @@ import type { Vault } from "./vault.ts";
 export type ScriptedReply =
   // `stop` replays a reply that ran to the output cap (INV-761); a say ends its turn otherwise.
   | { say: string; stop?: "max_tokens" }
+  | { calls: { call: string; input: Record<string, unknown> }[] }
   // `saying` is prose in the same reply as the call: what a model says while it starts to work.
   | { call: string; input: Record<string, unknown>; saying?: string; then?: ScriptedReply };
 
@@ -358,6 +362,8 @@ export interface EpisodeOptions {
   mcp?: McpManager;
   /** The fork ledger (docs/32): what Delegate records and the Jobs tool settles (INV-908). */
   pendingWork?: PendingWork;
+  /** Told of a promise that went out with nothing registered to wake the agent for it (INV-2652), as the orchestrator's exception list is. */
+  unheldPromise?: (agentId: string, conversation: string, said: string) => void;
   /** A task board for the turns (INV-769): the Tasks and Goal tools need one to act on. */
   tasks?: TaskStore; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   /** Where an Outbox draft waits for the person (INV-1739). */
@@ -389,6 +395,8 @@ export interface EpisodeOptions {
   wrote?: (path: string, content: string) => void;
   /** A desktop index, so browser tools are offered and reach the scripted box rather than refusing for want of a display. */
   display?: number;
+  /** Who has each desktop and which are lent, as the orchestrator keeps it (INV-2684). */
+  displayLease?: DisplayLease;
   /** A credential vault, so `browser_fill_secret` and host secrets resolve (INV-1309). */
   vault?: Vault;
   /** The person's authenticated principal on what they say, as a door or the page stamps it (INV-2222). */
@@ -492,6 +500,13 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       observations.push({ at: clock++, agent, kind: "say", text: reply.say });
       return message([{ type: "text", text: reply.say } as Anthropic.ContentBlock], reply.stop ?? "end_turn");
     }
+    if ("calls" in reply) {
+      const blocks = reply.calls.map(({ call, input }) => {
+        observations.push({ at: clock++, agent, kind: "call", name: call, input });
+        return { type: "tool_use", id: `t${clock}`, name: call, input } as unknown as Anthropic.ContentBlock;
+      });
+      return message(blocks, "tool_use");
+    }
     observations.push({ at: clock++, agent, kind: "call", name: reply.call, input: reply.input });
     return message(
       [...(reply.saying !== undefined ? [{ type: "text", text: reply.saying } as Anthropic.ContentBlock] : []),
@@ -503,6 +518,16 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   if (options.client === undefined && options.script === undefined) throw new Error("runEpisode needs a script or a client");
   const client = options.client ?? scripted;
 
+  // The host's handoff for a conversation whose summary is at its bound (INV-2642), written by the same scripted model:
+  // a script tells the call apart by its system text, and one that says nothing leaves the conversation as it was.
+  const rollover = new ConversationRollover({
+    ask: async (_agentId, request) => {
+      const response = await client.messages.create({ model: "scenario", max_tokens: request.maxTokens, system: request.system, messages: [{ role: "user", content: request.prompt }] });
+      const text = response.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
+      return text.trim() === "" ? undefined : { text, truncated: response.stop_reason === "max_tokens" };
+    },
+    log: () => {},
+  });
   const rememberer = options.memory === true
     ? new Rememberer({
         registry,
@@ -519,7 +544,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
-  if(options.tasks)focus.attach(options.tasks.workRoots);
+  if(options.tasks){if(options.evalMode)options.tasks.evalMode=true;focus.attach(options.tasks.workRoots);}
   const bus: AgentBus = new AgentBus(registry, async (record, inbound, signal, conversation) => {
     if (goalLoop !== undefined && !goalLoop.turnStarting(record.id, conversation, inbound)) return;
     await options.turnOpening?.(record.id, inbound);
@@ -538,6 +563,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     observations.push({ at: clock++, agent: record.profile.name, kind: "turn", text: conversation });
     await runTurn(record, inbound, signal, {
       client,
+      ...(inbound[0]?.resumeOf !== undefined ? { resumeOf: inbound[0].resumeOf } : {}), // as the orchestrator hands a resumed turn its marker
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
@@ -548,7 +574,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
-      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}),
+      ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}), ...(options.unheldPromise !== undefined ? { unheldPromise: options.unheldPromise } : {}),
       ...(acpDelegates !== undefined ? { acpDelegates } : {}),
       ...(options.spendLimits !== undefined ? { spendLimits: options.spendLimits } : {}),
       ...(jobWatch !== undefined ? { jobWatch } : {}),
@@ -558,11 +584,14 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       box,
       resolution: undefined,
       ...(options.selectMemory !== undefined ? { selectMemory: options.selectMemory } : {}),
-      ...(options.display !== undefined ? { displayIndex: options.display } : {}),
+      // Which desktop the turn drives, as the orchestrator answers it: one lent to its conversation, else the agent's own (INV-2684).
+      ...((desk = turnDesktop(options.displayLease, record.id, conversation, options.display)) => desk.displayIndex !== undefined ? { displayIndex: desk.displayIndex, desktopLent: desk.lent } : {})(),
+      ...(options.displayLease !== undefined ? { display: options.displayLease } : {}),
       ...(options.vault !== undefined ? { vault: options.vault } : {}), ...(options.askSecret !== undefined ? { askSecret: options.askSecret } : {}),
       ...(options.skills !== undefined ? { skills: typeof options.skills === "function" ? options.skills() : options.skills } : {}),
       conversation,
       syncStanding: (agentId: string) => mirror.sync(agentId),
+      rollover,
       ...(rememberer !== undefined
         ? { onSummarised: (agentId: string, conversationId: string, entries: readonly HistoryEntry[]) => { void rememberer.flush(agentId, conversationId, entries).catch(() => {}); } }
         : {}),

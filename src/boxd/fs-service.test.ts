@@ -13,14 +13,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const ROOT = mkdtempSync(join(tmpdir(), "agentbox-work-"));
-const OUTSIDE = mkdtempSync(join(tmpdir(), "agentbox-outside-"));
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
+const ROOT = tempDir("agentbox-work-");
+const OUTSIDE = tempDir("agentbox-outside-");
 process.env.AGENTBOX_WORK_DIR = ROOT;
 
 const { uploadFile, listDir } = await import("./fs-service.ts");
@@ -171,7 +174,7 @@ test("with roots set, reads and writes outside them are refused, and inside they
   // Imported here, not at the top: the tests above set the work directory before the module
   // loads, and a hoisted import would fix it to the box's default for all of them.
   const { setRoots, currentRoots, readFile: readInside, writeFile: writeInside, listDir: listInside } = await import("./fs-service.ts");
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-fs-roots-")));
+  const dir = realpathSync(tempDir("agentbox-fs-roots-"));
   try {
     const allowed = join(dir, "proj");
     mkdirSync(allowed);

@@ -10,8 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -19,8 +18,12 @@ import { dispatchTool, type ToolContext } from "./tools.ts";
 import { parseReadOutcome } from "./read-outcome.ts";
 import { WebError } from "./web.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(extra: Partial<ToolContext> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-read-contract-"));
+  const root = tempDir("agentbox-read-contract-");
   const registry = new AgentRegistry(join(root, "agents"));
   const agent = registry.create({ name: "Ada" });
   const context = {

@@ -1,12 +1,39 @@
 import type { ServerResponse } from "node:http";
 import { posix } from "node:path";
+import { BoxError } from "../box/client.ts";
 import type { BoxClient } from "../box/client.ts";
 import { apiError } from "./api-error.ts";
+
+function fileReadFailure(error: unknown): { status: number; code: "file-not-found" | "file-access-denied" | "file-unavailable" | "file-too-large" | "file-read-failed" } {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/over the \d+-byte limit for handing a file over/i.test(message)) {
+    return { status: 413, code: "file-too-large" };
+  }
+  if (error instanceof BoxError && (error.kind === "unreachable" || error.kind === "timeout")) {
+    return { status: 503, code: "file-unavailable" };
+  }
+  if ((error instanceof BoxError && error.status === 403) || /EACCES|EPERM|permission denied|operation not permitted|outside .*Only files under/i.test(message)) {
+    return { status: 403, code: "file-access-denied" };
+  }
+  if ((error instanceof BoxError && error.status === 404) || /\bfile not found\b|\bdoes not exist\b|ENOENT|ENOTDIR|no such file or directory/i.test(message)) {
+    return { status: 404, code: "file-not-found" };
+  }
+  if (error instanceof BoxError && error.status === 503) {
+    return { status: 503, code: "file-unavailable" };
+  }
+  return { status: 500, code: "file-read-failed" };
+}
 
 export function withinWork(path: string, work: string): boolean {
   if (path.includes("\0")) return false;
   const normalized = posix.normalize(path);
   return normalized === work || normalized.startsWith(`${work}/`);
+}
+
+function inlineFileMediaType(mediaType: string): string {
+  return /^text\//i.test(mediaType) && !/;\s*charset=/i.test(mediaType)
+    ? `${mediaType}; charset=utf-8`
+    : mediaType;
 }
 
 export async function workFileRoute(route: string, url: URL, res: ServerResponse, deps: {
@@ -52,7 +79,7 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       const encoded = encodeURIComponent(filename).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16));
       const asked = url.searchParams.get("download"), attachment = asked === "1" || (boxId !== null && asked !== "0"); // download=0: opened in a tab
       res.writeHead(200, {
-        "content-type": file.media_type,
+        "content-type": attachment ? file.media_type : inlineFileMediaType(file.media_type),
         "content-length": bytes.length,
         "content-disposition": `${attachment ? "attachment" : "inline"}; filename="${fallback}"; filename*=UTF-8''${encoded}`,
         "cache-control": "no-store",
@@ -60,7 +87,8 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       res.end(bytes);
     }
   } catch (error) {
-    deps.send(res, 404, { error: error instanceof Error ? error.message : String(error), ...root });
+    const failure = fileReadFailure(error);
+    deps.send(res, failure.status, { ...apiError(failure.code), ...root });
   }
   return true;
 }

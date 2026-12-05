@@ -14,9 +14,11 @@ import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
+import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_AUTO_HOOKS_CSS } from "./next-auto-hooks-ui.ts";
@@ -29,6 +31,7 @@ import { NEXT_AGENT_TOOLS_JS } from "./next-agent-tools-ui.ts";
 import { NEXT_SHELF_JS } from "./next-shelf-ui.ts";
 import { NEXT_TEAMS_JS } from "./next-teams-ui.ts";
 import { NEXT_PANEL_MORE_JS } from "./next-panel-more-ui.ts";
+import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
 import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts"; import { NEXT_HISTORY_SEARCH_JS } from "./next-history-search-ui.ts";
 import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
 import { NEXT_TEACH_JS } from "./next-teach-ui.ts";
@@ -56,11 +59,15 @@ import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG
 import { NEXT_CARDS_CSS, NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
+import { NEXT_DELIVERED_JS } from "./next-delivered-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_FOCUS_CSS, NEXT_FOCUS_JS } from "./next-focus-ui.ts";
 import { NEXT_REVIEW_CSS, NEXT_REVIEW_JS } from "./next-review-ui.ts";
+import { NEXT_CONTROLS_CSS } from "./next-controls-ui.ts";
+import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
+import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
 
 const STYLE = `
@@ -155,10 +162,20 @@ h2.group:first-child { margin-top: 0; }
 .msg, .msg-me { max-width: 82%; padding: 9px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); overflow-wrap: anywhere; align-self: flex-start; }
 .msg-me .why { color: inherit; opacity: .7; font-size: 12px; }
 .msg-me { align-self: flex-end; background: var(--text); color: var(--bg); border-color: var(--text); white-space: pre-wrap; }
+.msg-time { display: block; margin-top: 5px; font-size: 11px; line-height: 1.3; opacity: .68; text-align: right; white-space: nowrap; }
+.msg-time > summary { cursor: pointer; font-weight: inherit; }
+.msg-time > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
+.msg-time-exact { display: block; margin-top: 2px; }
 .msg-me.unread { position: relative; opacity: .6; margin-bottom: 18px; } /* room for its mark: two in a row never touch (INV-2398) */
 .msg-me.msg-folded .msg-body { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
 .msg-more { display: inline-block; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: inherit; opacity: .88; text-decoration: underline; text-underline-offset: 3px; }
 .msg-more:hover { opacity: 1; }
+.msg-scheduled-hint { align-self: flex-start; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 2px 0; color: var(--muted); font-size: 12.5px; line-height: 1.3; }
+.msg-scheduled-hint .msg-routine-summary { white-space: nowrap; }
+.msg-scheduled-hint .msg-more { flex: none; min-height: 24px; margin: 0; }
+.msg-scheduled-hint:not(.msg-folded) { align-items: flex-start; flex-direction: column; width: 100%; max-width: 82%; }
+.msg-scheduled-hint:not(.msg-folded) .msg-body { order: 1; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-scheduled-hint:not(.msg-folded) .msg-more { order: 2; }
 .unread-mark { position: absolute; top: calc(100% + 2px); right: 4px; color: var(--text); font-size: 11px; line-height: 12px; white-space: nowrap; } /* in the gap below the bubble: nothing moves when it goes (INV-2386) */
 .send-now { margin-inline-start: 4px; min-height: 24px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; }
 .send-now:disabled { color: var(--muted); text-decoration: none; cursor: default; }
@@ -180,10 +197,25 @@ h2.group:first-child { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .livebar .live-text { animation: none; background: none; color: var(--soft); } }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 10px 14px; line-height: 1.45; box-sizing: border-box; field-sizing: content; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+#composer-send { height: 44px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.composer-quote {
+  width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
+  display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
+}
+.composer-quote[hidden] { display: none; }
+.composer-quote-copy { flex: 1; min-width: 0; }
+.composer-quote-author { color: var(--text); font-size: 12px; font-weight: 600; }
+.composer-quote-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 2px 0 0;
+  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: 12.5px; line-height: 1.35;
+}
+.composer-quote-clear { flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
 .composer textarea:disabled, .composer button:disabled { opacity: .45; cursor: not-allowed; } /* a viewer: shut, and looking it (INV-2047) */
 .ask { align-self: flex-start; max-width: 82%; background: var(--warn-soft); border-radius: 14px; padding: 10px 14px; }
 .ask .acts { margin-top: 8px; flex-wrap: wrap; }
+.ask .question-answer { display: flex; gap: 8px; margin-top: 8px; }
+.ask .question-answer textarea { flex: 1; min-width: 180px; min-height: 50px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; font: inherit; }
 .plan { align-self: stretch; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 9px 14px; font-size: 13px; }
 .plan summary { cursor: pointer; font-weight: 500; }
 .plan ul { list-style: none; margin: 8px 0 2px; padding: 0; }
@@ -231,6 +263,7 @@ header.bar { position: relative; }
 .screen-offline .acts { justify-content: center; flex-wrap: wrap; }
 .screen-controls { display: grid; gap: 8px; }
 .files { display: flex; flex-direction: column; }
+.files .why { white-space: normal; overflow-wrap: anywhere; }
 .files .file { width: 100%; text-align: left; background: none; cursor: pointer; }
 .setting { max-width: 640px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
 .setting h2.group { margin: 0 0 8px; }
@@ -273,6 +306,9 @@ body[data-view="chat"] #view-title { cursor: pointer; }
 button.file { width: 100%; text-align: left; background: none; cursor: pointer; font: inherit; color: inherit; } button.file[aria-expanded="true"] { border-color: var(--border-strong); }
 .preview { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; background: var(--surface); }
 .preview img, .preview video { max-width: 100%; max-height: 420px; border-radius: 6px; align-self: flex-start; } .preview pre { margin: 0; overflow: auto; max-height: 320px; font-size: 12.5px; }
+.delivered { margin: 6px 0; } .delivered-row { display: flex; align-items: center; gap: 8px; } .delivered-row .file { flex: 1; min-width: 0; margin: 0; }
+.delivered .versions { margin: 4px 0 0 12px; font-size: 12.5px; } .delivered .version { display: block; background: none; border: 0; padding: 2px 0; font: inherit; color: var(--soft); cursor: pointer; text-align: left; }
+.delivered .version[aria-expanded="true"] { color: var(--text); } .delivered .embeds { margin-top: 6px; } .evidence { font-size: 13px; color: var(--soft); margin: 4px 0; overflow-wrap: anywhere; }
 .preview .report { max-height: 320px; overflow: auto; } .needbox .parts { margin: 8px 0; } .needbox input { width: 100%; margin-top: 10px; }
 .card-plain .why, .panel .why { white-space: normal; }
 /* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it.
@@ -318,6 +354,7 @@ html[data-theme="dark"] .jump-btn[data-fresh="1"] { color: #0f1218; }
 .card-need a.act-primary { text-decoration: none; }
 .msg-tools { display: none; gap: 4px; margin-top: 6px; }
 .msg:hover .msg-tools, .msg-me:hover .msg-tools, .msg:focus-within .msg-tools, .msg-me:focus-within .msg-tools { display: flex; }
+.msg:has(> .msg-time[open]) .msg-tools, .msg-me:has(> .msg-time[open]) .msg-tools { display: flex; }
 .msg-tools button { font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); }
 .msg-me .msg-tools button { background: transparent; color: inherit; border-color: rgba(255,255,255,.3); }
 button.row { width: 100%; text-align: left; }
@@ -329,10 +366,17 @@ button.fact { width: 100%; text-align: left; }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }
 .teams { display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; } .teams[hidden] { display: none; }
-.teams select, .teams input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
+.teams select, .teams input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
+.teams select {
+  appearance: none; -webkit-appearance: none; padding-right: 28px;
+  background-repeat: no-repeat; background-position: right 9px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2378716c' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
 .teams button { font-size: 12px; color: var(--muted); }
 /* The plus sits at the right of the row under it (first-screen-ui.ts .side-add); the team picker leaves it that room (INV-2370). */
-.teams:not([hidden]) { padding-right: 34px; }
+.teams:not([hidden]) { padding-right: 38px; }
+.side-add:has(+ .teams:not([hidden])) { top: 0; margin: 0 4px; }
+.side-add:has(+ .teams:not([hidden])) button { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
 /* Making an agent (INV-2370): the three ways, then the templates, each row saying what it brings. */
 .ways { display: flex; flex-direction: column; gap: 10px; }
 .way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
@@ -357,6 +401,7 @@ button.link { text-align: left; font-weight: 600; text-decoration: underline; te
 .connector-callback[hidden] + label { margin-top: 12px; }
 .files img { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); }
 .files pre.raw { max-height: none; }
+.files .report { max-height: none; overflow: visible; border-left: 0; padding-left: 0; margin-top: 8px; }
 .setting > label select, .setting > label input { width: 100%; max-width: 420px; }
 .setting .acts > input { flex: 1; min-width: 120px; width: auto; }
 .setting .fact .acts { flex-wrap: wrap; justify-content: flex-end; } .setting .fact select { padding: 4px 8px; font-size: 12.5px; max-width: 180px; }
@@ -388,7 +433,10 @@ body.electron-mac .side { padding-top: 40px; }
 .needbox .acts { margin-top: 10px; flex-wrap: wrap; }
 .needbox textarea { width: 100%; margin-top: 10px; min-height: 64px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; font: inherit; background: var(--surface); }
 .file { display: flex; justify-content: space-between; gap: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 6px 0; font-size: 13px; text-decoration: none; }
-.file span:last-child { color: var(--muted); flex: none; }
+.file .file-size { color: var(--muted); flex: none; }
+.file-type-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; color: var(--muted); }
+.file-type-icon svg { display: block; width: 18px; height: 18px; }
+.file .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tallies { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 8px 0; }
 .tally { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
 .tally b { display: block; font-size: 20px; }
@@ -436,7 +484,7 @@ export const NEXT_HTML = `<!doctype html>
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
-${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
+${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}</style>
 </head>
 <body>
 <script>
@@ -485,6 +533,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
     </div>
     <div class="tools" id="work-tools" hidden>
       <input id="work-find" placeholder="{{ui.next.work.find}}" aria-label="{{ui.next.work.find}}">
+      <button class="seg" id="work-system" aria-pressed="false">{{ui.next.work.system}}</button>
       <button class="seg" data-layout="list" aria-pressed="true">{{ui.next.view.list}}</button>
       <button class="seg" data-layout="board" aria-pressed="false">{{ui.next.view.board}}</button>
     </div>
@@ -499,9 +548,14 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
   <section class="view" id="view"></section>
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
+  <div class="bg-work-bar" id="bg-work-bar" role="status" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
+    <div class="composer-quote" id="composer-quote" role="group" aria-label="{{ui.next.msg.quotePreview}}" hidden>
+      <div class="composer-quote-copy"><div class="composer-quote-author" id="composer-quote-author"></div><div class="composer-quote-text" id="composer-quote-text"></div></div>
+      <button type="button" class="composer-quote-clear" id="composer-quote-clear" aria-label="{{ui.next.msg.cancelQuote}}" title="{{ui.next.msg.cancelQuote}}">×</button>
+    </div>
     <div class="why" id="composer-watch" role="status" hidden></div>
     <div class="reply-to" id="composer-send-status" role="status" hidden></div>
     <div class="plusmenu" id="plus-menu" hidden></div>
@@ -517,6 +571,7 @@ ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_CARDS_CSS}${NEXT_ATTAC
       <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
       <button class="seg" data-screen="review" aria-pressed="false">{{ui.next.screen.review}}</button>
+      <button class="seg" data-screen="worker" aria-pressed="false" hidden>{{ui.next.screen.worker}}</button>
     </span>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
@@ -557,7 +612,10 @@ function el(tag, className, text) {
 }
 function getJson(path) {
   return fetch(path, { headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
-    return res.json().then(function (body) { if (!res.ok) throw new Error(body && body.error ? body.error : String(res.status)); return body; });
+    return res.json().then(function (body) {
+      if (!res.ok) { var problem = new Error(body && body.error ? body.error : String(res.status)); problem.data = body || {}; problem.status = res.status; throw problem; }
+      return body;
+    });
   });
 }
 function postJson(path, body) {
@@ -585,6 +643,7 @@ ${NEXT_VIEWS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
+${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_JS}
@@ -601,6 +660,7 @@ ${NEXT_AGENT_TOOLS_JS}
 ${NEXT_SHELF_JS}
 ${NEXT_TEAMS_JS}
 ${NEXT_PANEL_MORE_JS}
+${NEXT_STOP_WORK_JS}
 ${NEXT_ACTIVITY_JS}
 ${NEXT_HISTORY_SEARCH_JS}
 ${NEXT_MANAGE_JS}
@@ -632,11 +692,15 @@ ${NEXT_CARDS_JS}
 ${NEXT_ASK_JS}
 ${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
+${NEXT_DELIVERED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_FOCUS_JS}
 ${NEXT_REVIEW_JS}
+${NEXT_FORK_JS}
+${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
+${NEXT_EVENTS_JS}
 nextStart();
 </script>
 <script>${INSTALLATIONS_JS}</script>

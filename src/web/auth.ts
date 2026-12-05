@@ -275,13 +275,12 @@ export function authorize(
   const bearer = /^Bearer\s+(.+)$/i.exec(request.authorization ?? "")?.[1]?.trim();
   if (bearer && bearerAccepted(config, bearer)) return { allow: true, reason: "token" };
 
-  const cookie = parseCookies(request.cookie).get(COOKIE_NAME);
-  if (cookie && sameToken(cookie, config.token)) return { allow: true, reason: "token" };
-
   const query = request.query?.trim();
   if (query && sameToken(query, config.token)) {
     // Bootstrapping: the query token is accepted once and turned into a cookie, so the
     // iframe and video requests that follow are authenticated without it in every URL.
+    // Checked before any existing cookie so reopening with ?token= refreshes Max-Age
+    // instead of letting a 30-day-old cookie silently expire mid-session.
     // HttpOnly, because nothing in the page needs to read it; SameSite=Lax so a normal
     // navigation carries it. Not Secure: this is served over plain HTTP on a loopback
     // publish, and marking it Secure would stop the cookie being stored at all.
@@ -296,6 +295,9 @@ export function authorize(
         `Max-Age=${30 * 24 * 3_600}; HttpOnly; SameSite=Lax`,
     };
   }
+
+  const cookie = parseCookies(request.cookie).get(COOKIE_NAME);
+  if (cookie && sameToken(cookie, config.token)) return { allow: true, reason: "token" };
 
   return { allow: false, reason: cookie || bearer || query ? "wrong" : "missing" };
 }

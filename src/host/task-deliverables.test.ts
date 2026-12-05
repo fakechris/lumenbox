@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { BoxClient } from "../box/client.ts";
@@ -10,8 +9,14 @@ import { deliverableRoute } from "../web/deliverable-routes.ts";
 import { attentionFor } from "./attention.ts";
 import { deliverFileTool } from "./deliver-file-tool.ts";
 import { inlineTypeOf, deliverablesDir } from "./task-deliverables.ts";
+import { DOCKER_WORK } from "./box-paths.ts";
+import { deliveredFiles } from "./delivered-files.ts";
 import { TaskStore } from "./tasks.ts";
 import type { ToolContext } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const AGENT = "a-ada";
 
@@ -29,7 +34,7 @@ function box(files: Map<string, Buffer>): BoxClient {
 }
 
 function setup(conversation = "main") {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-deliver-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-deliver-"), "tasks.jsonl"));
   const task = tasks.create({ title: "Quarterly report", requester: "p-chris", assigneeId: AGENT, conversation })!;
   tasks.update(task.id, { status: "doing" }, AGENT);
   const files = new Map<string, Buffer>();
@@ -61,7 +66,7 @@ test("DeliverFile keeps a snapshot and a record; the box changing afterwards doe
 
   const recorded = tasks.get(task.id)!.deliverables!;
   assert.equal(recorded.length, 1);
-  assert.deepEqual({ ...recorded[0], at: "" }, { id: "d1", name: "report.md", path: "/home/box/work/report.md", size: original.length, sha256: recorded[0]!.sha256, note: "The Q3 report", at: "", by: AGENT, run: "turn-1" });
+  assert.deepEqual({ ...recorded[0], at: "" }, { id: "d1", name: "report.md", path: "/home/box/work/report.md", relativePath: "report.md", size: original.length, sha256: recorded[0]!.sha256, note: "The Q3 report", at: "", by: AGENT, run: "turn-1" });
   assert.match(tasks.get(task.id)!.history.at(-1)!.note!, /delivered report\.md — The Q3 report/);
   // It survives a restart: the record is on the board's file, the copy beside it, read-only.
   assert.equal(new TaskStore(tasks.path).get(task.id)!.deliverables![0]!.sha256, recorded[0]!.sha256);
@@ -82,11 +87,13 @@ test("DeliverFile keeps a snapshot and a record; the box changing afterwards doe
   const page = await download(tasks, task.id, "d2", "&inline=1");
   assert.deepEqual([page.type, page.disposition!.split(";")[0]], ["application/octet-stream", "attachment"], "a page is downloaded, whatever was asked");
 
-  // A retried call is the same delivery; a revision is a second one.
+  // A revision is a second delivery and a retried call is not; the first bytes again, after the revision, are the newest
+  // version once more (INV-2740) — kept under the one snapshot they already have.
   assert.match((await deliverFileTool(context, { path: "/home/box/work/report.md", note: "again" })).text, /d3 on t1/);
+  assert.match((await deliverFileTool(context, { path: "/home/box/work/report.md", note: "again" })).text, /Already delivered: report\.md is d3/);
   files.set("/home/box/work/report.md", original);
-  assert.match((await deliverFileTool(context, { path: "/home/box/work/report.md", note: "again" })).text, /Already delivered: report\.md is d1/);
-  assert.equal(tasks.get(task.id)!.deliverables!.length, 3);
+  assert.match((await deliverFileTool(context, { path: "/home/box/work/report.md", note: "back to the first" })).text, /d4 on t1/);
+  assert.equal(tasks.get(task.id)!.deliverables!.length, 4);
   assert.equal(readdirSync(join(deliverablesDir(tasks.path!), task.id)).length, 3);
   assert.equal((await download(tasks, task.id, "d9")).status, 404);
 });
@@ -136,6 +143,32 @@ test("on a host box a deliverable is a file under its own work directory, and th
   files.set(`${work}/out/q3.md`, Buffer.from("# Q3\n"));
   const delivered = await deliverFileTool(host, { path: `${work}/out/q3.md`, note: "r", task_id: task.id });
   assert.equal(tasks.get(task.id)!.deliverables?.[0]?.path, `${work}/out/q3.md`, delivered.text);
+  // Shown relative to that work directory, and the submission's line about it is under it rather than a file of its own (INV-2740).
+  const shown = deliveredFiles(tasks.get(task.id)!.deliverables!, [`${work}/out/q3.md — the report`], DOCKER_WORK);
+  assert.deepEqual(shown.files.map(file => [file.where, file.said]), [["out/q3.md", ["out/q3.md — the report"]]]);
+  assert.deepEqual(shown.evidence, []);
+});
+
+test("two deliveries of one path are one file with two versions; evidence about it folds in, the rest is text without the work directory (INV-2740)", async () => {
+  const { tasks, task, files, context } = setup();
+  files.set("/home/box/work/notes.md", Buffer.from("# Notes v1\n"));
+  await deliverFileTool(context, { path: "/home/box/work/notes.md", note: "first draft" });
+  files.set("/home/box/work/out/notes.md", Buffer.from("# Elsewhere\n"));
+  await deliverFileTool(context, { path: "/home/box/work/out/notes.md", note: "another file of the same name" });
+  files.set("/home/box/work/notes.md", Buffer.from("# Notes v2\n"));
+  await deliverFileTool(context, { path: "/home/box/work/notes.md", note: "with the version" });
+  const recorded = tasks.get(task.id)!.deliverables!;
+  assert.equal(recorded.length, 3, "every delivery is kept");
+  const evidence = ["/home/box/work/notes.md: the release notes", "ran /home/box/work/check.sh, 0 failures", "notes.mdx is a draft"];
+  const shown = deliveredFiles(recorded, evidence, DOCKER_WORK);
+  const notes = shown.files.find(file => file.where === "notes.md")!;
+  assert.deepEqual([notes.newest.id, notes.versions.map(version => version.id), notes.newest.note], ["d3", ["d1"], "with the version"], "the newest is the entry, the first its version");
+  assert.deepEqual(shown.files.map(file => file.where).sort(), ["notes.md", "out/notes.md"], "the same name in another folder is another file");
+  assert.deepEqual(notes.said, ["notes.md: the release notes"]);
+  assert.deepEqual(shown.evidence, ["ran check.sh, 0 failures", "notes.mdx is a draft"], "a line about no delivered file is text, its paths in the work directory");
+  // An older record, with no relative path, is read from its path.
+  const { relativePath: _gone, ...old } = recorded[0]!;
+  assert.equal(deliveredFiles([old], [], DOCKER_WORK).files[0]!.where, "notes.md");
 });
 
 test("a deliverable is shown inline only under a type of the table's own: a name ending in an object's property is a download", () => {

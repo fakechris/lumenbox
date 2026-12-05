@@ -17,8 +17,17 @@ import { type AttentionItem, isDecision, urgencyOf } from "../host/attention.ts"
 import { type DecisionWorld, decisionsFor, type Viewer } from "./decisions.ts";
 import { apiError } from "./api-error.ts";
 import { isForkChild } from "../host/pending-work.ts";
+import { isRoutineConversation } from "../host/routine-session.ts";
 import type { MemberNow } from "./member-now.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
+
+/** Internal conversation ids hidden by `registry.listConversations`, so nobody can open them to clear an unread count. */
+const HIDDEN_CONVERSATION = /^(work|audit|peer)-[a-f0-9]{32}$/;
+
+/** Whether a conversation is an internal thread the page never lists (forks, peer/work/audit threads, a routine's own conversation). */
+export function isHiddenConversation(conversation: string): boolean {
+  return isForkChild(conversation) || isRoutineConversation(conversation) || HIDDEN_CONVERSATION.test(conversation);
+}
 
 export interface AgentFactsDeps {
   /** Mid-turn right now. */
@@ -53,23 +62,22 @@ export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitin
 
 /**
  * What each agent waits on this person for, from their decisions (decisions.ts), and — for a signed-in person — what it
- * waits on somebody else for, from everyone's, kept to the agents and work this person may see. `extra`: the decisions
- * the page adds for this person on top (an Admin's agent at its spend line, attention.ts `listedItem`). The world is
- * read once however many projections are made of it, so a polled `/api/state` costs one read of the records, not one
+ * waits on somebody else for, from everyone's, kept to the agents and work this person may see. What the server lists
+ * beside the records (`DecisionWorld.listed`) counts as it does in the inbox. The world is read once however many projections are made of it, so a polled `/api/state` costs one read of the records, not one
  * per agent.
  */
-export async function agentWaits(world: DecisionWorld, viewer: Viewer, extra: readonly AttentionItem[] = []): Promise<AgentWaits> {
+export async function agentWaits(world: DecisionWorld, viewer: Viewer): Promise<AgentWaits> {
   const read = readOnce(world);
   const awaiting = new Map<string, RowAwaiting>(), waitingOn = new Map<string, RowWaitingOn>();
-  const mine = [...(await decisionsFor(read, viewer)).mine, ...extra].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind));
+  const mine = [...(await decisionsFor(read, viewer)).mine].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind));
   for (const item of mine) {
-    if (item.agentId !== undefined && isDecision(item.kind) && !awaiting.has(item.agentId)) awaiting.set(item.agentId, { kind: item.kind, reason: item.title.replace(/\s+/g, " ").slice(0, 120) });
+    if (item.agentId !== undefined && isDecision(item) && !awaiting.has(item.agentId)) awaiting.set(item.agentId, { kind: item.kind, reason: item.title.replace(/\s+/g, " ").slice(0, 120) });
   }
   if (viewer.all) return { awaiting, waitingOn }; // the operator: everything is theirs
   const tasks = new Map(read.tasks().map(task => [task.id, task]));
-  for (const item of (await decisionsFor(read, { ...viewer, all: true })).mine) {
+  for (const item of (await decisionsFor({ ...read, listed: undefined }, { ...viewer, all: true })).mine) { // what the server lists is nobody's in particular
     const other = item.for;
-    if (item.agentId === undefined || other === undefined || !isDecision(item.kind) || awaiting.has(item.agentId) || waitingOn.has(item.agentId)) continue;
+    if (item.agentId === undefined || other === undefined || !isDecision(item) || awaiting.has(item.agentId) || waitingOn.has(item.agentId)) continue;
     if (other === viewer.principalId || viewer.identities.includes(other) || !viewer.sees.agent(item.agentId)) continue;
     const task = item.stage !== undefined ? tasks.get(item.ref) : undefined;
     if (task !== undefined && !viewer.sees.task(task)) continue; // somebody's work this person may not see says nothing about them
@@ -112,7 +120,7 @@ export class AgentFacts {
     const key = `${event.agentId}\u0000${conversation}`;
     if (event.type === "tool_start" && event.tool !== undefined) this.doing.set(event.agentId, { conversation, phrase: activityPhrases(event.tool, event.input) });
     else if (event.type === "text") {
-      if (this.spoke.has(key)) return;
+      if (this.spoke.has(key) || isHiddenConversation(conversation)) return;
       this.spoke.add(key);
       this.state.note({ kind: "agentSaid", agentId: event.agentId, conversation });
     } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
@@ -123,17 +131,18 @@ export class AgentFacts {
 
   /** A message on its way to the agent: the person's own words are activity; the host's and a teammate's are not. */
   noteInbound(agentId: string, conversation: string, message: { fromId: string; synthetic?: boolean; origin?: string; messageId?: string }): void {
+    if (isHiddenConversation(conversation)) return;
     this.state.note({ kind: activityOfInbound(message), agentId, conversation });
   }
 
   /**
-   * The row's facts: the agent's conversations folded, and the marker. A fork's own thread is not one: nobody reads it
-   * (its report lands in the thread it was forked from), so what it said is not unread. Counted, it was a "1" on the
-   * row that opened a conversation with nothing unread in it, and stayed. `waits`: what the agents wait on the person
-   * the request is for (`agentWaits`); none given, nothing waits.
+   * The row's facts: the agent's conversations folded, and the marker. Hidden internal threads (forks, peer/work/audit
+   * threads hidden by `registry.listConversations`) are not counted: nobody can open them from the page to clear an
+   * unread badge, so counting them leaves a permanent unread count on the row. `waits`: what the agents wait on the
+   * person the request is for (`agentWaits`); none given, nothing waits.
    */
   forAgent(agentId: string, waits?: AgentWaits): AgentRowFacts {
-    const own = this.state.all().filter(facts => facts.agentId === agentId && !isForkChild(facts.conversation));
+    const own = this.state.all().filter(facts => facts.agentId === agentId && !isHiddenConversation(facts.conversation));
     const latest = (pick: (facts: ConversationFacts) => string | undefined): string | undefined =>
       own.map(pick).filter((at): at is string => at !== undefined).sort().at(-1);
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);

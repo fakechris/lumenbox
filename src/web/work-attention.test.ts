@@ -1,15 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
 import { WorkAttention, workStateConversation } from "../agents/work-attention.ts";
 import { conversationProgress } from "./work-attention.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("the progress read model shows the foreground plan, preserves legacy records and cannot show work from an older context", () => {
-  const dir = mkdtempSync(join(tmpdir(), "attention-progress-"));
+  const dir = tempDir("attention-progress-");
   try {
     const registry = new AgentRegistry(dir); const agent = registry.create({ name: "Mia" });
     const attention = new WorkAttention(undefined, (id, conversation) => registry.contextVersion(id, conversation));

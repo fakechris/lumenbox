@@ -7,9 +7,8 @@
  */
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemsOf } from "../routes.ts";
 import { fakeBox, scriptedModel } from "../testing/fakes.ts";
@@ -19,6 +18,10 @@ import { ERRORS, OPERATIONS, SCHEMAS, SCOPE_NAMES, type ApiErrorCode, type Opera
 import { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
+import { tempDir, useTempDirCleanup } from "../../../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 
 export const KEYS = [
   "AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES",
@@ -26,25 +29,28 @@ export const KEYS = [
 ] as const;
 
 /**
- * A stand-in push gateway on loopback — never LumenBox's own: every body it was sent, and which capabilities it answers
- * `DeviceNotRegistered` for (`gone`), as gateway-server.ts answers `POST /v1/push/send`.
+ * A stand-in push gateway on loopback — never LumenBox's own: every body it was sent, which capabilities it answers
+ * `DeviceNotRegistered` for (`gone`) or could not deliver to (`refused`), as gateway-server.ts answers `POST /v1/push/send`,
+ * and whether it is `down` (answers 503, as a gateway that cannot be reached is to the sender).
  */
 export async function standInGateway(t: TestContext) {
   const sent: unknown[] = [];
-  const gone = new Set<string>();
+  const gone = new Set<string>(), refused = new Set<string>(), state = { down: false };
+  const ticket = (to: string) => (gone.has(to) ? { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } }
+    : refused.has(to) ? { status: "error", message: "the provider said no", details: { error: "InvalidCredentials", provider: "apns" } } : { status: "ok", id: "ticket" });
   const gateway = createServer((req, res) => {
     let raw = "";
     req.on("data", chunk => { raw += String(chunk); });
     req.on("end", () => {
       const body = JSON.parse(raw) as { to: string }[];
       sent.push(body);
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: body.map(item => (gone.has(item.to) ? { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } } : { status: "ok", id: "ticket" })) }));
+      res.writeHead(state.down ? 503 : 200, { "content-type": "application/json" });
+      res.end(state.down ? "{}" : JSON.stringify({ data: body.map(item => ticket(item.to)) }));
     });
   });
   await new Promise<void>(resolve => gateway.listen(0, "127.0.0.1", resolve));
   t.after(() => { gateway.close(); });
-  return { url: `http://127.0.0.1:${(gateway.address() as { port: number }).port}`, sent, gone };
+  return { url: `http://127.0.0.1:${(gateway.address() as { port: number }).port}`, sent, gone, refused, state };
 }
 
 export type Doc = { paths: Record<string, Record<string, { operationId: string; responses: Record<string, { "x-error-codes"?: ApiErrorCode[] }> }>> };
@@ -57,12 +63,15 @@ export const PROVED_ELSEWHERE: Partial<Record<ApiErrorCode, string>> = {
   "deliverable-missing": "results.test.ts: a deliverable whose kept copy no longer matches its digest",
 };
 
-/** `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for. */
-export async function server(t: TestContext, options: { door?: boolean } = {}) {
+/**
+ * `door`: an organisation's DingTalk door a phone signs in through (INV-2214); off, the installation has none, as the read slice's tests were written for.
+ * `urgent`: an urgent event left under "Needs you" and a routine whose windows are skipped (INV-2712, INV-2711); off, nothing of the ledgers waits on anybody.
+ */
+export async function server(t: TestContext, options: { door?: boolean; urgent?: boolean } = {}) {
   const { Principals } = await import("../../../host/principals.ts");
   const { McpTokenStore } = await import("../../mcp-tokens.ts");
   const { startWebServer } = await import("../../server.ts");
-  const home = mkdtempSync(join(tmpdir(), "client-api-contract-"));
+  const home = tempDir("client-api-contract-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   // The agents' model and sandbox, on loopback (testing/fakes.ts): a turn a message starts runs and ends, and a file has somewhere to go.
@@ -127,6 +136,7 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   const { QuestionWatch } = await import("../../../host/question-expiry.ts");
   const question = new QuestionWatch(join(home, "questions.jsonl")).ask({ agentId: writer.id, agentName: "Writer", conversation: "main", question: "Which cover, the red or the blue?", asker: "dee", ttlMs: 3_600_000 }).question;
   const questionId = question.id;
+  const ledgers = await seedLedgers(home, { writer: writer.id, patBot: patBot.id }, options.urgent === true);
   // One token whose time is over, minted before the server reads the store.
   const expired = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "dee", label: "old", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() - 60_000), by: "test" }).token;
   // And a device signed in 31 days ago and never used since: its refresh token's time is over.
@@ -177,7 +187,8 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
   /** The Writer's own conversation: what `{id}` names for a conversation's operations. */
   const main = conversationIdOf(writer.id, "main");
   /** What `{id}` names when a call does not say: an agent the caller reaches, its conversation, its deliverable, or work they may read. */
-  const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable : t1.id);
+  const defaultId = (path: string) => (path.startsWith("/agents") || path.startsWith("/desktops") ? writer.id : path.startsWith("/conversations") ? main : path.startsWith("/deliverables") ? ids.deliverable
+    : path.startsWith("/event-ledger") ? ledgers.accepted : path.startsWith("/routines") ? "digest" : t1.id);
   /** Until no turn runs and nothing is written in the Writer's conversations: a read then answers the same twice. */
   const quiet = async (token: string) => {
     let last = "";
@@ -255,7 +266,54 @@ export async function server(t: TestContext, options: { door?: boolean } = {}) {
     assert.ok(line !== undefined, `an inbox change for ${itemId}: ${JSON.stringify(changes.items.filter(item => item.type === "inbox"))}`);
     return line.seq;
   };
-  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
+  return { base, home, logs, gateway, expired, staleRefresh, reused, questionId, ledgers, keyedPhone, inboxSeq, roster, mint, fresh, call, op, operator, Principals, ids, restart, url: () => base, session, doorCode, phone, pairingCode, main, quiet, upload, model, sandbox };
+}
+
+/**
+ * The event ledger and the routines' run ledger as the host writes them (INV-2695, INV-2711, INV-2712), before the server reads
+ * them: a question in a chat the Writer took to the background (still owed: its run is gone after the restart), an urgent
+ * webhook call it answered, an urgent call its paused routine could not take, and a match of PatBot's nobody else may read;
+ * the Writer's routine `digest` (two runs, a window whose check found nothing new) and PatBot's `pat-digest`. With `urgent`,
+ * the entry the urgent events left under "Needs you", and a routine `stuck` whose windows the paused Writer keeps skipping.
+ */
+async function seedLedgers(home: string, agents: { writer: string; patBot: string }, urgent: boolean) {
+  const { EventIntake } = await import("../../../host/event-intake.ts");
+  const { routineConversation } = await import("../../../host/routine-session.ts");
+  const forks = [{ id: "pw-contract", agentId: agents.writer, parent: "feishu-oc_news", child: "fork/pw-contract", status: "running" }];
+  const intake = new EventIntake({
+    path: join(home, "events.jsonl"), bus: { supersede: () => [], isActive: () => false, personTurnsOf: () => [] }, forks: () => forks, settleIn: async () => {},
+    readTranscript: () => [], replyFor: () => "", parked: () => false, toChat: async () => ({ delivered: true }), toPeople: async () => ({ delivered: true }), localeOf: () => "en", nameOf: () => "Writer",
+  });
+  await intake.answer({ agentId: agents.writer, conversation: "feishu-oc_news", replyTo: "feishu:oc_news", subject: "Can you count this month's new subscribers?", messageId: "m-contract" }, async () => {
+    intake.forkEvent({ event: "fork.spawned", id: "pw-contract" }, forks[0]!);
+    return "On it.";
+  });
+  const alert = { source: "webhook" as const, agentId: agents.writer, conversation: routineConversation("disk-alert"), routine: { slug: "disk-alert", name: "Disk alert" }, urgency: "urgent" as const };
+  intake.take({ ...alert, subject: "db-1 disk at 97%" }, Promise.resolve());
+  intake.take({ ...alert, subject: "db-1 disk at 99%", refused: { code: "member_paused", text: "Writer is paused", by: "Ann", since: new Date(Date.now() - 60_000).toISOString() } });
+  intake.take({ source: "listener", agentId: agents.patBot, subject: "Pat's private match", conversation: "main" });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const [accepted, answered, refused, pat] = intake.list().map(event => event.id) as [string, string, string, string];
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const runs = [
+    { slug: "digest", at: at(120), event: "started", agent: agents.writer, conversation: routineConversation("digest"), deliver: "feishu:oc_news" },
+    { slug: "digest", at: at(119), event: "finished", agent: agents.writer, result: "done", ms: 42_000, tokens: 900, said: "12 new subscribers this week." },
+    { slug: "digest", at: at(60), event: "unchanged", agent: agents.writer, reason: "its check found nothing new: no new sign-ups" },
+    { slug: "digest", at: at(30), event: "started", agent: agents.writer, conversation: routineConversation("digest"), manual: true },
+    { slug: "digest", at: at(29), event: "finished", agent: agents.writer, result: "failed", ms: 5_000, code: "turn_failed", reason: "the mailing list API answered 500" },
+    { slug: "pat-digest", at: at(50), event: "started", agent: agents.patBot, conversation: routineConversation("pat-digest") },
+    { slug: "pat-digest", at: at(49), event: "finished", agent: agents.patBot, result: "done", ms: 1_000 },
+    ...(urgent ? [
+      { slug: "stuck", at: at(20), event: "skipped", agent: agents.writer, code: "member_paused", reason: "Writer is paused", by: "Ann" },
+      { slug: "stuck", at: at(10), event: "skipped", agent: agents.writer, code: "member_paused", reason: "Writer is paused", by: "Ann" },
+    ] : []),
+  ];
+  writeFileSync(join(home, "schedules.jsonl"), `${runs.map(line => JSON.stringify(line)).join("\n")}\n`);
+  if (urgent) {
+    const { ExceptionLedger, noteUrgentEvent } = await import("../../../host/exceptions.ts");
+    noteUrgentEvent(new ExceptionLedger(join(home, "exceptions.jsonl")), alert, "Disk alert (Writer) could not take an urgent event: db-1 disk at 99%");
+  }
+  return { accepted, answered, refused, pat };
 }
 
 /** A body each operation that takes one accepts as well-formed (what it then finds in it is another matter). */
@@ -320,7 +378,16 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   // Only a device is woken: a phone signed in for the purpose.
   setDevicePush: async box => box.call(box.op("setDevicePush"), { token: (await box.phone()).tokens.accessToken, body: { ...WELL_FORMED.setDevicePush, level: "needs-you-and-completions", quietFrom: "22:00", quietUntil: "07:00", timeZone: "Asia/Shanghai" } }),
   clearDevicePush: async box => box.call(box.op("clearDevicePush"), { token: (await box.phone()).tokens.accessToken }),
+  testDevicePush: async box => box.call(box.op("testDevicePush"), { token: await wokenPhone(box) }),
 };
+
+/** A phone signed in for Dee that asked to be woken: its access token. */
+export async function wokenPhone(box: Box): Promise<string> {
+  const token = (await box.phone()).tokens.accessToken;
+  const asked = await box.call(box.op("setDevicePush"), { token, body: WELL_FORMED.setDevicePush });
+  assert.equal(asked.status, 200, await asked.text());
+  return token;
+}
 
 /**
  * Keeps a real answer for the contract package's examples (scripts/contract-package.mjs `--capture`, INV-2217): only when

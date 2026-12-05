@@ -9,17 +9,20 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BackupSchedule, KEEP_BACKUPS, backupNow } from "./backup.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function state() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-state-"));
+  const dir = tempDir("agentbox-state-");
   mkdirSync(join(dir, "agents", "agent-1"), { recursive: true });
   writeFileSync(join(dir, "agents", "agent-1", "transcript.jsonl"), '{"role":"user","text":"hi"}\n');
   writeFileSync(join(dir, "usage.jsonl"), '{"seq":1}\n');
-  const to = mkdtempSync(join(tmpdir(), "agentbox-backups-"));
+  const to = tempDir("agentbox-backups-");
   return { dir, to, cleanup: () => { rmSync(dir, { recursive: true, force: true }); rmSync(to, { recursive: true, force: true }); } };
 }
 
@@ -136,7 +139,7 @@ test("a destination that holds other things loses none of them", () => {
   // `backup /mnt/nas` is documented, so the destination may contain unrelated directories. Pruning
   // deleted whatever sorted first beyond the keep count — real data loss. It now only ever removes
   // directories named like a snapshot.
-  const to = mkdtempSync(join(tmpdir(), "agentbox-dest-"));
+  const to = tempDir("agentbox-dest-");
   const { dir, cleanup } = state();
   try {
     mkdirSync(join(to, "2020-accounts"));

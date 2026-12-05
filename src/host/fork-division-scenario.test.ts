@@ -7,8 +7,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -20,6 +19,10 @@ import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const script: Script = ({ system, messages }) => {
   const results = JSON.stringify(messages).split('"tool_result"').length - 1;
@@ -36,7 +39,7 @@ const script: Script = ({ system, messages }) => {
 };
 
 test("two forks of one task, one done and one fenced: the task's division of work shows both, each with its whole chain", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-division-ep-"));
+  const dir = tempDir("agentbox-division-ep-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   tasks.create({ title: "Price check on Acme, then tell the team", requester: "p-chris", conversation: "main" });
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
@@ -78,6 +81,184 @@ test("two forks of one task, one done and one fenced: the task's division of wor
     assert.deepEqual([...html.matchAll(/data-fork-status="(\w+)"/g)].map(match => match[1]), ["done", "fenced"]);
     assert.match(html, /data-openconv="fork\/main-[^"]+" data-agent=/, "each row opens the child's thread");
     assert.match(html, /fenced \(SendToAgent\)/);
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("real stack: compound directive spawns structured background forks with verbatim context, mid-run steer, and upward consent bubbling (INV-2603)", async () => {
+  const dir = tempDir("agentbox-implicit-worker-ep-");
+  const { PolicyGate } = await import("./policy.ts");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const policy = new PolicyGate({
+    path: join(dir, "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["read_file"], approvalRequiredCommands: [] },
+  });
+
+  let sawForwarded = false;
+  let sawDoNotTouch = false;
+  let sawSteer = false;
+  let approvalApproved = false;
+  let fork1Id = "";
+  let frontAgentId = "";
+  let child1Started: () => void = () => {};
+  const child1Ready = new Promise<void>(resolve => {
+    child1Started = resolve;
+  });
+
+  const scenarioScript: Script = ({ system, messages }) => {
+    const serialized = JSON.stringify(messages);
+    const results = serialized.split('"tool_result"').length - 1;
+    if (/You are a fork/.test(system)) {
+      const opener = typeof messages[0]?.content === "string" ? messages[0].content : "";
+      if (/iOS flows/.test(opener)) {
+        sawForwarded ||= /Do not touch PR #15/.test(opener);
+        sawDoNotTouch ||= /## Do Not Touch[\s\S]*PR #15/.test(opener);
+        if (results === 0) {
+          child1Started();
+          return { call: "read_file", input: { path: "/home/box/work/status.txt" } };
+        }
+        sawSteer ||= /tablet layout/.test(serialized);
+        return { say: 'Verified iOS flows and tablet layout.\nHANDOFF: {"status":"done","reason":"verified"}' };
+      }
+      return { say: 'Implemented remaining iOS items.\nHANDOFF: {"status":"done","reason":"implemented"}' };
+    }
+    if (results === 0 && /Do not touch PR #15/.test(serialized) && !/A fork you started/.test(serialized)) {
+      return {
+        call: "Fork",
+        input: {
+          background: true,
+          briefs: [
+            { title: "iOS flows", scope: "Verify implemented iOS flows", do_not_touch: ["PR #15"], done_when: "Flows verified" },
+            { title: "Remaining iOS", scope: "Implement remaining iOS items", do_not_touch: ["PR #15"], done_when: "Items implemented" },
+          ],
+        },
+      };
+    }
+    if (/tablet layout/.test(serialized) && !/steer delivered/.test(serialized) && !/A fork you started/.test(serialized) && fork1Id !== "") {
+      return { call: "Fork", input: { action: "steer", fork_id: fork1Id, message: "Also check tablet layout" } };
+    }
+    if (/steer delivered/.test(serialized) && !/A fork you started/.test(serialized)) {
+      return { say: "Got it, included tablet layout in the running check." };
+    }
+    if (/A fork you started/.test(serialized)) {
+      return { say: "All mobile parity work finished cleanly without touching PR #15." };
+    }
+    return { say: "On it — checking existing iOS flows and implementing the remaining items while keeping PR #15 untouched." };
+  };
+
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    files: { "/home/box/work/status.txt": "ok" },
+    pendingWork,
+    policy,
+    drive: async ({ bus, frontId }) => {
+      frontAgentId = frontId;
+      bus.sendFromUser(frontId, "1. Verify iOS flows; 2. Implement remaining items. Do not touch PR #15.");
+      await bus.runExclusive(frontId, { userDriven: true });
+      await child1Ready;
+      const children = pendingWork.forks!.children(frontId);
+      fork1Id = children.find(c => c.title === "iOS flows")?.id ?? "";
+      assert.ok(fork1Id.startsWith("pw-"), "background fork id recorded");
+
+      // Wait until the child's WebFetch bubbles an approval to PolicyGate (parent's Needs you).
+      const deadline = Date.now() + 5_000;
+      while (policy.pending().length === 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 15));
+      assert.equal(policy.pending().length, 1, "child approval bubbled up to PolicyGate");
+      assert.equal(pendingWork.forks!.get(fork1Id)?.status, "waiting");
+
+      // While child 1 is running/waiting, user sends a follow-up that parent steers into fork 1.
+      bus.sendFromUser(frontId, "Also check tablet layout while you are there.");
+      await bus.runExclusive(frontId, { userDriven: true });
+
+      // Approve the bubbled request so child 1 resumes, consumes the steer, and completes.
+      policy.grant(policy.pending()[0]!.id, "chris");
+      approvalApproved = true;
+
+      const settleDeadline = Date.now() + 8_000;
+      while (pendingWork.open().length > 0 && Date.now() < settleDeadline) await new Promise(r => setTimeout(r, 20));
+      await bus.runExclusive(frontId, { userDriven: true });
+    },
+    script: scenarioScript,
+  });
+
+  try {
+    assert.equal(sawForwarded, true, "host forwarded user's verbatim request into child");
+    assert.equal(sawDoNotTouch, true, "child received explicit Do Not Touch contract");
+    assert.equal(approvalApproved, true, "bubbled approval was granted");
+    assert.equal(sawSteer, true, "child received mid-run steer from parent");
+    const children = pendingWork.forks!.children(frontAgentId);
+    assert.equal(children.length, 2);
+    assert.ok(children.every(c => c.status === "done"), `both forks completed: ${children.map(c => c.status).join(",")}`);
+    assert.equal(pendingWork.open().length, 0, "all pending forks settled durably");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("real stack forwards and replays a complete request beyond the former cap (INV-2616)", async () => {
+  const dir = tempDir("agentbox-fork-long-handoff-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const attachmentPath = "/home/box/work/ios-acceptance.png";
+  const requestTail = "FINAL CONSTRAINT: Keep PR #15 untouched and preserve every trailing requirement.";
+  const originalRequest = `Review iOS parity and the uploaded reference at ${attachmentPath}. ${"Retain all user-provided conditions and existing behavior. ".repeat(130)}\n${requestTail}`;
+  let frontAgentId = "";
+  let childSawCompleteRequest = false;
+  let childSawContract = false;
+  let childPromptLength = 0;
+  let spawned = false;
+
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    pendingWork,
+    script: ({ system, messages }) => {
+      const serialized = JSON.stringify(messages);
+      if (/You are a fork/.test(system)) {
+        const prompt = typeof messages[0]?.content === "string" ? messages[0].content : "";
+        childPromptLength = prompt.length;
+        childSawCompleteRequest ||= prompt.includes(originalRequest) && prompt.includes(requestTail) && prompt.includes(attachmentPath);
+        childSawContract ||= /## Do Not Touch\n- PR #15/.test(prompt) && /## Done When\nOriginal request preserved/.test(prompt);
+        return { say: 'Received the complete original request.\nHANDOFF: {"status":"done","reason":"complete request received"}' };
+      }
+      if (!spawned) {
+        spawned = true;
+        return {
+          call: "Fork",
+          input: {
+            background: true,
+            briefs: [{ title: "Full request check", scope: "Verify the entire original request is present", do_not_touch: ["PR #15"], done_when: "Original request preserved" }],
+          },
+        };
+      }
+      if (/A fork you started/.test(serialized)) return { say: "The complete request reached the child and its result returned." };
+      return { say: "Starting the full-request check." };
+    },
+    drive: async ({ bus, frontId }) => {
+      frontAgentId = frontId;
+      bus.sendFromUser(frontId, originalRequest);
+      await bus.runExclusive(frontId, { userDriven: true });
+      const deadline = Date.now() + 8_000;
+      while (pendingWork.open().length > 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      await bus.idle();
+    },
+  });
+
+  try {
+    assert.ok(originalRequest.length > 7500 && originalRequest.length < 8000, "the real-stack request approaches but fits the inbound bus limit");
+    assert.ok(childPromptLength > 8000, "the structured child prompt exceeds the default bus limit");
+    assert.equal(childSawCompleteRequest, true, "the complete text and referenced attachment path reach the child prompt");
+    assert.equal(childSawContract, true, "structured task boundaries remain alongside the forwarded request");
+    const children = pendingWork.forks!.children(frontAgentId);
+    assert.equal(children.length, 1);
+    assert.equal(children[0]?.forwardedRequest, originalRequest, "the child ledger stores the exact original request");
+    const replayed = new ForkEvents(join(dir, "fork-events.jsonl")).children(frontAgentId);
+    assert.equal(replayed[0]?.forwardedRequest, originalRequest, "the complete request survives event replay");
   } finally {
     episode.cleanup();
     rmSync(dir, { recursive: true, force: true });

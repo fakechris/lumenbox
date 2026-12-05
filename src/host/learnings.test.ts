@@ -5,10 +5,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendLearning, formatLearning, hostOf, readLearnings, renderLearnings, validateLearning } from "./learnings.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a host is derived from a URL or a bare name, lower-case, without www or a port", () => {
   assert.equal(hostOf("https://www.Example.com:8443/path?q=1"), "example.com");
@@ -33,7 +36,7 @@ test("a note refuses to be empty, multi-line, long, or a credential", () => {
 });
 
 test("notes append under their host and the most recent ones are read back and rendered", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-learnings-"));
+  const dir = tempDir("agentbox-learnings-");
   try {
     assert.deepEqual(readLearnings("shop.test", dir), []);
     assert.equal(renderLearnings("shop.test", []), undefined);

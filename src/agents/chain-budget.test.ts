@@ -6,14 +6,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type BusEvent, teammateHopBudget } from "./bus.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("past the budget the bus refuses, records the pair, and a person-opened send clears it", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-chain-"));
+  const root = tempDir("agentbox-chain-");
   const saved = process.env.AGENTBOX_TEAMMATE_HOPS;
   try {
     delete process.env.AGENTBOX_TEAMMATE_HOPS;

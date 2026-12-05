@@ -7,10 +7,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { attentionFor, nudgeListed } from "./attention.ts";
+import { ExceptionLedger, noteForPeople } from "./exceptions.ts";
+import { FollowUpBudget } from "./follow-up-budget.ts";
+import { PendingWork } from "./pending-work.ts";
+import { agentMaker, sweepTaskAging } from "./task-aging-sweep.ts";
+import { TaskWakeMarks } from "./task-wakes.ts";
 import { CLOSE_PROPOSAL_MS, GOAL_QUIET_FACTOR, TASK_IDLE_MS, TASK_NUDGE_GAP_MS, TaskStore, dueOf } from "./tasks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T0 = new Date("2026-09-01T09:00:00Z");
 const plus = (ms: number) => new Date(T0.getTime() + ms);
@@ -28,7 +37,7 @@ test("a due date is stored as an instant, from a date or an instant", () => {
 });
 
 test("overdue and idle tasks nudge twice then archive; movement resets; the history says why", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-aging-"));
+  const dir = tempDir("agentbox-tasks-aging-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const overdue = store.create({ title: "TEAM.md v2 — answer Q1-Q5", requester: "chris", assigneeId: "bot", due: "2026-09-05", now: T0 })!;
@@ -79,7 +88,7 @@ test("overdue and idle tasks nudge twice then archive; movement resets; the hist
 });
 
 test("a close proposal closes by itself after the window, stays open when the requester objects, and the requester cannot propose", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-close-"));
+  const dir = tempDir("agentbox-tasks-close-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     // A day must pass before an assignee may put a 48-hour clock on a request (INV-531).
@@ -122,7 +131,7 @@ test("a close proposal closes by itself after the window, stays open when the re
 });
 
 test("dropping is ending the work: only the requester or reviewer may, and a proposal about a task that changed does not settle (INV-531)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-terminal-"));
+  const dir = tempDir("agentbox-tasks-terminal-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const P = plus(25 * 3_600_000);
@@ -152,7 +161,7 @@ test("dropping is ending the work: only the requester or reviewer may, and a pro
 });
 
 test("a nudge nobody received is not counted, and cannot archive the work (INV-530)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-undelivered-"));
+  const dir = tempDir("agentbox-tasks-undelivered-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     // The room it came from is a Feishu group whose address the host could not resolve.
@@ -186,7 +195,7 @@ test("a nudge nobody received is not counted, and cannot archive the work (INV-5
 });
 
 test("waiting is not abandonment: blocked, in review, waiting on somebody, or snoozed, a task is asked about but never archived (INV-532)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-waiting-"));
+  const dir = tempDir("agentbox-tasks-waiting-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const blocked = store.create({ title: "invoice approval", requester: "chris", assigneeId: "bot", due: "2026-09-05", now: T0 })!;
@@ -224,7 +233,7 @@ test("waiting is not abandonment: blocked, in review, waiting on somebody, or sn
 // "set up once, then followed". A goal is asked about, less often past the cap, and closed only
 // on the person's word; a close proposal on it expires rather than closing it by silence.
 test("a goal is checked in on and never archived for silence; a close proposal on it expires instead of closing it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tasks-aging-"));
+  const dir = tempDir("agentbox-tasks-aging-");
   try {
     const store = new TaskStore(join(dir, "tasks.jsonl"));
     const day = 86_400_000;
@@ -263,6 +272,89 @@ test("a goal is checked in on and never archived for silence; a close proposal o
     assert.equal(after.status, "open");
     assert.equal(after.closeProposal, undefined);
     assert.match(after.history[after.history.length - 1]!.note ?? "", /close proposal by bot expired: a goal closes only on chris's word/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("work from no chat is asked about by its row in the list, or of the agent that noted it; chats are as before (INV-2658, INV-2680)", async () => {
+  const dir = tempDir("agentbox-tasks-sweep-");
+  try {
+    const store = new TaskStore(join(dir, "tasks.jsonl"));
+    const agentIds = new Set(["bot", "zed", "eve"]);
+    // What an agent noted for itself in the app's own conversation: no person is listed it anywhere.
+    const own = store.create({ title: "tidy the notes", requester: "bot", origin: { kind: "internal" }, assigneeId: "bot", conversation: "main", due: "2026-09-05", now: T0 })!;
+    // The same, by an agent a person pauses after it has been asked twice, and resumes a while later.
+    const held = store.create({ title: "rotate the logs", requester: "zed", origin: { kind: "internal" }, assigneeId: "zed", due: "2026-09-05", now: T0 })!;
+    // What a person asked for there, and what one asked for in a chat that is reached and in one that is not.
+    const asked = store.create({ title: "the Q3 summary", requester: "p-chris", origin: { kind: "user" }, assigneeId: "bot", conversation: "main", due: "2026-09-05", now: T0 })!;
+    // A person's request to an agent whose person has no chat door (the desktop app alone).
+    const deskOnly = store.create({ title: "file the receipts", requester: "p-chris", origin: { kind: "user" }, assigneeId: "eve", conversation: "main", due: "2026-09-05", now: T0 })!;
+    const inChat = store.create({ title: "answer Q1-Q5", requester: "p-chris", assigneeId: "bot", conversation: "feishu-oc_x", due: "2026-09-05", now: T0 })!;
+    const unreached = store.create({ title: "book the room", requester: "p-chris", assigneeId: "bot", conversation: "feishu-oc_gone", due: "2026-09-05", now: T0 })!;
+
+    const pushed: string[] = [], told: string[] = [], announced: string[] = [], paused = new Set<string>();
+    const ledger = new PendingWork(join(dir, "pending-work.jsonl")), exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+    const world = (now: Date) => ({ tasks: store.list(), questions: [], nameOf: (id: string) => id, agentIds, now });
+    const listedFor = (person: string, now: Date) => attentionFor({ ...world(now), principalId: person, identities: [] }).unread.filter(item => item.kind === "nudged").map(item => item.ref);
+    const asks = (taskId: string) => ledger.open().filter(row => row.child === "task-ageing" && row.data?.taskId === taskId);
+    const sweep = (now: Date) => sweepTaskAging({
+      board: store, followUps: new FollowUpBudget(), log: () => {}, announce: event => announced.push(event.task.id),
+      chatKeyFor: conversation => `feishu:${conversation.slice("feishu-".length)}`,
+      push: async (chatKey, text) => { if (chatKey === "feishu:oc_gone") return { delivered: false, why: "the bot was removed" }; pushed.push(text); return { delivered: true }; },
+      listed: (task, reason) => nudgeListed(task, reason, world(now)),
+      tellOwner: async (agentId, text) => {
+        if (agentId === "eve") return { delivered: false, why: "no chat door" };
+        told.push(`${agentId}: ${text}`);
+        return { delivered: true };
+      },
+      makers: { makerOf: task => agentMaker(task, agentIds), paused: id => paused.has(id), ledger, marks: new TaskWakeMarks(join(dir, "task-ageing.json")) },
+      leaveNotice: (task, text) => noteForPeople(exceptions, task, text),
+    }, now);
+
+    // Passes a gap apart, and nobody moves anything; one an hour after the first.
+    await sweep(plus(6 * 86_400_000));
+    assert.deepEqual(listedFor("p-chris", plus(6 * 86_400_000)).sort(), [asked.id, deskOnly.id, inChat.id].sort(), "the person is listed what was counted, and nothing else was");
+    assert.equal(store.get(asked.id)?.aging?.nudges, 1, "the row under waiting-on-you is the asking");
+    // The agent that noted it is asked instead, through the reminder ledger, once a gap and not every hour.
+    assert.equal(asks(own.id).length, 1);
+    assert.deepEqual([asks(own.id)[0]!.agentId, asks(own.id)[0]!.parent, asks(own.id)[0]!.kind], ["bot", "main", "reminder"]);
+    assert.match(String(asks(own.id)[0]!.data?.text), new RegExp(`^\\[Task ${own.id} "tidy the notes" is overdue .*nobody wrote this.*Finish it, update it .* or drop it.*archived at 2026-09-11T09:00:00.000Z`));
+    assert.equal(store.get(own.id)?.aging?.nudges, 1, "an ask written down is an ask counted");
+    await sweep(plus(6 * 86_400_000 + 3_600_000));
+    assert.equal(asks(own.id).length, 1, "an hour later: not asked again");
+    assert.equal(announced.filter(id => id === own.id).length, 1, "and nothing proposed, so nothing written to the log");
+    await sweep(plus(8 * 86_400_000));
+    assert.equal(asks(own.id).length, 2);
+    // Paused after its second ask: nothing is asked or archived for the hours it is paused, and nothing is said of it.
+    paused.add("zed");
+    for (let hour = 0; hour < 96; hour += 1) await sweep(plus(9 * 86_400_000 + hour * 3_600_000));
+    assert.equal(store.get(own.id)?.status, "dropped", "asked twice and silent, the agent's own note is archived");
+    assert.match(store.get(own.id)!.history.at(-1)!.note ?? "", /archived by ageing: overdue, no answer to 2 nudges/, "with the reason on the card");
+    assert.deepEqual([store.get(held.id)?.status, asks(held.id).length, store.get(held.id)?.aging?.nudges], ["open", 2, 2], "a paused agent's note is neither asked about nor archived");
+    const heldAnnounced = announced.filter(id => id === held.id).length;
+    paused.delete("zed");
+    await sweep(plus(13 * 86_400_000));
+    await sweep(plus(13 * 86_400_000 + 3_600_000));
+    assert.equal(asks(held.id).length, 3, "resumed: asked once, not once per missed hour");
+    assert.equal(announced.filter(id => id === held.id).length, heldAnnounced, "and the hours it was paused wrote nothing to the log");
+    await sweep(plus(15 * 86_400_000 + 1));
+    assert.equal(store.get(held.id)?.status, "dropped", "silent after that ask too, it is archived");
+
+    assert.equal(store.get(unreached.id)?.status, "open", "a chat that was not reached is as before: uncounted (INV-530)");
+    assert.equal(store.get(asked.id)?.status, "dropped", "listed twice and unanswered, it is archived as any asked-about work is");
+    assert.equal(store.get(inChat.id)?.status, "dropped", "a chat told twice is as before");
+    assert.equal(pushed.filter(text => text.includes(inChat.id)).length, 3, "two nudges and the archive notice reached the chat");
+    assert.equal(pushed.some(text => [own.id, asked.id, deskOnly.id].some(id => text.includes(id))), false, "work from no chat is pushed to no chat");
+    // The archive of a person's work from no chat is said to the agent's own person; an agent's own note is the agent's.
+    assert.deepEqual(told.map(line => line.split(":")[0]), ["bot"]);
+    assert.match(told[0]!, new RegExp(`^bot: ${asked.id} "the Q3 summary" was archived`));
+    // With no chat door to say it through, it is left to read — never under "Needs you" (docs/121 §8a row 17) — until somebody dismisses it.
+    const notices = () => exceptions.list().filter(entry => entry.notice === true && entry.resolvedAt === undefined);
+    const needs = attentionFor({ ...world(plus(16 * 86_400_000)), principalId: "p-chris", identities: [], notices: notices() }).unread.filter(item => item.kind === "exception");
+    assert.deepEqual(needs.map(item => [item.agentId, item.title.startsWith(`${deskOnly.id} "file the receipts" was archived`)]), [["eve", true]]);
+    exceptions.dismiss(needs[0]!.ref, "p-chris");
+    assert.deepEqual(notices(), [], "dismissed, it is gone");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

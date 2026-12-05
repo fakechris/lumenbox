@@ -5,14 +5,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { SqliteControlStore, type BoxRow, mintShareId } from "./store.ts";
 import { handleTemplateApi, renderSharePage, sharePageIdOf, shareUrl, templateRouteOf } from "./templates.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tpl-control-"));
+  const dir = tempDir("agentbox-tpl-control-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const tenantA = store.upsertTenant({ name: "acme" });
   const tenantB = store.upsertTenant({ name: "other" });

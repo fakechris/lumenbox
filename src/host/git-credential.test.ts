@@ -7,19 +7,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { prepareGitCredentials } from "./git-credential.ts";
 import { isGhCommand, resolveHostSecrets } from "./host-secrets.ts";
 import { Vault } from "./vault.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const TOKEN = "ghp_test_value_never_in_env_0123456789";
 
 const gitHere = spawnSync("git", ["--version"]).status === 0;
 
 function fill(env: Record<string, string>, request: string): string {
-  const run = spawnSync("git", ["credential", "fill"], { input: request, encoding: "utf8", env: { ...process.env, ...env, HOME: mkdtempSync(join(tmpdir(), "nohome-")) } });
+  const run = spawnSync("git", ["credential", "fill"], { input: request, encoding: "utf8", env: { ...process.env, ...env, HOME: tempDir("nohome-") } });
   return `${run.stdout}${run.stderr}`;
 }
 
@@ -46,7 +49,7 @@ test("the helper answers https to the named hosts with the token, and nothing to
 });
 
 test("a secret marked git stays out of the command's environment; gh alone gets it as GH_TOKEN; others go in as before", () => {
-  const dir = mkdtempSync(join(tmpdir(), "hostsecrets-"));
+  const dir = tempDir("hostsecrets-");
   try {
     const vault = new Vault(join(dir, "vault.json"), join(dir, "audit.jsonl"));
     vault.setSecret({ id: "GITHUB_TOKEN", value: TOKEN, grants: [{ holder: "agent:a1" }], kind: "git" });

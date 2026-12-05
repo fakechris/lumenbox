@@ -5,15 +5,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { attentionFor, isDecision } from "./attention.ts";
-import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineEnd, noteTurnEnd, retryException, type RetryDeps } from "./exceptions.ts";
+import { ExceptionLedger, groupExceptions, KEEP_RESOLVED_MS, LEDGER_KIND, noteJobEnd, noteRoutineEnd, noteRoutineStall, noteTurnEnd, noteUrgentEvent, retryException, type RetryDeps } from "./exceptions.ts";
+import type { NamedStall } from "./routine-stall.ts";
 import { noteDelivery } from "../web/exception-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(taskOf?: (agentId: string, conversation: string) => string | undefined) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-exceptions-"));
+  const dir = tempDir("agentbox-exceptions-");
   let clock = new Date("2026-11-07T09:00:00Z");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock, ...(taskOf !== undefined ? { taskOf } : {}) });
   return { dir, ledger, advance: (ms: number) => { clock = new Date(clock.getTime() + ms); }, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -189,7 +193,7 @@ test("Hand to me makes it a decision on the attention strip; Dismiss resolves it
     const item = attention.mine.find(candidate => candidate.kind === "exception");
     assert.equal(item?.ref, entry.id);
     assert.match(item?.title ?? "", /routine failed 1 time: digest/);
-    assert.equal(isDecision("exception"), true, "counted with the decisions, not a row of its own");
+    assert.equal(isDecision(item!), true, "counted with the decisions, not a row of its own");
 
     f.ledger.dismiss(entry.id, "Chris");
     assert.equal(f.ledger.get(entry.id)!.resolution, "dismissed");
@@ -222,4 +226,58 @@ test("a resolved entry stays a week, and a compaction keeps every count and deci
   } finally {
     f.cleanup();
   }
+});
+
+test("a routine's skipped windows are one entry whatever stood in the way of each; it survives a compaction as two lines, and a Retry that is still refused says why (INV-2646)", async () => {
+  const f = fixture();
+  try {
+    const stall = (count: number, more: Partial<NamedStall>): NamedStall => ({ slug: "watch", name: "Watch", agent: "ada", since: "2026-11-07T09:00:00.000Z", at: "2026-11-07T09:00:00.000Z", count, code: "member_paused", reason: "Ada is paused; resume them, then run this again", causes: {}, streak: count, ...more });
+    noteRoutineEnd(f.ledger, "watch", "ada", "failed", "the model refused");
+    for (let n = 1; n <= 40; n++) noteRoutineStall(f.ledger, stall(n, { by: "Chris" }), () => "Ada");
+    noteRoutineStall(f.ledger, stall(41, { code: "member_busy", reason: "Ada is waiting on an earlier request in this chat (unfinished plan)", card: { id: "t12", title: "Host work: 39b1a312" } }), () => "Ada");
+    const skipped = f.ledger.list().filter(entry => entry.skip !== undefined);
+    assert.equal(skipped.length, 1, "paused, then busy: still the one entry, saying where it stands now");
+    assert.deepEqual([skipped[0]!.attempt, skipped[0]!.skip?.code, skipped[0]!.skip?.card?.id], [41, "member_busy", "t12"]);
+    assert.match(skipped[0]!.reason, /41 windows skipped since 2026-11-07 09:00Z\. Ada is waiting on t12 "Host work: 39b1a312" in the routine's chat\. Answer it or stop it/);
+    assert.equal(f.ledger.list().length, 2, "the failed run is its own entry");
+
+    f.ledger.compact();
+    assert.equal(readFileSync(join(f.dir, "exceptions.jsonl"), "utf8").trim().split("\n").length, 3, "41 windows are two lines after a compaction, not 41");
+    assert.deepEqual([f.ledger.get(skipped[0]!.id)?.attempt, f.ledger.get(skipped[0]!.id)?.skip?.card?.title], [41, "Host work: 39b1a312"]);
+
+    const { deps } = retryDeps({ runRoutine: async () => ({ ok: false, reason: "Watch did not run: Ada is waiting on an earlier request in this chat (unfinished plan); answer or stop it there, then run this again" }) });
+    assert.match((await retryException(f.ledger, skipped[0]!.id, "Chris", deps)).detail, /answer or stop it there/, "Retry while it is still in the way is refused with the reason");
+    assert.equal(f.ledger.get(skipped[0]!.id)?.attempt, 41, "and is not a 42nd window");
+
+    // A run starts: the skipped windows close; the failure waits for a run that works.
+    noteRoutineStall(f.ledger, stall(41, { code: "member_busy" }), () => "Ada", "started");
+    assert.deepEqual(f.ledger.list().map(entry => [entry.skip !== undefined, entry.resolvedAt !== undefined]).sort(), [[false, false], [true, true]]);
+
+    // Stalled again, and the routine is switched off: nothing is due, so the entry goes without anybody running anything.
+    f.advance(600_000);
+    noteRoutineStall(f.ledger, stall(2, {}), () => "Ada");
+    noteRoutineStall(f.ledger, stall(2, {}), () => "Ada", "off");
+    assert.deepEqual(f.ledger.list().filter(entry => entry.skip !== undefined).map(entry => [entry.resolution, entry.resolvedBy ?? null]).sort(), [["dismissed", "host"], ["succeeded", null]]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an urgent event is one entry for its routine that only a person closes: a later good run of the routine leaves it, a second event counts on it (INV-2643)", () => {
+  const dir = tempDir("agentbox-exceptions-urgent-");
+  try {
+    const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+    const event = { agentId: "ada", source: "webhook", routine: { slug: "disk-alert" } };
+    noteUrgentEvent(ledger, event, "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.");
+    noteRoutineEnd(ledger, "disk-alert", "ada", "failed", "its turn failed: 529");
+    assert.equal(ledger.list().filter(entry => entry.resolvedAt === undefined).length, 2, "the event and a failed run of the same routine are two things");
+    noteRoutineEnd(ledger, "disk-alert", "ada", "done", undefined);
+    const open = ledger.list().filter(entry => entry.resolvedAt === undefined);
+    assert.deepEqual(open.map(entry => [entry.urgent, entry.subject, entry.attempt]), [[true, "disk-alert", 1]], "the run that then went well closes the failure, and not what a person has yet to see");
+    noteUrgentEvent(ledger, event, "Urgent: Disk alert — db-1 disk at 99%. Ada is on it, and its background work has made way.");
+    const again = new ExceptionLedger(join(dir, "exceptions.jsonl")).list().filter(entry => entry.resolvedAt === undefined);
+    assert.deepEqual(again.map(entry => [entry.urgent, entry.attempt, /99%/.test(entry.reason)]), [[true, 2, true]], "read back from the file: still one entry, with the latest words and the count");
+    ledger.dismiss(again[0]!.id, "chris");
+    assert.deepEqual(ledger.list().filter(entry => entry.resolvedAt === undefined), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -5,8 +5,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Effects } from "./effects.ts";
 import { asModelSees, HOST_ORIGINS, inboundChannel } from "./model-text.ts";
@@ -18,10 +17,14 @@ import { AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { fakeModel, type ModelCapture } from "./testing/fake-model.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const NOW = new Date("2026-11-20T08:00:00Z");
 
 function harness(report?: (reminder: Reminder & { chat: string }) => Promise<void>) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-reminders-"));
+  const dir = tempDir("agentbox-reminders-");
   const clock = { now: NOW };
   const path = join(dir, "pending-work.jsonl");
   const notes: { agentId: string; text: string; conversation: string }[] = [];
@@ -209,7 +212,7 @@ test("a reminder an extension's tool result asks for is the same record: it coun
 });
 
 test("on the orchestrator a due reminder with a chat is a turn the host opened, and what the member says leaves by the routine's report door and no other", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-reminder-orch-")), previousHome = process.env.AGENTBOX_HOME;
+  const root = tempDir("agentbox-reminder-orch-"), previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents")), ada = registry.create({ name: "Ada" });

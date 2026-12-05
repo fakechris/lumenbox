@@ -52,7 +52,7 @@ jobs:
           fi
 
   image:
-    needs: preflight
+    needs: [preflight, mac]
     name: Image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -88,10 +88,6 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           AGENTBOX_IMAGE_REPO: ${{ env.IMAGE }}
-          OPENCODE_VERSION: ${{ vars.OPENCODE_VERSION }}
-          CLAUDE_CODE_VERSION: ${{ vars.CLAUDE_CODE_VERSION }}
-          PI_VERSION: ${{ vars.PI_VERSION }}
-          MCODE_VERSION: ${{ vars.MCODE_VERSION }}
         run: |
           metadata="$RUNNER_TEMP/image.json"
           node scripts/build-image.mjs --push-by-digest "linux/$ARCH" "$metadata"
@@ -136,8 +132,8 @@ jobs:
         run: node scripts/release-check.mjs --image-only
 
   mac:
-    needs: image-manifest
-    runs-on: macos-14
+    needs: preflight
+    runs-on: macos-15
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -151,59 +147,26 @@ jobs:
       - run: npm run build
       - name: Install Chromium for the conversation walk
         run: npx playwright-core install chromium
-      - name: Ensure the Intel app can launch for release-check
-        run: |
-          if ! arch -x86_64 /usr/bin/true; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-          fi
-      - name: Build and sign both macOS installers
-        id: installers
+      - name: Build and sign the Apple Silicon Mac installers
         env:
-          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MAC_SIGNING_TEAM_ID: ${{ vars.MAC_SIGNING_TEAM_ID }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          LUMENBOX_MAC_SIGNING: adhoc
         run: |
-          if [[ -z "$CSC_LINK" ]]; then
-            export LUMENBOX_MAC_SIGNING=adhoc
-            unset CSC_LINK CSC_KEY_PASSWORD
-            echo "::warning::macOS installers are ad-hoc signed and not notarized; see the first-open instructions."
-          else
-            export LUMENBOX_MAC_SIGNING=developer-id
-            : "${CSC_KEY_PASSWORD:?Set MACOS_CERTIFICATE_PASSWORD}"
-            node --input-type=module -e 'import { macSigningPolicy } from "./scripts/signature.mjs"; macSigningPolicy(process.env)'
-            if [[ -n "$APPLE_API_KEY_P8" ]]; then
-              export APPLE_API_KEY_ID="${NOTARY_KEY_ID:?Set APPLE_API_KEY_ID}"
-              export APPLE_API_ISSUER="${NOTARY_ISSUER:?Set APPLE_API_ISSUER}"
-              umask 077
-              export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
-              trap 'rm -f "$APPLE_API_KEY"' EXIT
-              printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
-            else
-              echo "::warning::macOS installers are not notarized; Gatekeeper may block downloaded copies."
-              echo "skip_notarize=1" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          unset APPLE_API_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER
-          echo "signing_mode=$LUMENBOX_MAC_SIGNING" >> "$GITHUB_OUTPUT"
+          echo "::warning::macOS installers are ad-hoc signed and not notarized; see the first-open instructions."
           npm run dist:mac -- --publish never
       - name: Check the packaged apps
         env:
           RELEASE_CHECK_SKIP_IMAGE: '1'
-          RELEASE_CHECK_SKIP_NOTARIZE: ${{ steps.installers.outputs.skip_notarize }}
-          LUMENBOX_MAC_SIGNING: ${{ steps.installers.outputs.signing_mode }}
-          MAC_SIGNING_TEAM_ID: ${{ vars.MAC_SIGNING_TEAM_ID }}
+          LUMENBOX_MAC_SIGNING: adhoc
         run: node scripts/release-check.mjs
-      - name: Collect the four installers, checksums and licenses
+      - name: Collect the Apple Silicon installers, checksums and licenses
         run: |
           mkdir -p release-assets
-          for name in "LumenBox-$VERSION.dmg" "LumenBox-$VERSION-mac.zip" \
-                      "LumenBox-$VERSION-arm64.dmg" "LumenBox-$VERSION-arm64-mac.zip"; do
+          for name in "LumenBox-$VERSION-arm64.dmg" "LumenBox-$VERSION-arm64-mac.zip"; do
             test -s "dist-app/$name"
             cp "dist-app/$name" release-assets/
           done
+          test ! -e "dist-app/LumenBox-$VERSION.dmg"
+          test ! -e "dist-app/LumenBox-$VERSION-mac.zip"
           cp dist/third-party-licenses.txt release-assets/
           cd release-assets
           shasum -a 256 LumenBox-*.dmg LumenBox-*.zip > SHA256SUMS
@@ -215,7 +178,7 @@ jobs:
           compression-level: 0
 
   release:
-    needs: mac
+    needs: [mac, image-manifest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -244,6 +207,5 @@ jobs:
           if [[ "$PUBLISH" != true ]]; then args+=(--draft); fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
             --notes-file "docs/releases/$tag.md" "${args[@]}" \
-            release-assets/"LumenBox-$VERSION.dmg" release-assets/"LumenBox-$VERSION-mac.zip" \
             release-assets/"LumenBox-$VERSION-arm64.dmg" release-assets/"LumenBox-$VERSION-arm64-mac.zip" \
             release-assets/SHA256SUMS release-assets/third-party-licenses.txt

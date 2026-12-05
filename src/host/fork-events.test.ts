@@ -1,17 +1,20 @@
 /** What a person sees of a fork (INV-1667): written as it happens, read back after a restart, grouped by parent and by task. */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ForkEvents } from "./fork-events.ts";
 import { PendingWork } from "./pending-work.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 6, 9, minute));
 
 test("a fork's chain is written as it happens and read back whole by the next host; status follows the chain", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-fork-events-"));
+  const dir = tempDir("agentbox-fork-events-");
   try {
     const path = join(dir, "fork-events.jsonl");
     const ledger = new PendingWork(join(dir, "pending-work.jsonl"));
@@ -65,3 +68,125 @@ test("a child that reports anything but done is stuck, with its word; one still 
   assert.equal(forks.tallyLine("t2"), "分了 2 个子任务，0 个完成，1 个仍在进行。");
   assert.deepEqual(seen, [], "only events on a known fork reach a listener");
 });
+
+test("structured handoff contract fields, waiting/resumed transitions, steering, and cancellation persist across reload (INV-2603)", () => {
+  const dir = tempDir("agentbox-fork-events-v2-");
+  try {
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    const forwardedRequest = `${"Preserve every user constraint from the original request. ".repeat(100)}\nFINAL CONSTRAINT: Keep PR #15 untouched.\n\nAttachments:\n- /home/box/work/shot.png`;
+    assert.ok(forwardedRequest.length > 4000, "the replay fixture crosses the former persistence cap");
+    forks.spawned(
+      {
+        id: "pw-a",
+        agentId: "a1",
+        parent: "main",
+        child: "fork/main-a-1",
+        brief: "Fix iOS parity",
+        mode: "execute",
+        cwd: "/work/repo",
+        worktreePath: "/work/.worktrees/pw-a",
+        worktreeBranch: "worker/pw-a",
+        worktreeRepoRoot: "/work/repo",
+        worktreeBaseRef: "main",
+        title: "iOS parity check",
+        scope: "Verify implemented iOS flows against Android",
+        doNotTouch: ["PR #15", "src/biometric/"],
+        doneWhen: "All flow tests pass",
+        forwardedRequest,
+        taskId: "t10",
+      },
+      at(0)
+    );
+    forks.spawned({ id: "pw-b", agentId: "a1", parent: "main", child: "fork/main-a-2", brief: "Stop me", taskId: "t10" }, at(1));
+    forks.waiting("a1", "fork/main-a-1", "Run simulator test", "ap-1", at(2));
+    assert.equal(forks.get("pw-a")?.status, "waiting");
+    assert.equal(forks.get("pw-a")?.waitingFor, "Run simulator test");
+    assert.equal(forks.get("pw-a")?.waitingApprovalId, "ap-1");
+    forks.resumed("a1", "fork/main-a-1", "approved", at(3));
+    assert.equal(forks.get("pw-a")?.status, "running");
+    assert.equal(forks.get("pw-a")?.waitingFor, undefined);
+    forks.steered("pw-a", "Also check tablet layout", at(4));
+    forks.cancelled("pw-b", "user changed scope", at(5));
+
+    const reloaded = new ForkEvents(path);
+    const a = reloaded.get("pw-a")!;
+    assert.equal(a.title, "iOS parity check");
+    assert.equal(a.worktreePath, "/work/.worktrees/pw-a");
+    assert.equal(a.worktreeBranch, "worker/pw-a");
+    assert.equal(a.worktreeRepoRoot, "/work/repo");
+    assert.equal(a.worktreeBaseRef, "main");
+    assert.equal(a.scope, "Verify implemented iOS flows against Android");
+    assert.deepEqual(a.doNotTouch, ["PR #15", "src/biometric/"]);
+    assert.equal(a.doneWhen, "All flow tests pass");
+    assert.equal(a.forwardedRequest, forwardedRequest, "replay retains the full request and attachment path");
+    assert.equal(a.status, "running");
+    assert.ok(a.steps.some(s => s.event === "fork.steered" && s.detail === "Also check tablet layout"));
+    const b = reloaded.get("pw-b")!;
+    assert.equal(b.status, "cancelled");
+    assert.equal(b.reason, "user changed scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("managed worktree recovery metadata survives fork-event compaction", () => {
+  const dir = tempDir("agentbox-fork-events-worktree-");
+  try {
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    for (let index = 0; index < 4000; index += 1) {
+      forks.spawned({
+        id: `pw-fill-${index}`,
+        agentId: "a1",
+        parent: "main",
+        child: `fork/main-fill-${index}`,
+        brief: "fill retained history",
+      });
+    }
+    forks.spawned({
+      id: "pw-recover",
+      agentId: "a1",
+      parent: "main",
+      child: "fork/main-recover",
+      brief: "retain recovery metadata",
+      worktreePath: "/work/.worktrees/pw-recover",
+      worktreeBranch: "worker/pw-recover",
+      worktreeRepoRoot: "/work/repo",
+      worktreeBaseRef: "main",
+    });
+
+    const recovered = new ForkEvents(path).get("pw-recover");
+    assert.deepEqual(
+      [recovered?.worktreePath, recovered?.worktreeBranch, recovered?.worktreeRepoRoot, recovered?.worktreeBaseRef],
+      ["/work/.worktrees/pw-recover", "worker/pw-recover", "/work/repo", "main"]
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+for (const pathChars of [300, 3000]) {
+  test(`a worktree at a ${pathChars}-character path still says whether it was cleaned and why not (INV-2691)`, () => {
+    const dir = tempDir("agentbox-fork-events-");
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    const worktreePath = `/${"deep/".repeat(pathChars / 5 - 2)}pw-long`.padEnd(pathChars, "x");
+    assert.equal(worktreePath.length, pathChars);
+    const kept = "(not cleaned: 1 unmerged commit on worker/pw-long)";
+    const removed = "(cleaned)";
+    for (const [id, conclusion] of [["pw-long", kept], ["pw-long-clean", removed]] as const) {
+      forks.spawned({ id, agentId: "a1", parent: "main", child: `fork/main-${id}`, brief: "work in a deep folder" });
+      forks.reported(id, "partial", "stopped short", at(1), `worker/pw-long @ ${worktreePath} — clean; 1 unique commit on worker/pw-long ${conclusion}`);
+    }
+
+    // Read back by the next host: what the fork inspector shows after a restart.
+    const reread = new ForkEvents(path);
+    for (const [id, conclusion] of [["pw-long", kept], ["pw-long-clean", removed]] as const) {
+      const status = reread.get(id)?.worktreeStatus ?? "";
+      assert.ok(status.endsWith(`1 unique commit on worker/pw-long ${conclusion}`), `the end is whole: ${status.slice(-80)}`);
+      assert.ok(status.startsWith("worker/pw-long @ /deep/"), "and it still says which branch, and where it begins");
+      assert.ok(status.length <= 400, `the record stays bounded (${status.length})`);
+    }
+  });
+}

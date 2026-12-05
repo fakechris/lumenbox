@@ -1,8 +1,7 @@
 /** The tool roster (INV-1341): what rides in the list, what waits in the catalog, and that nothing is lost on the way. */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { PolicyGate } from "./policy.ts";
@@ -10,6 +9,10 @@ import { Claims } from "./claims.ts";
 import { declaredTools } from "./side-effects.ts";
 import { describeDeferred, lookupPair, RESIDENT_TOOLS, splitRoster } from "./tool-roster.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const everything = buildTools(true, true, undefined, true, true, true, true, false, ["feishu", "dingtalk"]);
 
@@ -40,9 +43,9 @@ test("a list already within budget is sent whole: a narrowed verifier keeps its 
 });
 
 test("the resident set keeps what is used, what faces the person, and the credential door; the deferred set has the once-a-month names", () => {
-  for (const name of ["bash", "read_file", "edit_file", "AskUser", "NothingToSay", "RunOnHost", "browser_act", "FeishuWrite"]) assert.ok(RESIDENT_TOOLS.has(name), name);
+  for (const name of ["bash", "read_file", "edit_file", "Fork", "AskUser", "NothingToSay", "RunOnHost", "browser_act", "FeishuWrite"]) assert.ok(RESIDENT_TOOLS.has(name), name);
   const deferred = splitRoster(everything).deferred.map(tool => tool.name);
-  for (const name of ["PackTemplate", "CreateAgent", "UpdateAgent", "Forget", "NoteSiteLearning", "browser_upload", "ClaimWork"]) assert.ok(deferred.includes(name), name);
+  for (const name of ["PackTemplate", "CreateAgent", "UpdateAgent", "Forget", "NoteSiteLearning", "browser_upload", "ClaimWork", "ReadHistory"]) assert.ok(deferred.includes(name), name);
 });
 
 test("the pair is offered only when something is behind it, and says what: externals over budget, built-ins by name", () => {
@@ -89,12 +92,13 @@ test("a deferred built-in called through UseMcpTool is gated and dispatched as i
   assert.deepEqual(checked, ["PackTemplate"], "the target is gated exactly once");
   const found = await dispatchTool("FindMcpTool", { tool: "PackTemplate" }, context);
   assert.match(found.text, /^PackTemplate\n/, "found without any external service connected");
+  assert.deepEqual(checked, ["PackTemplate", "FindMcpTool"], "discovery checks its own observe tier, not the target action");
   const missing = await dispatchTool("UseMcpTool", { tool: "bash" }, context);
   assert.equal(missing.isError, true, "a resident tool is not reachable through the pair; it is in the list");
 });
 
 test("UseMcpTool keeps task autonomy on the target: L4 coordination and L2 observation need no approval; external calls still ask (INV-1992)", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "deferred-policy-"));
+  const dir = tempDir("deferred-policy-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const gate = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
   let level: 2 | 4 = 4;

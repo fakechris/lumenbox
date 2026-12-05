@@ -51,7 +51,7 @@ const DEFAULT_LINE_LIMIT = 2000;
  * `/home/box/work` is also the directory that survives a rebuild, so "downloadable" and "durable"
  * are the same set, which is one fewer thing to explain.
  */
-const DOWNLOAD_ROOT = process.env.AGENTBOX_WORK_DIR ?? "/home/box/work";
+export const DOWNLOAD_ROOT = process.env.AGENTBOX_WORK_DIR ?? "/home/box/work";
 
 /**
  * Files above this are refused for download rather than served.
@@ -133,7 +133,9 @@ async function requireDownloadable(path: string | undefined, workRoot?: string):
   let real: string;
   try {
     real = await realpath(requested);
-  } catch {
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
     // Report the requested path, not the resolved one: a "no such file" naming a path the caller
     // never typed is a confusing answer to a typo.
     throw new Error(`${requested} does not exist`);

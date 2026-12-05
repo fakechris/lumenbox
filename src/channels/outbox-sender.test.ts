@@ -2,14 +2,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "./outbox-sender.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function harness(): { outbox: Outbox; sender: OutboxSender; waits: number[]; log: string[]; events: string[]; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-outbox-sender-"));
+  const dir = tempDir("agentbox-outbox-sender-");
   const outbox = new Outbox(join(dir, "outbox.jsonl"));
   const waits: number[] = [];
   const log: string[] = [];

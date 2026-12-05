@@ -12,8 +12,7 @@ import type { GoalMarker } from "./goal-mode.ts";
 import type { GoalTurnReport } from "./goal-loop.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { TurnLedger } from "./resume.ts";
@@ -46,6 +45,10 @@ import { UsageLog } from "./usage.ts";
 import type { Tracer } from "./trace.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
 import { replyForMessage } from "./reply.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 interface Capture {
   params: Anthropic.MessageCreateParams[];
@@ -123,7 +126,7 @@ function stubBox() {
 }
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-turn-"));
+  const root = tempDir("agentbox-turn-");
   const registry = new AgentRegistry(root);
   return { registry, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -199,7 +202,7 @@ test("tool set shrinks to messaging-only without a box", () => {
 // without being delivered, and a finish-only wake gets one response with no tools.
 test("a goal continuation turn: the pursuit's workId, a host inbound entry, undelivered closing words, and a finish-only round", async () => {
   const { registry, cleanup } = fixture();
-  const home = mkdtempSync(join(tmpdir(), "agentbox-goal-turn-"));
+  const home = tempDir("agentbox-goal-turn-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -296,6 +299,56 @@ test("without breakpoints the volatile tier rides the newest message and the sys
     assert.doesNotMatch(String(second.messages[0]!.content), /host_context/, "the replay of the first message carries what was said, not the tier");
     const said = (registry.readTranscript(ada.id) as { role: string; text?: string }[]).filter(entry => entry.role === "user").map(entry => entry.text);
     assert.deepEqual(said, ["hi", "and now something else"], "the transcript keeps what the person said");
+  } finally {
+    cleanup();
+  }
+});
+
+test("the computer section says of the screen and the web what the conversation's tool list holds, and a narrowed turn does not move the cached prefix (INV-2655)", async () => {
+  // The part about screenshots, coordinates and batching was sent to every agent with a box, and so was read by turns
+  // that held no desktop tool. It now follows the list — the conversation's, because the section is ahead of the cache
+  // breakpoint: a routine that names two tools narrows that turn's list and must leave the prefix as it was.
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new AgentBus(registry, async () => {});
+    const { box } = stubBox();
+    const sent = async (deps: { conversation?: string; displayIndex?: number; provider?: Record<string, unknown> }, toolScope?: string[]) => {
+      const capture: Capture = { params: [] };
+      const { client } = stubClient([message([textBlock("ok")])], capture);
+      await runTurn(ada, [{ id: `m-${Math.random()}`, fromId: "user", fromName: "user", text: "hi", priority: false, receivedAt: "", ...(toolScope ? { toolScope } : {}) }], new AbortController().signal, { client, registry, bus, box, resolution: undefined, ...deps } as never);
+      const params = capture.params[0]!;
+      return { stable: (params.system as Anthropic.TextBlockParam[])[0]!.text, tools: (params.tools ?? []).map(tool => ("name" in tool ? tool.name : "")) };
+    };
+    const aboutScreen = /Screenshots you receive are scaled|batch several actions|Never state what is on the screen/;
+    const aboutWeb = /For the web, reach for the cheapest thing/;
+    const handingOver = /give its full path in your message/;
+
+    const withDesktop = await sent({ displayIndex: 1 });
+    assert.ok(withDesktop.tools.includes("computer") && withDesktop.tools.includes("browser_open"));
+    assert.match(withDesktop.stable, aboutScreen, "the desktop tool comes with how to use a screen");
+    assert.match(withDesktop.stable, aboutWeb);
+
+    // A side conversation works headless: the same agent and box, no desktop tool.
+    const side = await sent({ displayIndex: 1, conversation: "side-chat" });
+    assert.ok(!side.tools.includes("computer") && side.tools.includes("browser_open"));
+    assert.doesNotMatch(side.stable, aboutScreen, "no desktop tool, nothing about operating a screen");
+    assert.doesNotMatch(side.stable, /`computer`/, "and no mention of a tool it does not hold");
+    assert.match(side.stable, aboutWeb, "the browser tools still come with the web");
+    assert.match(side.stable, handingOver, "and what every agent with a box needs stays");
+
+    // Without vision there is no desktop tool either, and the browser works by handle.
+    const blind = await sent({ displayIndex: 1, provider: { label: "test", model: "test-model", maxTokens: 32_000, vision: false, adaptiveThinking: false, effort: false, promptCaching: true, auth: "bearer", keyEnv: "TEST_KEY" } });
+    assert.ok(!blind.tools.includes("computer") && blind.tools.includes("browser_open"));
+    assert.doesNotMatch(blind.stable, aboutScreen);
+    assert.match(blind.stable, /You do \*\*not\*\* have vision/);
+    assert.match(blind.stable, aboutWeb);
+    assert.match(blind.stable, handingOver, "an agent without vision writes files a person has to open too");
+
+    // The same conversation, a turn whose routine declared its tools: the list shrinks, the prefix holds.
+    const narrowed = await sent({ displayIndex: 1 }, ["bash", "read_file"]);
+    assert.ok(!narrowed.tools.includes("computer"), "this turn was offered less");
+    assert.equal(narrowed.stable, withDesktop.stable, "and the cached prefix of the conversation is the same bytes");
   } finally {
     cleanup();
   }
@@ -1314,7 +1367,7 @@ test("a summary is prepared in the background and adopted without a wait", async
 
 /** A policy gate over a temporary file, for the integration tests below. */
 function policyFixture(limits: Partial<PolicyLimits> = {}, spent = 0) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turn-policy-"));
+  const dir = tempDir("agentbox-turn-policy-");
   const gate = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: {
@@ -2016,7 +2069,7 @@ test("a turn that ends with nothing to say says that, rather than ending silentl
     // stopped without narrating it. From the person's side an unreported version of this is "I asked
     // and nothing happened" — indistinguishable from a hang, a crash, or being ignored.
     const { client } = stubClient([message([])], capture);
-    const home = mkdtempSync(join(tmpdir(), "agentbox-empty-"));
+    const home = tempDir("agentbox-empty-");
     const usage = new UsageLog(join(home, "usage.jsonl"));
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
 
@@ -2070,7 +2123,7 @@ test("NothingToSay ends a turn nobody is waiting on: reason recorded, nothing de
       [message([toolUseBlock("NothingToSay", { reason: "the routine does not apply to this message" })], "tool_use")],
       capture
     );
-    const home = mkdtempSync(join(tmpdir(), "agentbox-silent-"));
+    const home = tempDir("agentbox-silent-");
     const usage = new UsageLog(join(home, "usage.jsonl"));
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
     const events: { type: string }[] = [];
@@ -2326,7 +2379,7 @@ test("a turn killed mid-flight leaves a record that it was interrupted", async (
   // was in progress. Before this, an agent four hundred rounds into a task simply stopped — no
   // error, no report, and nothing that would ever run again.
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2358,7 +2411,7 @@ test("a turn killed mid-flight leaves a record that it was interrupted", async (
 
 test("a turn that finishes leaves nothing to resume", async () => {
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2384,7 +2437,7 @@ test("a turn that throws is closed too, not left looking interrupted", async () 
   // A failure and an abort are ends. Leaving them open would have the next startup resume something
   // that already reported itself, which reads as the agent repeating itself for no reason.
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turns-"));
+  const dir = tempDir("agentbox-turns-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2467,7 +2520,7 @@ test("a max_tokens stop is truncation only when output sits well below the inten
 test("a context-squeezed response is discarded, billed, and the round retried", async () => {
   const { registry, cleanup } = fixture();
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
-  const usagePath = join(mkdtempSync(join(tmpdir(), "agentbox-truncusage-")), "usage.jsonl");
+  const usagePath = join(tempDir("agentbox-truncusage-"), "usage.jsonl");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2779,7 +2832,7 @@ test("output from a command given a credential is not kept in the transcript", (
 
 test("a resumed turn's usage rows carry the work id of the turn it picked up", async () => {
   const { registry, cleanup } = fixture();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-workid-"));
+  const root = tempDir("agentbox-workid-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -2822,7 +2875,7 @@ test("a resumed turn's usage rows carry the work id of the turn it picked up", a
 
 test("a turn that is not a resumption starts its own work", async () => {
   const { registry, cleanup } = fixture();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-workid2-"));
+  const root = tempDir("agentbox-workid2-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -3408,7 +3461,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
 
 test("the engine commits a fork only after the results entry is on disk (docs/32 §1)", async () => {
   const { registry, cleanup } = fixture();
-  const root = mkdtempSync(join(tmpdir(), "agentbox-turn-ledger-"));
+  const root = tempDir("agentbox-turn-ledger-");
   try {
     const { PendingWork } = await import("./pending-work.ts");
     const ledgerPath = join(root, "pending-work.jsonl");
@@ -3890,7 +3943,7 @@ test("the tools fingerprint is order-blind and moves only when the tool set does
 
 test("a tool set change moves the tools fingerprint, leaves stable alone, and the diff is on the ledger (INV-782)", async () => {
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-cache-"));
+  const dir = tempDir("agentbox-cache-");
   try {
     let ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -3938,7 +3991,7 @@ test("a tool set change moves the tools fingerprint, leaves stable alone, and th
 
 test("the round span carries the three digests and which segments changed (INV-782)", async () => {
   const { registry, cleanup } = fixture();
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-cache-"));
+  const dir = tempDir("agentbox-cache-");
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new AgentBus(registry, async () => {});
@@ -3976,7 +4029,7 @@ async function turnWithEffects(conversation: string | undefined) {
   const { McpManager, VirtualServer } = await import("./mcp.ts");
   const { PendingWork } = await import("./pending-work.ts");
   const { Effects } = await import("./effects.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-turn-effects-"));
+  const dir = tempDir("agentbox-turn-effects-");
   const mcp = new McpManager([]);
   mcp.setVirtual(new VirtualServer("ext", [
     { name: "publish", description: "Publish.", inputSchema: { type: "object" }, run: async () => ({ text: "staged", effects: [{ type: "pause_turn", reason: "Publish to production?", resumeTool: "_resume" }] }) },

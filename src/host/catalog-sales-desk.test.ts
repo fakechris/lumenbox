@@ -11,8 +11,7 @@
 
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -25,6 +24,10 @@ import { parseSkillFile } from "./skills.ts";
 import { notConnectedCue, routineNeeds, routinesWaiting } from "./template-needs.ts";
 import { describeTemplate } from "./template.ts";
 import { fakeModel } from "./testing/fake-model.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SKILLS = "/home/box/work/skills";
 const CHAT = "feishu:oc_sales_team";
@@ -80,7 +83,7 @@ function salesBrief() {
 
 /** A host over a fake box and a scripted model; `crm` says whether an MCP server answers for the CRM connector. */
 function host(crm: boolean, script: (call: { index: number; params: Anthropic.MessageCreateParams }) => Anthropic.Message) {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-sales-desk-"));
+  const root = tempDir("agentbox-sales-desk-");
   const previous = { home: process.env.AGENTBOX_HOME, key: process.env.ANTHROPIC_API_KEY };
   process.env.AGENTBOX_HOME = root;
   process.env.ANTHROPIC_API_KEY = "test-key"; // the fake model still needs a provider profile to exist
@@ -140,7 +143,7 @@ test("the sales brief, installed from the team template and turned on, fires at 
   try {
     assert.equal((await f.orchestrator.connectBox()).connected, true);
     const { template } = salesBrief();
-    const imported = f.orchestrator.importTemplate(template, { connected: ["browser", "mcp:crm"], log: () => {} });
+    const imported = await f.orchestrator.importTemplate(template, { connected: ["browser", "mcp:crm"], log: () => {} });
     assert.equal(imported.agent.profile.name, "Shang");
     assert.deepEqual(imported.pending.connectors, [], "the CRM is connected here, so nothing waits");
     assert.deepEqual(imported.pending.fillIns.map(fillIn => fillIn.id).sort(), ["chat", "timezone"]);
@@ -198,7 +201,7 @@ test("with the CRM connector not connected, the import says the brief waits for 
     assert.match(shipped, /No sales brief today: the CRM is not connected \(connector mcp:crm\)\. Connect it in Settings -> Connectors; the brief starts the morning after it is connected\./);
     assert.match(shipped, /never|do not write a brief/i);
 
-    const imported = f.orchestrator.importTemplate(template, { connected: ["browser"], log: () => {} });
+    const imported = await f.orchestrator.importTemplate(template, { connected: ["browser"], log: () => {} });
     assert.deepEqual(imported.pending.connectors, ["mcp:crm"], "the import's pending list names the connector");
     assert.deepEqual(routinesWaiting(template, imported.pending.connectors), [{ routine: "Morning sales brief", connectors: ["mcp:crm"] }]);
     await imported.settled;

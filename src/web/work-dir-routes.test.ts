@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
@@ -20,18 +19,25 @@ import { OWNER_ID } from "../host/installation.ts";
 import { makeSession, SESSION_COOKIE, sessionKey } from "./session.ts";
 import { startWebServer } from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** A port the OS hands out; one per server, so the second never races the first one's close. */
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer().listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port")))); });
 });
 
 test("Files lists and downloads from the requested box for its members only", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-scoped-files-"));
+  const home = tempDir("agentbox-scoped-files-");
   const previous = { home: process.env.AGENTBOX_HOME, gateway: process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY };
   process.env.AGENTBOX_HOME = home;
   process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
   const calls: string[] = [];
+  const markdownBytes = Buffer.from("Ada’s cloud fixture — ec89.\nUTF-8 text body.\nok", "utf8");
+  const binaryBytes = Buffer.from([0x00, 0x01, 0x7f, 0x80, 0xff]);
   let legacy = false;
+  let fileFailure: { status: number; message: string } | undefined;
   const boxd = createHttpServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
     if (req.url === "/health") { res.end(JSON.stringify({ protocol: BOXD_PROTOCOL })); return; }
@@ -41,10 +47,17 @@ test("Files lists and downloads from the requested box for its members only", as
     const input = JSON.parse(Buffer.concat(chunks).toString()) as { path: string; work_only?: true };
     const privateBox = req.headers.authorization === "Bearer private-fixture";
     if (input.work_only || req.url === "/fs/download") calls.push(`${privateBox ? "private" : "default"}:${req.url}:${input.path}`);
+    if (req.url === "/fs/download" && fileFailure) {
+      res.writeHead(fileFailure.status);
+      res.end(JSON.stringify({ error: fileFailure.message }));
+      return;
+    }
     if (req.url === "/fs/list") {
       res.end(JSON.stringify({ path: input.path, work_only: legacy ? undefined : input.work_only, entries: [{ name: "alice-47.md", type: "file", size: 10 }] }));
     } else {
-      res.end(JSON.stringify({ path: input.path, media_type: "text/markdown", base64: Buffer.from("ALICE-ONLY").toString("base64") }));
+      const bytes = input.path.endsWith(".pdf") ? binaryBytes : markdownBytes;
+      const media_type = input.path.endsWith(".pdf") ? "application/pdf" : "text/markdown";
+      res.end(JSON.stringify({ path: input.path, media_type, base64: bytes.toString("base64") }));
     }
   });
   let stop: (() => void) | undefined;
@@ -81,8 +94,21 @@ test("Files lists and downloads from the requested box for its members only", as
     const file = await get(download, "alice");
     assert.equal(file.status, 200);
     assert.match(file.headers.get("content-disposition") ?? "", /^attachment; filename="alice-47.md"/);
-    assert.equal(await file.text(), "ALICE-ONLY");
+    assert.equal(file.headers.get("content-type"), "text/markdown", "native download keeps the Box media type");
+    assert.equal(markdownBytes.length, 51);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), markdownBytes, "native download preserves all 51 UTF-8 bytes");
     assert.deepEqual(calls, [`private:/fs/list:${work}`, `private:/fs/download:${work}/alice-47.md`]);
+
+    const opened = await get(`${download}&download=0`, "alice");
+    assert.equal(opened.headers.get("content-type"), "text/markdown; charset=utf-8");
+    assert.match(opened.headers.get("content-disposition") ?? "", /^inline;/);
+    assert.deepEqual(Buffer.from(await opened.arrayBuffer()), markdownBytes);
+    const binary = await get(`/api/file?boxId=alice-box&path=${encodeURIComponent(`${work}/report.pdf`)}&download=0`, "alice");
+    assert.equal(binary.headers.get("content-type"), "application/pdf");
+    assert.match(binary.headers.get("content-disposition") ?? "", /^inline;/);
+    assert.deepEqual(Buffer.from(await binary.arrayBuffer()), binaryBytes);
+    assert.deepEqual(calls.splice(2), [`private:/fs/download:${work}/alice-47.md`, `private:/fs/download:${work}/report.pdf`]);
+
     const subfolder = list + "&dir=" + encodeURIComponent(work + "/reports");
     assert.equal((await get(subfolder, "alice")).status, 200);
     assert.deepEqual(calls.splice(2), [`private:/fs/list:${work}`, `private:/fs/list:${work}/reports`]);
@@ -91,6 +117,20 @@ test("Files lists and downloads from the requested box for its members only", as
     assert.equal(refused.status, 503);
     assert.equal((await refused.json()).code, "work-browsing-needs-update");
     assert.deepEqual(calls.splice(2), [`private:/fs/list:${work}`], "never send the subfolder path to a legacy daemon");
+
+    const failedDownload = async (upstreamStatus: number, message: string, status: number, code: string) => {
+      fileFailure = { status: upstreamStatus, message };
+      const response = await get(download, "alice"), body = await response.json() as { code: string; error: string };
+      assert.equal(response.status, status);
+      assert.equal(body.code, code);
+      assert.doesNotMatch(body.error, /\/fs\/download|effect is unknown/);
+    };
+    await failedDownload(500, `${work}/missing.md does not exist`, 404, "file-not-found");
+    await failedDownload(500, "file not found", 404, "file-not-found");
+    await failedDownload(500, `EACCES: permission denied, open '${work}/private.md'`, 403, "file-access-denied");
+    await failedDownload(503, "box unavailable", 503, "file-unavailable");
+    await failedDownload(500, `${work}/large.md is 10485761 bytes, over the 10485760-byte limit for handing a file over. Archive it or split it, and say which part is which.`, 413, "file-too-large");
+    await failedDownload(500, "unexpected daemon failure", 500, "file-read-failed");
   } finally {
     stop?.();
     boxd.close();
@@ -101,7 +141,7 @@ test("Files lists and downloads from the requested box for its members only", as
 });
 
 test("a personal installation's Owner lists every sandbox's files, signed in or not; a stopped one says so (INV-2493)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-owner-files-")), previous = process.env.AGENTBOX_HOME;
+  const home = tempDir("agentbox-owner-files-"), previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const boxd = createHttpServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
@@ -147,7 +187,7 @@ test("a personal installation's Owner lists every sandbox's files, signed in or 
 });
 
 test("the file routes refuse what is outside the default box's own work directory, and name it", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-work-dir-routes-"));
+  const home = tempDir("agentbox-work-dir-routes-");
   const previous = { home: process.env.AGENTBOX_HOME, work: process.env.AGENTBOX_WORK_DIR };
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_WORK_DIR;
@@ -201,7 +241,7 @@ test("the file routes refuse what is outside the default box's own work director
 });
 
 test("Files without a boxId cannot follow a link out of the default box's work folder (INV-2094)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-files-link-")), outside = mkdtempSync(join(tmpdir(), "agentbox-files-outside-"));
+  const home = tempDir("agentbox-files-link-"), outside = tempDir("agentbox-files-outside-");
   const work = join(home, "work"), previous = { home: process.env.AGENTBOX_HOME, work: process.env.AGENTBOX_WORK_DIR };
   mkdirSync(work);
   writeFileSync(join(outside, "secret-name.txt"), "x");
