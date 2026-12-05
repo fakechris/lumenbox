@@ -1,4 +1,0 @@
-section: Conversations
-inv: INV-2739
-
-- Pressing something under "Needs you" now opens the conversation at the message it is about, in the middle of the view and marked, even when that message is older than what the conversation shows when it opens. This holds for the "N needs you" pill above the conversation, the list in the sidebar and the Inbox. A request or a result to accept lands on the agent's message that asked for it or delivered it; an **Answer it** button beside that message opens its card. A question the agent asked lands on the question, as before. Items that are not about a message open the place where they are dealt with: a paused routine opens its row in Automation, a message a chat channel could not deliver opens Settings → Channels, and a failure handed to you opens System. Secrets and consents held in the conversation still open their card from the pill.

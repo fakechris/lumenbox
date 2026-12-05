@@ -1,4 +1,0 @@
-section: Organisation administration
-inv: INV-2745
-
-- A skill that installs a tool now has one place for the program and one for its sign-in, both on the box's work folder, so neither is lost when the sandbox is rebuilt: the program in `$LUMENBOX_TOOLS/bin`, its sign-in and settings in `$LUMENBOX_TOOLS/state/<skill>`, which is made before the skill's set-up lines run. Set-up lines get `LUMENBOX_TOOLS` on every kind of box, this computer's included. Publishing no longer warns about `npm install -g` or `uv tool install`, which already land there, and warns instead when a skill keeps a tool's sign-in in a `~/.<name>` folder. The example skill (`Hello tool`) shows the shape: a small wrapper script points the tool's own settings folder there. Agents are told the same when they install a program for themselves, instead of putting it in `/usr/local`.
