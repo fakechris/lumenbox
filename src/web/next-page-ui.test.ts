@@ -3369,6 +3369,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
     next: {
       mine: [{ ref: "t1", title: "Approve 0.4.19 release" }],
+      unread: [{ ref: "t9", title: "Close the old thread?", kind: "close-proposal" }], // to read: said beside, never counted (INV-2738)
       rows: [
         { id: "t1", assigneeId: "ada" },
         { id: "t2", assigneeId: "ada", snoozeUntil: "2999-01-01T00:00:00.000Z" },
@@ -3382,7 +3383,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   }) as () => void;
   renderSideNeeds();
   assert.deepEqual([sideBox.hidden, sideList.kids.length, sideList.kids[0]!.kids[0]!.text], [false, 1, "Approve 0.4.19 release"]);
-  assert.deepEqual(sideMeta.kids.map(k => k.text), ["ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]);
+  assert.deepEqual([(sideNeeds as { textContent?: string }).textContent, sideMeta.kids.map(k => k.text)], ["ui.next.side.needs(1)", ["ui.next.side.toRead(1)", "ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]]);
   sideList.kids[0]!.press!();
   assert.deepEqual(jumped, ["chat:ada", "focus:t1"], "an item that says neither where its message is nor its place opens its agent and card, as before");
   // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.

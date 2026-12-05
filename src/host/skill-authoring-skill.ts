@@ -144,6 +144,27 @@ A scheduled, listening or webhook run starts cold: it gets the skill and nothing
   For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
 - Say what to do when a source fails, and after how many failures to mention that coverage is thin.
 
+## If it needs a program or a sign-in
+
+A box is rebuilt over its volume, and whatever its skill put anywhere else is gone. So a skill that runs an outside
+program says so in its frontmatter, and the host checks it in every box and tells the agent what is missing:
+
+\`\`\`
+install: sh install.sh
+installed: test -x "$LUMENBOX_TOOLS/bin/acme"
+sign_in: Acme
+sign_in_start: "$LUMENBOX_TOOLS/bin/acme" login
+signed_in: "$LUMENBOX_TOOLS/bin/acme" auth status
+\`\`\`
+
+- \`install:\` with \`installed:\` for the program; \`sign_in:\`, \`sign_in_start:\` and \`signed_in:\` when the person must sign in.
+  Each runs in the skill's own folder.
+- Place it as docs/93 §2a says: the program in \`$LUMENBOX_TOOLS/bin\`, its state in \`$LUMENBOX_TOOLS/state/<slug>\`, through a
+  wrapper that points the tool there — never \`sudo\`, a system package manager or a global install.
+- The checks look at both: \`installed:\` that the program is there, \`signed_in:\` that its saved sign-in still works. Exit 77
+  from \`signed_in:\` when signed in to an account without the access the skill needs: that is for an Admin.
+- Not \`command -v acme || <install it>\` in the body: move the install into \`install:\` and the check into \`installed:\`.
+
 ## Writing a routine
 
 ${ROUTINE_GUIDE}

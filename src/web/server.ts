@@ -9,7 +9,7 @@ import { workReading, workReference } from "../host/work-reading.ts";
 import { evidenceDigest } from "../host/review-dispatch.ts";
 import { resultCheckRoute } from "./result-check-routes.ts";
 import { verificationRoute } from "./verification-routes.ts";
-import { reportAttention, reportsDir, VerificationReports } from "../host/verification-report.ts";
+import { reportsDir, VerificationReports } from "../host/verification-report.ts";
 import { taskDeliveryRoute } from "./task-delivery-routes.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
@@ -365,8 +365,8 @@ import { provisionedBoxDriver } from "../box/kubernetes-box.ts";
 import { personalAllocationRefusal, personalBoxesOf, personalQuotaFor } from "../host/box-quota.ts";
 import { mayEnterBox, membershipOf, refusalToEnter } from "../box/membership.ts";
 import { policyFor } from "./policy-scope.ts";
-import { isDecision, listedItem, nudgeListed, urgencyOf } from "../host/attention.ts";
-import { docsReaderAt, involuteStateReader, ownerAttention, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
+import { type AttentionItem, nudgeListed, urgencyOf } from "../host/attention.ts"; import { listedFor } from "./listed-items.ts";
+import { docsReaderAt, involuteStateReader, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
 import { parseLevel } from "../host/autonomy-level.ts";
 import { staleApprovals } from "../host/approval-wait.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
@@ -3045,7 +3045,10 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
     routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
     nameOf: decisionNames(id => registry.tryGet(id)?.profile.name, principals), personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
-    workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id,
+    workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => [...pendingSecrets.values()],
+    listed: viewer => listedFor({ admin: who => who.all || roleAtLeast(principals.roleOf(who.principalId), "admin"), boxUpdate: () => boxUpdate.available(), spendPaused: () => spendLimits.pausedForSpend(), rests: () => providerRests.list(),
+      probes: () => probeKeeper?.recent() ?? [], teamMemory: () => pendingReviews(registry.readSharedMemory()), staleOrg: () => orchestrator.orgKnowledge.staleItems(), nameOf: decisionWorld.nameOf, agentName: id => registry.tryGet(id)?.profile.name,
+      reports: () => (orchestrator.tasks?.path ? { reports: new VerificationReports(reportsDir(orchestrator.tasks.path)), board: orchestrator.tasks } : undefined) }, viewer), // INV-2738
   };
   const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
   const consentLines = consentsIn(orchestrator.policy.path, principals); // what was allowed or refused, a line where it was (INV-2385)
@@ -5686,7 +5689,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           const midnight = new Date();
           midnight.setHours(0, 0, 0, 0);
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId); // whom the rows' waits are for, decided as GET /api/attention decides it
-          const waits = await agentWaits(decisionWorld, viewerOf(me, readable), me === undefined || roleAtLeast(principals.roleOf(me.id), "admin") ? listedItem.spendLimits(spendLimits.pausedForSpend(), decisionWorld.nameOf) : []); // INV-2350
+          const waits = await agentWaits(decisionWorld, viewerOf(me, readable)); // INV-2350
           send(res, 200, {
             provider: callerRole === "admin" ? describeProvider(orchestrator.provider) : undefined,
             build, protocols: { box: BOXD_PROTOCOL },
@@ -5888,19 +5891,11 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
           send(res, 200, { part: partIn(view, localeOf(req, url)) }); return;
         }
         if (route === "GET /api/attention") {
-          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId);
-          const board = orchestrator.tasks;
-          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable)); // one projection with /api/v1/inbox and the rows' facts (decisions.ts)
-          const update = boxUpdate.available(); // an admin is shown a box that can be updated (INV-1538)
-          if (update !== undefined && (me === undefined || roleAtLeast(principals.roleOf(me.id), "admin"))) answer.mine.unshift(listedItem.boxUpdate(update));
-          if (me === undefined || roleAtLeast(principals.roleOf(me.id), "admin")) answer.mine.unshift(...listedItem.spendLimits(spendLimits.pausedForSpend(), decisionWorld.nameOf)); // INV-1615
-          if (me === undefined || roleAtLeast(principals.roleOf(me.id), "admin")) for (const rest of providerRests.list()) answer.mine.unshift(listedItem.providerResting(rest)); // INV-1577
-          if (me === undefined || roleAtLeast(principals.roleOf(me.id), "admin")) for (const probe of probeKeeper?.recent() ?? []) answer.mine.unshift(listedItem.boundaryProbe(probe)); // INV-1553
-          const verified = board?.path ? new VerificationReports(reportsDir(board.path)) : undefined; // a finished verification on work in review (INV-1925)
-          if (verified && board) answer.mine.push(...reportAttention(verified, board, id => registry.has(id) && mayReadAgent(id)));
-          answer.mine.push(...ownerAttention(orchestrator.orgKnowledge.staleItems(), owner => me === undefined || (owner !== undefined && (owner === me.id || me.identities.includes(owner))))); // an organisation item its owner must look at again (INV-1731)
-          if (me === undefined || roleAtLeast(principals.roleOf(me.id), "admin")) for (const item of pendingReviews(registry.readSharedMemory())) answer.mine.unshift(listedItem.teamMemory(item.writer, registry.tryGet(item.writer)?.profile.name, item.record.text)); // INV-1581
-          send(res, 200, { ...answer, mine: [...answer.mine].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind)).map(item => ({ ...item, ...(board?.get(item.ref) && mayReadTask(board.get(item.ref)!) ? { reading: readingFor(board.get(item.ref)!) } : {}), decision: isDecision(item.kind), ...(board?.get(item.ref)?.level !== undefined ? { level: board!.get(item.ref)!.level } : {}) })), who: me?.name ?? "this installation" }); // decisions first and marked (INV-1647)
+          const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks;
+          const answer = await decisionsFor(decisionWorld, viewerOf(me, readable)); // one projection with /api/v1/inbox (decisions.ts): what needs the person, and what is only to read (INV-2738)
+          const shown = (item: AttentionItem) => ({ ...item, ...(board?.get(item.ref) && mayReadTask(board.get(item.ref)!) ? { reading: readingFor(board.get(item.ref)!) } : {}), ...(board?.get(item.ref)?.level !== undefined ? { level: board!.get(item.ref)!.level } : {}) });
+          const first = (a: AttentionItem, b: AttentionItem) => Number(b.urgent === true) - Number(a.urgent === true) || urgencyOf(a.kind) - urgencyOf(b.kind);
+          send(res, 200, { ...answer, mine: [...answer.mine].sort(first).map(shown), unread: [...answer.unread].sort(first).map(shown), who: me?.name ?? "this installation" });
           return;
         }
 

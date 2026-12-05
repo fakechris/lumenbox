@@ -52,6 +52,8 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .side-need-item:hover { background: var(--surface); color: var(--text); }
 .side-need-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-needs-meta { display: flex; gap: 10px; padding: 2px 10px; font-size: 11.5px; color: var(--muted); }
+.side-to-read { color: inherit; font-size: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.row .ignored { color: var(--soft); font-size: 12.5px; white-space: normal; } /* what happens if nobody acts (INV-2738) */
 .agent .role.role-warn { color: var(--warn); font-weight: 500; }
 .agent .deliver-mark { font-size: 11px; color: var(--muted); margin-left: 6px; flex: none; }
 `;
@@ -207,13 +209,13 @@ function expiredAskCard(tool, agent) {
 function renderSideNeeds() {
   var box = $("needs-box"), needs = $("needs"), list = $("needs-list"), meta = $("needs-meta");
   if (!needs) return;
-  var count = next.mine.length;
+  var count = next.mine.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
   needs.hidden = count === 0;
   needs.textContent = t("ui.next.side.needs", { n: count });
   var snoozed = next.rows.filter(function (row) { return putOff(row); }).length;
   var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   var resolvedToday = next.rows.filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
-  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0;
+  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0;
   if (list) {
     list.replaceChildren();
     next.mine.slice(0, 3).forEach(function (item) {
@@ -235,6 +237,11 @@ function renderSideNeeds() {
   }
   if (meta) {
     meta.replaceChildren();
+    if (toRead > 0) { // what is only to read: said, and opened, apart from what needs you
+      var read = el("button", "side-to-read", t("ui.next.side.toRead", { n: toRead }));
+      read.type = "button"; read.addEventListener("click", function () { navigateView("inbox"); });
+      meta.appendChild(read);
+    }
     if (snoozed > 0) meta.appendChild(el("span", "", t("ui.next.side.snoozed", { n: snoozed })));
     if (resolvedToday > 0) meta.appendChild(el("span", "", t("ui.next.side.resolvedToday", { n: resolvedToday })));
     meta.hidden = meta.childNodes.length === 0;

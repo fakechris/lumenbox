@@ -43,6 +43,35 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2738 (docs/121 §3): what carries a safe default is to read, never counted; it says what happens by itself, and has its one button.
+    name: "a close proposal is to read: Needs you does not count it, and the inbox lists it under For your information, saying when it closes, with Keep it open",
+    when: c => c.meta.closing !== undefined,
+    act: async c => {
+      const read = await c.get("/api/attention");
+      c.closeItem = (read.unread ?? []).find(item => item.ref === c.meta.closing.id);
+      c.closeCounted = (read.mine ?? []).some(item => item.ref === c.meta.closing.id);
+      await c.open();
+      const toRead = c.page.locator("#needs-meta .side-to-read");
+      c.closeSaid = await toRead.waitFor({ state: "visible", timeout: 10000 }).then(() => toRead.innerText(), () => "");
+      if (c.closeSaid) await toRead.click();
+      const row = c.page.locator("#view .row[data-to-read]", { hasText: c.meta.closing.title }).first();
+      c.closeRow = await row.waitFor({ state: "visible", timeout: 10000 }).then(() => row.innerText(), () => "");
+      c.closeHeading = await c.page.locator("#view h2[data-to-read]").count();
+      c.closeKeep = c.closeRow ? await row.locator("button", { hasText: c.t("ui.next.act.keepOpen") }).count() : 0;
+      await c.open();
+    },
+    expect: async c => {
+      const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
+      return [
+        ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
+        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n: 1 })), `the sidebar does not say there is one to read: "${c.closeSaid}"`),
+        ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
+        ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
+      ];
+    },
+    needs: 0,
+  },
+  {
     name: "send with navigator.onLine=false, keep a draft after failure, then retry",
     act: async c => {
       const pattern = "**/api/prompt", fail = route => route.abort("failed");
@@ -1731,6 +1760,8 @@ export const STEPS = [
       return [
         ...want(c.stallItem?.stall?.code === "member_paused" && c.stallItem?.stall?.count >= 1 && c.stallItem?.decision === true, `the routine's skipped windows are not one decision that waits: ${JSON.stringify(c.stallItem)}`),
         ...want(inc(c.stallRow, title) && inc(c.stallRow, way), `the inbox row does not say "${title}…" and "…${way}": ${JSON.stringify(c.stallRow)}`),
+        // What silence does, on every item that needs the person (INV-2738, docs/121 §4).
+        ...want(inc(c.stallRow, c.t("ui.next.ignored.routine-skips")), `the inbox row does not say what happens if nobody acts: ${JSON.stringify(c.stallRow)}`),
       ];
     },
     needs: 1,

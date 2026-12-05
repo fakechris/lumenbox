@@ -17,6 +17,7 @@ import { GATEWAY_REFUSALS, PUSH_OUTCOMES } from "./push-log.ts";
 export const INBOX_KINDS = [
   "approval", "outbox", "question", "secret", "close-proposal", "review", "reauthorize", "flagged", "nudged",
   "paused", "routine-paused", "exception", "undeliverable", "unanswered", "verification", "org-knowledge",
+  "team-memory", "boundary-probe", "box-update", "spend-limit", "provider-resting",
 ] as const;
 /** What a client may do about an item here; anything else is done on the page (`open-on-page`). */
 export const INBOX_ACTIONS = ["allow", "deny", "approve", "edit", "reject", "answer", "save", "dismiss", "done", "keep-open", "put-off", "stop", "open-on-page"] as const;
@@ -53,6 +54,7 @@ export const NOTIFICATION_SCHEMAS = {
     agentName: text(asInbox("agentName")),
     conversationId: text(asInbox("conversationId")),
     workId: text(asInbox("workId")),
+    ifIgnored: text(asInbox("ifIgnored")),
     silent: flag("For a device that asked to be woken: whether this arrives in its quiet hours, to be shown without sound or vibration."),
     urgent: flag("Raised as urgent: woken past quiet hours and the daily allowance, never silent, and worth showing as such (a time-sensitive alert)."),
   }, ["seq", "itemId", "kind", "title", "body", "at"]),

@@ -1,8 +1,9 @@
 /**
  * What waits on the person, and their answers (docs/106 §4.2 Decisions, docs/110 §4, INV-2214).
  *
- * `GET /inbox` is the page's own "waiting on you" — one projection (web/decisions.ts), filtered by the
- * person's reach — with the secrets agents asked for beside it. Each item says what may be done about
+ * `GET /inbox` is the page's own "Needs you" — one projection (web/decisions.ts), filtered by the
+ * person's reach: only what needs the person (docs/121 §3), each saying what happens if they do nothing
+ * (`ifIgnored`); `include=information` adds what is only to read, with its default. Each item says what may be done about
  * it here (`actions`); what is answered here goes through the page's own paths (approval-answer.ts,
  * outbox-answer.ts, secret-requests.ts, the board), so a phone's answer is recorded and followed through
  * as a click is, and names who answered: `user:<person> device:<id>`.
@@ -13,7 +14,7 @@
  */
 
 import type { AttentionItem } from "../../host/attention.ts";
-import { urgencyOf } from "../../host/attention.ts";
+import { ignoredText, isDecision, urgencyOf } from "../../host/attention.ts";
 import type { Draft } from "../../host/outbox-drafts.ts";
 import type { PendingApproval } from "../../host/policy.ts";
 import type { Task } from "../../host/tasks.ts";
@@ -29,7 +30,7 @@ import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
 /** What the decision operations read and do (mount.ts wires it to the server's own paths). */
 export interface DecisionAccess {
-  /** What waits on this person now, by the page's projection and their reach; with the records the items were made from. */
+  /** What waits on this person now, by the page's projection and their reach — what needs them and what is to read, each marked; with the records the items were made from. */
   inbox(person: ClientPerson): Promise<{
     items: readonly AttentionItem[]; approvals: readonly PendingApproval[]; drafts: readonly Draft[]; tasks: readonly Task[]; secrets: readonly SecretRequest[];
     /** The chains the bus paused (bus.ts): who wanted to message whom. */
@@ -50,7 +51,7 @@ export interface DecisionAccess {
 }
 
 type Built = {
-  id: string; kind: string; title: string; detail: string; decision: boolean; actions: string[]; stepUpRequired: boolean;
+  id: string; kind: string; title: string; detail: string; decision: boolean; actions: string[]; stepUpRequired: boolean; ifIgnored?: string;
   deadline?: string; agentId?: string; agentName?: string; workId?: string; conversationId?: string;
   approval?: Record<string, unknown>; draft?: Record<string, unknown>; question?: Record<string, unknown>; secret?: Record<string, unknown>; closeProposal?: Record<string, unknown>;
   /** An urgent event or an urgent routine's stall (INV-2643), and the event it stands for (INV-2712, ledgers.ts). */
@@ -59,24 +60,24 @@ type Built = {
   hidden: { approvalId?: string; draftId?: string; secretId?: string; agentId?: string; conversation?: string; questionId?: string; options?: string[] };
 };
 
-const DECIDED_KINDS = new Set(["approval", "question", "close-proposal", "reauthorize", "spend-limit", "paused", "routine-paused", "org-knowledge", "exception", "outbox", "secret"]);
 /** What may be done here about work the item is on, by kind; the rest is the page's. */
 const WORK_ACTIONS: Record<string, string[]> = { "close-proposal": ["done", "keep-open"], review: ["done", "put-off"], nudged: ["done", "put-off", "stop"], reauthorize: ["stop"], flagged: ["stop"] };
 const isAt = (value: string | undefined): value is string => value !== undefined && !Number.isNaN(Date.parse(value));
 
 /** An item's id: what it is and which record it is, opaque to a client. One rule for the list, the answers and the change record. */
-function itemIdOf(item: AttentionItem): string {
+export function itemIdOf(item: AttentionItem): string {
   if (item.kind === "question" && item.answer !== undefined) return item.answer.questionId !== undefined ? `question:${item.answer.questionId}` : `question:task:${item.ref}`;
   return `${item.kind}:${item.ref}`;
 }
 
-/** The person's inbox, built field by field: never an internal record passed through. */
+/** The person's inbox, built field by field: never an internal record passed through. What is only to read is marked `decision: false`. */
 export async function inboxOf(call: Call): Promise<Built[]> {
   const { person } = call.caller!;
   const found = await call.deps.decisions.inbox(person);
   const approvals = new Map(found.approvals.map(item => [item.id, item]));
   const drafts = new Map(found.drafts.map(draft => [draft.id, draft]));
   const tasks = new Map(found.tasks.map(task => [task.id, task]));
+  const secrets = new Map(found.secrets.map(request => [request.id, request]));
   const mayDecide = person.role !== "viewer";
   const sight = sightOf(call);
   /** The v1 id of the conversation an answer goes into, when the caller may read it. */
@@ -87,7 +88,7 @@ export async function inboxOf(call: Call): Promise<Built[]> {
     // An urgent one carries the event it stands for: where it came from, the words it arrived with, where an answer goes.
     const event = item.urgent === true ? inboxEventOf(call, item.ref) : undefined;
     const base = {
-      kind: item.kind, title: item.title, detail: item.detail, decision: DECIDED_KINDS.has(item.kind),
+      kind: item.kind, title: item.title, detail: item.detail, decision: isDecision(item), ...(item.ignored !== undefined ? { ifIgnored: ignoredText(item.ignored) } : {}),
       ...(isAt(item.deadline) ? { deadline: apiTime(item.deadline) } : {}), ...(item.with !== undefined && item.with !== "" ? { agentName: item.with } : {}),
       ...(item.urgent === true ? { urgent: true as const } : {}), ...(event !== undefined ? { event } : {}),
     };
@@ -120,6 +121,16 @@ export async function inboxOf(call: Call): Promise<Built[]> {
         question: { ...(options !== undefined && options.length > 0 ? { options: [...options] } : {}), conversation },
         hidden: { agentId, conversation, ...(questionId !== undefined ? { questionId } : {}), ...(options !== undefined ? { options } : {}) },
       });
+    } else if (item.kind === "secret") {
+      // A secret an agent asked for: the vault is the installation's, so an Admin saves it. A setting asked on the same card
+      // (INV-2496) is answered the same way and said to the agent instead of stored.
+      const request = secrets.get(item.ref);
+      if (request === undefined) continue;
+      built.push({
+        // Saving is stepped up: a value of somebody else's choosing (a key, an endpoint) is what the agent would then use.
+        ...base, id: itemIdOf(item), actions: person.role === "admin" ? ["save", "dismiss"] : ["open-on-page"], stepUpRequired: true, agentId: request.agentId, agentName: request.agentName,
+        secret: { name: request.id, description: request.description }, hidden: { secretId: request.id },
+      });
     } else if (item.kind === "paused") {
       // A chain the budget stopped is answered by a message to either agent (bus.ts): the one the person reaches, the sender first.
       const chain = found.paused?.find(entry => entry.fromId === item.ref);
@@ -140,23 +151,14 @@ export async function inboxOf(call: Call): Promise<Built[]> {
       });
     }
   }
-  // A secret an agent asked for: the vault is the installation's, so an Admin saves it. A setting asked on the same card
-  // (INV-2496) is answered the same way and said to the agent instead of stored.
-  for (const request of found.secrets) {
-    built.push({
-      id: `secret:${request.id}`, kind: "secret", title: `${request.agentName} asks for ${request.kind === "value" ? "a setting" : "a secret"}: ${request.id}`, detail: request.description, decision: true,
-      // Saving is stepped up: a value of somebody else's choosing (a key, an endpoint) is what the agent would then use.
-      actions: person.role === "admin" ? ["save", "dismiss"] : ["open-on-page"], stepUpRequired: true, agentId: request.agentId, agentName: request.agentName,
-      secret: { name: request.id, description: request.description }, hidden: { secretId: request.id },
-    });
-  }
   return built;
 }
 
 const resourceOf = ({ hidden: _hidden, ...item }: Built) => item;
 
 export async function listInbox(call: Call) {
-  const items = await inboxOf(call);
+  // What needs the person, unless they asked for what is only to read as well (docs/121 §3).
+  const items = (await inboxOf(call)).filter(item => item.decision || call.params.include === "information");
   const after = decodeCursor(call.params.cursor, "inbox", (value: unknown): value is string => typeof value === "string");
   const at = after === undefined ? -1 : items.findIndex(item => item.id === after);
   // The item a cursor stopped at was answered meanwhile: say so, rather than start the list again under the client's feet.
@@ -289,11 +291,12 @@ export function inboxRouting(found: Awaited<ReturnType<DecisionAccess["inbox"]>>
   const tasks = new Map(found.tasks.map(task => [task.id, task]));
   const rows: { id: string; agentId?: string; requester?: string }[] = [];
   for (const item of found.items) {
+    if (!isDecision(item) && item.urgent !== true) continue; // only what needs somebody, and an urgent event, is told of (docs/110 §5, docs/121 §10)
     const task = tasks.get(item.ref);
-    const agentId = item.kind === "approval" ? approvals.get(item.ref) : item.kind === "outbox" ? drafts.get(item.ref) : item.answer?.agentId ?? task?.assigneeId ?? (item.kind === "paused" ? item.ref : undefined);
+    const agentId = item.kind === "approval" ? approvals.get(item.ref) : item.kind === "outbox" ? drafts.get(item.ref)
+      : item.answer?.agentId ?? task?.assigneeId ?? (item.kind === "paused" || item.kind === "secret" ? item.agentId ?? item.ref : undefined);
     const id = itemIdOf(item);
     rows.push({ id, ...(agentId !== undefined ? { agentId } : task !== undefined ? { requester: task.requester } : {}) });
   }
-  for (const request of found.secrets) rows.push({ id: `secret:${request.id}`, agentId: request.agentId });
   return rows;
 }

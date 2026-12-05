@@ -56,8 +56,10 @@ test("a paused chain is answered by a message, to whichever of its two agents th
     }),
     say: async (person, agentId, conversation, text) => { said.push([person.id, agentId, conversation, text]); },
   });
-  const listed = await (await call("/inbox")).json() as { items: { id: string; actions: string[]; agentId?: string; conversationId?: string }[] };
-  assert.deepEqual(listed.items.map(item => [item.id, item.actions, item.agentId, item.conversationId]), [["paused:a1", ["answer"], "a2", conversationIdOf("a2", "main")]]);
+  // Stopped is the safe state, so it is only to read (docs/121 §8a row 13): not under what needs the person, listed with what is to read.
+  assert.deepEqual(((await (await call("/inbox")).json()) as { items: unknown[] }).items, []);
+  const listed = await (await call("/inbox?include=information")).json() as { items: { id: string; actions: string[]; agentId?: string; conversationId?: string; decision: boolean }[] };
+  assert.deepEqual(listed.items.map(item => [item.id, item.actions, item.agentId, item.conversationId, item.decision]), [["paused:a1", ["answer"], "a2", conversationIdOf("a2", "main"), false]]);
   const answered = await call("/inbox/paused%3Aa1/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "answer", text: "Stop arguing; Writer decides." }) });
   assert.equal(answered.status, 200, await answered.text());
   assert.deepEqual(said, [["dee", "a2", "main", "Stop arguing; Writer decides."]]);

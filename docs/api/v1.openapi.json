@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.14",
+    "version": "1.15",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -3965,8 +3965,8 @@
     "/api/v1/inbox": {
       "get": {
         "operationId": "listInbox",
-        "summary": "What waits on the person",
-        "description": "Every decision and notice waiting on the person — approvals, Outbox drafts, questions, secrets agents asked for, close proposals, reviews, paused chains and routines, failures handed to them — as the page lists them, only from agents and work the person may reach. Changes to it arrive in `/changes` and `/events` as type `inbox`.\n\nScope `work:decide`.",
+        "summary": "What needs the person",
+        "description": "What needs the person, as the page counts it under \"Needs you\" — approvals, Outbox drafts, secrets agents asked for, questions, results set up to be accepted, stale authority, paused routines, failures handed to them, messages no door could carry — only from agents and work they may reach, each with `ifIgnored` and its `deadline` where it has one. A close proposal, a nudge, a paused chain, a spend line or an event is information: listed with `include=information`. Changes to what needs the person, and urgent events, arrive in `/changes` and `/events` as type `inbox`.\n\nScope `work:decide`.",
         "tags": [
           "stable"
         ],
@@ -3978,6 +3978,18 @@
         "x-scope": "work:decide",
         "x-tier": "stable",
         "parameters": [
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "description": "`information`: also what is only to read (`decision` false), each with its default.",
+            "schema": {
+              "type": "string",
+              "x-extensible-enum": [
+                "information"
+              ]
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -9683,7 +9695,7 @@
       },
       "InboxItem": {
         "type": "object",
-        "description": "One thing waiting on the person, as the page lists it under \"waiting on you\". Discriminated by `kind`: the field named like the kind (`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation: `allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`; `done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here. A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
+        "description": "One thing waiting on the person, as the page lists it under \"Needs you\" — or, with `decision` false, something only to read. Discriminated by `kind`: the field named like the kind (`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation: `allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`; `done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here. A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
         "properties": {
           "id": {
             "type": "string",
@@ -9708,12 +9720,17 @@
               "undeliverable",
               "unanswered",
               "verification",
-              "org-knowledge"
+              "org-knowledge",
+              "team-memory",
+              "boundary-probe",
+              "box-update",
+              "spend-limit",
+              "provider-resting"
             ]
           },
           "title": {
             "type": "string",
-            "description": "What it is about, in a line."
+            "description": "What it asks of the person, in a line: the action, not the category."
           },
           "detail": {
             "type": "string",
@@ -9721,7 +9738,11 @@
           },
           "decision": {
             "type": "boolean",
-            "description": "Whether the person's answer changes what happens next (a decision), rather than something to know (a notice)."
+            "description": "Whether it needs the person: silence is not safe — the work cannot go on without them, or the next step leaves the box, cannot be undone, costs money or changes a permission. False: information with a safe default (`ifIgnored`), listed only with `include=information` and counted nowhere."
+          },
+          "ifIgnored": {
+            "type": "string",
+            "description": "What happens if the person does nothing: for an item that needs them, the consequence and when; for information, its default."
           },
           "actions": {
             "type": "array",
@@ -10193,6 +10214,11 @@
               "unanswered",
               "verification",
               "org-knowledge",
+              "team-memory",
+              "boundary-probe",
+              "box-update",
+              "spend-limit",
+              "provider-resting",
               "work",
               "test"
             ]
@@ -10255,6 +10281,10 @@
           "workId": {
             "type": "string",
             "description": "As the inbox item's `workId` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "ifIgnored": {
+            "type": "string",
+            "description": "As the inbox item's `ifIgnored` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
           },
           "silent": {
             "type": "boolean",
@@ -11262,6 +11292,11 @@
               "unanswered",
               "verification",
               "org-knowledge",
+              "team-memory",
+              "boundary-probe",
+              "box-update",
+              "spend-limit",
+              "provider-resting",
               "work",
               "test"
             ]

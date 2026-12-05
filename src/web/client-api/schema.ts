@@ -27,7 +27,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 14;
+export const API_REVISION = 15;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -295,7 +295,7 @@ export const SCHEMAS = {
     nextCursor: text("The next page's cursor; absent on the last page."),
   }, ["items"]),
   InboxItem: object([
-    "One thing waiting on the person, as the page lists it under \"waiting on you\". Discriminated by `kind`: the field named like the kind",
+    "One thing waiting on the person, as the page lists it under \"Needs you\" — or, with `decision` false, something only to read. Discriminated by `kind`: the field named like the kind",
     "(`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation:",
     "`allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`;",
     "`done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here.",
@@ -303,9 +303,13 @@ export const SCHEMAS = {
   ].join(" "), {
     id: text("The item: what `POST /inbox/{id}/answer` names. Opaque."),
     kind: known("What it is.", INBOX_KINDS),
-    title: text("What it is about, in a line."),
+    title: text("What it asks of the person, in a line: the action, not the category."),
     detail: text("One line a person can act on without opening anything."),
-    decision: flag("Whether the person's answer changes what happens next (a decision), rather than something to know (a notice)."),
+    decision: flag([
+      "Whether it needs the person: silence is not safe — the work cannot go on without them, or the next step leaves the box, cannot be undone,",
+      "costs money or changes a permission. False: information with a safe default (`ifIgnored`), listed only with `include=information` and counted nowhere.",
+    ].join(" ")),
+    ifIgnored: text("What happens if the person does nothing: for an item that needs them, the consequence and when; for information, its default."),
     actions: list(known("An action.", INBOX_ACTIONS), "What may be done here. Empty: open it on the page."),
     stepUpRequired: flag("Whether allowing or approving needs a step-up proof (`stepUp`): the action leaves the box or touches authority."),
     deadline: time("When the clock runs out and the default happens, when there is one."),
@@ -753,12 +757,17 @@ export const OPERATIONS = [
   ...DEVICE_PUSH_OPERATIONS,
   {
     operationId: "listInbox", method: "GET", path: "/inbox", auth: "credential", scope: "work:decide", tier: "stable", response: "InboxPage",
-    query: [limit("How many items.", 50), cursor], errors: ["api-cursor-invalid"],
-    summary: "What waits on the person",
+    query: [
+      { name: "include", description: "`information`: also what is only to read (`decision` false), each with its default.", schema: { type: "string", "x-extensible-enum": ["information"] } },
+      limit("How many items.", 50), cursor,
+    ],
+    errors: ["api-cursor-invalid"],
+    summary: "What needs the person",
     description: [
-      "Every decision and notice waiting on the person — approvals, Outbox drafts, questions, secrets agents asked for, close proposals, reviews,",
-      "paused chains and routines, failures handed to them — as the page lists them, only from agents and work the person may reach.",
-      "Changes to it arrive in `/changes` and `/events` as type `inbox`.",
+      "What needs the person, as the page counts it under \"Needs you\" — approvals, Outbox drafts, secrets agents asked for, questions, results set up",
+      "to be accepted, stale authority, paused routines, failures handed to them, messages no door could carry — only from agents and work they may reach,",
+      "each with `ifIgnored` and its `deadline` where it has one. A close proposal, a nudge, a paused chain, a spend line or an event is information:",
+      "listed with `include=information`. Changes to what needs the person, and urgent events, arrive in `/changes` and `/events` as type `inbox`.",
     ].join(" "),
   },
   ...LEDGER_OPERATIONS,
