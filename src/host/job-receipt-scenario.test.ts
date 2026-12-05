@@ -48,3 +48,18 @@ test("waiting for an export consumes the receipt and still records its failure",
   });
   try { assert.equal(step, 3); } finally { watch.stop(); episode.cleanup(); }
 });
+
+test("a failed receipt write retries independently of other durable tool results", async () => {
+  const { commitToolResults } = await import("./tool-outcome.ts");
+  const attempts: string[] = [];
+  await commitToolResults([
+    { afterPersist: async () => { attempts.push("unavailable"); throw Error("fixture write failure"); } },
+    { afterPersist: async () => {
+      const retry = attempts.includes("transient");
+      attempts.push("transient");
+      if (!retry) throw Error("fixture temporary failure");
+    } },
+    { afterPersist: async () => { attempts.push("next"); } },
+  ]);
+  assert.deepEqual(attempts, ["unavailable", "unavailable", "transient", "transient", "next"]);
+});

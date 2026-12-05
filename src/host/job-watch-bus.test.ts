@@ -96,3 +96,22 @@ test("a mixed receipt loses only a result read by its owning work, including on 
   assert.deepEqual(bus.drain(agent.id, "export"), []);
   assert.deepEqual(new Inbox<InboundMessage>(inboxPath).pending(), []);
 });
+
+test("an early recovery turn withdraws a result from the default conversation before inbox replay", async () => {
+  const { Inbox } = await import("../agents/inbox.ts");
+  const root = tempDir("early-receipt-");
+  const path = join(root, "inbox.jsonl");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Tester" });
+  const previous = new AgentBus(registry, async () => {}, undefined, new Inbox<InboundMessage>(path));
+  const receipts = [{ jobId: "export", note: "Export finished" }, { jobId: "verify", note: "Verification failed" }];
+  previous.sendFromUser(agent.id, "Both steps ended", { origin: "host:jobs", jobBatch: { receipts } });
+  previous.sendFromUser(agent.id, "Another request");
+  const restored: string[] = [];
+  const bus = new AgentBus(registry, async (_agent, messages) => { restored.push(...messages.map(m => m.text)); }, undefined, new Inbox<InboundMessage>(path));
+  bus.withdrawJobReceipt(agent.id, "main", "export");
+  assert.deepEqual(new Inbox<InboundMessage>(path).pending().map(row => row.message.text), ["Verification failed", "Another request"]);
+  assert.equal(bus.recover(), 2);
+  await bus.idle();
+  assert.deepEqual(restored.sort(), ["Another request", "Verification failed"]);
+});

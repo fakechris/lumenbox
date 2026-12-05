@@ -151,6 +151,7 @@ export class AgentBus {
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
+  private inboxReplayed = false;
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
     let restored = 0;
@@ -169,6 +170,7 @@ export class AgentBus {
       restored += 1;
     }
     for (const agentId of this.pending.keys()) void this.wake(agentId);
+    this.inboxReplayed = true;
     return restored;
   }
 
@@ -403,12 +405,8 @@ export class AgentBus {
     this.inbox?.drop(seq);
   }
 
-  /**
-   * Cancels every admitted-but-unstarted message in conversations the predicate selects, in
-   * the durable inbox and in memory. The fork ledger's sweep uses it for `fork/*` as a whole:
-   * a child that was admitted but never recorded as such (the crash landed between the two
-   * appends) is still found this way. Returns how many were dropped.
-   */
+  /** The fork sweep drops unstarted messages from both disk and memory, even when a crash
+   * interrupted the fork ledger append. Returns the number dropped. */
   dropAdmissionsWhere(select: (conversation: string, message: InboundMessage, agentId: string) => boolean): number {
     let dropped = this.inbox?.dropWhere(item => select(item.message.conversation ?? MAIN_CONVERSATION, item.message, item.agentId)) ?? 0;
     for (const [agentId, queue] of this.pending) {
@@ -421,7 +419,8 @@ export class AgentBus {
   }
 
   withdrawJobReceipt(agentId: string, conversation: string, jobId: string, work?: WorkStamp): void {
-    withdrawReceipt(this.pending, this.inbox, agentId, conversation, jobId, work, AGENT_MESSAGE_MAX_LENGTH);
+    const unreplayed = this.inboxReplayed ? [] : this.inbox?.pending().filter(item => this.ownFrom === undefined || item.seq < this.ownFrom) ?? [];
+    withdrawReceipt(this.pending, this.inbox, agentId, conversation, jobId, work, AGENT_MESSAGE_MAX_LENGTH, unreplayed);
   }
 
   /** True when there is no durable inbox at all: a queued note is then as delivered as it gets. */

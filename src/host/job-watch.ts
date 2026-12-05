@@ -274,7 +274,7 @@ export class JobWatch {
 
   /** The jobs still running that this agent let go of in this conversation. */
   openJobs(agentId: string, conversation: string): WatchedJob[] {
-    return [...this.open.values()].filter(job => job.agentId === agentId && job.conversation === conversation);
+    return [...this.open.values()].filter(job => job.agentId === agentId && job.conversation === conversation && !this.read.has(job));
   }
   suppressConversationWakes(agentId: string, conversation: string): void {
     this.suppressedWakeConversations.add(`${agentId}\u0000${conversation}`);
@@ -323,9 +323,9 @@ export class JobWatch {
   /** The end is judged under the job's policy: a wake joins the held window, anything else goes on the record. */
   private async settle(job: WatchedJob, ended: Ended, killed: boolean): Promise<void> {
     if (this.stopped || this.settled.has(job)) return;
-    this.settled.add(job);
     const observation: JobEnd = {exit_code:ended.exit_code,interrupted:ended.interrupted,killed,tail:ended.tail};
     this.deps.observed?.(job,observation);
+    this.settled.add(job);
     if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(job, "gone"); return; }
     const policy = job.onEnd ?? "wake_on_failure";
     const end: JobEnd = { exit_code: ended.exit_code, interrupted: ended.interrupted, killed, tail: ended.tail };

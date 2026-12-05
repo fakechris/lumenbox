@@ -1,6 +1,6 @@
 import type { InboundMessage } from "./admitted-message.ts";
-import type { Inbox } from "./inbox.ts";
-import { clampMessage } from "./registry.ts";
+import type { Admitted, Inbox } from "./inbox.ts";
+import { clampMessage, MAIN_CONVERSATION } from "./registry.ts";
 import type { WorkStamp } from "./work-attention.ts";
 
 export interface JobReceipt {
@@ -23,25 +23,36 @@ export interface JobBatch {
   work?: WorkStamp;
 }
 
-/** Withdraw a single receipt from a pending host batch, preserving the rest across replay. */
+/** Withdraw only this result. During startup an admission may still be on disk awaiting replay. */
 export function withdrawReceipt(pending: Map<string, InboundMessage[]>, inbox: Inbox<InboundMessage> | undefined,
-  agentId: string, conversation: string, jobId: string, work: WorkStamp | undefined, textLimit: number): void {
-  const queue = pending.get(agentId);
-  if (!queue) return;
-  for (const message of [...queue]) {
+  agentId: string, conversation: string, jobId: string, work: WorkStamp | undefined, textLimit: number,
+  awaitingReplay: Admitted<InboundMessage>[]): void {
+  const queue = pending.get(agentId) ?? [];
+  const revise = (message: InboundMessage, seq?: number): InboundMessage | undefined => {
     const batch = message.jobBatch;
-    if (message.origin !== "host:jobs" || message.conversation !== conversation || !batch || !sameJobWork(batch.work, work)) continue;
+    if (message.origin !== "host:jobs" || (message.conversation ?? MAIN_CONVERSATION) !== conversation ||
+        !batch || !sameJobWork(batch.work, work)) return message;
     const receipts = batch.receipts.filter(receipt => receipt.jobId !== jobId);
-    if (receipts.length === batch.receipts.length) continue;
+    if (receipts.length === batch.receipts.length) return message;
     if (!receipts.length) {
-      if (message.admission !== undefined && !inbox?.drop(message.admission)) throw Error("Cannot withdraw pending job receipt");
-      queue.splice(queue.indexOf(message), 1);
-    } else {
-      const text = clampMessage(mergedEndsNote(receipts.map(receipt => receipt.note)), textLimit);
-      const updated = { ...message, text, jobBatch: { ...batch, receipts } };
-      if (message.admission !== undefined) inbox?.revise(message.admission, agentId, updated, message.receivedAt);
-      queue[queue.indexOf(message)] = updated;
+      if (seq !== undefined && !inbox?.drop(seq)) throw Error("Cannot withdraw pending job receipt");
+      return undefined;
     }
+    const text = clampMessage(mergedEndsNote(receipts.map(receipt => receipt.note)), textLimit);
+    const updated = { ...message, text, jobBatch: { ...batch, receipts } };
+    if (seq !== undefined) inbox?.revise(seq, agentId, updated, message.receivedAt);
+    return updated;
+  };
+
+  const queuedSeqs = new Set(queue.map(message => message.admission));
+  for (const item of awaitingReplay) {
+    if (item.agentId === agentId && !queuedSeqs.has(item.seq)) revise(item.message, item.seq);
+  }
+  for (let index = queue.length - 1; index >= 0; index--) {
+    const message = queue[index]!;
+    const updated = revise(message, message.admission);
+    if (updated) queue[index] = updated;
+    else queue.splice(index, 1);
   }
   if (!queue.length) pending.delete(agentId);
 }

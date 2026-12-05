@@ -236,9 +236,24 @@ test("the merge window keeps an unread failure after a completed wait", async ()
     const end = { exit_code: 1, log_path: "/tmp/output", tail: "failed" };
     await watch.received("tester", "fixture", { ...work, generation: 2 }, "second-export", end);
     await watch.received("tester", "fixture", work, "first-export", end);
+    assert.deepEqual(watch.openJobs("tester", "fixture").map(job => job.jobId), ["second-export"]);
     await settle(() => woken.length > 0);
     assert.deepEqual(woken, ["second-export"]);
     assert.deepEqual(outcomes, ["first-export", "second-export"]);
     assert.deepEqual(released.sort(), ["first-export", "second-export"]);
+  } finally { watch.stop(); }
+});
+
+test("a recovered watch reports an observation that could not be recorded", async () => {
+  const messages: string[] = [];
+  const watch = new JobWatch({
+    box: () => fakeBox([{ running: false, exit_code: 2 }]), log: () => {},
+    observed: () => { throw Error("fixture ledger unavailable"); },
+    wake: async (_agent, _conversation, text) => { messages.push(text); },
+  });
+  try {
+    watch.watch({ agentId: "tester", conversation: "main", jobId: "export", command: "export-fixture" }, true);
+    await settle(() => messages.length > 0);
+    assert.match(messages[0]!, /fixture ledger unavailable/);
   } finally { watch.stop(); }
 });

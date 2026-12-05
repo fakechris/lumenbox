@@ -57,6 +57,8 @@ If a due date is not written, do not invent one. Write "no date given".
 Revisit open questions against new mail and calendar changes. Keep what would resolve
 each question in the existing item. Bring it back when its status, urgency or next useful
 occasion changes. A relevant meeting can be a good time to raise a prepared question.
+For undated requests that still need a reply, revisit them at the agreed review cadence
+or include them in the next weekly review. Record when you reminded the person.
 
 One line per item:
 ```
