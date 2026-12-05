@@ -59,7 +59,7 @@ test("a work with a background run and an approval waiting says both, what does 
   await at.press();
   const said = at.acts.text();
   for (const line of ["Stop “Quarterly report”?", "This ends:", "1 background run", "1 approval waiting for you", "Approvals waiting for you are refused.",
-    "Messages and files already sent are not recalled.", "Anything already done outside the box is not undone.", "Other work and other routines are not touched.",
+    "Messages and files already sent are not recalled.", "Anything already done outside the sandbox is not undone.", "Other work and other routines are not touched.",
     "It cannot be resumed: to pick it up again, ask again."]) assert.ok(said.includes(line), `says "${line}":\n${said}`);
   assert.ok(!said.includes("linked task") && !said.includes("Linked tasks"), "the work's own card is not something it cuts off");
   assert.ok(!said.includes("will run there again"), "nothing is said of routines when it holds no conversation");

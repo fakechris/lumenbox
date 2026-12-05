@@ -40,7 +40,7 @@ export const UI_NEXT_STOP_WORK: Record<string, readonly [string, string]> = {
   "ui.next.stopWork.after.task": ["关联的任务会被放弃。", "Linked tasks are dropped."],
   "ui.next.stopWork.keepsHead": ["不会停、也不会撤回的：", "What does not stop or come back:"],
   "ui.next.stopWork.keep.sent": ["已经发出的消息和文件不会撤回。", "Messages and files already sent are not recalled."],
-  "ui.next.stopWork.keep.outside": ["在 box 外已经做了的事不会撤销。", "Anything already done outside the box is not undone."],
+  "ui.next.stopWork.keep.outside": ["在沙盒外已经做了的事不会撤销。", "Anything already done outside the sandbox is not undone."],
   "ui.next.stopWork.keep.others": ["其他工作和其他例行任务不受影响。", "Other work and other routines are not touched."],
   "ui.next.stopWork.keep.resumes": ["这件工作占着它的对话；停下后，那里的例行任务会重新运行：{names}。", "It is holding its conversation, so these routines will run there again: {names}."],
   "ui.next.stopWork.final": ["停下后不能续做：要继续，请重新提出。", "It cannot be resumed: to pick it up again, ask again."],
