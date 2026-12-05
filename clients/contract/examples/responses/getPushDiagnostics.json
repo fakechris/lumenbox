@@ -1,0 +1,15 @@
+{
+  "deviceId": "dev_52a29e9f59ef0896",
+  "pushOn": true,
+  "registered": true,
+  "level": "needs-you",
+  "items": [
+    {
+      "at": "2026-11-28T10:00:00Z",
+      "seq": 10,
+      "kind": "test",
+      "outcome": "sent",
+      "reason": "已交给推送网关。"
+    }
+  ]
+}

@@ -20,6 +20,8 @@ import com.lumenopen.lumenbox.generated.models.DeviceEnded
 import com.lumenopen.lumenbox.generated.models.DevicePage
 import com.lumenopen.lumenbox.generated.models.DevicePush
 import com.lumenopen.lumenbox.generated.models.DevicePushRemoved
+import com.lumenopen.lumenbox.generated.models.PushDiagnostics
+import com.lumenopen.lumenbox.generated.models.PushDispatch
 import com.lumenopen.lumenbox.generated.models.DeviceSignIn
 import com.lumenopen.lumenbox.generated.models.DeviceTokens
 import com.lumenopen.lumenbox.generated.models.InboxPage
@@ -69,6 +71,8 @@ class ForwardCompatibilityTest {
         "DevicePage" to DevicePage.serializer(),
         "DevicePush" to DevicePush.serializer(),
         "DevicePushRemoved" to DevicePushRemoved.serializer(),
+        "PushDiagnostics" to PushDiagnostics.serializer(),
+        "PushDispatch" to PushDispatch.serializer(),
         "DeviceSignIn" to DeviceSignIn.serializer(),
         "DeviceTokens" to DeviceTokens.serializer(),
         "InboxPage" to InboxPage.serializer(),

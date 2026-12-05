@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
-import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, type Doc } from "./testing/contract-world.test.ts";
+import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, wokenPhone, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
   const box = await server(t, { door: true });
@@ -28,7 +28,7 @@ test("every operation in the document answers its resource — every field docum
   const inDoc = Object.values(doc.paths).flatMap(methods => Object.values(methods).map(operation => operation.operationId)).sort();
   assert.deepEqual(inDoc, OPERATIONS.map(operation => operation.operationId).sort(), "the document is the schema's operations, all of them");
   for (const operation of OPERATIONS as readonly Operation[]) {
-    const token = operation.auth === "none" ? undefined : all.token;
+    let token = operation.auth === "none" ? undefined : all.token;
     if (operation.download === true) {
       // A file's bytes, by the link `getDeliverable` gave: no credential, no ETag, the digest in a header.
       const { url, sha256 } = await (await box.call(box.op("getDeliverable"), { token: all.token })).json() as { url: string; sha256: string };
@@ -69,6 +69,8 @@ test("every operation in the document answers its resource — every field docum
     if (operation.path.startsWith("/conversations")) await box.quiet(all.token);
     // A notification names the change record of something waiting on the caller.
     const seq = operation.operationId === "getNotification" ? { id: String(await box.inboxSeq(all.token, "outbox:dr-1")) } : {};
+    // A device's diagnostics are its own: a phone that asked to be woken, and woke itself once.
+    if (operation.operationId === "getPushDiagnostics") { token = await wokenPhone(box); await (await box.call(box.op("testDevicePush"), { token })).body?.cancel(); }
     const answer = await box.call(operation, { ...(token === undefined ? {} : { token }), query: required, ...seq });
     const body = await answer.json();
     assert.equal(answer.status, 200, `${operation.operationId}: ${JSON.stringify(body)}`);
@@ -579,6 +581,16 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
   assert.equal(first.items[0]!.id, "outbox:dr-1", "what stops work comes first");
   // A viewer sees what waits in the boxes they are in, and answers none of it.
   assert.ok((await inbox(viewer)).every(item => item.actions.length === 0 || item.actions.join() === "open-on-page"));
+  // A push's words carry what the inbox says to act on the item and where it opens, field for field and absent where the inbox's
+  // is, for each caller (INV-2704): the phone needs no second request. Pat's item is no more Dee's here than there.
+  const acting = ["actions", "stepUpRequired", "agentId", "agentName", "conversationId", "workId"] as const;
+  for (const token of [phone.token, viewer]) {
+    for (const item of await inbox(token)) {
+      const words = await read<Record<string, unknown>>(box.call(op("getNotification"), { token, id: String(await box.inboxSeq(token, item.id)) }));
+      const listed = item as unknown as Record<string, unknown>;
+      assert.deepEqual(acting.map(field => words[field]), acting.map(field => listed[field]), `${item.id}: as the inbox says`);
+    }
+  }
 
   // An outside action: a script cannot allow it, `always` is never granted, a wrong proof is refused, the right one allows it.
   const allow = (token: string, body: Record<string, unknown>) => box.call(op("decideApproval"), { token, id: "ap-reach", body: { decision: "allow", ...body } });
@@ -598,8 +610,8 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
   await assertRefusal(await box.call(op("answerInboxItem"), { token: phone.token, id: "outbox:dr-1", body: { action: "edit", body: words, stepUp: phone.proof("outbox:dr-1", "edit", createHash("sha256").update("other words").digest("base64url")) } }), "step-up-invalid", "a proof for other words");
   // A wake-only push for the draft, while it waits: its words come from here, for Dee.
   const seq = await box.inboxSeq(phone.token, "outbox:dr-1");
-  const pushed = await read<{ itemId: string; kind: string; title: string }>(box.call(op("getNotification"), { token: phone.token, id: String(seq) }));
-  assert.deepEqual([pushed.itemId, pushed.kind], ["outbox:dr-1", "outbox"]);
+  const pushed = await read<{ itemId: string; kind: string; title: string; actions?: string[]; stepUpRequired?: boolean }>(box.call(op("getNotification"), { token: phone.token, id: String(seq) }));
+  assert.deepEqual([pushed.itemId, pushed.kind, pushed.actions, pushed.stepUpRequired], ["outbox:dr-1", "outbox", ["approve", "edit", "reject"], true]);
   // Pat's approval, in Pat's own box: Dee is not told of its change, and its seq gives Dee no words.
   const patSeq = await box.inboxSeq((await box.mint({ principalId: "pat", label: "pat", scopes: SCOPE_NAMES })).token, "approval:ap-pat");
   const deeChanges = await read<{ items: { type: string; id: string }[] }>(box.call(op("getChanges"), { token: phone.token, query: "?since=0&limit=1000" }));

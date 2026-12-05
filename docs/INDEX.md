@@ -26,7 +26,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [05-data](05-data.md) | Data | current | 2026-11-29 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
-| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-11-29 |
+| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-04 |
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
@@ -46,7 +46,7 @@ this file and the headers disagree. Edit the header, not this table.
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-30 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-04 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-12-04 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-04 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
@@ -107,7 +107,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [102-verification-reports](102-verification-reports.md) | 带录像的验证报告：场景与断言两级、时间轴、结论，在对话里是一张卡 | current | 2026-11-20 |
 | [104-axiomatic-design](104-axiomatic-design.md) | LumenBox 功能需求提取与 MIT 公理设计分析 | current | 2026-11-26 |
 | [107-organisation-sign-in](107-organisation-sign-in.md) | Signing in to an organisation with DingTalk: activation by an Admin, a box on first sign-in | superseded by [109-organisation-onboarding](109-organisation-onboarding.md) — activation now makes the person, their box and their agent at once; the rest is restated there | 2026-11-27 |
-| [110-mobile-clients](110-mobile-clients.md) | Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push | current | 2026-11-28 |
+| [110-mobile-clients](110-mobile-clients.md) | Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push | current | 2026-12-04 |
 | [112-one-vocabulary-both-editions](112-one-vocabulary-both-editions.md) | One vocabulary and one first screen for the personal and the organisation editions | current | 2026-11-29 |
 | [114-architecture-assessment-2026-11-29](114-architecture-assessment-2026-11-29.md) | Architecture assessment, 2026-11-29: where the code departs from seven engineering properties | current | 2026-11-29 |
 | [115-conversation-interaction-polish](115-conversation-interaction-polish.md) | Conversation interaction polish: inline decisions, queue-first composer, and focused review | current | 2026-11-30 |

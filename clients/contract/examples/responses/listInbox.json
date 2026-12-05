@@ -13,7 +13,7 @@
         "reject"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
       "draft": {
         "kind": "message",
         "target": "the newsletter list",
@@ -33,7 +33,7 @@
         "deny"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
       "approval": {
         "id": "ap-reach",
         "description": "post the issue to the newsletter list",
@@ -58,7 +58,7 @@
         "deny"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -77,13 +77,13 @@
       "decision": true,
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:AY1Mu8aGzG",
+      "id": "question:vXs6A2gnZj",
       "actions": [
         "answer"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
-      "conversationId": "c_idWFs4_kjStko-FBYWQSUuBa4X5ehV2o5YPVFYPGwDi6XL8GdO41EWo",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "conversationId": "c_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tgyxAnc7EKHdw7BArvKAl",
       "question": {
         "conversation": "main"
       }
@@ -102,7 +102,7 @@
       ],
       "stepUpRequired": false,
       "workId": "t1",
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
       "closeProposal": {
         "by": "Writer",
         "reason": "the plan is in the shared folder",
