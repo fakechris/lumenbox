@@ -118,19 +118,32 @@ The decisions below are what that rule needs.
 
 ### 4.2 Failure episodes, not a permanent `told`
 
-The permanent `told` is replaced by a **failure episode** per box, skill and digest (INV-2744):
+The permanent `told` is replaced by **failure episodes** (INV-2744, PR #1102; lines below are
+`src/host/org-skill-setup.ts` on that branch, 76ad7f8f):
 
-- The checks run at every full sync regardless of what was said before; what was said decides
-  only whether it is said again.
-- An episode opens when a check fails and the last one passed (or there was none), and closes
-  when it passes. Within an episode the agent is told once — the person-opened-turn rule stays;
-  a new episode is told again.
-- A rebuild is a new episode on the same box id: the check that passed before the rebuild fails
+- **Per check line.** An episode belongs to a box, a skill and a digest, and records which of its
+  two checks — `installed:` and `signed_in:` — fail. A check that newly fails opens a new episode
+  even while the other is still failing; the episode is over when every check passes (`:226-242`).
+  Otherwise a pending sign-in would keep the skill failing and hide an install that disappeared.
+- **When the checks run.** At every full sync, whether or not anything was said before
+  (`:323-345`); and, while an episode that was told is still failing, again at the end of each
+  turn in that box, one look at a time per box (`lookAgain`, `:399-411`). Without the second, the
+  agent's install is never seen to pass, and a later rebuild reads as the same episode. The cost:
+  if the person never signs in, the check lines run again at each turn end; they are meant to be
+  cheap.
+- **Told once per episode, in a turn a person opened.** What is owed rides in the skills index of
+  every turn, timed runs included, but only the end of a turn a person opened marks the episode
+  told (`:414-426`, the person test `:416`). A new episode is told again.
+- **The ledger.** A `told` line carries its `episode` and the `checks` that failed; a `passed`
+  line records the checks of a told episode that pass again, so the next failure is said after a
+  restart too (`:152-160`, `:209-221`). A `told` line written before episodes reads as closed
+  (`:220`).
+- A rebuild is therefore a new episode on the same box id: the check that passed before it fails
   after it, and the box's agents are told. That is the case that fails today.
 - **Per box, not per agent.** The tool and its state are the box's; one agent repairing it closes
   the episode for all of them.
-- **Check timeout stays 20 s** (`org-skill-setup.ts:268`). A check that times out or cannot run
-  is "unknown", as today (`:275`): it neither opens nor closes an episode.
+- **Check timeout stays 20 s** (`:333`). A check that times out or cannot run counts for nothing
+  (`:340`): it neither opens nor closes an episode.
 
 ### 4.3 One contract for every skill in the box
 
@@ -171,9 +184,10 @@ must sign in.
 | **Not signed in** | the person only | offers the `sign_in_start:` line's link or code and stops (docs/15) |
 | **Not permitted** | an Admin | says what is refused (consent declined, a rule) and that an Admin decides |
 
-A timed run carries the same: one that meets a failing check ends saying which of the three it
-is, once per episode, where the person will see it — not a status line in a transcript nobody
-opens.
+A timed run is given the same text in its skills index and acts on it the same way: it runs an
+install it is told to run, and when the gap is a sign-in or a permission it ends saying which,
+rather than writing a status line in a transcript nobody opens. It does not close the telling: the
+episode is marked told only by a turn a person opened (§4.2).
 
 ## 5. Known, and left as it is
 
