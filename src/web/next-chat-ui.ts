@@ -18,7 +18,15 @@ var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
-  return Object.keys(next.agents).map(function (id) { return next.agents[id]; }).filter(function (agent) { return !chat.box || agent.boxId === chat.box; });
+  return Object.keys(next.agents)
+    .map(function (id) { return next.agents[id]; })
+    .filter(function (agent) { return !chat.box || agent.boxId === chat.box; })
+    .sort(function (a, b) {
+      var atA = (a && a.facts && a.facts.lastActivityAt) || "";
+      var atB = (b && b.facts && b.facts.lastActivityAt) || "";
+      if (atB !== atA) return atB > atA ? 1 : -1;
+      return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+    });
 }
 /** The sandboxes to choose between: the ones the server lists, else the ones the agents name. */
 function boxesKnown() {
@@ -132,7 +140,12 @@ function renderSide() {
   // Before the agents are read there is nobody to compare with: a link that names an agent keeps naming it until then.
   if (Object.keys(next.agents).length && !everyone.some(function (agent) { return agent.id === chat.agentId; })) chat.agentId = here[0] ? here[0].id : "";
   list.replaceChildren();
-  var all = Object.keys(next.agents).map(function (id) { return next.agents[id]; });
+  var all = Object.keys(next.agents).map(function (id) { return next.agents[id]; }).sort(function (a, b) {
+    var atA = (a && a.facts && a.facts.lastActivityAt) || "";
+    var atB = (b && b.facts && b.facts.lastActivityAt) || "";
+    if (atB !== atA) return atB > atA ? 1 : -1;
+    return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+  });
   sandboxes.forEach(function (box) {
     list.appendChild(sandboxHeading(box));
     var why = sandboxWhy(box); if (why) list.appendChild(why);

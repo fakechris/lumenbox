@@ -3813,3 +3813,29 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   back.listeners.click![0]!();
   assert.equal(went.at(-1), "panel t7", "and leads back to it");
 });
+
+test("sidebar agents sort by latest message arrival (newest first) with name tie-breaker", () => {
+  const next = {
+    agents: {
+      jian: { id: "jian", name: "Jian", boxId: "b1", facts: { lastActivityAt: "2026-12-04T08:00:00Z" } },
+      mia: { id: "mia", name: "Mia", boxId: "b1", facts: {} },
+      pa: { id: "pa", name: "Personal affairs", boxId: "b1", facts: { lastActivityAt: "2026-12-04T10:30:00Z" } },
+      vic: { id: "vic", name: "Vic", boxId: "b1", facts: { lastActivityAt: "2026-12-04T09:15:00Z" } },
+      alpha: { id: "alpha", name: "Alpha", boxId: "b1" },
+    },
+  };
+  const agentsHere = pageFunction("agentsHere", { next, chat: { box: "b1" } }) as () => { id: string }[];
+  assert.deepEqual(
+    Array.from(agentsHere(), a => a.id),
+    ["pa", "vic", "jian", "alpha", "mia"],
+    "newest lastActivityAt comes first; agents without messages follow in alphabetical order",
+  );
+});
+
+test("fork inspector CSS keeps contract, stream, and read-only footer from shrinking into each other", async () => {
+  const { NEXT_FORK_CSS } = await import("./next-fork-ui.ts");
+  assert.match(NEXT_FORK_CSS, /\.fork-pane-head\s*\{[^}]*flex:\s*none/);
+  assert.match(NEXT_FORK_CSS, /\.fork-contract\s*\{[^}]*flex:\s*none/);
+  assert.match(NEXT_FORK_CSS, /\.fork-stream\s*\{[^}]*flex:\s*1 0 auto/);
+  assert.match(NEXT_FORK_CSS, /\.fork-readonly\s*\{[^}]*flex:\s*none/);
+});
