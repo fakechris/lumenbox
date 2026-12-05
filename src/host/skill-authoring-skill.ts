@@ -124,13 +124,24 @@ Pick one shape.
 
 Keep the file to what is needed every time it runs. Put long references, examples and templates in files beside it and say when to read each ("read \`pricing.md\` only for a pricing question").
 
+## When someone will read the result
+
+Name the reader, the decision this supports, and the coverage they asked for. For a metric,
+define who counts. Separately define which authorized records can explain a change and
+which details this audience may see. Make sure the helper returns that context to the writer.
+Group related evidence by outcome. Keep requested detail available behind the summary.
+For a recurring brief, carry open questions and their sources forward. Revisit them when new
+evidence arrives. Try an ordinary case and an ambiguous one before saving: would a reader
+infer a blocker or a recovery that the records do not establish?
+
 ## If it runs by itself
 
 A scheduled, listening or webhook run starts cold: it gets the skill and nothing of the conversation you wrote it in. So:
 
 - Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
 - Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
-- Record what you last reported before telling anyone, so the next run does not tell them again. When nothing changed, say nothing.
+- Record what you last reported before telling anyone, so the next run does not tell them again.
+  For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
 - Say what to do when a source fails, and after how many failures to mention that coverage is thin.
 
 ## Writing a routine

@@ -39,7 +39,7 @@ import { choosePinnedEntries, DEFAULT_POLICY, estimateRequestTokens, type Histor
 import { contextTaskBlockers, newContext } from "./context-recovery.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { cancelForkById } from "./fork-tool.ts";
-import { JobWatch } from "./job-watch.ts";
+import { JobWatch, jobEndedNote } from "./job-watch.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { goalCommand, newPursuit } from "./goal-mode.ts";
@@ -3194,7 +3194,7 @@ test("a parent starts forks, ends its turn, and after the results land writes on
     assert.match(landings.map(l => l.opened).join(" "), /\$9/);
     assert.match(landings.map(l => l.opened).join(" "), /99\.95%/);
     for (const landing of landings) {
-      assert.match(landing.system, /It must stand alone: what was asked, what you did, what came of it/);
+      assert.match(landing.system, /It must stand alone: deliver the answer in their language/);
       assert.match(landing.system, /restates the whole deliverable/);
     }
     // The final message is the deliverable: what was asked, both findings, and that it is done.
@@ -6140,7 +6140,15 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
   try {
     result = await runEpisode({
       team: [{ name: "Nova" }], says: [], turns, tell: teller,
-      script: ({ messages }) => { seen.push(JSON.stringify(messages.at(-1))); return steps.shift() ?? { say: "Noted." }; },
+      script: ({ messages, offered }) => {
+        const last = JSON.stringify(messages.at(-1));
+        seen.push(last);
+        if (last.includes("job-may-export") && last.includes("call NothingToSay")) {
+          assert.ok(offered.includes("NothingToSay"), "the silent action named by the job wake is available");
+          return { call: "NothingToSay", input: { reason: "Already reported the May export." } };
+        }
+        return steps.shift() ?? { say: "Noted." };
+      },
       drive: async context => {
         host = context.bus;
         room = await quietRoom(dir, context, turns, chat);
@@ -6174,10 +6182,17 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
         await wake("A background job ended: the May export finished.");
         assert.equal(chat.at(-1), "The May export is ready.", "nobody has written for half an hour: the same Tell goes at once");
         assert.deepEqual(page, ["The March export stops on the 28th; I am reconciling what is there.", "The May export is ready."], "the page carries what the chat got");
+        const delivered = [...chat];
+        await wake(jobEndedNote(
+          { agentId: context.frontId, conversation: room.conversation, jobId: "job-may-export", command: "export", startedAt: start },
+          { exit_code: 0, log_path: "/tmp/export.log", tail: "May export ready" }, false,
+        ));
+        assert.deepEqual(chat, delivered, "a receipt for the reported export adds no chat message");
         room.manager().stop();
       },
     });
     assert.deepEqual(result.score.refusals, []);
+    assert.ok(result.score.trail.includes("Nova:NothingToSay"), "the repeated receipt ended silently");
     assert.equal(steps.length, 0, "every scripted step ran");
   } finally {
     mock.timers.reset();

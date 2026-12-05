@@ -5,8 +5,8 @@
     "nameZh": "个人事务",
     "title": "Forms, bills and replies, never missed",
     "titleZh": "表格、账单、回信，一件不漏",
-    "description": "Looks through your mail and calendar each morning and tells you what needs an answer today, what is due this week (bills, forms, renewals), and where your calendar clashes. It drafts replies for you to approve and never sends, pays or accepts anything on its own.",
-    "descriptionZh": "每天早上看一遍你的邮件和日历，告诉你今天要回复什么、本周有哪些账单、表格、续费要到期、日程哪里冲突。它会帮你起草回信等你确认，绝不自己发信、付款或接受邀请。",
+    "description": "Looks through your mail and calendar each morning and tells you what needs an answer today, what is due this week (bills, forms, renewals), and where your calendar clashes. It follows up on open questions as your mail and calendar change. It drafts replies for you to approve and never sends, pays or accepts anything on its own.",
+    "descriptionZh": "每天早上看一遍你的邮件和日历，告诉你今天要回复什么、本周有哪些账单、表格、续费要到期、日程哪里冲突。有了新消息，它会跟进前面悬着的事。它会帮你起草回信等你确认，绝不自己发信、付款或接受邀请。",
     "domain": "office",
     "tools": "web"
   },

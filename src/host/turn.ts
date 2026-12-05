@@ -1,3 +1,4 @@
+import { commitToolResults } from "./tool-outcome.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts";
@@ -3250,7 +3251,7 @@ ${outcome.text}`;
     const awaitingPerson = new Set<string>();
     const runOne = async (
       toolUse: Anthropic.ToolUseBlock
-    ): Promise<{ block: Anthropic.ToolResultBlockParam; recordAs?: string; commit?: { id: string; how: import("./pending-work.ts").CommitHow }[] }> => {
+    ): Promise<{ block: Anthropic.ToolResultBlockParam } & Pick<ToolOutcome, "recordAs" | "commit" | "afterPersist">> => {
       const takeArgs = toolUse.input as { action?: unknown; id?: unknown };
       const progressBefore = toolUse.name === "Tasks" && takeArgs?.action === "take" && typeof takeArgs.id === "string" ? deps.tasks?.get(takeArgs.id) : undefined;
       let callBinding = taskBinding;
@@ -3518,6 +3519,7 @@ ${outcome.text}`;
       // model must not carry the substitute anywhere it could be mistaken for the answer.
       return {
         block: (() => { const block = toolResultBlock(toolUse.id, outcome); budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name)); return block; })(),
+        afterPersist: outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),
       };
@@ -3567,11 +3569,8 @@ ${outcome.text}`;
     for (const use of toolUses) {
       if (!awaitingPerson.has(use.id)) deps.steps?.settled(turnId, use.id);
     }
-    // Only now are a fork's findings durably the parent's (docs/32 §1): the results entry is
-    // on disk. Committing inside the tool would record `done` for findings a crash could
-    // still lose between the join and this line.
-    const toCommit = done.flatMap(entry => entry?.commit ?? []);
-    if (toCommit.length > 0) deps.pendingWork?.commit(toCommit);
+    // Fork findings and job receipts now have a durable reader.
+    await commitToolResults(done, deps.pendingWork);
 
     if (blockedCapability) {
       const text = chinese ? `当前请求暂时无法继续：需要的 ${blockedCapability} 工具不可用。请恢复这台电脑的连接或工具权限后重试。当前工作已保留，未执行本轮剩余操作。` : `This request is waiting: the required ${blockedCapability} tool is unavailable. Restore the computer connection or tool permission and retry. The current work is retained; remaining calls were not executed.`;

@@ -51,11 +51,10 @@ export const deliveryLabel = (key: DeliverySection, lang: "en" | "zh"): string =
  * the Tasks tool points at it by name. Built from the names above so what is asked for is what is read.
  */
 export const DELIVERY_ORDER =
-  "When you hand over work rather than an answer, the closing message and a Tasks submit note follow the delivery order, one line each, labelled in their language: " +
+  "In Tasks submit notes, follow the delivery order, one line each, labelled in their language: " +
   `${both("result")} — one sentence; ${both("main")} — and the one place most worth a close look, with file or location; ` +
   `${both("other")} — optional; ${both("verified")} — what, how, on which version, a batch counted against its list; ` +
-  `${both("limits")} — also not verified, "none" if none; ${both("next")} — who does what. ` +
-  `In a chat keep ${DELIVERY_BRIEF.map(key => deliveryLabel(key, "en")).join(", ")}.`;
+  `${both("limits")} — also not verified, "none" if none; ${both("next")} — who does what. Carry material limits and decisions into chat.`;
 
 function both(key: DeliverySection): string {
   return `${deliveryLabel(key, "en")} (${deliveryLabel(key, "zh")})`;

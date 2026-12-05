@@ -85,8 +85,9 @@ conversation. So the body must stand alone: name paths, sources and the bar for
 - With `deliver`, the final message is the result itself: the numbers, the three
   items, the change. Phone length; longer material goes in your work directory and is
   named by its full path.
-- Nothing new or nothing over the bar: end with `NothingToSay` and the reason. Quiet
-  runs still land in the results record.
+- For an alert, use `NothingToSay` when there is no change worth reporting. For a
+  requested update every run, use `deliver_when: always` and give a short all-clear
+  when appropriate. Omit checks that skip unchanged editions on this schedule. Revisit open questions when new evidence changes the answer.
 - The same failure twice (a login expired, a source gone): report it once in a line and
   recommend pausing; do not repeat it every run.
 - An unattended run makes no new routine or skill and sends nothing the body did not
