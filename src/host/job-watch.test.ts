@@ -179,6 +179,16 @@ test("the wake a job's end owes is written down as the watch begins and outlives
     first.watch({ agentId: "a1", conversation: "main", jobId: "job-gone", command: "make deploy" });
     assert.deepEqual(owed(), ["job-build", "job-gone"], "durable before the turn moves on; an end that only goes on the record owes no wake");
 
+    // The box returned an exit to Jobs, but the host died before persisting the tool result.
+    const { jobsTool } = await import("./jobs-tool.ts");
+    const result = await jobsTool({ action: "wait", job_id: "job-build" },
+      { agent: { id: "a1" }, conversation: "feishu-oc_1", jobWatch: first } as Parameters<typeof jobsTool>[1],
+      { waitForJob: async () => ({ job_id: "job-build", reason: "exited", running: false, exit_code: 0, tail: "build ready", log_path: "/tmp/build.log" }) } as unknown as Parameters<typeof jobsTool>[2],
+      () => false);
+    assert.ok(result.afterPersist);
+    first.stop();
+    assert.deepEqual(owed(), ["job-build", "job-gone"], "an unpersisted wait must leave a recoverable notification");
+
     // A new process: nothing in memory, the ledger on disk, the build finished meanwhile and one job the box has forgotten.
     const after: JobWatchBox = {
       async waitForJob(request) {
@@ -205,4 +215,45 @@ test("the wake a job's end owes is written down as the watch begins and outlives
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the merge window keeps an unread failure after a completed wait", async () => {
+  const outcomes: string[] = [], released: string[] = [], woken: string[] = [];
+  const box = fakeBox([{ running: false, exit_code: 1 }, { running: false, exit_code: 2 }]);
+  const work = { id: "export-work", owner: "tester", conversation: "fixture", generation: 1, epoch: 0 };
+  const watch = new JobWatch({
+    box: () => box, log: () => {}, mergeMs: 20,
+    ended: job => { outcomes.push(job.jobId); }, released: job => { released.push(job.jobId); },
+    wake: async (_agent, _conversation, _text, _work, receipts) => { woken.push(...receipts!.map(row => row.jobId)); },
+  });
+  try {
+    for (const jobId of ["first-export", "second-export"]) {
+      watch.watch({ agentId: "tester", conversation: "fixture", work, jobId, command: "export", onEnd: "wake" });
+    }
+    // Both box waits have settled, and both receipts are in the same merge window.
+    await Promise.resolve();
+    assert.deepEqual(outcomes, ["first-export", "second-export"]);
+    const end = { exit_code: 1, log_path: "/tmp/output", tail: "failed" };
+    await watch.received("tester", "fixture", { ...work, generation: 2 }, "second-export", end);
+    await watch.received("tester", "fixture", work, "first-export", end);
+    assert.deepEqual(watch.openJobs("tester", "fixture").map(job => job.jobId), ["second-export"]);
+    await settle(() => woken.length > 0);
+    assert.deepEqual(woken, ["second-export"]);
+    assert.deepEqual(outcomes, ["first-export", "second-export"]);
+    assert.deepEqual(released.sort(), ["first-export", "second-export"]);
+  } finally { watch.stop(); }
+});
+
+test("a recovered watch reports an observation that could not be recorded", async () => {
+  const messages: string[] = [];
+  const watch = new JobWatch({
+    box: () => fakeBox([{ running: false, exit_code: 2 }]), log: () => {},
+    observed: () => { throw Error("fixture ledger unavailable"); },
+    wake: async (_agent, _conversation, text) => { messages.push(text); },
+  });
+  try {
+    watch.watch({ agentId: "tester", conversation: "main", jobId: "export", command: "export-fixture" }, true);
+    await settle(() => messages.length > 0);
+    assert.match(messages[0]!, /fixture ledger unavailable/);
+  } finally { watch.stop(); }
 });

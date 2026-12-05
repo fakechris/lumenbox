@@ -6,6 +6,7 @@ import type { WorkStamp } from "./work-attention.ts";
 export type Lane = "user" | "agent" | "background";
 
 export interface SendFromUserOptions {
+  jobBatch?: import("./job-receipt.ts").JobBatch;
   conversation?: string;
   steerable?: boolean;
   lane?: Lane;

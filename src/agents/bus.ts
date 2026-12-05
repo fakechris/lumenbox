@@ -25,15 +25,10 @@ import { readPause } from "./pause.ts";
 import { SEND_NOW, TurnInterrupt } from "./step-interrupt.ts";
 import type { BusEvent, PausedChain } from "./bus-event.ts";
 export type { BusEvent, PausedChain } from "./bus-event.ts";
-import {
-  AgentNotFoundError,
-  clampMessage,
-  MAIN_CONVERSATION,
-  type AgentRecord,
-  type AgentRegistry,
-} from "./registry.ts";
+import { AgentNotFoundError, clampMessage, MAIN_CONVERSATION, type AgentRecord, type AgentRegistry } from "./registry.ts";
 import { SYSTEM_SENDER } from "./senders.ts";
 
+import { withdrawReceipt } from "./job-receipt.ts";
 export const AGENT_MESSAGE_MAX_LENGTH = 8000;
 /** How long an identical agent-to-agent message counts as a repeat. */
 export const DUPLICATE_SEND_WINDOW_MS = 10 * 60_000;
@@ -156,6 +151,7 @@ export class AgentBus {
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
+  private inboxReplayed = false;
   recover(): number {
     const pending = this.inbox?.pending() ?? [];
     let restored = 0;
@@ -174,6 +170,7 @@ export class AgentBus {
       restored += 1;
     }
     for (const agentId of this.pending.keys()) void this.wake(agentId);
+    this.inboxReplayed = true;
     return restored;
   }
 
@@ -408,12 +405,8 @@ export class AgentBus {
     this.inbox?.drop(seq);
   }
 
-  /**
-   * Cancels every admitted-but-unstarted message in conversations the predicate selects, in
-   * the durable inbox and in memory. The fork ledger's sweep uses it for `fork/*` as a whole:
-   * a child that was admitted but never recorded as such (the crash landed between the two
-   * appends) is still found this way. Returns how many were dropped.
-   */
+  /** The fork sweep drops unstarted messages from both disk and memory, even when a crash
+   * interrupted the fork ledger append. Returns the number dropped. */
   dropAdmissionsWhere(select: (conversation: string, message: InboundMessage, agentId: string) => boolean): number {
     let dropped = this.inbox?.dropWhere(item => select(item.message.conversation ?? MAIN_CONVERSATION, item.message, item.agentId)) ?? 0;
     for (const [agentId, queue] of this.pending) {
@@ -423,6 +416,11 @@ export class AgentBus {
       if (this.inbox === undefined) dropped += queue.length - kept.length;
     }
     return dropped;
+  }
+
+  withdrawJobReceipt(agentId: string, conversation: string, jobId: string, work?: WorkStamp): void {
+    const unreplayed = this.inboxReplayed ? [] : this.inbox?.pending().filter(item => this.ownFrom === undefined || item.seq < this.ownFrom) ?? [];
+    withdrawReceipt(this.pending, this.inbox, agentId, conversation, jobId, work, AGENT_MESSAGE_MAX_LENGTH, unreplayed);
   }
 
   /** True when there is no durable inbox at all: a queued note is then as delivered as it gets. */
@@ -460,6 +458,7 @@ export class AgentBus {
       fromName: "user",
       ...(options.synthetic === true || options.origin !== undefined ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
       ...(options.addressed === false ? { addressed: false as const } : {}),
+      ...(options.jobBatch ? { jobBatch: options.jobBatch } : {}),
       text: clampMessage(text, options.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
