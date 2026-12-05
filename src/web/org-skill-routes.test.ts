@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { IncomingMessage } from "node:http";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
@@ -13,6 +14,7 @@ import { OrgSkillSetup } from "../host/org-skill-setup.ts";
 import { OrgSkillSync } from "../host/org-skill-sync.ts";
 import { OrgSkills } from "../host/org-skills.ts";
 import { type Role, roleAtLeast } from "../host/principals.ts";
+import { localizedBody } from "./api-error.ts";
 import { orgSkillRoute } from "./org-skill-routes.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -183,13 +185,13 @@ test("admin only on every route, an organisation only; publish from an upload, a
     ], "and every step is on the ledger with who took it");
 
     // A required skill that declares an install: each box's own person answers for it on their page; the Admin sees counts and who declined, and cannot answer for them.
-    const hello = { "SKILL.md": "---\nname: Hello\ndescription: Use when asked about Hello.\ninstall: sh scripts/install.sh\ninstalled: test -x x\n---\n\nbody\n", "scripts/install.sh": "echo\n" };
+    const hello = { "SKILL.md": "---\nname: Hello\ndescription: Use when asked about Hello.\ninstall: sh scripts/install.sh\ninstalled: test -x \"$LUMENBOX_TOOLS/bin/hello\"\n---\n\nbody\n", "scripts/install.sh": "echo\n" };
     role = "admin"; who = "p-admin";
     body = { files: hello };
     assert.equal((await call("POST /api/org-skills/publish"))!.status, 200);
     body = { slug: "hello", required: true };
     assert.equal((await call("POST /api/org-skills/require"))!.status, 200);
-    for (const id of ["b1", "b2"]) await setup.check(id, [{ slug: "hello", setup: { install: { run: "sh scripts/install.sh", check: "test -x x" } }, version: 1, publishedBy: "Chris" }]);
+    for (const id of ["b1", "b2"]) await setup.check(id, [{ slug: "hello", setup: { install: { run: "sh scripts/install.sh", check: 'test -x "$LUMENBOX_TOOLS/bin/hello"' } }, version: 1, publishedBy: "Chris" }]);
     assert.deepEqual(checked, [], "nothing ran in either box before its person agreed");
     const consentOf = async () => ((await call("GET /api/org-skills"))!.body as { skills: { slug: string; consent?: unknown }[] }).skills.find(skill => skill.slug === "hello")!.consent;
     assert.deepEqual(await consentOf(), { agreed: 0, waiting: 2, declined: [] }, "both boxes wait for their member's agreement");
@@ -199,7 +201,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
     role = "driver"; who = "p-ann";
     const answerable = (await call("GET /api/org-skills/consents/mine"))!.body as { boxes: { boxId: string; skills: { slug: string; lines: string[]; state: string; version: number; publishedBy: string }[] }[] };
     assert.deepEqual(answerable.boxes.map(entry => entry.boxId), ["b1"], "Ann answers for her own box only");
-    assert.deepEqual(answerable.boxes[0]!.skills.map(entry => [entry.slug, entry.state, entry.version, entry.publishedBy, entry.lines]), [["hello", "waiting", 1, "Chris", ["install: sh scripts/install.sh", "installed: test -x x"]]], "she sees exactly what would run, who published which version");
+    assert.deepEqual(answerable.boxes[0]!.skills.map(entry => [entry.slug, entry.state, entry.version, entry.publishedBy, entry.lines]), [["hello", "waiting", 1, "Chris", ["install: sh scripts/install.sh", 'installed: test -x "$LUMENBOX_TOOLS/bin/hello"']]], "she sees exactly what would run, who published which version");
     body = { box: "b2", slug: "hello", agree: true };
     assert.equal((await call("POST /api/org-skills/consent"))!.status, 403, "not for Bo's box");
     body = { box: "b1", slug: "hello", agree: true };
@@ -214,4 +216,51 @@ test("admin only on every route, an organisation only; publish from an upload, a
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("a skill whose check cannot survive a rebuild is refused at publish and at a member's offer, in the asker's language; where its install goes is a warning the member hears too", async () => {
+  const library = new OrgSkills(tempDir("agentbox-org-skill-routes-"), { mode: () => "organisation" });
+  let role: Role = "admin";
+  let body: Record<string, unknown> = {};
+  const skill = (installed: string, install = "npm install -g dws") => `---\nname: DWS\ndescription: Use when asked about DingTalk.\ninstall: ${install}\ninstalled: ${installed}\n---\n\nbody\n`;
+  const boxFiles: Record<string, string> = { "/w/skills/dws/SKILL.md": skill("test -x /usr/local/bin/dws") };
+  const box = {
+    listDir: async (path: string) => ({ entries: Object.keys(boxFiles).filter(key => key.startsWith(`${path}/`)).map(key => ({ name: key.slice(path.length + 1).split("/")[0]!, type: key.slice(path.length + 1).includes("/") ? "directory" : "file" })) }),
+    readFile: async (path: string) => ({ content: boxFiles[path]! }),
+  };
+  const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id, boxes: () => [{ id: "b1", name: "ann", skills: "/w/skills" }], box: () => box, readJson: async () => body, params: new URLSearchParams(),
+    refusedAdmin: () => !roleAtLeast(role, "admin"), refusedDriver: () => !roleAtLeast(role, "driver"), tell: () => {}, by: () => (role === "admin" ? "p-admin" : "p-ann"), nameOf: id => id, log: () => {},
+  });
+  const said = (answer: { body: unknown } | undefined, lang: string) => (localizedBody(answer!.body, { url: `/api/org-skills?lang=${lang}`, headers: {} } as unknown as IncomingMessage) as { code: string; error: string });
+
+  body = { files: { "SKILL.md": skill("test -x /usr/local/bin/dws") } };
+  const published = await call("POST /api/org-skills/publish");
+  assert.equal(published!.status, 400);
+  assert.equal(said(published, "en").code, "org-skill-unkept");
+  assert.match(said(published, "en").error, /^Not published: the check line installed: test -x \/usr\/local\/bin\/dws looks at nothing on the work volume.* \$LUMENBOX_TOOLS\/bin/);
+  assert.match(said(published, "zh").error, /^不能发布：检查行 installed: test -x \/usr\/local\/bin\/dws 看的地方不在工作卷上.*\$LUMENBOX_TOOLS\/bin/);
+  body = { files: { "SKILL.md": skill("command -v dws").replace("installed: command -v dws\n", "") } };
+  const unpaired = await call("POST /api/org-skills/publish");
+  assert.equal(said(unpaired, "en").code, "org-skill-invalid", "an install with no check is refused as it always was");
+  assert.match(said(unpaired, "zh").error, /^不能发布为组织 skill：.*install: .* and installed: .* go together/);
+
+  role = "driver";
+  body = { box: "b1", skill: "dws" };
+  const offered = await call("POST /api/org-skills/offer");
+  assert.deepEqual([offered!.status, said(offered, "zh").code], [400, "org-skill-unkept"]);
+  assert.match(said(offered, "zh").error, /^不能发布：检查行 installed: test -x \/usr\/local\/bin\/dws/);
+  assert.deepEqual(library.offers(), [], "nothing is kept for review");
+
+  // Fixed as the refusal says: offered, with the install's sudo told to the member as it is to the Admin.
+  boxFiles["/w/skills/dws/SKILL.md"] = skill('test -x "$LUMENBOX_TOOLS/bin/dws"', "sudo npm install -g dws");
+  const fixed = (await call("POST /api/org-skills/offer"))!;
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+  assert.match((fixed.body as { warnings: string[] }).warnings.join(" "), /^install: uses sudo/);
+  role = "admin";
+  const review = (await call("GET /api/org-skills/offers"))!.body as { offers: { warnings: string[]; setup: { install: { check: string }; programs: string[]; stateDir: string } }[] };
+  assert.match(review.offers[0]!.warnings.join(" "), /^install: uses sudo/);
+  assert.deepEqual([review.offers[0]!.setup.programs, review.offers[0]!.setup.stateDir], [["$LUMENBOX_TOOLS/bin/dws"], "$LUMENBOX_TOOLS/state/dws"], "the review shows what it installs and where");
 });
