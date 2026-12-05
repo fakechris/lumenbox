@@ -92,15 +92,15 @@ and the phones are iOS and Android in equal measure.
 
 Proposed as candidates, each an addition under the 1.x rule:
 
-1. **The installation is identifiable** — `/api/v1` `Meta.installation` gains a stable `id`
+1. **The installation is identifiable** (INV-2751) — `/api/v1` `Meta.installation` gains a stable `id`
    (derived from the relay host key on a personal installation, the server's own on an
    organisation's) and a display `name` the person can set, so a phone can hold several pairings
    and tell them apart. The phones' list, *All* view and switching are client work in their own
    repositories.
-2. **The boxes a person holds** — `GET /api/v1/boxes`: each box the caller holds, with its name,
+2. **The boxes a person holds** (INV-2752) — `GET /api/v1/boxes`: each box the caller holds, with its name,
    state and how many items wait on the caller in it; a box nobody can see answers 404. On a
    personal installation it is the one box.
-3. **A hand-over clears the previous holder's sign-ins** — §4's third rule, with the ledger entry,
+3. **A hand-over clears the previous holder's sign-ins** (INV-2753) — §4's third rule, with the ledger entry,
    replacing the page's warning with a statement of what was cleared.
 
 Not proposed: machines knowing each other (§3 B), borrowed accounts (§3 C), moving one agent
