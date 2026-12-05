@@ -1,0 +1,101 @@
+{
+  "items": [
+    {
+      "id": "1e3sF6ZjtA62vMy",
+      "at": "2026-11-28T10:00:00Z",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentName": "Writer",
+      "source": {
+        "kind": "webhook",
+        "name": "Disk alert"
+      },
+      "urgency": "urgent",
+      "words": "db-1 disk at 99%",
+      "replyTo": {
+        "kind": "people"
+      },
+      "disposition": "refused",
+      "open": false,
+      "conversationId": "c_XNzM-r3hsd_MyBkOaNmm5RzM_qhE62XKp-PBiZVkDKB4zDtjG98ZQmgP3FI4YLM8WOFsupR1EE",
+      "routineId": "disk-alert",
+      "routineName": "Disk alert",
+      "steps": [
+        {
+          "how": "raised",
+          "at": "2026-11-28T10:00:00Z"
+        },
+        {
+          "how": "refused",
+          "at": "2026-11-28T10:00:00Z",
+          "detail": "Writer is paused",
+          "cause": "member_paused",
+          "since": "2026-11-28T09:59:00Z",
+          "by": "Ann"
+        }
+      ],
+      "background": []
+    },
+    {
+      "id": "DejUQp3fo4R25wc",
+      "at": "2026-11-28T10:00:00Z",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentName": "Writer",
+      "source": {
+        "kind": "webhook",
+        "name": "Disk alert"
+      },
+      "urgency": "urgent",
+      "words": "db-1 disk at 97%",
+      "replyTo": {
+        "kind": "people"
+      },
+      "disposition": "answered",
+      "open": false,
+      "conversationId": "c_XNzM-r3hsd_MyBkOaNmm5RzM_qhE62XKp-PBiZVkDKB4zDtjG98ZQmgP3FI4YLM8WOFsupR1EE",
+      "routineId": "disk-alert",
+      "routineName": "Disk alert",
+      "steps": [
+        {
+          "how": "raised",
+          "at": "2026-11-28T10:00:00Z"
+        },
+        {
+          "how": "answered",
+          "at": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "background": []
+    },
+    {
+      "id": "ev-2f85cb99-b87",
+      "at": "2026-11-28T10:00:00Z",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentName": "Writer",
+      "source": {
+        "kind": "channel",
+        "name": "feishu"
+      },
+      "urgency": "normal",
+      "words": "Can you count this month's new subscribers?",
+      "replyTo": {
+        "kind": "chat",
+        "chat": "feishu:oc_news"
+      },
+      "disposition": "accepted",
+      "open": true,
+      "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2kjQjAuw0IWvpw",
+      "steps": [
+        {
+          "how": "accepted",
+          "at": "2026-11-28T10:00:00Z"
+        }
+      ],
+      "background": [
+        {
+          "forkId": "pw-contract",
+          "state": "pending"
+        }
+      ]
+    }
+  ]
+}

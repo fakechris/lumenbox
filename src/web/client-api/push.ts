@@ -58,7 +58,7 @@ function deviceOf(call: Call): string {
 }
 
 /** Which class a change wakes as (wake-rules.ts): ended work is a completion; what waits on the person, and a test, need them. */
-export const wakeClassOf = (line: Pick<ChangeLine, "type">): WakeClass => (line.type === "work" ? "completion" : "needs-you");
+export const wakeClassOf = (line: Pick<ChangeLine, "type">, item?: { urgent?: boolean }): WakeClass => (line.type === "work" ? "completion" : item?.urgent === true ? "urgent" : "needs-you");
 
 const pushOf = (deviceId: string, push: DevicePush) => ({
   deviceId, connId: push.connId, level: push.level,
@@ -129,22 +129,22 @@ export async function notificationOf(call: Call, seq: number) {
   const found = call.deps.world.changes.after(seq - 1);
   const line = found.reset ? undefined : found.lines.find(entry => entry.seq === seq);
   if (line === undefined || line.op !== "upsert") return undefined;
-  const at = apiTime(line.at), silent = silentFor(call, wakeClassOf(line));
+  const at = apiTime(line.at);
   if (line.type === "push-test") {
     // A device's own test, to that device only.
     if (call.caller!.credential.id !== line.id) return undefined;
-    return { seq, itemId: `test:${seq}`, kind: "test", title: tr("api.notification.test.title", call.locale), body: tr("api.notification.test.body", call.locale), at, ...silent };
+    return { seq, itemId: `test:${seq}`, kind: "test", title: tr("api.notification.test.title", call.locale), body: tr("api.notification.test.body", call.locale), at, ...silentFor(call, wakeClassOf(line)) };
   }
   if (line.type === "inbox") {
     // Only if it still waits on this person: a push for somebody else's item, or one already answered, says nothing. What may be
     // done about it and where it opens are the inbox item's own fields, from the one reckoning (inbox.ts), never worked out again.
     const item = (await inboxOf(call)).find(entry => entry.id === line.id);
     if (item === undefined) return undefined;
-    const { agentId, agentName, conversationId, workId } = item;
+    const { agentId, agentName, conversationId, workId } = item, urgent = item.urgent === true ? { urgent: true } : {};
     return {
       seq, itemId: item.id, kind: item.kind, title: item.title, body: item.detail, at, actions: item.actions, stepUpRequired: item.stepUpRequired,
       ...(agentId !== undefined ? { agentId } : {}), ...(agentName !== undefined ? { agentName } : {}),
-      ...(conversationId !== undefined ? { conversationId } : {}), ...(workId !== undefined ? { workId } : {}), ...silent,
+      ...(conversationId !== undefined ? { conversationId } : {}), ...(workId !== undefined ? { workId } : {}), ...urgent, ...silentFor(call, wakeClassOf(line, item)),
     };
   }
   if (line.type !== "work") return undefined;
@@ -154,7 +154,7 @@ export async function notificationOf(call: Call, seq: number) {
   const summary = lastReport(task)?.note?.trim();
   return {
     seq, itemId: task.id, kind: "work", title: task.title, body: summary !== undefined && summary !== "" ? summary.slice(0, 200) : tr(`api.notification.work.${task.status}`, call.locale),
-    at, work: { id: task.id, state: task.status }, ...silent,
+    at, work: { id: task.id, state: task.status }, ...silentFor(call, wakeClassOf(line)),
   };
 }
 
@@ -234,7 +234,9 @@ export function wakeDevices(options: {
       // Not this device's to be told of: nothing to send, and nothing to say about it.
       if (words === undefined) continue;
       kind = words.kind;
-      const hold = heldBack(wakeClassOf(line), target.push, now);
+      // One rule (wake-rules.ts): the class, then what holds it back — an urgent item nothing, an ordinary one its agent's spent allowance.
+      const spent = line.assigneeId !== undefined && deps.allowanceSpent?.(line.assigneeId) === true;
+      const hold = heldBack(wakeClassOf(line, "urgent" in words ? words : undefined), target.push, now, spent);
       if (hold !== undefined) held.push([target.credential.id, hold]);
       else chosen.push({ deviceId: target.credential.id, push: target.push });
     }

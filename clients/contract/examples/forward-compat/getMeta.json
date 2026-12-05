@@ -1,9 +1,9 @@
 {
-  "api": "1.12",
+  "api": "1.13",
   "server": "0.4.21",
   "build": {
     "version": "0.4.21",
-    "commit": "6a7fbc83",
+    "commit": "bde0dace",
     "fieldAddedLater": {
       "note": "A field this version of the document does not have."
     }
@@ -38,6 +38,9 @@
     "getPushDiagnostics",
     "testDevicePush",
     "listInbox",
+    "listEventLedger",
+    "getLedgerEvent",
+    "listRoutineRuns",
     "decideApproval",
     "answerInboxItem",
     "decideWork",

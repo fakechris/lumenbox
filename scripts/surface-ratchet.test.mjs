@@ -33,6 +33,8 @@ test("the readers see the real surface: a stable command with its flags, a confi
 test("a CLI flag, a config key or an MCP tool field taken away fails, naming it and the two ways out", () => {
   const cases = [
     ["cli/box down/--rm", surface({ cli: cliSurface(cliSource.replaceAll('"--rm"', '"--gone"')) })],
+    // A command the dispatch imports from its own module (`agentbox events`): its flags are read there.
+    ["cli/events/--agent", surface({ cli: cliSurface(cliSource, undefined, path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8").replaceAll('"--agent"', '"--who"')) })],
     ["config/boxImage", surface({ config: interfaceKeys(configSource.replace(/^ {2}boxImage\?: string;$/m, ""), "AgentboxConfig") })],
     ["mcp/tool/assign_task/agent", surface({ tools: [{ ...tool, inputSchema: { ...tool.inputSchema, properties: { brief: tool.inputSchema.properties.brief, scope: tool.inputSchema.properties.scope } } }] })],
   ];

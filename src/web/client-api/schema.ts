@@ -20,12 +20,14 @@ import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, t
 import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_OPERATION, NOTIFICATION_SCHEMAS } from "./schema-push.ts";
 
 export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH_LEVELS } from "./schema-push.ts";
+import { type Param, cursor, idParam, limit } from "./schema-types.ts";
+import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
 
 export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
-export type { ClientTokenKind, CredentialKind, Schema, Scope } from "./schema-types.ts";
+export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 12;
+export const API_REVISION = 13;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -316,6 +318,8 @@ export const SCHEMAS = {
     question: ref("InboxQuestion"),
     secret: ref("InboxSecret"),
     closeProposal: ref("InboxCloseProposal"),
+    urgent: flag("An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours and past the daily allowance."),
+    event: ref("LedgerEvent"),
   }, ["id", "kind", "title", "detail", "decision", "actions", "stepUpRequired"]),
   InboxApproval: object("An action waiting for consent (kind `approval`): answered at `POST /approvals/{id}`.", {
     id: text("The approval: what `POST /approvals/{id}` names."),
@@ -395,6 +399,7 @@ export const SCHEMAS = {
     running: flag("Whether the agent is in a turn in it now."),
     unreadSentIds: list(text("A `messageId`."), "What a person sent here that the agent has not read yet, oldest first: queued behind what it is doing, or held. Absent when there is none."),
     canWrite: flag("Whether the caller may send in it: a driver's credential with `chat:write`."),
+    routineId: text("The routine whose own conversation this is, where its runs happen: what `GET /routines/{id}/runs` names. Absent on any other."),
   }, ["id", "agentId", "agentName", "kind", "title", "running", "canWrite"]),
   ConversationPage: object("Conversations, most recently written first.", {
     items: list(ref("Conversation"), "The conversations on this page."),
@@ -420,6 +425,10 @@ export const SCHEMAS = {
     card: ref("MessageCard"),
     question: ref("MessageQuestion"),
     steps: list(text("A step, in the request's language."), "For `steps`: what the agent did, one line each."),
+    routineId: text([
+      "The routine this came from, in that routine's own conversation: its brief (`person` with `from` `routine`) and what the agent said in its runs.",
+      "Absent on what a person wrote. A routine's brief in another conversation says `from` `routine` alone.",
+    ].join(" ")),
   }, ["id", "conversationId", "kind"]),
   MessageCard: object("A card the agent drew (ShowUI). A later card with the same `surfaceId` replaces it. A client that does not draw A2UI shows `title` and opens the page.", {
     surfaceId: text("The card: what `POST …/card-actions` names."),
@@ -543,22 +552,13 @@ export const SCHEMAS = {
     endedAt: time("When."),
   }, ["id", "endedAt"]),
   ...DEVICE_PUSH_SCHEMAS,
+  ...LEDGER_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
-const limit = (description: string, fallback: number): Param => ({ name: "limit", description: `${description} 1 to 100; ${fallback} when absent.`, schema: { type: "integer", minimum: 1, maximum: 100 } });
-const cursor: Param = { name: "cursor", description: "`nextCursor` from the page before.", schema: { type: "string", maxLength: 512 } };
 const conversationParam: Param = { name: "id", description: "The conversation's id.", schema: { type: "string", maxLength: 400 } };
-const idParam = (what: string): Param => ({ name: "id", description: `The ${what}'s id.`, schema: { type: "string", maxLength: 200 } });
 
 // --- operations -------------------------------------------------------------------------------
-
-export interface Param {
-  name: string;
-  description: string;
-  schema: Schema;
-  required?: boolean;
-}
 
 export interface Operation {
   operationId: string;
@@ -760,6 +760,7 @@ export const OPERATIONS = [
       "Changes to it arrive in `/changes` and `/events` as type `inbox`.",
     ].join(" "),
   },
+  ...LEDGER_OPERATIONS,
   {
     operationId: "decideApproval", method: "POST", path: "/approvals/{id}", auth: "credential", scope: "work:decide", tier: "stable", response: "DecisionAck", requestBody: "ApprovalDecision",
     pathParams: [idParam("approval")], errors: ["api-not-found", "api-role-needed", "approval-always-refused", "step-up-required", "step-up-invalid", "inbox-answer-invalid"],

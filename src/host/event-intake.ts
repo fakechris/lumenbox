@@ -113,7 +113,7 @@ type Line = ({ e: "received" } & IntakeEvent) | ({ e: "step"; id: string } & Eve
   | { e: "caught-up"; key: string; at: string } | { e: "undelivered"; fold: Undelivered };
 
 /** What an undelivered urgent event is counted under: its routine. */
-const routineKey = (event: Pick<IntakeEvent, "routine" | "source">): string => event.routine?.slug ?? event.source;
+export const routineKey = (event: Pick<IntakeEvent, "routine" | "source">): string => event.routine?.slug ?? event.source;
 
 /** The newest events are kept whole and the oldest closed ones fall off; an open event is never dropped. */
 export const LEDGER_KIND: LedgerKind = "feed";
@@ -177,13 +177,7 @@ export class EventIntake {
   private lines = 0;
 
   constructor(private readonly deps: EventIntakeDeps) {
-    if (deps.path !== undefined && existsSync(deps.path)) {
-      for (const text of readFileSync(deps.path, "utf8").split("\n")) {
-        if (text.trim() === "") continue;
-        this.lines += 1;
-        try { this.apply(JSON.parse(text) as Line); } catch { /* a torn line: one step lost, the event stays */ }
-      }
-    }
+    if (deps.path !== undefined) this.lines = replay(deps.path, line => this.apply(line));
   }
 
   private now(): string { return (this.deps.now?.() ?? new Date()).toISOString(); }
@@ -437,15 +431,10 @@ export class EventIntake {
   private apply(line: Line): void {
     if (line.e === "caught-up") { this.undelivered.end(line.key); return; }
     if (line.e === "undelivered") { this.undelivered.restore(line.fold); return; }
-    if (line.e === "received") { const { e: _e, ...event } = line; this.events.set(event.id, { ...event, steps: [], forks: {}, open: true }); return; }
-    const event = this.events.get(line.id);
-    if (event === undefined) return;
-    if (line.e === "fork") { event.forks[line.fork] = line.state; return; }
-    const { e: _e, id: _id, ...step } = line;
-    event.steps.push(step);
-    if (step.closes === true) event.open = false;
-    if (step.how === "refused" && step.cause !== undefined && event.urgency === "urgent") {
-      this.undelivered.note(routineKey(event), { at: step.at, code: step.cause, reason: step.detail ?? "", ...(step.from !== undefined ? { from: step.from } : {}), ...(step.by !== undefined ? { by: step.by } : {}) });
+    const event = applyLine(this.events, line);
+    if (event === undefined || line.e !== "step") return;
+    if (line.how === "refused" && line.cause !== undefined && event.urgency === "urgent") {
+      this.undelivered.note(routineKey(event), { at: line.at, code: line.cause, reason: line.detail ?? "", ...(line.from !== undefined ? { from: line.from } : {}), ...(line.by !== undefined ? { by: line.by } : {}) });
     }
   }
 
@@ -483,6 +472,37 @@ export class EventIntake {
     renameSync(temp, this.deps.path!);
     this.lines = lines.length;
   }
+}
+
+/** An event's line onto the events it belongs to; the event it touched. */
+function applyLine(events: Map<string, EventRecord>, line: Exclude<Line, { e: "caught-up" | "undelivered" }>): EventRecord | undefined {
+  if (line.e === "received") { const { e: _e, ...event } = line, record = { ...event, steps: [], forks: {}, open: true }; events.set(event.id, record); return record; }
+  const event = events.get(line.id);
+  if (event === undefined) return undefined;
+  if (line.e === "fork") { event.forks[line.fork] = line.state; return event; }
+  const { e: _e, id: _id, ...step } = line;
+  event.steps.push(step);
+  if (step.closes === true) event.open = false;
+  return event;
+}
+
+/** Each line of a ledger file, in order; how many there were. A torn line costs one step, never the event. */
+function replay(path: string, apply: (line: Line) => void): number {
+  if (!existsSync(path)) return 0;
+  let lines = 0;
+  for (const text of readFileSync(path, "utf8").split("\n")) {
+    if (text.trim() === "") continue;
+    lines += 1;
+    try { apply(JSON.parse(text) as Line); } catch { /* a torn line: one step lost, the event stays */ }
+  }
+  return lines;
+}
+
+/** The ledger as its file holds it, by the rules the intake replays it with: for a reader with no running host (`agentbox events`). */
+export function readEventLedger(path: string): EventRecord[] {
+  const events = new Map<string, EventRecord>();
+  replay(path, line => { if (line.e !== "caught-up" && line.e !== "undelivered") applyLine(events, line); });
+  return [...events.values()];
 }
 
 /** A channel message through the intake when the host has one, and straight to its turn when it has none (a test, a host with no doors yet). */

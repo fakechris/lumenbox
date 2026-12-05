@@ -1,0 +1,31 @@
+{
+  "id": "ev-2f85cb99-b87",
+  "at": "2026-11-28T10:00:00Z",
+  "agentId": "00000000-0000-4000-8000-00000000002f",
+  "agentName": "Writer",
+  "source": {
+    "kind": "channel",
+    "name": "feishu"
+  },
+  "urgency": "normal",
+  "words": "Can you count this month's new subscribers?",
+  "replyTo": {
+    "kind": "chat",
+    "chat": "feishu:oc_news"
+  },
+  "disposition": "accepted",
+  "open": true,
+  "conversationId": "c_Lr4Z6IGMJEYcxVH6rXKXhYs2b7sVk4IOy2X--nOBR0nW2P-yMQFoYR2kjQjAuw0IWvpw",
+  "steps": [
+    {
+      "how": "accepted",
+      "at": "2026-11-28T10:00:00Z"
+    }
+  ],
+  "background": [
+    {
+      "forkId": "pw-contract",
+      "state": "pending"
+    }
+  ]
+}
