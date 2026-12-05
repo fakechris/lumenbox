@@ -416,7 +416,7 @@ export function attachOrgSkills(host: OrgSkillsHost, library: OrgSkills, log: (l
     ? { root: orgSkillsDir(host.registry.boxById(boxId)), required: library.required(), due: skill => setup.due(boxId, skill) }
     : undefined);
   host.boxConnected = () => { void sync.syncDue(); };
-  host.busNoted = event => { if (event.type === "turn_finished") setup.noteTurn(event); };
+  host.busNoted = event => { if (event.type === "turn_finished") void setup.noteTurn(event); };
   host.turnOpening = (agentId, inbound) => setup.noteInbound(agentId, inbound);
   // A required mark changes what is owed without changing what is placed: the boxes are looked at whole again.
   library.changed = () => { sync.forget(); void sync.syncDue(); };

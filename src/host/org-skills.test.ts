@@ -404,6 +404,9 @@ test("a required skill's install and sign-in run only after the box's person agr
     assert.equal(setupRan().length, before, "nothing of the new lines ran");
     await say("agree hello-tool");
     assert.equal(setup.forBox("b1")[0]!.state, "agreed");
+    // Installed already: only the sign-in is owed for the new lines, and it is said in a person's turn.
+    assert.match(await index(), /the person agreed; then offer the Hello sign-in/);
+    personTurn();
 
     // Every yes and no is on the ledger with who, which box, which version and digest; and a restarted host reads it.
     const ledger = readFileSync(join(home, ORG_SKILL_SETUP_LEDGER), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.kind === "consent");
@@ -417,6 +420,14 @@ test("a required skill's install and sign-in run only after the box's person agr
     await again.sync.syncDue();
     assert.equal(again.setup.forBox("b1")[0]!.state, "agreed", "a yes outlives the host");
     assert.equal((await box.exec(`cd '${ROOT}/hello-tool' && export LUMENBOX_WORK='${DOCKER_WORK}' && test -x "$LUMENBOX_WORK/.tools/bin/hello" && test -s "$LUMENBOX_WORK/.tools/hello/session"`)).exit_code, 0);
+    assert.doesNotMatch(await index(), /install it with/);
+    // A rebuild that loses the tool (INV-2744): the box connects again and is synced; its checks run though the agent was told before, and it is told again, once.
+    rmSync(join(dir, ".tools", "bin", "hello"));
+    box = counted(diskBox(dir));
+    await again.sync.syncDue();
+    assert.match(await index(), /the person agreed; install it with `[^`]*sh scripts\/install\.sh --again`/);
+    personTurn();
+    assert.doesNotMatch(await index(), /install it with/, "said once for this failure");
 
     // Engines read the box's own skills directory: the organisation's skill is linked into it, and listed once by the host.
     const link = join(dir, "skills", "hello-tool");
