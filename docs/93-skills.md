@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-04
+     updated: 2026-12-05
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -175,17 +175,27 @@ The image does not carry every tool an organisation uses. A skill that needs one
 five keys above: two shell lines for the tool (`install`, `installed`) and a name and two shell lines
 for the sign-in (`sign_in`, `sign_in_start`, `signed_in`). Each line is run in the skill's own
 directory with `LUMENBOX_WORK` exported as the box's work directory — `/home/box/work` on the
-image, the box's own on a host box — so one skill names a kept place on every kind of box.
+image, the box's own on a host box — and `LUMENBOX_TOOLS` as the tools directory in it
+(`<work>/.lumenbox/tools`, `toolsDir` in `src/host/box-paths.ts`), so one skill names a kept place
+on every kind of box.
 
 - **What survives an image update** is the work volume and `~/.config` (docs/12 §1; both are
   volumes in `src/box/docker.ts` and in the Kubernetes pod, `src/control/kube-box.ts`). A host box
-  has only its work directory. An install goes under `$LUMENBOX_WORK` (`$LUMENBOX_WORK/.tools/` by
-  convention), and so do the tool's credentials, or `~/.config`.
+  has only its work directory.
+- **Where a tool goes (INV-2745): one place for each part.** The program in
+  `$LUMENBOX_TOOLS/bin/<name>` (on PATH in the image, INV-2732; `npm -g` and `uv tool install` land
+  in the same directory). Its sign-in and settings in `$LUMENBOX_TOOLS/state/<slug>`, which is made
+  before each line runs, or in `~/.config` for a tool that follows XDG — never the `~/.<name>` a tool
+  picks by itself, which a rebuild loses even when the program survived. A wrapper `scripts/<name>`
+  in the skill sets the tool's config-directory variable to that state directory and `exec`s the
+  program; the skill's lines and its body run the wrapper. `installed:` checks the program and
+  `signed_in:` the state. The example is `src/host/fixtures/org-skill-hello`. An agent installing a
+  program for itself is told the same in the box section of its prompt.
 - **Checked at publish, not refused.** An install line, or the script it runs, that uses `sudo`, a
-  system package manager, a global npm or a pip install with no target, a system directory, or a
-  place in the home directory that is neither `work` nor `.config` is published with a warning the
-  Admin sees (`setupWarnings`, `src/host/org-skill-setup.ts`). A line of shell cannot be read for
-  certain, so it is never a refusal.
+  system package manager, a pip install with no target, a system directory, or a place in the home
+  directory that is neither `work` nor `.config` (a tool's state in `~/.<name>`) is published with a
+  warning the Admin sees (`setupWarnings`, `src/host/org-skill-setup.ts`). A line of shell cannot be
+  read for certain, so it is never a refusal.
 - **Nothing runs in a box until its person agrees** (decided 2026-11-28). A personal box holds its
   member's own sign-ins, and an Admin cannot enter it; a required skill whose lines ran there by
   themselves would be an Admin's code over everybody's credentials. So, per box and per skill, the
@@ -218,8 +228,21 @@ image, the box's own on a host box — so one skill names a kept place on every 
   and the links go when the skill is withdrawn. An engine reads it through the link and cannot
   write it: the modes are the target's. LumenBox's own loader lists directories, not links, so it
   meets each skill once, where it really is.
-- Only an organisation's required skills ask, and are offered, this way. A box's own skill may carry the same
-  keys; they document it, and nothing is run for it.
+- **Every skill in the box declares the same way** (INV-2746). A box's own skill — written here, brought by a
+  template, a hub package, or put there by a tool — carries the same keys and is checked the same way: when the
+  box connects (and on every sync of an organisation's box) and at the end of a turn that carried what is owed,
+  a timed run's included. It asks no consent: the box's person or their agent put it there, so the host runs
+  its check lines as they are. The install line is still the agent's to run, never the host's. Its owed lines
+  are under their own head in the index.
+- **Three states, three actions.** `installed:` failing is *not installed*: the agent runs the install line.
+  `signed_in:` failing is *not signed in*: only the person can; the agent starts the sign-in, gives them its link
+  or code, and stops. `signed_in:` exiting 77 (EX_NOPERM) is *not permitted*: signed in to an account without
+  the access the skill needs, which only an Admin of that service can grant. A timed run's index carries the
+  same lines; only a turn a person opened writes them down as told.
+- **Writing one.** A skill that needs an outside program declares `install:` + `installed:`; one that needs a
+  sign-in declares the three sign-in keys; the checks cover both the program and its saved state. The
+  skill-authoring starter and a teaching draft say so, and turn a `command -v X || install X` in a body into
+  the two keys.
 
 ## 3. Where skills come from
 

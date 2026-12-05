@@ -6,7 +6,7 @@ import { ResultChecks } from "./result-check-policy.ts";
 import { Claims } from "./claims.ts";
 import { PolicyGate } from "./policy.ts";
 import { planCards } from "./plan-cards.ts";
-import { orgSkillsDir } from "./box-paths.ts";
+import { orgSkillsDir, toolsDir } from "./box-paths.ts";
 import { OrgSkillSetup } from "./org-skill-setup.ts";
 import type { Skill } from "./skills.ts";
 /**
@@ -6666,8 +6666,8 @@ test("a member's first conversation in a box with a required organisation skill 
   const checks: string[] = [];
   let registryOf: AgentRegistry | undefined;
   const setup = new OrgSkillSetup(undefined, {
-    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes(".tools/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root }),
+    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes("$LUMENBOX_TOOLS/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
+    place: () => ({ work: "/home/box/work", root, tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: (agentId, conversation) => {
       const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
       return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
@@ -6691,7 +6691,7 @@ test("a member's first conversation in a box with a required organisation skill 
       await setup.noteInbound(agentId, inbound);
     },
     skills: () => [{ ...skill, ...(setup.due("box", skill) !== undefined ? { setupDue: setup.due("box", skill)! } : {}) }],
-    onBusEvent: event => { if (event.type === "turn_finished") setup.noteTurn(event); },
+    onBusEvent: event => { if (event.type === "turn_finished") void setup.noteTurn(event); },
     drive: async ({ registry, say }) => {
       registryOf = registry;
       await say("good morning — what can you do for me?");
@@ -6724,9 +6724,9 @@ test("a member's first conversation in a box with a required organisation skill 
     const bash = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     // The person's own "agree hello-tool": the checks run, and the same turn is told what is owed.
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
-    assert.match(systems[1]!, /the person agreed; install it with `/);
+    assert.match(systems[1]!, /the person agreed; not installed — install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
-    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' && sh scripts/install.sh`], "the install ran once, after the yes, as written");
+    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
     assert.ok(said.some(line => /enter the code HELLO-1234/.test(line)), "the sign-in's code was given to the person");
     assert.equal(said.some(line => /password/i.test(line)), false, "and nobody was asked for a password");
@@ -6734,6 +6734,83 @@ test("a member's first conversation in a box with a required organisation skill 
     assert.doesNotMatch(systems[2]!, /Set-up the organisation asks for/);
     assert.match(systems[2]!, /\*\*Hello tool\*\*/);
     assert.equal(said.filter(line => /HELLO-1234/.test(line)).length, 1, "offered once");
+  } finally {
+    result.cleanup();
+  }
+});
+
+test("a box rebuilt over its volume loses the tool its agent installed and was told of: the next sync's checks see it gone, and the next turn is told to install it again, once (INV-2744)", async () => {
+  const { execSync } = await import("node:child_process");
+  const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
+  const parsed = skillFrom("hello-tool", parseSkillFile(readFileSync(join(fixture, "SKILL.md"), "utf8")), ["scripts"], orgSkillsDir(undefined));
+  assert.ok("skill" in parsed);
+  const skill: Skill = { ...parsed.skill, origin: "organisation", required: true };
+  // The box's work volume is a directory here, and the host's check lines run in a real shell over it.
+  const volume = tempDir("agentbox-org-skill-rebuild-");
+  mkdirSync(join(volume, ".lumenbox", "org-skills", "hello-tool"), { recursive: true });
+  const binary = join(volume, ".lumenbox", "tools", "bin", "hello");
+  const inVolume = (command: string) => command.replaceAll("/home/box/work", volume);
+  let registryOf: AgentRegistry | undefined;
+  const setup = new OrgSkillSetup(join(volume, "org-skill-setup.jsonl"), {
+    client: () => ({ exec: async (command: string) => { try { execSync(inVolume(command), { stdio: "pipe", shell: "/bin/sh" }); return { exit_code: 0 }; } catch { return { exit_code: 1 }; } } }),
+    place: () => ({ work: "/home/box/work", root: orgSkillsDir(undefined), tools: toolsDir(undefined) }),
+    personOpened: (agentId, conversation) => {
+      const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
+      return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
+    },
+    boxOf: () => "box",
+    mayConsent: (_box, who) => who === "p-ann",
+    log: () => {},
+  });
+  const declared = [{ slug: "hello-tool", setup: skill.setup!, version: 1, publishedBy: "Chris" }];
+  await setup.check("box", declared);
+  let looked: Promise<void> = Promise.resolve();
+
+  const systems: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    principalId: "p-ann",
+    turnOpening: async (agentId, inbound) => { await setup.noteInbound(agentId, inbound); },
+    skills: () => [{ ...skill, ...(setup.due("box", skill) !== undefined ? { setupDue: setup.due("box", skill)! } : {}) }],
+    onBusEvent: event => { if (event.type === "turn_finished") looked = setup.noteTurn(event); },
+    drive: async ({ registry, say }) => {
+      registryOf = registry;
+      await say("agree hello-tool");
+      // The turn that was told ended: the host looked again, and saw the install pass.
+      await looked;
+      await say("what is on my plate today?");
+      // The image is updated and the box rebuilt over the same id and volume; what it had installed is gone. It connects, and is synced.
+      assert.ok(readdirSync(join(volume, ".lumenbox", "tools", "bin")).includes("hello"), "the agent's install landed in the volume");
+      rmSync(binary);
+      await setup.check("box", declared);
+      await say("what is on my plate now?");
+      await say("and tomorrow?");
+    },
+    // A model that runs an install when it is owed; the install puts the program in the volume.
+    script: ({ system, messages }) => {
+      const fresh = !JSON.stringify(messages.at(-1)?.content ?? "").includes("tool_result");
+      if (fresh) systems.push(system);
+      const owed = /install it with `([^`]+)`/.exec(system)?.[1];
+      if (owed !== undefined && fresh) return { call: "bash", input: { command: owed }, saying: "Installing the Hello tool." };
+      if (owed !== undefined) {
+        mkdirSync(join(volume, ".lumenbox", "tools", "bin"), { recursive: true });
+        writeFileSync(binary, "#!/bin/sh\necho hello\n");
+        chmodSync(binary, 0o755);
+        return { say: "The Hello tool is installed." };
+      }
+      return { say: "Two meetings and one report." };
+    },
+  });
+  try {
+    assert.equal(systems.length, 4);
+    assert.match(systems[0]!, /the person agreed; not installed — install it with `/, "told after the yes");
+    assert.doesNotMatch(systems[1]!, /install it with/, "installed and told: not said again");
+    assert.match(systems[2]!, /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
+    assert.doesNotMatch(systems[3]!, /install it with/, "once per failure");
+    const installs = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
+    assert.equal(installs.length, 2, "the agent installed it again after the rebuild");
   } finally {
     result.cleanup();
   }

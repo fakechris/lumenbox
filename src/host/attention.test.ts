@@ -259,3 +259,39 @@ test("a routine the host paused says what ends it by its cause, and its skipped 
   const waits = attentionFor({ principalId: "", identities: [], all: true, tasks: board.list(), questions: [], nameOf: id => (id === "ada" ? "Ada" : id), agentIds: new Set(["ada"]), personIds: new Set(["chris"]) }).mine.filter(item => item.holds !== undefined);
   assert.deepEqual(waits.map(item => [item.kind, item.ref, item.title, item.holds, item.agentId]), [["exception", holding.id, "Host work: w1", { conversation: "ops", reason: "execution interrupted" }, "ada"]]);
 });
+
+test("every item says where a press lands: the message it is about, else the place that resolves it (INV-2739)", async () => {
+  const { listedItem } = await import("./attention.ts");
+  const moved = (over: Partial<Task>, run?: string) => task({ assigneeId: "bot", conversation: "c-1", history: [{ at: "t", by: "bot", status: over.status ?? "doing", ...(run !== undefined ? { run } : {}) }], ...over });
+  const { mine } = attentionFor({
+    principalId: "", identities: [], all: true, nameOf, now: new Date(T0),
+    questions: [question({ turnId: "turn-ask" })],
+    tasks: [
+      moved({ id: "t-review", status: "review", reviewerId: "p-chris", sourceMessageId: "m-open" }, "turn-delivered"),
+      moved({ id: "t-asks", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "Please do: sign in\nWhy you: the code goes to your phone", run: "turn-asked" }] }),
+      moved({ id: "t-close", closeProposal: { by: "bot", at: "t", reason: "done elsewhere", decideBy: "2026-09-16T09:00:00Z" }, sourceMessageId: "m-close" }),
+    ],
+    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — ls", requestedAt: "2026-11-04T02:36:16.275Z", returnTo: { conversation: "c-2" } }],
+    outbox: [{ id: "d-1", agentId: "a2", agentName: "Vic", conversation: "c-3", kind: "email", target: "x@example.com", body: "hi", why: "asked", approvalId: "ap-9", createdAt: "t", status: "waiting" }] as never,
+    paused: [{ fromId: "a1", fromName: "Ada", toName: "Bob", hops: 4, at: "t" }],
+    routinesHeld: [{ slug: "nightly", name: "Nightly", at: "2026-12-03T04:00:00.000Z", by: "host", code: "consecutive_failures", reason: "failed 3 times" }],
+    urgentEvents: [{ id: "x-urgent", reason: "Disk at 97%", attempt: 1 }],
+    exceptionsHanded: [{ id: "x-handed", kind: "routine", subject: "nightly", reason: "429", attempt: 3 }],
+    undeliverable: [{ id: "r1", chatKey: "feishu:oc_9", purpose: "a notice", attempts: 3 }],
+  });
+  const where = Object.fromEntries(mine.map(item => [item.ref, item.at ?? item.place]));
+  assert.deepEqual(where, {
+    "feishu-oc_x": { agentId: "a1", conversation: "feishu-oc_x", question: "q1" }, // AskUser: its call, as before
+    "t-review": { agentId: "bot", conversation: "c-1", turn: "turn-delivered" }, // a result: the turn that delivered it
+    "t-asks": { agentId: "bot", conversation: "c-1", turn: "turn-asked" }, // a request: the turn that wrote it
+    "t-close": { agentId: "bot", conversation: "c-1", message: "m-close" }, // no move of the member's on record: the message that opened it
+    "ap-1": { agentId: "a2", conversation: "c-2" }, "d-1": { agentId: "a2", conversation: "c-3" }, a1: { agentId: "a1", conversation: "main" },
+    nightly: { view: "auto", routine: "nightly" }, "x-urgent": { view: "system" }, "x-handed": { view: "system" }, "feishu:oc_9": { view: "settings", pane: "doors" },
+  });
+  // The items the page adds beside these go to their places too, never a row pressed for nothing.
+  const added = [listedItem.boxUpdate({ expectedRef: "b" }), ...listedItem.spendLimits([{ agentId: "a1", day: "d" }], nameOf), listedItem.providerResting({ account: "k", label: "K", until: 0 }),
+    listedItem.boundaryProbe({ agentId: "a1", agentName: "Ada", count: 1, detail: "x" }), listedItem.teamMemory("a1", "Ada", "x"),
+    listedItem.verification({ id: "v1", agentName: "Ada", taskId: "t1", title: "x" }, { passed: 1, failed: 0, unchecked: 0 }), listedItem.orgKnowledge("o1", "x", { kind: "review-due" })];
+  assert.deepEqual(added.map(item => item.place), [{ view: "settings", pane: "boxes" }, { view: "chat", agentId: "a1" }, { view: "settings", pane: "model" },
+    { view: "chat", agentId: "a1" }, { view: "settings", pane: "team" }, { view: "report", id: "v1" }, { view: "settings", pane: "memory" }]);
+});

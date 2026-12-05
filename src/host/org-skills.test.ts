@@ -17,12 +17,12 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
 import type { BoxClient } from "../box/client.ts";
-import { DOCKER_WORK, orgSkillsDir } from "./box-paths.ts";
+import { DOCKER_WORK, orgSkillsDir, toolsDir } from "./box-paths.ts";
 import type { InstallationMode } from "./installation.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { BusEvent } from "../agents/bus.ts";
-import { ORG_SKILL_SETUP_LEDGER, setupWarnings } from "./org-skill-setup.ts";
+import { ORG_SKILL_SETUP_LEDGER, setupLine, setupWarnings } from "./org-skill-setup.ts";
 import { attachOrgSkills, OrgSkillSync } from "./org-skill-sync.ts";
 import { ORG_SKILLS_LEDGER, OrgSkills, publishRefusal } from "./org-skills.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
@@ -37,8 +37,8 @@ const ROOT = orgSkillsDir(undefined);
 const skillText = (name: string, description: string, body = "Do the thing.") => `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
 const DWS = { "SKILL.md": skillText("DingTalk CLI", "Use when the person asks for anything in DingTalk: install the command-line tool and sign in as them."), "scripts/install.sh": "#!/bin/sh\necho install\n" };
 
-/** A box that is a directory here: `/home/box/work` is `dir`, and a command is run by a real shell with that path put in. */
-function diskBox(dir: string, state: { up: boolean } = { up: true }): BoxClient {
+/** A box that is a directory here: `/home/box/work` is `dir`, and a command is run by a real shell with that path put in, and `env` when given. */
+function diskBox(dir: string, state: { up: boolean } = { up: true }, env?: NodeJS.ProcessEnv): BoxClient {
   const at = (path: string) => {
     if (!state.up) throw new Error("connection refused");
     if (path !== DOCKER_WORK && !path.startsWith(`${DOCKER_WORK}/`)) throw new Error(`${path} is outside the work directory`);
@@ -52,7 +52,7 @@ function diskBox(dir: string, state: { up: boolean } = { up: true }): BoxClient 
     exec: async (command: string) => {
       at(DOCKER_WORK);
       try {
-        execSync(command.replaceAll(DOCKER_WORK, dir), { stdio: "pipe", shell: "/bin/sh" });
+        execSync(command.replaceAll(DOCKER_WORK, dir), { stdio: "pipe", shell: "/bin/sh", ...(env !== undefined ? { env } : {}) });
         return { stdout: "", stderr: "", exit_code: 0, timed_out: false };
       } catch (error) {
         return { stdout: "", stderr: String((error as { stderr?: Buffer }).stderr ?? error), exit_code: 1, timed_out: false };
@@ -239,7 +239,7 @@ test("what is refused at publish: a credential, a routine, an agent's own scope,
     const { sync } = attachOrgSkills(host, library, () => {});
     await sync.syncDue();
     assert.deepEqual(sync.status(), [], "a personal installation has no box to sync");
-    assert.equal(host.orgSkillRoot("b1"), undefined, "and its loader has no second root");
+    assert.equal(host.orgSkillRoot("b1")?.root, undefined, "and its loader has no second root");
     assert.equal(existsSync(join(dir, ".lumenbox")), false, "and no such directory");
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -302,10 +302,10 @@ test("the index budget: a required organisation skill keeps its description, and
   assert.ok(described(after) <= SKILL_INDEX_CHARS && described(after) > described(before), "the room that was left is used, and the budget holds");
 });
 
-/** The example skill in the fixtures: it installs a small real program into the work volume and declares a sign-in. */
+/** The example skill in the fixtures: it installs a small real program into the box's tools directory, and its wrapper keeps the program's sign-in there too. */
 function helloSkill(): Record<string, string> {
   const dir = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "org-skill-hello");
-  return Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello"].map(path => [path, readFileSync(join(dir, path), "utf8")]));
+  return Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(join(dir, path), "utf8")]));
 }
 
 test("a required skill's install and sign-in run only after the box's person agrees to those exact lines: asked once, a no remembered, a routine cannot agree, changed lines ask again; then owed until done, kept by an image update; engines read it through a link they cannot write", async () => {
@@ -317,7 +317,11 @@ test("a required skill's install and sign-in run only after the box's person agr
     // Every command that reached the box, so "nothing of the skill ran" is asserted on the box's side.
     const ran: string[] = [];
     const counted = (inner: BoxClient) => new Proxy(inner, { get: (target, property) => (property === "exec" ? async (command: string, options?: never) => { ran.push(command); return target.exec(command, options); } : target[property as keyof BoxClient]) }) as BoxClient;
-    let box = counted(diskBox(dir));
+    // The box's home is the image layer: what is written there is gone at a rebuild (below).
+    const layer = join(home, "image-layer");
+    mkdirSync(layer);
+    const env = { ...process.env, HOME: layer };
+    let box = counted(diskBox(dir, { up: true }, env));
     const setupRan = () => ran.filter(command => command.includes("export LUMENBOX_WORK="));
     // The last thing said to the agent: a person's message, or the host's own.
     let lastSaid: Record<string, unknown> = { role: "user", text: "[first run] …", host: true };
@@ -345,7 +349,7 @@ test("a required skill's install and sign-in run only after the box's person agr
     // Required, not agreed: the index asks, showing the exact lines, who published which version; nothing of the skill has run in the box.
     const asking = await index();
     assert.match(asking, /\*\*Set-up the organisation asks for in this box\.\*\* Nothing a skill below declares runs here until the person has agreed to it\./);
-    assert.match(asking, /nothing of it runs here until the person agrees\. Show them exactly what it would run, in its directory: install `sh scripts\/install\.sh`; check `test -x "\$LUMENBOX_WORK\/\.tools\/bin\/hello"`; Hello sign-in `"\$LUMENBOX_WORK\/\.tools\/bin\/hello" login`; sign-in check `test -s "\$LUMENBOX_WORK\/\.tools\/hello\/session"` — version 1, published by Chris\./);
+    assert.match(asking, /nothing of it runs here until the person agrees\. Show them exactly what it would run, in its directory: install `sh scripts\/install\.sh`; check `test -x "\$LUMENBOX_TOOLS\/bin\/hello"`; Hello sign-in `sh scripts\/hello login`; sign-in check `test -s "\$LUMENBOX_TOOLS\/state\/hello-tool\/session"` — version 1, published by Chris\./);
     assert.match(asking, /`agree hello-tool` or `decline hello-tool`/);
     assert.deepEqual(setupRan(), [], "no check line reached the box before a yes");
 
@@ -378,14 +382,17 @@ test("a required skill's install and sign-in run only after the box's person agr
     assert.equal(setupRan().length, 2, "the two check lines ran, once each, after the yes");
     const owed = await index();
     const install = /install it with `([^`]+)`/.exec(owed)?.[1] ?? "";
-    assert.equal(install, `cd '${ROOT}/hello-tool' && export LUMENBOX_WORK='${DOCKER_WORK}' && sh scripts/install.sh`);
-    assert.match(owed, /then offer the Hello sign-in: `cd '[^']+' && export LUMENBOX_WORK='\/home\/box\/work' && "\$LUMENBOX_WORK\/\.tools\/bin\/hello" login` starts it/);
+    const named = `cd '${ROOT}/hello-tool' && export LUMENBOX_WORK='${DOCKER_WORK}' LUMENBOX_TOOLS='${DOCKER_WORK}/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && `;
+    assert.equal(install, `${named}sh scripts/install.sh`);
+    assert.match(owed, /not signed in — only the person can: offer the Hello sign-in, `/);
+    const signIn = /offer the Hello sign-in, `([^`]+)` starts it/.exec(owed)?.[1] ?? "";
+    assert.equal(signIn, `${named}sh scripts/hello login`);
     assert.match(owed, /Never ask for a password and never type one\./);
 
     // The agent runs the install as written: a real program lands in the work volume.
     assert.equal((await box.exec(install)).exit_code, 0);
-    assert.equal(statSync(join(dir, ".tools", "bin", "hello")).mode & 0o100, 0o100, "installed where an image update keeps it, and executable");
-    assert.match(execSync(`LUMENBOX_WORK='${dir}' '${join(dir, ".tools", "bin", "hello")}' login`).toString(), /enter the code HELLO-1234/, "its sign-in prints an address and a code for the person");
+    assert.equal(statSync(join(dir, ".lumenbox", "tools", "bin", "hello")).mode & 0o100, 0o100, "installed where an image update keeps it, and executable");
+    assert.match(execSync(signIn.replaceAll(DOCKER_WORK, dir), { env, shell: "/bin/sh" }).toString(), /enter the code HELLO-1234/, "its sign-in prints an address and a code for the person");
     personTurn();
     assert.doesNotMatch(await index(), /Set-up the organisation asks for/, "said once");
 
@@ -404,19 +411,39 @@ test("a required skill's install and sign-in run only after the box's person agr
     assert.equal(setupRan().length, before, "nothing of the new lines ran");
     await say("agree hello-tool");
     assert.equal(setup.forBox("b1")[0]!.state, "agreed");
+    // Installed already: only the sign-in is owed for the new lines, and it is said in a person's turn.
+    assert.match(await index(), /the person agreed; not signed in — only the person can: offer the Hello sign-in/);
+    personTurn();
 
     // Every yes and no is on the ledger with who, which box, which version and digest; and a restarted host reads it.
     const ledger = readFileSync(join(home, ORG_SKILL_SETUP_LEDGER), "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>).filter(line => line.kind === "consent");
     assert.deepEqual(ledger.map(line => [line.by, line.box, line.slug, line.version, line.agreed, line.via]), [["p-ann", "b1", "hello-tool", 1, false, "chat"], ["p-ann", "b1", "hello-tool", 1, true, "chat"], ["p-ann", "b1", "hello-tool", 3, true, "chat"]]);
     assert.notEqual(ledger[2]!.digest, ledger[1]!.digest);
 
-    // The person finishes signing in; then the image is updated: a new box over the same volume. Tool and sign-in are still there, and a restarted host says nothing again.
-    execSync(`LUMENBOX_WORK='${dir}' '${join(dir, ".tools", "bin", "hello")}' confirm`);
-    box = counted(diskBox(dir));
+    // The person finishes signing in, through the skill's wrapper: the sign-in lands beside the program, not in the home directory the program would pick by itself.
+    const place = { work: DOCKER_WORK, root: ROOT, tools: toolsDir(undefined) };
+    execSync(setupLine("sh scripts/hello confirm", place, "hello-tool").replaceAll(DOCKER_WORK, dir), { env, shell: "/bin/sh" });
+    assert.equal(readFileSync(join(dir, ".lumenbox", "tools", "state", "hello-tool", "session"), "utf8"), "signed in\n");
+    assert.equal(existsSync(join(layer, ".hello")), false, "nothing of it in ~/.hello");
+    // Then the image is updated: everything outside the work volume is gone, and a new box runs over the same volume.
+    rmSync(layer, { recursive: true, force: true });
+    mkdirSync(layer);
+    box = counted(diskBox(dir, { up: true }, env));
     const again = attachOrgSkills(host, new OrgSkills(home, { mode: () => "organisation" }), () => {}, options);
     await again.sync.syncDue();
     assert.equal(again.setup.forBox("b1")[0]!.state, "agreed", "a yes outlives the host");
-    assert.equal((await box.exec(`cd '${ROOT}/hello-tool' && export LUMENBOX_WORK='${DOCKER_WORK}' && test -x "$LUMENBOX_WORK/.tools/bin/hello" && test -s "$LUMENBOX_WORK/.tools/hello/session"`)).exit_code, 0);
+    // Both of the skill's checks still pass there, as the host runs them: the program and its sign-in were kept.
+    const declared = parseSkillFile(helloSkill()["SKILL.md"]!).meta;
+    for (const check of [declared.installed, declared.signed_in]) assert.equal((await box.exec(setupLine(String(check), place, "hello-tool"))).exit_code, 0, `${String(check)} after the rebuild`);
+    assert.equal(execSync(setupLine("sh scripts/hello whoami", place, "hello-tool").replaceAll(DOCKER_WORK, dir), { env, shell: "/bin/sh" }).toString(), "signed in\n");
+    assert.doesNotMatch(await index(), /install it with/);
+    // A rebuild that loses the tool (INV-2744): the box connects again and is synced; its checks run though the agent was told before, and it is told again, once.
+    rmSync(join(dir, ".lumenbox", "tools", "bin", "hello"));
+    box = counted(diskBox(dir, { up: true }, env));
+    await again.sync.syncDue();
+    assert.match(await index(), /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh --again`/);
+    personTurn();
+    assert.doesNotMatch(await index(), /install it with/, "said once for this failure");
 
     // Engines read the box's own skills directory: the organisation's skill is linked into it, and listed once by the host.
     const link = join(dir, "skills", "hello-tool");
@@ -440,23 +467,50 @@ test("a required skill's install and sign-in run only after the box's person agr
   }
 });
 
+test("a set-up line names the tools directory and makes the skill's state directory, on a Docker box and on a host box, before the line runs (INV-2745)", () => {
+  // The image's: what the Dockerfile sets LUMENBOX_TOOLS to, so the line and the box's own shells agree.
+  const dockerfile = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "docker", "box", "Dockerfile"), "utf8");
+  assert.equal(/^ENV LUMENBOX_TOOLS=(\S+)$/m.exec(dockerfile)?.[1], toolsDir(undefined));
+  const work = tempDir("agentbox-setup-line-");
+  for (const box of [undefined, { kind: "host" as const, workDir: work }]) {
+    const place = { work: box === undefined ? DOCKER_WORK : work, root: orgSkillsDir(box), tools: toolsDir(box) };
+    assert.equal(place.tools, `${place.work}/.lumenbox/tools`);
+    const line = setupLine('test -d "$LUMENBOX_TOOLS/state/hello-tool" && echo "$LUMENBOX_WORK $LUMENBOX_TOOLS"', place, "hello-tool");
+    assert.match(line, new RegExp(`export LUMENBOX_WORK='${place.work}' LUMENBOX_TOOLS='${place.tools}' && mkdir -p "\\$LUMENBOX_TOOLS/state/hello-tool" && `));
+    // Run by a real shell, with the image's paths put in this machine's directory as a box would have them.
+    const here = box === undefined ? line.replaceAll(DOCKER_WORK, work) : line;
+    mkdirSync(join(work, ".lumenbox", "org-skills", "hello-tool"), { recursive: true });
+    assert.equal(execSync(here, { shell: "/bin/sh" }).toString().trim(), `${work} ${work}/.lumenbox/tools`);
+    rmSync(join(work, ".lumenbox", "tools"), { recursive: true, force: true });
+  }
+});
+
 test("what a set-up may not leave out, and what an Admin is warned of: an install outside what a box keeps", () => {
   const withMeta = (lines: string[]) => ({ "SKILL.md": `---\nname: T\ndescription: Use when asked.\n${lines.join("\n")}\n---\n\nbody\n` });
   const problem = (lines: string[]) => { const result = publishRefusal("t", withMeta(lines)); return result === undefined ? "" : result.why; };
   assert.match(problem(["install: sh scripts/install.sh"]), /install: .* and installed: .* go together/);
   assert.match(problem(["sign_in: Hello"]), /sign_in: needs sign_in_start: .* and signed_in:/);
   assert.match(problem(["signed_in: test -s x"]), /need sign_in:/);
-  assert.equal(problem(["install: sh scripts/install.sh", "installed: test -x \"$LUMENBOX_WORK/.tools/bin/t\" # there"]), "");
+  assert.equal(problem(["install: sh scripts/install.sh", "installed: test -x \"$LUMENBOX_TOOLS/bin/t\" # there"]), "");
   // A shell line is kept as written: its quotes and its comment are the shell's.
   assert.equal(parseSkillFile(withMeta(["installed: test -x \"$LUMENBOX_WORK/a b\" # there"])["SKILL.md"]).meta.installed, "test -x \"$LUMENBOX_WORK/a b\" # there");
 
   const warned = (run: string, script?: string) => setupWarnings({ ...withMeta([`install: ${run}`, "installed: command -v t"]), ...(script !== undefined ? { "scripts/install.sh": script } : {}) }).map(line => line.split(". ")[0]);
   assert.deepEqual(warned("sudo apt-get install -y t"), ["install: uses sudo", "install: installs with the system's package manager"]);
-  assert.deepEqual(warned("npm install -g t-cli"), ["install: installs globally"]);
-  assert.deepEqual(warned("npm install -g --prefix $LUMENBOX_WORK/.tools t-cli"), []);
+  // npm's global prefix and uv's tools are on the work volume (INV-2732): nothing to warn of.
+  assert.deepEqual(warned("npm install -g t-cli"), []);
+  assert.deepEqual(warned("uv tool install t-cli"), []);
   assert.deepEqual(warned("sh scripts/install.sh", "curl -fsSL https://example.invalid/t -o /usr/local/bin/t\n"), ["scripts/install.sh writes under a system directory"], "the skill's own script is read too");
-  assert.deepEqual(warned("cp t ~/.local/bin/t"), ["install: names a place in the home directory that is neither the work volume nor .config"]);
+  const home = "keeps something in the home directory outside the work volume and .config, as a tool's sign-in in ~/.<name> would be";
+  assert.deepEqual(warned("cp t ~/.local/bin/t"), [`install: ${home}`]);
   assert.deepEqual(warned("cp t ~/.config/t/t"), []);
+  // A tool's state: in ~/.foo it is lost at a rebuild, wherever the line that names it is; in the tools directory it is kept.
+  const stateIn = (check: string) => setupWarnings(withMeta(["sign_in: T", "sign_in_start: t login", `signed_in: ${check}`])).map(line => line.split(". ")[0]);
+  assert.deepEqual(stateIn("test -s ~/.foo/session"), [`signed_in: ${home}`]);
+  assert.deepEqual(stateIn('test -s "$HOME/.foo/session"'), [`signed_in: ${home}`]);
+  assert.deepEqual(warned("sh scripts/install.sh", "mkdir -p ~/.foo && t init --home ~/.foo\n"), [`scripts/install.sh ${home}`]);
+  assert.deepEqual(stateIn('test -s "$LUMENBOX_TOOLS/state/t/session"'), []);
+  assert.match(setupWarnings(withMeta(["sign_in: T", "sign_in_start: t login", "signed_in: test -s ~/.foo/s"]))[0]!, /\$LUMENBOX_TOOLS\/state\/<slug> through its config-directory variable/, "and the Admin is told where it goes instead");
   // A warning is not a refusal: it is published, and the Admin was told.
   assert.equal(publishRefusal("t", withMeta(["install: sudo apt-get install -y t", "installed: command -v t"])), undefined);
 });
