@@ -1450,6 +1450,10 @@ export const STEPS = [
       };
       c.page.on("response", onResponse);
       await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
+      // The first press says what becomes of what the run found and of what it was sent for (INV-2741); the second stops it.
+      const stopWords = c.page.locator(`.fork-pane [data-fork-stop-words="${c.workerId}"]`);
+      c.workerStopWords = await stopWords.waitFor({ state: "visible", timeout: 5000 }).then(() => stopWords.innerText(), () => "");
+      await c.page.locator(`.fork-pane [data-fork-stop-confirm="${c.workerId}"]`).click();
       await waitUntil("worker cancelled after Stop", async () => c.page.evaluate(id =>
         (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
       c.page.off("response", onResponse);
@@ -1477,6 +1481,7 @@ export const STEPS = [
       ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
       ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
       ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the inspector redrew"),
+      ...want(inc(c.workerStopWords, c.t("ui.next.stopWork.fork.findings", { agent: "Ada" })) && inc(c.workerStopWords, c.t("ui.next.stopWork.fork.final")), `Stop did not first say what becomes of the run's findings and that it cannot be resumed: "${c.workerStopWords}"`),
       ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
       ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
       ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop rerendered the inspector"),
@@ -1519,7 +1524,9 @@ export const STEPS = [
       await row.locator("button.open").click();
       await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
       c.heldPanel = await c.page.locator("#panel-inner h3").innerText();
-      c.heldStop = await c.page.locator("#panel-inner .foot button.act-danger").innerText();
+      // Stop is in the work's "…" menu, not a red button at the foot (INV-2741).
+      c.heldStop = await c.page.locator("#panel-inner .foot .split-act .split-menu button").first().textContent();
+      c.heldRedStop = await c.page.locator("#panel-inner .foot button.act-danger").count();
       await c.open();
     },
     expect: async c => [
@@ -1530,24 +1537,27 @@ export const STEPS = [
       ...want(c.heldInDefault === 0, "All work lists the host's own record beside what people asked for"),
       ...want(inc(c.heldHint, c.t("ui.next.work.systemHint")), `the list does not say what System work is: "${c.heldHint}"`),
       ...want(c.heldPanel === c.meta.hostWork.title, `its row did not open its panel: "${c.heldPanel}"`),
-      ...want(c.heldStop === c.t("ui.next.act.stop"), `the panel offers no "${c.t("ui.next.act.stop")}": "${c.heldStop}"`),
+      ...want(c.heldStop === c.t("ui.next.stopWork.item") && c.heldRedStop === 0, `the panel's "…" menu offers no "${c.t("ui.next.stopWork.item")}", or Stop is still a red button: "${c.heldStop}", ${c.heldRedStop}`),
     ],
     needs: 1,
   },
   {
-    name: "stopped from its panel in two steps: the record has ended, its conversation is no longer held, and it has left System work, Needs you and its agent's page",
+    // INV-2741: Stop moved into the "…" menu and says what it cuts off; with nothing running or waiting it stops at once.
+    name: "stopped from its panel's \"…\" menu: nothing was running or waiting, so it stops at once and says what ended; the record has ended, its conversation is no longer held, and it has left System work, Needs you and its agent's page",
     when: c => c.meta.hostWork !== undefined,
     act: async c => {
       const held = c.meta.hostWork, foot = c.page.locator("#panel-inner .foot");
       await c.page.locator('[data-nav="work"]').click();
       await c.page.locator("#work-system").click();
       await c.page.locator("#view .row", { hasText: held.title }).locator("button.open").click();
-      await foot.locator("button.act-danger").click();
-      const confirm = foot.locator("button.act-danger", { hasText: c.t("ui.next.act.stopConfirm") });
-      await confirm.waitFor({ state: "visible", timeout: 10000 });
-      c.heldAfterFirst = (await c.get(`/api/tasks/item?task=${held.id}`)).task?.status; // the first press only says what stops
-      c.heldNote = await foot.innerText();
-      await confirm.click();
+      await foot.locator(".split-act > button").click();
+      await foot.locator(".split-menu button", { hasText: c.t("ui.next.stopWork.item") }).click();
+      // Nothing of it runs or waits: no confirmation, and the page says what ended. A confirmation here would be a list of
+      // what it cuts off, read as it stands, and pressed so the rest of the step still runs.
+      const said = c.page.locator("#toast", { hasText: held.title });
+      c.heldAsked = await foot.locator("[data-stop-work]").waitFor({ state: "visible", timeout: 1500 }).then(() => foot.locator("[data-stop-work]").innerText(), () => "");
+      if (c.heldAsked) await foot.locator("[data-stop-work] button.act-danger").click();
+      c.heldSaid = await said.waitFor({ state: "visible", timeout: 10000 }).then(() => said.innerText(), () => "");
       const ended = async () => ["dropped", "done"].includes((await c.get(`/api/tasks/item?task=${held.id}`)).task?.status);
       await until(c.page, ended, 15000, 200);
       c.heldEnded = (await c.get(`/api/tasks/item?task=${held.id}`)).task;
@@ -1561,7 +1571,7 @@ export const STEPS = [
       c.heldLineLeft = await c.page.locator(".thread .pin[data-holds]").count();
     },
     expect: async c => [
-      ...want(c.heldAfterFirst !== "dropped" && inc(c.heldNote, c.t("ui.next.panel.stopNote")), `the first press did not stop short and say what stopping means: ${c.heldAfterFirst}, "${c.heldNote}"`),
+      ...want(c.heldAsked === "" && inc(c.heldSaid, c.t("ui.next.stopWork.endedNothing", { title: c.meta.hostWork.title })), `with nothing running or waiting it did not stop at once and say what ended: asked "${c.heldAsked}", said "${c.heldSaid}"`),
       ...want(c.heldEnded?.status === "dropped", `the record did not end: ${JSON.stringify({ status: c.heldEnded?.status, work: c.heldEnded?.work })}`),
       ...want(c.heldAfter?.status !== "waiting", `its conversation is still held: ${JSON.stringify(c.heldAfter)}`),
       ...want(c.heldListed === 0 && inc(c.heldEmpty, c.t("ui.next.work.systemEmpty")), `System work still lists what was stopped: "${c.heldEmpty.slice(0, 200)}"`),

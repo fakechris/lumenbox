@@ -2961,30 +2961,36 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   // A status picker (open, doing, blocked, review, done, dropped) was the panel's way to decide, and nobody knew why they would use it.
   const changes: Record<string, unknown>[] = [];
   let admin = true;
+  const tk = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const roles = { canOperateInstallation: () => admin, canDriveAgents: () => true, settings: { me: { role: "driver", identity: "web:me" } } };
   const stopBlock = pageFunction("stopBlock", {
-    el: fakeEl, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), agentName: () => "Mia", encodeURIComponent, Date, canOperateInstallation: () => admin,
-    updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf, getJson: () => new Promise(() => {}), postJson: () => Promise.resolve({}),
+    el: fakeEl, t: tk, agentName: () => "Mia", encodeURIComponent, Date, ...roles,
+    updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
+    // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
+    mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"),
   }) as (task: unknown) => Fake;
-  const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main" });
+  const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me" });
   const acts = foot.kids.find(kid => kid.cls === "acts")!;
-  assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["ui.next.act.stop", "act-danger"]]);
+  assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["…", "split-act"]], "stop is not a button of its own");
   assert.equal(foot.kids.find(kid => kid.cls === "why")!.text, "ui.next.panel.footHint(Mia)", "and one line says what each leads to");
   acts.kids[0]!.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ status: "done" }], "the person's word that it is finished");
-  const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
-  assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "ui.next.act.stop"], "put off is offered once, by the request above");
+  const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", requester: "web:me", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
+  assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "…"], "put off is offered once, by the request above");
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
   // INV-2679: only an admin can stop a record the host opened for itself; the server refuses anyone else.
   const hostWork = { id: "t5", status: "blocked", assigneeId: "mia", requester: "host", ask: { kind: "do" } };
   const actsOf = (node: Fake) => node.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text);
-  assert.ok(actsOf(stopBlock(hostWork)).includes("ui.next.act.stop"), "an admin is offered the stop");
+  assert.ok(actsOf(stopBlock(hostWork)).includes("…"), "an admin is offered the stop");
   admin = false;
   const member = stopBlock(hostWork);
-  assert.ok(!actsOf(member).includes("ui.next.act.stop"), "a person who is not an admin is not offered a stop the server refuses");
+  assert.ok(!actsOf(member).includes("…"), "a person who is not an admin is not offered a stop the server refuses");
   assert.ok(member.kids.some(kid => kid.text === "ui.next.panel.stopAdminOnly"), "and is told who can stop it");
-  assert.ok(actsOf(stopBlock({ ...hostWork, requester: "web:other" })).includes("ui.next.act.stop"), "their own work they still stop");
+  assert.ok(actsOf(stopBlock({ ...hostWork, requester: "web:me" })).includes("…"), "their own work they still stop");
+  const others = stopBlock({ ...hostWork, requester: "web:other" });
+  assert.ok(!actsOf(others).includes("…") && others.kids.some(kid => kid.text === "ui.next.stopWork.notYours"), "another person's work is theirs or an admin's to stop, and the panel says so");
 });
 
 test("this computer in the conversation: two chips then +N, a grey one offline; a command card names where, what and which sites, and \"always\" offers the exact text or the host's pattern (INV-2394)", () => {
@@ -3636,6 +3642,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   };
   const { runInNewContext } = await import("node:vm");
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
+  runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
   const visibleText = sandbox.forkVisibleText as (value: string) => string;
   assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
   assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
@@ -3751,11 +3758,19 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   guideBtn.listeners.click![0]!();
   assert.match(composerInput.value, /iOS flows/);
 
-  // Stop action calls POST /api/forks/cancel and transitions status to cancelled.
+  // Stop says first what becomes of what the run found and of the work it served (INV-2741); the second press calls
+  // POST /api/forks/cancel and the run is cancelled.
   const stopBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkStop === "pw-1")!;
   contract.open = false;
   contract.listeners.toggle![0]!();
   stopBtn.listeners.click![0]!();
+  assert.equal(posted.length, 0, "the first press stops nothing");
+  const asking = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  const words = asking.kids[0]!.kids.find(k => k.dataset.forkStopWords === "pw-1")!.text;
+  assert.match(words, /ui\.next\.stopWork\.fork\.findings\(Ada\)/, "it says what becomes of what the run found");
+  assert.match(words, /ui\.next\.stopWork\.fork\.(work|chat)/, "and of what it was sent out for");
+  assert.match(words, /ui\.next\.stopWork\.fork\.final/, "and that it cannot be resumed");
+  asking.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids.find(k => k.dataset.forkStopConfirm === "pw-1")!.listeners.click![0]!();
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.url, "/api/forks/cancel");

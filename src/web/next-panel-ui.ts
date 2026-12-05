@@ -165,7 +165,7 @@ function processBlock(task) {
 
 /**
  * The panel's foot: what a person can decide about the work, as buttons that say what they lead to, and a line saying it;
- * then the links. Stopping is two steps on purpose: the first shows what stops, the second does it. Counting it as done
+ * then the links. Stopping is in the "…" menu and says first what it cuts off. Counting it as done
  * is the person's word that it is finished (INV-2189): it replaced a status picker nobody knew why they would use.
  */
 function stopBlock(task) {
@@ -205,25 +205,12 @@ function stopBlock(task) {
     [acts, el("div", "why", t("ui.next.panel.stopAdminOnly")), links].forEach(function (part) { foot.appendChild(part); });
     return foot;
   }
-  var stop = el("button", "act-danger", t("ui.next.act.stop"));
-  stop.addEventListener("click", function () {
-    getJson("/api/work-control/preview?taskId=" + encodeURIComponent(task.id)).then(function (preview) {
-      var confirm = el("button", "act-danger", t("ui.next.act.stopConfirm")), note = el("span", "why", t("ui.next.panel.stopNote"));
-      confirm.addEventListener("click", function () {
-        var stopped = function () { toast(t("ui.next.done.stopped")); loadPanel(); refreshSoon(); };
-        // The host's own record has no requester who could drop it: the admin's stop ends it either way (INV-2679).
-        if (preview.token || task.requester === "host") postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token || "" }).then(stopped, failed);
-        else updateTask({ status: "dropped" }, t("ui.next.done.stopped"));
-      });
-      acts.replaceChildren(note, confirm);
-    }, function () {
-      // Without the admin's preview the board's own rule still applies: the requester may drop their task.
-      updateTask({ status: "dropped" }, t("ui.next.done.stopped"));
-    });
-  });
-  acts.appendChild(stop);
+  // Stop is in the "…" menu, and says what it cuts off before it does (next-stop-work-ui.ts, INV-2741).
+  var mayStop = mayStopWork(task);
+  if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
   foot.appendChild(acts);
   foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
+  if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
   return foot;
 }

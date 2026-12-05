@@ -22,7 +22,7 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.adjust.title": ["放手程度和要等的工作", "How far it goes alone, and what it waits on"],
   "ui.next.act.markDone": ["算它完成了", "Count it as done"],
   "ui.next.done.markedDone": ["已算作完成", "Counted as done"],
-  "ui.next.panel.footHint": ["“算它完成了”：这件事到此结束，{name}不再做它，也不再等你。“停止这件工作”：中断它正在做的，已经在外面发生的变化要你核对。", "“Count it as done” closes it: {name} stops working on it and nothing waits on you. “Stop this work” interrupts what it is doing; check what already happened outside."],
+  "ui.next.panel.footHint": ["“算它完成了”：这件事到此结束，{name}不再做它，也不再等你。要停止它，在“…”里：先说清会停下什么。", "“Count it as done” closes it: {name} stops working on it and nothing waits on you. To stop it instead, use “…”: it says first what stopping cuts off."],
   "ui.next.need.next": ["下一件", "Next"],
   // The card above the box you type in, folded to its title and buttons, and what each button does next (INV-2422).
   "ui.next.need.more": ["展开", "Show more"],
