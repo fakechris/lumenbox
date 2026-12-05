@@ -3849,3 +3849,14 @@ test("sizeChatComposer expands when wrapped placeholder overflows clientHeight",
   sizeChatComposer(single);
   assert.equal(single.style.height, "");
 });
+
+test("NEXT_PAGE includes unified control tokens and custom select chevron primitives", () => {
+  for (const html of [NEXT_PAGE("en"), NEXT_PAGE("zh")]) {
+    assert.match(html, /--ctrl-sm:\s*30px/);
+    assert.match(html, /--ctrl-md:\s*34px/);
+    assert.match(html, /--ctrl-lg:\s*44px/);
+    assert.match(html, /--ctrl-select-pr:\s*28px/);
+    assert.match(html, /appearance:\s*none/);
+    assert.ok(html.includes(".setting > .acts:has(> label)"));
+  }
+});
