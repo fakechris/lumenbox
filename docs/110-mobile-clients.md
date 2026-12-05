@@ -338,6 +338,10 @@ store identity):
 
 ### 5.1 As built (INV-2326)
 
+2026-12-04 (INV-2712): an urgent item — an urgent event, or the stall of a routine whose events are
+urgent — wakes a device inside its quiet hours and past its agent's daily allowance, and its
+notification says `urgent`; an ordinary needs-you keeps to the allowance (docs/118 §6).
+
 The server's half is wired: `PUT/DELETE /api/v1/devices/self/push` (a device credential, `devices:manage`)
 keeps the capability, `connId`, `level` (`needs-you`, `needs-you-and-completions`) and quiet hours
 (`quietFrom`, `quietUntil`, `timeZone`) on the device in `devices.json`; a new item in the person's

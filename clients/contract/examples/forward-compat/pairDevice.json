@@ -3,10 +3,10 @@
   "tokens": {
     "deviceId": "dev_b2318ee753316504",
     "tokenType": "added-later",
-    "accessToken": "lbxd_94841854a5ea197f4f01810aa8f3e574bef58b893d0bba6b4293ee81dbed375f",
+    "accessToken": "lbxd_34d9641d2b83f7fd472efaea0641ecb10b0f2e72a4e8ffc8d4c97ce88fa3bba9",
     "expiresInSeconds": 900,
     "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
-    "refreshToken": "lbxr_979412dfa321cdef7fe475eb82f19ba501e6eeb76001ff18e3706b86c5f5b58d",
+    "refreshToken": "lbxr_75f35c99715148a5387b91abd704e36104ea54c307452851cf6238ab30acd2d4",
     "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
     "scopes": [
       "added-later",

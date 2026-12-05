@@ -45,7 +45,7 @@ else is Internal. That sentence is the rule that stops a promise being made by a
 | S1 | Data in the installation's home (profiles, conversations, memory, work, ledgers, vault, credentials) | Loads unchanged | Upgrades in place from the previous line, automatically, after a backup. Downgrade is refused with a message, never attempted | §6 home format + upgrade fixture |
 | S2 | Box volumes (work, browser profile) | Kept across update and rollback | Same | Existing update path (docs/12) + fixture |
 | S3 | `config.json` keys, and the environment variables `agentbox help` lists | Not renamed, removed or re-meant | A removed key is still read for one line and reported at start | Surface snapshot (§7) |
-| S4 | CLI commands for running an installation: `box up/down/status/upgrade/rollback/rebuild/logs/attach/detach/list`, `backup`, `web`, `chat`, `agents`, `agent new`, `template import/share/download`, `mcp`, `usage`, `audit export`, `control up/status` | Names, flags, exit status. Printed text is not a contract; files written by `audit export` are | One line of warning before removal | Surface snapshot |
+| S4 | CLI commands for running an installation: `box up/down/status/upgrade/rollback/rebuild/logs/attach/detach/list`, `backup`, `web`, `chat`, `agents`, `agent new`, `template import/share/download`, `mcp`, `usage`, `audit export`, `control up/status`, `events` | Names, flags, exit status. Printed text is not a contract; files written by `audit export` are | One line of warning before removal | Surface snapshot |
 | S5 | The MCP side door (`/mcp`): its tools, terminal states, idempotency key, capability map | Additions only | Removal after one line of deprecation | `mcp-contract.ts` + snapshot |
 | S6 | Webhook routines (`POST /hooks/<id>`): authentication headers, `?wait`, status codes | Unchanged | Same | Snapshot |
 | S7 | Files a person writes: template format `lumenbox-template/1`, skill frontmatter, rule files | A file that loaded keeps loading and meaning the same | A new template format number; the old one still imports | Format check + snapshot |
@@ -685,6 +685,11 @@ was decided here that docs/110 §5 and INV-2215 left open:
   with the gateway's code, `gateway-unreachable`) and a sentence — never a token, the words, or the gateway's
   address. `POST /devices/self/push/test` wakes the device through the same dispatcher, about a `push-test`
   change record that `/changes` and `/events` tell nobody of; its words are kind `test`, to that device only.
+- **The event ledger, routines' runs, and urgent wakes** (INV-2712, INV-2711, INV-2695, 1.13): `GET /event-ledger`,
+  `GET /event-ledger/{id}` and `GET /routines/{id}/runs` (docs/118 §6); `InboxItem.urgent` and `.event`,
+  `Notification.urgent`, `Message.routineId`, `Conversation.routineId`. Wakes gain a third class, `urgent`, which
+  nothing holds back and which is never silent; an ordinary needs-you is held once its agent has spent its daily
+  allowance of unprompted messages (outcome `daily-allowance`). Same table, docs/101 §2.1 (`wake-rules.ts`).
 - **Cleanup**: a `DeviceNotRegistered` ticket forgets that capability, on whichever device held it; the
   same capability given by a second device moves to it (one app on one phone); a person removed from the
   roster is woken no more at once (their sign-in no longer holds) and their devices end.

@@ -115,6 +115,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
 | [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-04 |
 | [120-routines-and-the-desktop](120-routines-and-the-desktop.md) | Routines and the desktop: a routine borrows a desktop of its own, with the agent's login copied in | current | 2026-12-04 |
+| [121-what-needs-you](121-what-needs-you.md) | What needs you: four kinds of output, three questions per item, and when acceptance exists | current | 2026-12-05 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |
