@@ -609,9 +609,11 @@ function renderChat(view) {
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
   var shortcut = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "⌘↵" : "Ctrl+Enter";
-  $("composer-text").placeholder = !agent ? "" : chat.live
+  var composerInput = $("composer-text");
+  composerInput.placeholder = !agent ? "" : chat.live
     ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: shortcut })
     : t("ui.next.chat.placeholder", { name: agent.name });
+  if (typeof sizeChatComposer === "function") sizeChatComposer(composerInput);
   if (agent && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId) loadThread();
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
@@ -742,8 +744,11 @@ function addressed(text) {
 function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation]); }
 
 function sizeChatComposer(input) {
+  if (!input || !input.style) return;
   input.style.height = "";
-  if (input.value) input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  if (input.value || (input.scrollHeight && input.clientHeight && input.scrollHeight > input.clientHeight)) {
+    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  }
 }
 
 function chatDraft(key) {

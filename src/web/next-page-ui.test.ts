@@ -3839,3 +3839,13 @@ test("fork inspector CSS keeps contract, stream, and read-only footer from shrin
   assert.match(NEXT_FORK_CSS, /\.fork-stream\s*\{[^}]*flex:\s*1 0 auto/);
   assert.match(NEXT_FORK_CSS, /\.fork-readonly\s*\{[^}]*flex:\s*none/);
 });
+
+test("sizeChatComposer expands when wrapped placeholder overflows clientHeight", () => {
+  const sizeChatComposer = pageFunction("sizeChatComposer", {}) as (input: { value: string; scrollHeight: number; clientHeight: number; style: { height: string } }) => void;
+  const wrapped = { value: "", scrollHeight: 64, clientHeight: 42, style: { height: "" } };
+  sizeChatComposer(wrapped);
+  assert.equal(wrapped.style.height, "64px");
+  const single = { value: "", scrollHeight: 42, clientHeight: 42, style: { height: "64px" } };
+  sizeChatComposer(single);
+  assert.equal(single.style.height, "");
+});
