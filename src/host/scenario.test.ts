@@ -6805,9 +6805,9 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
   });
   try {
     assert.equal(systems.length, 4);
-    assert.match(systems[0]!, /the person agreed; install it with `/, "told after the yes");
+    assert.match(systems[0]!, /the person agreed; not installed — install it with `/, "told after the yes");
     assert.doesNotMatch(systems[1]!, /install it with/, "installed and told: not said again");
-    assert.match(systems[2]!, /the person agreed; install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
+    assert.match(systems[2]!, /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
     assert.doesNotMatch(systems[3]!, /install it with/, "once per failure");
     const installs = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     assert.equal(installs.length, 2, "the agent installed it again after the rebuild");

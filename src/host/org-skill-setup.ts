@@ -1,6 +1,7 @@
 /**
- * What an organisation's required skills ask of a box before they work (INV-2222, docs/109 §5,
- * docs/93 §2a): a tool to install, and a sign-in only the member can do.
+ * What a skill asks of a box before it works (INV-2222, docs/109 §5, docs/93 §2a): a tool to
+ * install, and a sign-in only the member can do. An organisation's required skills, and every skill
+ * of the box's own — written here, brought by a template, a hub package (INV-2746).
  *
  * A skill says both in its frontmatter (`SkillSetup`): a line that does it and a line that exits 0
  * once it is done. This module is the host's half.
@@ -23,7 +24,9 @@
  *   the person's own message "agree <slug>" or "decline <slug>" (同意 / 拒绝) — authenticated, not
  *   synthetic, not a routine's, so neither an agent nor a cue can say it for them — or the buttons
  *   on their Settings → Mine. Each yes and each no is a ledger line (who, box, skill, version,
- *   digest), and `audit export` carries the box's.
+ *   digest), and `audit export` carries the box's. A box's own skill asks no consent: the box's
+ *   person or their agent put it there, so the host runs its check lines as they are; its install
+ *   is the agent's to run, as an organisation skill's is.
  * - **Asking, once per version.** Before a yes, the box's skills index says what the skill would run
  *   (install, check, sign-in lines), who published it and which version, and how to answer; and that
  *   nothing of it runs until then. Once a turn a person opened has carried that, it is not asked
@@ -48,9 +51,10 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, posix } from "node:path";
 import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
 import type { SkillFiles } from "./org-skills.ts";
+import { NOT_PERMITTED_EXIT, owedSentence } from "./skill-setup-due.ts";
 import { parseSkillFile, SKILL_FILENAME, type Skill, type SkillSetup, skillSetupFrom } from "./skills.ts";
 
 export const LEDGER_KIND: LedgerKind = "record";
@@ -104,13 +108,19 @@ export function linesDigest(setup: SkillSetup): string {
   return createHash("sha256").update(JSON.stringify(lines)).digest("hex").slice(0, 16);
 }
 
-/** A required skill as the box would run it: its lines, and who published which version. */
+/** A skill as the box would run it: its lines, and who published which version. */
 export interface DeclaredSetup {
   slug: string;
   setup?: SkillSetup;
   version?: number;
   /** Who published that version, by name. */
   publishedBy?: string;
+  /**
+   * The box's own skill (INV-2746) — written here, a template's, a hub package's — not the organisation's: the box's
+   * person or their agent put it there, so its check lines run with no consent; `root` is the directory its skill's
+   * directory is in. Its install is still the agent's to run.
+   */
+  own?: { root: string };
 }
 
 /** A person's message as the host admitted it: enough to tell whether it is their own answer. */
@@ -138,7 +148,8 @@ export interface OrgSkillSetupDeps {
   now?: () => Date;
 }
 
-interface Owed { install: boolean; signIn: boolean }
+/** What the checks found, one state each (`skill-setup-due.ts`): `permission` is a `signed_in:` that exited 77. */
+interface Owed { install: boolean; signIn: boolean; permission: boolean }
 
 type CheckName = keyof Owed;
 
@@ -217,7 +228,7 @@ export class OrgSkillSetup {
     } else {
       // A told line: its episode, failing until a passed line says otherwise; with none (written before episodes), one already over.
       const episode = typeof line.episode === "number" ? line.episode : 0;
-      const failing = episode === 0 ? [] : line.checks ?? ["install", "signIn"];
+      const failing: CheckName[] = episode === 0 ? [] : line.checks ?? ["install", "signIn"];
       this.episodes.set(key, { number: Math.max(episode, this.episodes.get(key)?.number ?? 0), failing, told: true });
     }
   }
@@ -269,7 +280,7 @@ export class OrgSkillSetup {
   /** What each required skill would run in this box, and where this box's person stands on it. */
   forBox(boxId: string): { slug: string; version?: number; publishedBy?: string; digest: string; lines: string[]; state: ConsentState }[] {
     return (this.declared.get(boxId) ?? []).flatMap(skill => {
-      if (skill.setup === undefined) return [];
+      if (skill.setup === undefined || skill.own !== undefined) return [];
       const digest = linesDigest(skill.setup);
       const lines = [
         ...(skill.setup.install !== undefined ? [`install: ${skill.setup.install.run}`, `installed: ${skill.setup.install.check}`] : []),
@@ -290,7 +301,7 @@ export class OrgSkillSetup {
    * (false) when that person may not agree for the box or the box has no such required skill.
    */
   async answer(boxId: string, slug: string, agreed: boolean, principalId: string, via: "chat" | "page"): Promise<boolean> {
-    const skill = this.declared.get(boxId)?.find(entry => entry.slug === slug);
+    const skill = this.declared.get(boxId)?.find(entry => entry.slug === slug && entry.own === undefined);
     if (skill?.setup === undefined || !this.deps.mayConsent(boxId, principalId)) return false;
     const digest = linesDigest(skill.setup);
     this.write({ kind: "consent", at: this.stamp(), box: boxId, slug, digest, ...(skill.version !== undefined ? { version: skill.version } : {}), agreed, by: principalId, via });
@@ -320,9 +331,9 @@ export class OrgSkillSetup {
   }
 
   /**
-   * Runs the check lines of each required skill the box's person agreed to, told or not: a tool
-   * that was there can be gone after a rebuild. Never anything else. Never throws. A check the box
-   * did not answer counts for nothing.
+   * Runs the check lines of each skill: a required one the box's person agreed to, and every one of
+   * the box's own (INV-2746), told or not — a tool that was there can be gone after a rebuild. Never
+   * anything else. Never throws. A check the box did not answer counts for nothing.
    */
   async check(boxId: string, skills: readonly DeclaredSetup[]): Promise<void> {
     this.declared.set(boxId, skills);
@@ -330,27 +341,35 @@ export class OrgSkillSetup {
     const owed = new Map<string, Owed>();
     if (client !== undefined) {
       const place = this.deps.place(boxId);
-      const done = (line: string, slug: string) => client.exec(setupLine(line, place, slug), { timeoutMs: 20_000, actor: "host:org-skills" }).then(result => result.exit_code === 0, () => undefined);
-      for (const { slug, setup } of skills) {
+      const exit = (line: string, slug: string, own: DeclaredSetup["own"]) =>
+        client.exec(setupLine(line, own === undefined ? place : { work: place.work, root: own.root }, slug), { timeoutMs: 20_000, actor: "host:org-skills" }).then(result => result.exit_code, () => undefined);
+      for (const { slug, setup, own } of skills) {
         if (setup === undefined) continue;
         const digest = linesDigest(setup);
-        if (this.consent(boxId, slug, digest) !== "agreed") continue;
-        const installed = setup.install === undefined ? true : await done(setup.install.check, slug);
-        const signedIn = setup.signIn === undefined ? true : await done(setup.signIn.check, slug);
+        if (own === undefined && this.consent(boxId, slug, digest) !== "agreed") continue;
+        const installed = setup.install === undefined ? 0 : await exit(setup.install.check, slug, own);
+        const signedIn = setup.signIn === undefined ? 0 : await exit(setup.signIn.check, slug, own);
         if (installed === undefined || signedIn === undefined) continue;
-        this.checked(`${boxId}/${slug}/${digest}`, [...(installed ? [] : ["install" as const]), ...(signedIn ? [] : ["signIn" as const])], { box: boxId, slug, digest });
-        if (!installed || !signedIn) owed.set(slug, { install: !installed, signIn: !signedIn });
+        const found: Owed = { install: installed !== 0, signIn: signedIn !== 0 && signedIn !== NOT_PERMITTED_EXIT, permission: signedIn === NOT_PERMITTED_EXIT };
+        const failing = (Object.keys(found) as CheckName[]).filter(check => found[check]);
+        this.checked(`${boxId}/${slug}/${digest}`, failing, { box: boxId, slug, digest });
+        if (failing.length > 0) owed.set(slug, found);
       }
     }
     this.owed.set(boxId, owed);
   }
 
-  /** What the index says of this skill in this box: the question while nobody has answered, what is owed after a yes, else nothing. */
-  due(boxId: string, skill: Pick<Skill, "slug" | "setup">): string | undefined {
+  /**
+   * What the index says of this skill in this box: for a required one, the question while nobody has
+   * answered and what is owed after a yes; for the box's own (not `origin: "organisation"`), what is
+   * owed; else nothing.
+   */
+  due(boxId: string, skill: Pick<Skill, "slug" | "setup" | "origin" | "path">): string | undefined {
     if (skill.setup === undefined) return undefined;
     const digest = linesDigest(skill.setup);
-    const state = this.consent(boxId, skill.slug, digest);
-    const place = this.deps.place(boxId);
+    const own = skill.origin !== "organisation";
+    const state = own ? "agreed" : this.consent(boxId, skill.slug, digest);
+    const place = own ? { work: this.deps.place(boxId).work, root: posix.dirname(posix.dirname(skill.path)) } : this.deps.place(boxId);
     const carry = (kind: "asked" | "told", episode?: number) => {
       this.carried.set(boxId, (this.carried.get(boxId) ?? new Map()).set(skill.slug, { kind, digest, ...(episode !== undefined ? { episode } : {}) }));
     };
@@ -370,16 +389,14 @@ export class OrgSkillSetup {
     const owed = this.owed.get(boxId)?.get(skill.slug);
     const episode = this.untold(`${boxId}/${skill.slug}/${digest}`);
     if (owed === undefined || episode === undefined) return undefined;
-    const parts: string[] = [];
-    if (owed.install && skill.setup.install !== undefined) {
-      parts.push(`install it with \`${setupLine(skill.setup.install.run, place, skill.slug)}\` (done when \`${skill.setup.install.check}\` exits 0 there)`);
-    }
-    if (owed.signIn && skill.setup.signIn !== undefined) {
-      parts.push(`then offer the ${skill.setup.signIn.name} sign-in: \`${setupLine(skill.setup.signIn.start, place, skill.slug)}\` starts it (done when \`${skill.setup.signIn.check}\` exits 0 there)`);
-    }
-    if (parts.length === 0) return undefined;
+    const { install, signIn } = skill.setup;
+    const said = owedSentence(owed, {
+      ...(install !== undefined ? { install: { run: setupLine(install.run, place, skill.slug), check: install.check } } : {}),
+      ...(signIn !== undefined ? { signIn: { ...signIn, start: setupLine(signIn.start, place, skill.slug) } } : {}),
+    });
+    if (said === undefined) return undefined;
     carry("told", episode.number);
-    return `the person agreed; ${parts.join("; ")}.`;
+    return `${own ? "" : "the person agreed; "}${said}.`;
   }
 
   /**
@@ -392,20 +409,23 @@ export class OrgSkillSetup {
     if (event.type !== "turn_finished" || event.agentId === undefined) return Promise.resolve();
     const boxId = this.deps.boxOf(event.agentId);
     if (boxId === undefined) return Promise.resolve();
+    // A turn that carried what is owed may have done it, a timed run's included (INV-2746): looked at, so the line goes once it passes.
+    const carriedOwed = [...(this.carried.get(boxId)?.values() ?? [])].some(entry => entry.kind === "told");
     this.noteCarried(boxId, event.agentId, event.conversation);
-    return this.lookAgain(boxId);
+    return this.lookAgain(boxId, carriedOwed);
   }
 
   /**
    * The agent was told and may have done it: without a look, a pass is never seen, and a rebuild
    * that takes the tool away reads as the same failure, so it is never said again. Only while an
-   * episode told in this box is still failing, and one look at a time.
+   * episode told in this box is still failing, or the turn that ended carried what is owed (a timed
+   * run's too: it may have installed it), and one look at a time.
    */
-  private lookAgain(boxId: string): Promise<void> {
+  private lookAgain(boxId: string, carriedOwed: boolean): Promise<void> {
     const running = this.looking.get(boxId);
     if (running !== undefined) return running;
     const open = [...this.episodes].some(([key, episode]) => key.startsWith(`${boxId}/`) && episode.told && episode.failing.length > 0);
-    if (!open) return Promise.resolve();
+    if (!open && !carriedOwed) return Promise.resolve();
     const look = this.check(boxId, this.declared.get(boxId) ?? []).finally(() => this.looking.delete(boxId));
     this.looking.set(boxId, look);
     return look;

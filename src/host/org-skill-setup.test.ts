@@ -9,13 +9,13 @@ import assert from "node:assert/strict";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ORG_SKILL_SETUP_LEDGER, OrgSkillSetup, linesDigest } from "./org-skill-setup.ts";
-import type { SkillSetup } from "./skills.ts";
+import { renderSkills, type Skill, type SkillSetup } from "./skills.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
 const SETUP: SkillSetup = { install: { run: "sh scripts/install.sh", check: "test -x tool" } };
-const SKILL = { slug: "hello-tool", setup: SETUP };
+const SKILL = { slug: "hello-tool", setup: SETUP, origin: "organisation" as const, path: "/home/box/work/.lumenbox/org-skills/hello-tool/SKILL.md" };
 
 /** A box whose install check answers what `box.installed` says, or does not answer at all when `box.up` is false. */
 function harness(ledger: string | undefined) {
@@ -96,7 +96,7 @@ test("a told skill whose check fails again after it passed is said again, once p
 test("a sign-in still owed does not hide an install that is gone: the install check failing after it passed is a new episode", async () => {
   const ledger = join(tempDir("agentbox-org-skill-setup-"), ORG_SKILL_SETUP_LEDGER);
   const withSignIn: SkillSetup = { ...SETUP, signIn: { name: "Hello", start: "hello login", check: "test -s session" } };
-  const skill = { slug: "hello-tool", setup: withSignIn };
+  const skill = { ...SKILL, setup: withSignIn };
   let installed = false;
   const setup = new OrgSkillSetup(ledger, {
     // Only the install check can pass: the person never signs in.
@@ -107,7 +107,7 @@ test("a sign-in still owed does not hide an install that is gone: the install ch
   const turn = async () => { const said = setup.due("b1", skill); await setup.noteTurn({ type: "turn_finished", agentId: "a1" }); return said; };
   await setup.check("b1", [skill]);
   assert.equal(await setup.answer("b1", "hello-tool", true, "p-ann", "chat"), true);
-  assert.match((await turn()) ?? "", /install it with .*then offer the Hello sign-in/);
+  assert.match((await turn()) ?? "", /not installed — install it with .*; not signed in — only the person can: offer the Hello sign-in/);
   installed = true;
   await setup.check("b1", [skill]);
   assert.equal(await turn(), undefined, "the sign-in is still owed, and was said in this episode");
@@ -131,4 +131,42 @@ test("a ledger written before episodes: its told lines read as an episode alread
   assert.match((await turn()) ?? "", /install it with `/, "an old told line does not hold back a failure now");
   assert.equal(await turn(), undefined);
   assert.deepEqual(told(ledger), ["told:undefined", "told:1"]);
+});
+
+test("a box's own skill is checked with no consent, in its own directory: what fails is said in the index under its own head, as not installed, not signed in or not permitted; an organisation skill beside it still waits for its yes (INV-2746)", async () => {
+  const ledger = join(tempDir("agentbox-own-skill-setup-"), ORG_SKILL_SETUP_LEDGER);
+  const ran: string[] = [];
+  const exits = { installed: 1, signedIn: 1 };
+  const setup = new OrgSkillSetup(ledger, {
+    client: () => ({ exec: async (command: string) => { ran.push(command); return { exit_code: command.includes("hello status") ? exits.signedIn : exits.installed }; } }),
+    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills" }),
+    personOpened: () => true, boxOf: () => "b1", mayConsent: () => true, log: () => {},
+  });
+  const ownSetup: SkillSetup = { install: { run: "sh install.sh", check: "test -x \"$LUMENBOX_TOOLS/bin/hello\"" }, signIn: { name: "Hello", start: "hello login", check: "hello status" } };
+  const own: Skill = { slug: "hello-cli", name: "Hello CLI", description: "Use when asked.", scope: "global", path: "/home/box/work/skills/hello-cli/SKILL.md", helpers: [], setup: ownSetup };
+  const org: Skill = { ...own, slug: "hello-tool", name: "Hello tool", path: `${SKILL.path}`, setup: SETUP, origin: "organisation", required: true };
+  const check = () => setup.check("b1", [{ slug: org.slug, setup: SETUP, version: 1 }, { slug: own.slug, setup: ownSetup, own: { root: "/home/box/work/skills" } }]);
+  const index = () => renderSkills([org, own].map(skill => ({ ...skill, ...(setup.due("b1", skill) !== undefined ? { setupDue: setup.due("b1", skill)! } : {}) })));
+  const turn = async () => { const said = index(); await setup.noteTurn({ type: "turn_finished", agentId: "a1" }); return said; };
+
+  await check();
+  assert.ok(ran.length > 0 && ran.every(command => command.startsWith("cd '/home/box/work/skills/hello-cli' && export LUMENBOX_WORK='/home/box/work' && ")), "only the box's own skill's checks ran, in its own directory, before anybody agreed to anything");
+  const first = await turn();
+  assert.match(first, /\*\*Set-up the organisation asks for in this box\.\*\*[\s\S]*\*\*Hello tool\*\*[\s\S]*nothing of it runs here until the person agrees/, "the organisation's skill still asks first");
+  assert.match(first, new RegExp(`\\*\\*Set-up this box's own skills are missing\\.\\*\\*[\\s\\S]*- \\*\\*Hello CLI\\*\\* \\(\`/home/box/work/skills/hello-cli/SKILL\\.md\`\\): not installed — install it with \`cd '/home/box/work/skills/hello-cli' && export LUMENBOX_WORK='/home/box/work' && sh install\\.sh\``));
+  assert.match(first, /; not signed in — only the person can: offer the Hello sign-in, `cd '\/home\/box\/work\/skills\/hello-cli' [^`]*hello login` starts it/);
+  assert.doesNotMatch(first, /\(`\/home\/box\/work\/skills\/hello-cli\/SKILL\.md`\): the person agreed/, "nobody was asked to agree to the box's own");
+  assert.deepEqual(setup.forBox("b1").map(entry => entry.slug), ["hello-tool"], "Settings → Mine lists only what asks for agreement");
+  assert.equal(await setup.answer("b1", "hello-cli", true, "p-ann", "chat"), false, "and there is nothing to agree to for the box's own");
+  assert.doesNotMatch(await turn(), /Set-up this box's own skills/, "said once in this failure");
+
+  // Installed, and signed in to an account without the access it needs: a new state, said once, for an Admin.
+  exits.installed = 0;
+  exits.signedIn = 77;
+  await check();
+  assert.match(await turn(), /\*\*Hello CLI\*\*[^\n]*: not permitted — signed in to Hello without the access this skill needs: only an Admin of it can grant that\./);
+  exits.signedIn = 0;
+  await check();
+  assert.doesNotMatch(await turn(), /Hello CLI\*\* \(/);
+  assert.equal(setup.consent("b1", "hello-tool", linesDigest(SETUP)), "waiting", "the organisation's consent is untouched by any of it");
 });

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-04
+     updated: 2026-12-05
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -218,8 +218,21 @@ image, the box's own on a host box — so one skill names a kept place on every 
   and the links go when the skill is withdrawn. An engine reads it through the link and cannot
   write it: the modes are the target's. LumenBox's own loader lists directories, not links, so it
   meets each skill once, where it really is.
-- Only an organisation's required skills ask, and are offered, this way. A box's own skill may carry the same
-  keys; they document it, and nothing is run for it.
+- **Every skill in the box declares the same way** (INV-2746). A box's own skill — written here, brought by a
+  template, a hub package, or put there by a tool — carries the same keys and is checked the same way: when the
+  box connects (and on every sync of an organisation's box) and at the end of a turn that carried what is owed,
+  a timed run's included. It asks no consent: the box's person or their agent put it there, so the host runs
+  its check lines as they are. The install line is still the agent's to run, never the host's. Its owed lines
+  are under their own head in the index.
+- **Three states, three actions.** `installed:` failing is *not installed*: the agent runs the install line.
+  `signed_in:` failing is *not signed in*: only the person can; the agent starts the sign-in, gives them its link
+  or code, and stops. `signed_in:` exiting 77 (EX_NOPERM) is *not permitted*: signed in to an account without
+  the access the skill needs, which only an Admin of that service can grant. A timed run's index carries the
+  same lines; only a turn a person opened writes them down as told.
+- **Writing one.** A skill that needs an outside program declares `install:` + `installed:`; one that needs a
+  sign-in declares the three sign-in keys; the checks cover both the program and its saved state. The
+  skill-authoring starter and a teaching draft say so, and turn a `command -v X || install X` in a body into
+  the two keys.
 
 ## 3. Where skills come from
 
