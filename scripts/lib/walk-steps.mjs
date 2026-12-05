@@ -1606,8 +1606,12 @@ export const STEPS = [
       c.eventDelivered = await row(delivered).innerText().catch(() => "");
       c.eventOpens = await row(owed).locator("button[data-fork]").count();
       if (c.eventOpens > 0) {
+        // The press shows the agent's thread with the conversation the event was taken in asked for by name, and the inspector
+        // on its run. That conversation is a door's chat, which the walk has none of (its words would be bubbles nobody typed
+        // here), so the page asking for it is what is read; showing a topic that exists is the panel's walked path (openTaskFork).
+        const asked = c.page.waitForRequest(request => request.url().includes("/api/conversations?") && request.url().includes("ids=feishu-oc_walk"), { timeout: 10000 }).then(() => "feishu-oc_walk", () => "");
         await row(owed).locator("button[data-fork]").click();
-        c.eventForkWanted = await c.page.evaluate(() => [chat.focus || chat.conversation, forkUi.wanted, screen2.tab].join(" "));
+        c.eventForkWanted = [await c.page.evaluate(() => next.view), await asked, ...(await c.page.evaluate(() => [forkUi.wanted, screen2.tab]))].join(" ");
       }
       await c.open();
     },
@@ -1616,7 +1620,7 @@ export const STEPS = [
       ...want(inc(c.eventOwed, c.meta.events.words) && inc(c.eventOwed, c.t("ui.next.events.how.accepted")) && inc(c.eventOwed, c.t("ui.next.events.owed")), `the question still owed does not say so, with its words: "${c.eventOwed}"`),
       ...want(inc(c.eventOwed, c.t("ui.next.events.toChat", { chat: "feishu:oc_walk" })), `it does not say where its answer goes: "${c.eventOwed}"`),
       ...want(inc(c.eventDelivered, c.t("ui.next.events.how.delivered")) && !inc(c.eventDelivered, c.t("ui.next.events.owed")), `the delivered one does not read as delivered: "${c.eventDelivered}"`),
-      ...want(c.eventOpens === 1 && c.eventForkWanted === "feishu-oc_walk pw-walk-1 worker", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
+      ...want(c.eventOpens === 1 && c.eventForkWanted === "chat feishu-oc_walk pw-walk-1 worker", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
     ],
     needs: 0,
   },
