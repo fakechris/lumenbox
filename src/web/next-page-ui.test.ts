@@ -12,6 +12,7 @@ import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
 import { ASK_SENTENCES, askProse, askShown, splitAsk } from "../host/person-ask.ts";
+import { deliveredFiles } from "../host/delivered-files.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
@@ -55,7 +56,7 @@ test("work process distinguishes delivered files from a task metadata update fai
     tag, cls, text, kids: [] as unknown[],
     appendChild(child: unknown) { this.kids.push(child); },
   });
-  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" } });
+  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" }, DELIVERED_WORK: "/home/box/work" });
   vm.runInContext(NEXT_PANEL_JS, context);
   vm.runInContext(`panel.steps = [
     { name: "Tasks", detail: "update", metadataUpdate: true, outcome: "failed" },
@@ -1430,7 +1431,7 @@ test("a result waiting for the person says where it came from and what was repor
   const reportBlock = pageFunction("reportBlock", { el, t, rich }) as (report: unknown, keys: readonly string[]) => Fake;
   const need = { refusing: "", previews: {} };
   const fileRow = pageFunction("fileRow", { el, t, need, encodeURIComponent, PREVIEW_KIND: { md: "text" }, failed: () => {} });
-  const embedInto = pageFunction("embedInto", { el, t, need, fileRow });
+  const embedInto = pageFunction("embedInto", { el, t, need, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
   const laterButton = pageFunction("laterButton", { el, t, nextLaterTimes: nextLogic.nextLaterTimes, postJson: () => Promise.resolve({}), toast: () => {}, failed: () => {} });
   const askBrief = pageFunction("askBrief", { el, t, rich, askProse });
   const resultGlobals = {
@@ -1440,14 +1441,14 @@ test("a result waiting for the person says where it came from and what was repor
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
   };
   const resultCard = pageFunction("resultCard", { ...resultGlobals, resultActs: pageFunction("resultActs", resultGlobals) });
-  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["files", "remarked"] };
+  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["blocks", "undecided"], blocks: ["t7", "t8"] };
   const card = resultCard(row) as Fake;
   const chips = (from: Fake) => seen(from).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
   // Folded above the box you type in (INV-2422), the card is what to decide and its buttons; the rest is one "Show more" away.
   assert.deepEqual(card.kids.map(kid => kid.cls), ["card-head", "more", "acts"], "the title, what it folds, the buttons: no paragraph under them");
   const work = seen(card).find(kid => kid.text === "October report · ui.next.origin.feishu · 3d")!;
   assert.equal(work.cls, "elsewhere", "which work, and where the request came from, in one line that opens it");
-  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.files6", "ui.next.because.remarked"], "why it waits for the person (INV-1904)");
+  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.blocks2", "ui.next.because.undecided"], "why it waits for the person (INV-1904), never that files were handed over (docs/121 §5)");
   assert.ok(seen(card).some(kid => kid.cls === "report" && kid.text.includes("cannot be accepted")), "what was reported is on the card");
   assert.equal(chips(card).filter(kid => kid.cls === "chip-file").length, 4, "the files are names in one row, not a box each");
   assert.ok(chips(card).some(kid => kid.text === "ui.next.chat.moreFiles2"), "the rest are counted, not listed");
@@ -2524,7 +2525,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const receiptSaid = pageFunction("receiptSaid", {});
   const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
   const fileRow = pageFunction("fileRow", { ...shared, PREVIEW_KIND: { png: "image" } });
-  const embedInto = pageFunction("embedInto", { ...shared, fileRow });
+  const embedInto = pageFunction("embedInto", { ...shared, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
   const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
   const sayNeed = pageFunction("sayNeed", shared);
   let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
@@ -2555,7 +2556,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual(seen(acting).find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The invoice header."], "what it did not verify is not folded into it");
   assert.ok(!seen(acting).some(kid => kid.cls === "parts"), "no label over each sentence on the card");
   const strip = seen(acting).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
-  assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "download"], ["ui.next.need.check.failed", "said"]], "a picture opens where it stands, a sheet is downloaded, and the check's conclusion closes the row");
+  assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "false"], ["ui.next.need.check.failed", "said"]], "every file opens where it stands, a sheet as well, with its download inside (INV-2740), and the check's conclusion closes the row");
   assert.deepEqual(buttons(acting).map(kid => [kid.text, kid.title]), [["ui.next.need.done", "ui.next.need.title.done(Mia)"],
     ["ui.next.need.reply", "ui.next.need.title.reply"], ["ui.next.act.snooze", "ui.next.need.title.later"]], "Done, Reply, Remind me later: each says in its title what follows; no Skip, which posted a canned message and started a turn (INV-2491)");
   await press(buttons(acting)[1]!);
@@ -2844,7 +2845,8 @@ test("a person's words are their bubble as typed, and words said on a card quote
 test("the panel's result is what the agent said, in the order it said it, without the request standing above it", () => {
   const t = (key: string) => key, el = fakeEl, names: Record<string, string> = { ada: "Ada" };
   const resultBlock = pageFunction("resultBlock", { el, t, section: (title: string) => el("section", "", title), agentName: (id: string) => names[id] ?? id, agoText: (at: string) => at,
-    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String }) as (task: unknown) => Fake;
+    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String,
+    deliveredInto: () => ({ files: [], evidence: [] }) }) as (task: unknown) => Fake;
   const ask = "需要你：把你做好的那个 template 贴给我\n发生了什么：我没在工作区找到模板。";
   const task = { id: "t1", assigneeId: "ada", createdAt: "0", ask: { title: "把你做好的那个 template 贴给我" }, report: { at: "4", by: "web:chris", note: "你能够访问我们 local的文件吗" }, history: [
     { at: "0", by: "web:chris", note: "created" }, { at: "1", by: "ada", note: "先看 CreateAgent 的参数。" }, { at: "2", by: "ada", status: "blocked", note: ask },
@@ -3416,6 +3418,10 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
     reportBlock: (report: { note?: string; parts?: Array<{ key: string; text: string }> }) => makeEl("div", "parts", report.parts ? report.parts.map(p => p.text).join(" | ") : (report.note || "")),
     openReviewPane: (ref: string) => { screen2.reviewRef = ref; },
     chat: { entries: [] }, next: { rows: [] },
+    deliveredInto: (box: Fake, task: { id: string; deliverables: { name: string }[] }) => {
+      box.appendChild(makeEl("div", "delivered", `${task.id}: ${task.deliverables.map(file => file.name).join(", ")}`));
+      return { files: task.deliverables, evidence: [] };
+    },
   };
   reviewGlobals.extractEntityRefs = extractEntityRefs;
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
@@ -3481,9 +3487,9 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   assert.equal(filled.kids[0]!.kids[0]!.text, "lumenbox#1000");
   assert.equal(filled.kids[1]!.kids[1]!.text, "Delivered review tab | 552 tests pass");
   assert.equal(filled.kids[2]!.text, "ui.next.review.showAll");
-  const deliverableLink = filled.kids[3]!.kids[1]! as Fake & { href?: string };
-  assert.equal(deliverableLink.text, "report.md");
-  assert.equal(deliverableLink.href, "/api/tasks/deliverable?task=t1&id=d1");
+  // The files are the work panel's entries, drawn by the same function (next-delivered-ui.ts, INV-2740), counted per file.
+  const delivered = filled.kids[3]! as Fake, heading = delivered.kids[0]! as Fake & { textContent?: string };
+  assert.deepEqual([heading.textContent, delivered.kids[1]!.text], ["ui.next.review.deliverables(1)", "t1: report.md"]);
 
   // Conversation-wide view (empty reviewRef) shows only applied diffs, excluding error & incomplete edits.
   screen2.reviewRef = "";

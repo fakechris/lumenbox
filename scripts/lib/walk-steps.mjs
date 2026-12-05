@@ -428,6 +428,12 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a question answered in a file and submitted asks nothing: no Confirm, nothing under Needs you",
+    act: async c => { await c.send(c.w.answered); await until(c.page, async () => inc((await c.seen()).visible, c.s.answeredDone), 15000); await c.idle(); await c.page.waitForTimeout(800); },
+    expect: async (c, seen) => want(!seen.needPill && !seen.dock, `an answered question waits to be accepted: ${JSON.stringify(seen.dock)}`),
+    needs: 0,
+  },
+  {
     name: "the agent delivers a result to look at",
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
@@ -453,6 +459,28 @@ export const STEPS = [
         ...want(has(seen.bubbles.map(b => b.text), c.w.sendBack) || has(seen.receipts, c.w.sendBack), `the reason "${c.w.sendBack}" is nowhere in the thread`)];
     },
     said: c => c.w.sendBack,
+    needs: 1,
+  },
+  {
+    // INV-2740: a revision was a second entry with the same name, the panel's files only downloaded (nothing visible in the
+    // desktop app), and the submission's evidence line was an absolute path drawn as a file that opened nothing.
+    name: "the notes delivered twice are one file on the work's panel with two versions, opened in place, with no sandbox path",
+    act: async c => {
+      await c.openNeed(); await c.page.locator("#need-focus button.elsewhere").first().click({ timeout: 5000 });
+      const entries = c.page.locator("#panel-inner .delivered");
+      await entries.first().waitFor({ state: "visible", timeout: 10000 });
+      c.notesEntries = await entries.count(); c.notesVersions = await c.page.locator("#panel-inner .delivered .version").count();
+      c.panelText = await c.page.locator("#panel-inner").innerText();
+      await c.page.locator("#panel-inner .delivered button.file").first().click();
+      const shown = c.page.locator("#panel-inner .delivered .preview");
+      await until(c.page, async () => inc(await shown.first().innerText().catch(() => ""), c.s.notesV2), 10000);
+      c.notesPreview = await shown.first().innerText();
+      await c.page.locator("#panel-close").click();
+    },
+    expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
+      ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
+      ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
+      ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],
     needs: 1,
   },
   {

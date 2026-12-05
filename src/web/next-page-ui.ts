@@ -59,6 +59,7 @@ import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG
 import { NEXT_CARDS_CSS, NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
+import { NEXT_DELIVERED_JS } from "./next-delivered-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_FOCUS_CSS, NEXT_FOCUS_JS } from "./next-focus-ui.ts";
 import { NEXT_REVIEW_CSS, NEXT_REVIEW_JS } from "./next-review-ui.ts";
@@ -305,6 +306,9 @@ body[data-view="chat"] #view-title { cursor: pointer; }
 button.file { width: 100%; text-align: left; background: none; cursor: pointer; font: inherit; color: inherit; } button.file[aria-expanded="true"] { border-color: var(--border-strong); }
 .preview { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; background: var(--surface); }
 .preview img, .preview video { max-width: 100%; max-height: 420px; border-radius: 6px; align-self: flex-start; } .preview pre { margin: 0; overflow: auto; max-height: 320px; font-size: 12.5px; }
+.delivered { margin: 6px 0; } .delivered-row { display: flex; align-items: center; gap: 8px; } .delivered-row .file { flex: 1; min-width: 0; margin: 0; }
+.delivered .versions { margin: 4px 0 0 12px; font-size: 12.5px; } .delivered .version { display: block; background: none; border: 0; padding: 2px 0; font: inherit; color: var(--soft); cursor: pointer; text-align: left; }
+.delivered .version[aria-expanded="true"] { color: var(--text); } .delivered .embeds { margin-top: 6px; } .evidence { font-size: 13px; color: var(--soft); margin: 4px 0; overflow-wrap: anywhere; }
 .preview .report { max-height: 320px; overflow: auto; } .needbox .parts { margin: 8px 0; } .needbox input { width: 100%; margin-top: 10px; }
 .card-plain .why, .panel .why { white-space: normal; }
 /* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it.
@@ -688,6 +692,7 @@ ${NEXT_CARDS_JS}
 ${NEXT_ASK_JS}
 ${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
+${NEXT_DELIVERED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_FOCUS_JS}
 ${NEXT_REVIEW_JS}

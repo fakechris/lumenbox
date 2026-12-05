@@ -10,8 +10,9 @@
  *
  * Storage beside the board's own file: `<dir of tasks.jsonl>/deliverables/<task id>/<sha256>`,
  * content-addressed and written once, read-only. The record — name, size, digest, note, who,
- * when — rides on the task like its history. Not built: versions or diffs between deliveries
- * (each delivery is its own entry), and a library of files across tasks.
+ * when — rides on the task like its history. Each delivery is its own record; deliveries of one path
+ * are listed as versions of one file (delivered-files.ts). Not built: diffs between versions, and a
+ * library of files across tasks.
  */
 
 import { createHash } from "node:crypto";
@@ -27,6 +28,8 @@ export interface TaskDeliverable {
   name: string;
   /** Where in the box it was when it was delivered. Informational; the snapshot is the file. */
   path: string;
+  /** `path` relative to the box's work directory (INV-2740): what is shown, and what makes two deliveries one file. Absent on older records. */
+  relativePath?: string;
   size: number;
   sha256: string;
   /** What it is, in the agent's words: one line. */
@@ -99,9 +102,13 @@ export function applyDeliverable(
   };
 }
 
-/** The same bytes under the same name already delivered to this task: a retried call, not a second delivery. */
-export function alreadyDelivered(task: Pick<Task, "deliverables">, name: string, sha256: string): TaskDeliverable | undefined {
-  return (task.deliverables ?? []).find(entry => entry.name === name && entry.sha256 === sha256);
+/**
+ * The newest delivery of this path, when it is these bytes: a retried call, not a second delivery. Bytes that match an
+ * earlier version only are a version of their own, the newest again (INV-2740).
+ */
+export function alreadyDelivered(task: Pick<Task, "deliverables">, path: string, sha256: string): TaskDeliverable | undefined {
+  const newest = (task.deliverables ?? []).findLast(entry => entry.path === path);
+  return newest?.sha256 === sha256 ? newest : undefined;
 }
 
 /**

@@ -77,15 +77,8 @@ function needBlock(task) {
 /** Who writes a note to keep the books rather than to say what was done (task-board-record.ts lastReport). */
 var HOST_NOTES = { aging: 1, "audit-guard": 1, "review-guard": 1, restart: 1, host: 1, channel: 1 };
 function resultBlock(task) {
-  var box = section(t("ui.next.panel.result")), files = task.deliverables || [], evidence = (task.reading && task.reading.evidence) || [];
-  files.forEach(function (file) {
-    var link = el("a", "file");
-    link.href = "/api/tasks/deliverable?task=" + encodeURIComponent(task.id) + "&id=" + encodeURIComponent(file.id);
-    var name = el("span", "", file.name + (file.note ? " — " + file.note : ""));
-    link.appendChild(name); link.appendChild(el("span", "", bytes(file.size)));
-    box.appendChild(link);
-  });
-  evidence.forEach(function (line) { box.appendChild(el("div", "file", line)); });
+  // One entry per file, opened in place; an evidence line about one of them is under it, any other is text (INV-2740).
+  var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence), files = shown.files, evidence = shown.evidence;
   // What the agents said about the work, in the order they said it: for work with no file this is the result (INV-2379). A
   // person's words are theirs, in the conversation and on the answered line above, not "asked" here; the request on show
   // above is not said again under it as the note it was written in.
@@ -158,7 +151,7 @@ function processBlock(task) {
     var updateFailed = step.metadataUpdate && (step.outcome === "failed" || step.outcome === "refused");
     var label = updateFailed
       ? t("ui.next.step.metadataFailed") + " " + t(hasFiles || submitted ? "ui.next.step.metadataDeliveryIntact" : "ui.next.step.metadataRetry")
-      : [processText(step.name), processText(step.detail)].filter(Boolean).join(" ");
+      : [processText(step.name), processText(step.detail)].filter(Boolean).join(" ").split(DELIVERED_WORK + "/").join(""); // paths as the files are shown: in the work directory
     line.appendChild(el("b", "", agentName(step.agentId)));
     line.appendChild(el("span", "what", label));
     if (flagged && !updateFailed) line.appendChild(el("span", "flag" + (step.outcome === "failed" || step.outcome === "refused" ? " bad" : ""), t("ui.next.step." + step.outcome)));

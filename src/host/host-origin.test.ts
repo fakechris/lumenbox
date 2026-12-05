@@ -284,7 +284,7 @@ test("restart retires new and legacy result checks; neither recovery queue nor m
   try {
     const registry = new AgentRegistry(join(root, "agents")), worker = registry.create({ name: "Worker" }), reviewer = registry.create({ name: "Checker" });
     const tasks = new TaskStore(null), path = join(root, "turns.jsonl"), turns = new TurnLedger(path);
-    const task = tasks.create({ title: "Install the skill", requester: "person", assigneeId: worker.id })!;
+    const task = tasks.create({ title: "Install the skill", requester: "person", assigneeId: worker.id, signOff: true })!; // set up to be accepted: an undecided check asks the person (docs/121 §5)
     tasks.deliveryCommand(task.id, "submit", worker.id);
     let modelCalls = 0;
     const orch = new Orchestrator({ registry, tasks, turns, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, pendingWork: null, client: fakeModel(() => { modelCalls++; throw new Error("Recovery must never reach the model"); }) });
