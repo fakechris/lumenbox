@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.15",
+    "version": "1.16",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -9003,6 +9003,75 @@
           "due": {
             "type": "string",
             "description": "When it is due: a date (`2026-12-01`) or a time, as given."
+          },
+          "stage": {
+            "type": "string",
+            "description": "Whom it waits for and what it needs, derived on every read by the page's own rule (`taskStage`, docs/99 §4), never stored: `person/delivery` — a message for it could not be delivered; `person/answer` — a question or a choice waits on a person; `person/review` — handed in, a person reviews it; `review` — handed in, an agent named as reviewer settles it; `person/blocked` — blocked with nothing to choose from; `working/queued` — nobody has started it; `working` — something of it runs now; `idle` — it waits for a message, a job or a wake; `ended` — done or dropped. Absent when what the rule reads beside the work could not be read: never a guess. The words are the client's to choose.",
+            "x-extensible-enum": [
+              "person/delivery",
+              "person/answer",
+              "person/review",
+              "review",
+              "person/blocked",
+              "working/queued",
+              "working",
+              "idle",
+              "ended"
+            ]
+          },
+          "needsPerson": {
+            "type": "boolean",
+            "description": "Whether its `stage` cannot move without a person (a `person/` stage). Present with `stage`. Not `waitsOnMe`: that one is about the caller."
+          },
+          "waitReason": {
+            "type": "string",
+            "description": "Why it waits, when its work waits (docs/99 §4, the page's own reason): `queue`, `interrupted`, `focus` (set aside for a newer request), `capability` (a tool or computer is unavailable), `confirmation`, `dependency` (related work), `plan` (steps left), `execution` (not finished this round), or how its last turn ended when that holds it: `empty_output`, `failed`, `model_auth_rejected`. Absent when it does not wait, and with `stage`.",
+            "x-extensible-enum": [
+              "queue",
+              "interrupted",
+              "focus",
+              "capability",
+              "confirmation",
+              "dependency",
+              "plan",
+              "execution",
+              "empty_output",
+              "failed",
+              "model_auth_rejected"
+            ]
+          },
+          "waitEndsWhen": {
+            "type": "string",
+            "description": "What ends that wait, one per `waitReason`: `turn-comes` (queue), `resumed` (interrupted), `focus-returns` (focus), `tool-available` (capability), `person-answers` (confirmation), `result-arrives` (dependency), `next-slice` (plan, execution), `person-asks-again` (empty_output), `person-decides` (failed), `credentials-replaced` (model_auth_rejected). Present with `waitReason`.",
+            "x-extensible-enum": [
+              "turn-comes",
+              "resumed",
+              "focus-returns",
+              "tool-available",
+              "person-answers",
+              "result-arrives",
+              "next-slice",
+              "person-asks-again",
+              "person-decides",
+              "credentials-replaced"
+            ]
+          },
+          "settled": {
+            "type": "string",
+            "description": "How the newest wait on a person ended, the line the page's card collapses to: `accepted` (a person accepted the result), `returned` (sent back), `answered`, `dropped`, `closed` (ended on delivery, nobody's word) or `lapsed` (nobody answered in time). Only `accepted` is an acceptance: `closed` and `lapsed` are the end of asking, never agreement (docs/99 §4.1). Absent while it waits unanswered or never waited.",
+            "x-extensible-enum": [
+              "accepted",
+              "returned",
+              "answered",
+              "dropped",
+              "closed",
+              "lapsed"
+            ]
+          },
+          "settledAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was settled. Present with `settled`."
           },
           "createdAt": {
             "type": "string",

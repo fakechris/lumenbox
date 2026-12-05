@@ -8,8 +8,7 @@
       "agentId": "00000000-0000-4000-8000-00000000002f",
       "agentName": "Writer",
       "conversationId": "c_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tgyxAnc7EKHdw7BArvKAl",
-      "waitsOnMe": true,
-      "waitKind": "close-proposal",
+      "waitsOnMe": false,
       "summary": "delivered plan.md — the plan",
       "description": "Draft the plan for the December issue.",
       "deliverableIds": [
@@ -25,6 +24,8 @@
           "at": "2026-11-28T10:00:00Z"
         }
       ],
+      "stage": "person/answer",
+      "needsPerson": true,
       "createdAt": "2026-11-25T10:00:00Z",
       "updatedAt": "2026-11-28T10:00:00Z"
     },
@@ -35,6 +36,8 @@
       "topLevelId": "t4",
       "waitsOnMe": false,
       "deliverableIds": [],
+      "stage": "working/queued",
+      "needsPerson": false,
       "createdAt": "2026-11-28T10:00:00Z",
       "updatedAt": "2026-11-28T10:00:00Z"
     },
@@ -49,6 +52,8 @@
       "waitsOnMe": false,
       "summary": "Halfway through the draft.",
       "deliverableIds": [],
+      "stage": "person/blocked",
+      "needsPerson": true,
       "createdAt": "2026-11-28T10:00:00Z",
       "updatedAt": "2026-11-28T10:00:00Z"
     }

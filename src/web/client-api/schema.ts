@@ -22,12 +22,15 @@ import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS
 export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH_LEVELS } from "./schema-push.ts";
 import { type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
+import { TASK_STAGES } from "../../host/task-stage.ts";
+import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
+import { RECEIPT_KINDS } from "../../host/person-word.ts";
 
 export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 15;
+export const API_REVISION = 16;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -164,6 +167,31 @@ export const SCHEMAS = {
     deliverableIds: list(text("A deliverable id."), "What it handed over: ids within this work. `deliverables` carries the ids `GET /deliverables/{id}` takes."),
     deliverables: list(ref("DeliverableRef"), "What it handed over, newest last."),
     due: text("When it is due: a date (`2026-12-01`) or a time, as given."),
+    stage: known([
+      "Whom it waits for and what it needs, derived on every read by the page's own rule (`taskStage`, docs/99 §4), never stored:",
+      "`person/delivery` — a message for it could not be delivered; `person/answer` — a question or a choice waits on a person;",
+      "`person/review` — handed in, a person reviews it; `review` — handed in, an agent named as reviewer settles it;",
+      "`person/blocked` — blocked with nothing to choose from; `working/queued` — nobody has started it;",
+      "`working` — something of it runs now; `idle` — it waits for a message, a job or a wake; `ended` — done or dropped.",
+      "Absent when what the rule reads beside the work could not be read: never a guess. The words are the client's to choose.",
+    ].join(" "), TASK_STAGES),
+    needsPerson: flag("Whether its `stage` cannot move without a person (a `person/` stage). Present with `stage`. Not `waitsOnMe`: that one is about the caller."),
+    waitReason: known([
+      "Why it waits, when its work waits (docs/99 §4, the page's own reason): `queue`, `interrupted`, `focus` (set aside for a newer request),",
+      "`capability` (a tool or computer is unavailable), `confirmation`, `dependency` (related work), `plan` (steps left), `execution` (not finished this round),",
+      "or how its last turn ended when that holds it: `empty_output`, `failed`, `model_auth_rejected`. Absent when it does not wait, and with `stage`.",
+    ].join(" "), WAIT_REASONS),
+    waitEndsWhen: known([
+      "What ends that wait, one per `waitReason`: `turn-comes` (queue), `resumed` (interrupted), `focus-returns` (focus), `tool-available` (capability),",
+      "`person-answers` (confirmation), `result-arrives` (dependency), `next-slice` (plan, execution), `person-asks-again` (empty_output),",
+      "`person-decides` (failed), `credentials-replaced` (model_auth_rejected). Present with `waitReason`.",
+    ].join(" "), WAIT_ENDINGS),
+    settled: known([
+      "How the newest wait on a person ended, the line the page's card collapses to: `accepted` (a person accepted the result), `returned` (sent back),",
+      "`answered`, `dropped`, `closed` (ended on delivery, nobody's word) or `lapsed` (nobody answered in time).",
+      "Only `accepted` is an acceptance: `closed` and `lapsed` are the end of asking, never agreement (docs/99 §4.1). Absent while it waits unanswered or never waited.",
+    ].join(" "), RECEIPT_KINDS),
+    settledAt: time("When it was settled. Present with `settled`."),
     createdAt: time("When it was asked for."),
     updatedAt: time("When it last changed."),
   }, ["id", "title", "state", "topLevelId", "waitsOnMe", "deliverableIds", "createdAt", "updatedAt"]),

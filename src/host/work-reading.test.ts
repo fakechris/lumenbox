@@ -27,7 +27,7 @@ test("source is explicit provenance, never a title pattern or the current select
   const checks = new ResultChecks();
   const reading = workReading({ ...task, status: "doing" }, { checks: checks.snapshot(task), stage: { active: false, questionPending: false, undelivered: false } });
   const blocked = workReading({ ...task, workRoot: { state: { id: "work", owner: "worker", conversation: "main", generation: 1, epoch: 0, status: "waiting", wait: "capability", reason: "required tool unavailable: bash", unavailable: [{ participant: "worker", tool: "bash" }], messages: [], peers: [], awaiting: [] } } }, { checks: checks.snapshot(task), stage: { active: false, questionPending: false, undelivered: false } });
-  assert.deepEqual(blocked.blocker, { kind: "capability", tools: ["bash"] });
+  assert.deepEqual(blocked.blocker, { kind: "capability", tools: ["bash"], endsWhen: "tool-available" });
   const failed = workReading({ ...task, workRoot: { state: { ...blockedState(), status: "waiting", wait: "execution", reason: "failed" } } }, { checks: checks.snapshot(task), stage: { active: false, questionPending: false, undelivered: false } });
   assert.equal(failed.blocker?.kind, "failed");
   assert.equal(reading.reason, "historicalWaiting"); assert.equal(reading.boundary, "historical");

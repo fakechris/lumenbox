@@ -659,3 +659,25 @@ test("the page's Needs you and /api/v1/inbox are one list for the same person: o
   const told = ((await (await box.call(box.op("listInbox"), { token: dee, query: "?include=information" })).json()) as { items: { id: string; decision: boolean; ifIgnored?: string }[] }).items;
   assert.deepEqual(told.filter(item => !item.decision).map(item => [item.id, /^It closes at /.test(item.ifIgnored ?? "")]), [[`close-proposal:${box.ids.t1}`, true]]);
 });
+
+test("the page and /api/v1 say the same of where each piece of work stands, for the same person: its stage, why it waits and what ends that, how its wait ended (INV-2709)", async t => {
+  const box = await server(t);
+  type PageTask = { id: string; stage?: string; reading?: { blocker?: { kind: string; endsWhen: string } }; receipt?: { what: string } };
+  type Standing = { id: string; stage?: string; needsPerson?: boolean; waitReason?: string; waitEndsWhen?: string; settled?: string };
+  for (const [principalId, identity] of [["dee", "ding:dee-staff"], ["ann", "ding:ann-staff"]] as const) {
+    const token = (await box.mint({ principalId, label: "stage", scopes: SCOPE_NAMES })).token;
+    const page = new Map(((await (await fetch(`${box.base}/api/tasks`, { headers: { cookie: box.session(identity) } })).json()) as { tasks: PageTask[] }).tasks.map(task => [task.id, task]));
+    const work = ((await (await box.call(box.op("listWork"), { token })).json()) as { items: Standing[] }).items;
+    assert.ok(work.length > 0, principalId);
+    for (const item of work) {
+      const shown = page.get(item.id);
+      assert.ok(shown !== undefined, `${principalId}: ${item.id} is on the page too`);
+      assert.deepEqual([item.stage, item.waitReason, item.waitEndsWhen, item.settled], [shown.stage, shown.reading?.blocker?.kind, shown.reading?.blocker?.endsWhen, shown.receipt?.what], `${principalId}: ${item.id}`);
+      assert.equal(item.needsPerson, item.stage!.startsWith("person/"));
+    }
+  }
+  // Dee's three: a question waits on the plan, the lead story is blocked with nothing to choose, nobody has started the photographer.
+  const dee = (await box.mint({ principalId: "dee", label: "stages", scopes: SCOPE_NAMES })).token;
+  const stages = ((await (await box.call(box.op("listWork"), { token: dee })).json()) as { items: Standing[] }).items.map(item => [item.id, item.stage]).sort();
+  assert.deepEqual(stages, [[box.ids.t1, "person/answer"], [box.ids.t2, "person/blocked"], [box.ids.t4, "working/queued"]].sort());
+});
