@@ -1,5 +1,6 @@
 {
   "routineId": "digest",
+  "routineName": "Digest",
   "items": [
     {
       "startedAt": "2026-11-28T09:30:00Z",
@@ -7,7 +8,7 @@
       "outcome": "added-later",
       "reason": "the mailing list API answered 500",
       "code": "turn_failed",
-      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentId": "00000000-0000-4000-8000-000000000030",
       "agentName": "Writer",
       "conversationId": "c_nV_zF8p5nhlRE46VTon7ZRKLNHgE-jGhgUeqVU8DQHEVyI1RcPWizY6LjA68tStkZEIu",
       "manual": true,
@@ -19,7 +20,7 @@
       "startedAt": "2026-11-28T09:00:00Z",
       "outcome": "added-later",
       "reason": "its check found nothing new: no new sign-ups",
-      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentId": "00000000-0000-4000-8000-000000000030",
       "agentName": "Writer",
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
@@ -29,7 +30,7 @@
       "startedAt": "2026-11-28T08:00:00Z",
       "endedAt": "2026-11-28T08:01:00Z",
       "outcome": "added-later",
-      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentId": "00000000-0000-4000-8000-000000000030",
       "agentName": "Writer",
       "conversationId": "c_nV_zF8p5nhlRE46VTon7ZRKLNHgE-jGhgUeqVU8DQHEVyI1RcPWizY6LjA68tStkZEIu",
       "output": "12 new subscribers this week.",

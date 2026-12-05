@@ -11,6 +11,7 @@ import com.lumenopen.lumenbox.generated.models.Board
 import com.lumenopen.lumenbox.generated.models.Changes
 import com.lumenopen.lumenbox.generated.models.ConversationEvent
 import com.lumenopen.lumenbox.generated.models.ConversationPage
+import com.lumenopen.lumenbox.generated.models.ConversationStarted
 import com.lumenopen.lumenbox.generated.models.DecisionAck
 import com.lumenopen.lumenbox.generated.models.Deliverable
 import com.lumenopen.lumenbox.generated.models.DesktopClipboardRequest
@@ -33,8 +34,12 @@ import com.lumenopen.lumenbox.generated.models.MessageSent
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.generated.models.OAuthStarted
+import com.lumenopen.lumenbox.generated.models.Routine
+import com.lumenopen.lumenbox.generated.models.RoutinePage
 import com.lumenopen.lumenbox.generated.models.RoutineRunPage
 import com.lumenopen.lumenbox.generated.models.SendNow
+import com.lumenopen.lumenbox.generated.models.SkillPage
+import com.lumenopen.lumenbox.generated.models.TemplatePage
 import com.lumenopen.lumenbox.generated.models.TurnStop
 import com.lumenopen.lumenbox.generated.models.Upload
 import com.lumenopen.lumenbox.generated.models.Work
@@ -65,6 +70,7 @@ class ForwardCompatibilityTest {
         "Changes" to Changes.serializer(),
         "ConversationEvent" to ConversationEvent.serializer(),
         "ConversationPage" to ConversationPage.serializer(),
+        "ConversationStarted" to ConversationStarted.serializer(),
         "DecisionAck" to DecisionAck.serializer(),
         "Deliverable" to Deliverable.serializer(),
         "DesktopClipboardRequest" to DesktopClipboardRequest.serializer(),
@@ -87,8 +93,12 @@ class ForwardCompatibilityTest {
         "Meta" to Meta.serializer(),
         "Notification" to Notification.serializer(),
         "OAuthStarted" to OAuthStarted.serializer(),
+        "Routine" to Routine.serializer(),
+        "RoutinePage" to RoutinePage.serializer(),
         "RoutineRunPage" to RoutineRunPage.serializer(),
         "SendNow" to SendNow.serializer(),
+        "SkillPage" to SkillPage.serializer(),
+        "TemplatePage" to TemplatePage.serializer(),
         "TurnStop" to TurnStop.serializer(),
         "Upload" to Upload.serializer(),
         "Work" to Work.serializer(),

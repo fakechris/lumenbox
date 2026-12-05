@@ -1,0 +1,18 @@
+{
+  "conversation": {
+    "id": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+    "agentId": "00000000-0000-4000-8000-000000000030",
+    "agentName": "Writer",
+    "kind": "main",
+    "title": "Writer",
+    "updatedAt": "2026-11-28T10:00:00Z",
+    "running": true,
+    "canWrite": true
+  },
+  "sent": {
+    "messageId": "bXzH7yBSczOWcXoiqVnozVRpbYHGtktIucksmZFHF9P",
+    "clientMessageId": "t057uEPFjd-C5lMrO4B",
+    "conversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+    "acceptedAt": "2026-11-28T10:00:00Z"
+  }
+}

@@ -19,6 +19,7 @@ import type { Scheduler } from "../../host/schedule.ts";
 import { conversationIdOf } from "./conversations.ts";
 import type { Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
+import { startOf } from "./start.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 import { type ReadRun, type ReadStall, routineRunsFor, runLookup } from "../routine-runs-read.ts";
@@ -107,14 +108,65 @@ const stallResource = (stall: ReadStall) => ({
   ...(stall.card !== undefined ? { card: { id: stall.card.id, ...(stall.card.title !== undefined ? { title: stall.card.title } : {}) } } : {}), ...(stall.by !== undefined ? { by: stall.by } : {}),
 });
 
+type RoutineEntry = Awaited<ReturnType<Scheduler["status"]>>[number];
+
+/**
+ * Whether the caller may see a routine: it is its box's and its agent's, and one in a box the person may not enter, or that
+ * wakes an agent they may not read, is no routine at all to them — as one that is not there. One rule for the list, the
+ * runs and the switch.
+ */
+function routineSeen(call: Call, ledgers: LedgerAccess, entry: RoutineEntry): { seen: boolean; agent?: { id: string; name: string } } {
+  const agent = entry.agent !== undefined ? runLookup(ledgers.registry).agentOf(entry.agent) : undefined;
+  const seen = call.deps.world.reachOf(call.caller!.person).box(entry.boxId ?? ledgers.registry.box.id) && (agent === undefined || sightOf(call).agent(agent.id));
+  return { seen, ...(agent !== undefined ? { agent } : {}) };
+}
+
+const routinesNow = async (ledgers: LedgerAccess) => ledgers.scheduler.status({ includeListeners: true });
+
+function routineResource(entry: RoutineEntry, agent: { id: string; name: string } | undefined) {
+  const at = (value: string | undefined) => (value !== undefined && !Number.isNaN(Date.parse(value)) ? apiTime(value) : undefined);
+  const nextRunAt = at(entry.nextRun), lastRunAt = at(entry.lastRun);
+  return {
+    id: entry.slug, name: entry.name, kind: entry.kind, schedule: entry.schedule, described: entry.described, ...(entry.timezone !== undefined ? { timezone: entry.timezone } : {}),
+    ...(agent !== undefined ? { agentId: agent.id, agentName: agent.name } : {}), enabled: !entry.paused,
+    ...(entry.hold !== undefined ? { hold: { at: apiTime(entry.hold.at), by: entry.hold.by, code: entry.hold.code, reason: entry.hold.reason } } : {}),
+    mode: entry.mode, running: entry.running, ...(nextRunAt !== undefined ? { nextRunAt } : {}), ...(lastRunAt !== undefined ? { lastRunAt } : {}), failures: entry.failures,
+  };
+}
+
+export async function listRoutines(call: Call) {
+  const ledgers = ledgersOf(call);
+  const items = (await routinesNow(ledgers)).flatMap(entry => {
+    const { seen, agent } = routineSeen(call, ledgers, entry);
+    return seen ? [routineResource(entry, agent)] : [];
+  });
+  return { items: items.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) };
+}
+
+/** The page's Pause and Turn on (routine-switch.ts), on a routine of the installation's own box the caller may see. */
+export async function updateRoutine(call: Call) {
+  const ledgers = ledgersOf(call), start = startOf(call), slug = String(call.params.id);
+  const before = (await routinesNow(ledgers)).find(entry => entry.slug === slug);
+  // The switch writes the installation's own box's files: a routine of another box is not one it can reach.
+  if (before === undefined || !routineSeen(call, ledgers, before).seen || (before.boxId ?? start.ownBoxId()) !== start.ownBoxId()) return refuse("api-not-found");
+  const { person } = call.caller!;
+  if (person.role === "viewer") return refuse("api-role-needed");
+  const switched = await start.switchRoutine(slug, { paused: call.body.enabled !== true }, person.name);
+  if (!switched.ok) {
+    if (switched.code === "skill-placeholders") return refuse("skill-placeholders", switched.vars ?? {});
+    if (switched.code === "no-box") return refuse("box-not-running");
+    return refuse("api-not-found");
+  }
+  call.deps.log(`client api ${call.requestId}: ${switched.paused === true ? "paused" : "resumed"} routine ${slug} for ${person.id}`);
+  const after = (await routinesNow(ledgers)).find(entry => entry.slug === slug) ?? before;
+  return routineResource(after, routineSeen(call, ledgers, after).agent);
+}
+
 export async function listRoutineRuns(call: Call) {
   const ledgers = ledgersOf(call), slug = String(call.params.id), sight = sightOf(call);
   const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, conversationOf: conversationIdFor };
-  // A routine is its box's and its agent's: one the person may not reach is no routine at all to them, as one that is not there.
-  const known = (await ledgers.scheduler.status({ includeListeners: true })).find(entry => entry.slug === slug);
-  const reach = call.deps.world.reachOf(call.caller!.person);
-  const agent = known?.agent !== undefined ? look.agentOf(known.agent) : undefined;
-  if (known !== undefined && (!reach.box(known.boxId ?? ledgers.registry.box.id) || (agent !== undefined && !sight.agent(agent.id)))) return refuse("api-not-found");
+  const known = (await routinesNow(ledgers)).find(entry => entry.slug === slug);
+  if (known !== undefined && !routineSeen(call, ledgers, known).seen) return refuse("api-not-found");
   const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look);
   // One removed since is known by its history: what of it the caller may read.
   if (known === undefined && read.runs.length === 0) return refuse("api-not-found");

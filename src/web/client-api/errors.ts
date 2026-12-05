@@ -53,6 +53,7 @@ export const ERRORS = {
   "desktop-clipboard-refused": { status: 403, meaning: "Using a desktop clipboard takes a driver or an Admin." },
   "desktop-clipboard-failed": { status: 502, meaning: "The sandbox could not complete the desktop clipboard operation." },
   "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
+  "skill-placeholders": { status: 409, meaning: "The routine's file still has placeholders nobody filled in, so it is not turned on; `error` names them. Fill them in on the page." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
 
