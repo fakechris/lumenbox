@@ -4,7 +4,7 @@
      status: current
      covers: channel
      audience: user
-     updated: 2026-11-29
+     updated: 2026-12-04
 -->
 # Channels
 
@@ -82,6 +82,11 @@ credentials in `~/.agentbox/config.json`.
 
 ## Limits
 
+- When an agent takes what you asked in a chat to the background, it says so at once, and the
+  result comes back to the same chat or topic when the work ends — LumenBox delivers it, whether or
+  not the agent remembers to. That holds across a restart of LumenBox; if the restart lost the work
+  itself, the chat is told so and you can ask again. An answer that needs no background work is
+  not held up by a routine or by other work the agent has in progress.
 - Being listed in the directory lets nobody in, and activating a department is done once, for
   the people it lists at that moment: somebody who joins it later is *Listed* until an Admin
   activates them.

@@ -6,15 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ChangeLedger, RETAIN_DAYS } from "./change-ledger.ts";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const DAY = 24 * 3_600_000;
 
 test("the sequence survives a reopen and a torn last line; old lines fall off after the window, the newest stays; a gap past them is a reset", () => {
-  const dir = mkdtempSync(join(tmpdir(), "changes-"));
+  const dir = tempDir("changes-");
   try {
     const path = join(dir, "changes.jsonl");
     let now = Date.parse("2026-10-01T00:00:00Z");

@@ -2,8 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -14,8 +13,12 @@ import { PolicyGate } from "./policy.ts";
 import { TaskStore } from "./tasks.ts";
 import { dispatchTool } from "./tools.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function world() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-outbox-"));
+  const root = tempDir("agentbox-outbox-");
   const drafts = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
   const policy = new PolicyGate({ path: join(root, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
   policy.onApprovalSettled = (approval, how) => { void drafts.settled(approval.id, how); };
@@ -149,7 +152,7 @@ test("the delivery gate lets a draft through only once a person approved it", ()
 
 test("the Outbox tool drafts against the task in hand and asks the person on a consent record; nothing is sent", async () => {
   const w = world();
-  const home = mkdtempSync(join(tmpdir(), "agentbox-outbox-tool-"));
+  const home = tempDir("agentbox-outbox-tool-");
   try {
     const registry = new AgentRegistry(join(home, "agents"));
     const bus = new AgentBus(registry, async () => {});
@@ -183,6 +186,6 @@ test("the person's list shows a draft once, as itself, as a decision — never a
     assert.deepEqual(answer.mine.map(item => item.kind), ["outbox"]);
     assert.equal(answer.mine[0]!.draft?.body, "The release moves to Friday.");
     assert.equal(answer.mine[0]!.ref, kept.id);
-    assert.equal(isDecision("outbox"), true, "counted in the strip's N decisions");
+    assert.equal(isDecision(answer.mine[0]!), true, "counted in the strip's N decisions");
   } finally { w.cleanup(); }
 });

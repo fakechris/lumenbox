@@ -5,8 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -14,13 +13,17 @@ import { readEpochHistory } from "./history.ts";
 import { searchHistoryTool } from "./search-history-tool.ts";
 import { TRANSCRIPT_INDEX_FILENAME, TranscriptIndex, piecesOf, transcriptIndexFor } from "./transcript-index.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 20, 9, minute)).toISOString();
 const person = (text: string, minute = 0) => ({ role: "user", text, at: at(minute), fromPerson: true, turnId: `t${minute}` });
 const said = (text: string, minute = 0) => ({ role: "assistant", text, at: at(minute) });
 
 /** Two boxes: Nova and Ada share the own box; Rex lives in another. */
 function fixture() {
-  const home = mkdtempSync(join(tmpdir(), "inv1751-index-"));
+  const home = tempDir("inv1751-index-");
   const registry = new AgentRegistry(join(home, "agents"));
   const other = registry.attachBox({ id: "box-other", name: "other", kind: "attached", displayFloor: 10, workDir: "/home/box/work", members: "everyone", createdAt: at(0) } as never);
   const nova = registry.create({ name: "Nova", boxId: registry.box.id });

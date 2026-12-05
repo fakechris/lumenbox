@@ -15,7 +15,8 @@
  * updating it is what a summary call does.
  */
 
-import { CHARS_PER_TOKEN, estimateTokens, policyForModel, type HistoryEntry } from "./compaction.ts";
+import { CHARS_PER_TOKEN, estimateTokens, policyForModel, replacedRange, summaryEntry, type HistoryEntry, type SummaryEntry } from "./compaction.ts";
+import { atGenerationBound, foldable } from "./summary-carry.ts";
 
 export interface SummaryInput {
   entries: readonly HistoryEntry[];
@@ -55,11 +56,38 @@ export function pathologicalSummaryTokens(triggerTokens: number): number {
   return Math.max(4 * triggerTokens, 200_000);
 }
 
-/** What a summary model is given: the whole older part, unless that is pathological, then its trigger's worth. */
-export function summaryInputFor(entries: readonly HistoryEntry[], model: string): SummaryInput {
+/**
+ * Said to the summariser when a summary at the bound is being carried past it: the summariser is
+ * not shown that summary, and without this it wrote as if the conversation began where its input
+ * did, or went looking for what it had been told came "earlier".
+ */
+const CARRIED_NOTE = "[An earlier summary of what came before this history is kept word for word and is sent ahead of yours. Summarise only what follows: do not restate that summary, and do not write as if the conversation began here.]";
+
+/**
+ * What a summary model is given: the whole older part, unless that is pathological, then its
+ * trigger's worth — and never a summary already folded to the bound, which is carried instead.
+ * When one is carried the input says so, and when nothing but it is left the input is empty:
+ * `nothingToFold` answers that without a model call.
+ */
+export function summaryInputFor(all: readonly HistoryEntry[], model: string): SummaryInput {
+  const entries = foldable(all);
+  if (entries.length === 0) return { entries, omitted: 0 };
+  const carried = entries.length < all.length;
+  const told = (input: SummaryInput): SummaryInput => carried
+    ? { ...input, entries: [{ role: "user", host: true, text: CARRIED_NOTE, at: input.entries[0]?.at ?? "" }, ...input.entries] }
+    : input;
   const trigger = policyForModel(model).triggerTokens;
-  if (estimateTokens(entries) <= pathologicalSummaryTokens(trigger)) return { entries, omitted: 0 };
+  if (estimateTokens(entries) <= pathologicalSummaryTokens(trigger)) return told({ entries, omitted: 0 });
   const bounded = boundSummaryInput(entries, trigger);
   if (bounded.omitted > 0) console.error(`[compaction] summarising the most recent part only: ${bounded.omitted} older entr${bounded.omitted === 1 ? "y" : "ies"} left out (about ${Math.round(trigger * CHARS_PER_TOKEN / 1000)}k characters fit)`);
-  return bounded;
+  return told(bounded);
+}
+
+/**
+ * The summary of a range that held nothing but a carried summary: written by the host, because a
+ * model asked to summarise an empty history invents one. Undefined when there is something to fold.
+ */
+export function nothingToFold(input: SummaryInput, all: readonly HistoryEntry[], covers: number): SummaryEntry | undefined {
+  if (input.entries.length > 0 || !all.some(atGenerationBound)) return undefined;
+  return summaryEntry("Nothing has happened since the summary carried above.", covers, new Date(), replacedRange(all, 0));
 }

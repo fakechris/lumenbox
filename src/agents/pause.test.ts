@@ -2,8 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type InboundMessage } from "./bus.ts";
@@ -11,10 +10,14 @@ import { clearPause, readPause, writePause } from "./pause.ts";
 import { AgentPauses, jobsNamedIn } from "../host/agent-pause.ts";
 import { stillRunningNote } from "../host/exec-format.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test("resumed: the note comes with what people sent, teammates follow, and a chat thread's queue is woken too", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-pause-lanes-"));
+  const root = tempDir("agentbox-pause-lanes-");
   try {
     const registry = new AgentRegistry(root);
     const bob = registry.create({ name: "Bob" }), ada = registry.create({ name: "Ada" });
@@ -43,7 +46,7 @@ async function settle() { for (let i = 0; i < 50; i++) await tick(); }
 type Turn = { agent: string; texts: string[] };
 
 function world(): { registry: AgentRegistry; turns: Turn[]; bus: () => AgentBus; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-pause-"));
+  const root = tempDir("agentbox-pause-");
   const registry = new AgentRegistry(root);
   const turns: Turn[] = [];
   const runner = async (agent: { id: string }, inbound: readonly InboundMessage[]) => { turns.push({ agent: agent.id, texts: inbound.map(m => m.text) }); };
@@ -90,7 +93,7 @@ test("while paused, nothing starts a turn — a person, a teammate, a wake — a
 });
 
 test("pausing stops the turn in flight and only this agent's running background jobs, with a receipt; resuming tells it", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-pause-svc-"));
+  const root = tempDir("agentbox-pause-svc-");
   try {
     const transcript = join(root, "conversation.jsonl");
     writeFileSync(transcript, `{"text":"Started as job-aaaaaaaaaaaaaaaa (pid 1)."}\n{"text":"Started as job-bbbbbbbbbbbbbbbb (pid 2)."}\n{"text":"Zed reported: Started as job-cccccccccccccccc"}\n`);
@@ -122,7 +125,7 @@ test("pausing stops the turn in flight and only this agent's running background 
 });
 
 test("a command that outlived its foreground time and went on as a job is one of the agent's jobs too (INV-1555)", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-pause-adopted-"));
+  const root = tempDir("agentbox-pause-adopted-");
   try {
     const transcript = join(root, "conversation.jsonl");
     const note = stillRunningNote({ job_id: "job-d96823f1", pid: 127761, log_path: "/home/box/work/.jobs/job-d96823f1.log" } as never, 120_000);
@@ -134,7 +137,7 @@ test("a command that outlived its foreground time and went on as a job is one of
 });
 
 test("a selected group is durably paused before any async cleanup, preserving an existing pause and reporting unknown jobs", async () => {
-  const root=mkdtempSync(join(tmpdir(),"pause-group-"));
+  const root=tempDir("pause-group-");
   try {
     const registry=new AgentRegistry(root), a=registry.create({name:"A"}), b=registry.create({name:"B"}), c=registry.create({name:"C"});
     writePause(registry.dirFor(b.id),{by:"Another operator",at:"2026-11-01T00:00:00Z",reason:"existing hold"});

@@ -6,14 +6,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { BOXES_FILENAME, attachedBox, desktopIndexOn, ensureBoxes, tokenOf } from "./boxes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-boxes-"));
+  const root = tempDir("agentbox-boxes-");
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 

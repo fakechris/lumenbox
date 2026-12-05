@@ -19,7 +19,9 @@ import { join } from "node:path";
 import { openApiDocument } from "./openapi.ts";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
-import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, type Doc } from "./testing/contract-world.test.ts";
+import type { AttentionItem } from "../../host/attention.ts";
+import { itemIdOf } from "./inbox.ts";
+import { server, APP_LINK, REDIRECT, SUCCEED, WELL_FORMED, assertRefusal, capture, wokenPhone, type Doc } from "./testing/contract-world.test.ts";
 
 test("every operation in the document answers its resource — every field documented, none missing — with ETag, 304 and a request id", async t => {
   const box = await server(t, { door: true });
@@ -28,7 +30,7 @@ test("every operation in the document answers its resource — every field docum
   const inDoc = Object.values(doc.paths).flatMap(methods => Object.values(methods).map(operation => operation.operationId)).sort();
   assert.deepEqual(inDoc, OPERATIONS.map(operation => operation.operationId).sort(), "the document is the schema's operations, all of them");
   for (const operation of OPERATIONS as readonly Operation[]) {
-    const token = operation.auth === "none" ? undefined : all.token;
+    let token = operation.auth === "none" ? undefined : all.token;
     if (operation.download === true) {
       // A file's bytes, by the link `getDeliverable` gave: no credential, no ETag, the digest in a header.
       const { url, sha256 } = await (await box.call(box.op("getDeliverable"), { token: all.token })).json() as { url: string; sha256: string };
@@ -69,6 +71,8 @@ test("every operation in the document answers its resource — every field docum
     if (operation.path.startsWith("/conversations")) await box.quiet(all.token);
     // A notification names the change record of something waiting on the caller.
     const seq = operation.operationId === "getNotification" ? { id: String(await box.inboxSeq(all.token, "outbox:dr-1")) } : {};
+    // A device's diagnostics are its own: a phone that asked to be woken, and woke itself once.
+    if (operation.operationId === "getPushDiagnostics") { token = await wokenPhone(box); await (await box.call(box.op("testDevicePush"), { token })).body?.cancel(); }
     const answer = await box.call(operation, { ...(token === undefined ? {} : { token }), query: required, ...seq });
     const body = await answer.json();
     assert.equal(answer.status, 200, `${operation.operationId}: ${JSON.stringify(body)}`);
@@ -194,7 +198,8 @@ test("agents, work and the board show what the page shows this person: their box
   const child = work.items.find(item => item.id === ids.t2)!;
   assert.deepEqual([child.state, child.topLevelId, child.parentId, child.agentId, child.summary], ["blocked", ids.t1, ids.t1, ids.writer, "Halfway through the draft."]);
   const planned = work.items.find(item => item.id === ids.t1)!;
-  assert.deepEqual([planned.waitsOnMe, planned.waitKind], [true, "close-proposal"], "the writer proposes closing what Dee asked for: it waits on Dee");
+  // The writer proposes closing what Dee asked for: it closes by itself if she says nothing, so it is hers to read, not to decide (docs/121 §3).
+  assert.deepEqual([planned.waitsOnMe, planned.waitKind], [false, undefined], "a close proposal does not wait on Dee");
   assert.equal(planned.description, "Draft the plan for the December issue.");
   // The conversation it was asked in, as the id `/conversations/{id}` takes (INV-2328): it opens.
   assert.ok(planned.conversationId?.startsWith("c_"), String(planned.conversationId));
@@ -204,7 +209,7 @@ test("agents, work and the board show what the page shows this person: their box
   assert.deepEqual(await only("?state=blocked"), [ids.t2]);
   assert.deepEqual(await only(`?agentId=${ids.writer}`), [ids.t1, ids.t2].sort());
   assert.deepEqual(await only(`?topLevelId=${ids.t1}`), [ids.t1, ids.t2].sort());
-  assert.deepEqual(await only("?waitsOnMe=true"), [ids.t1]);
+  assert.deepEqual([await only("?waitsOnMe=true"), await only("?waitsOnMe=false")], [[], [ids.t1, ids.t2, ids.t4].sort()]);
   assert.deepEqual(await only(`?agentId=${ids.patBot}`), [], "an agent Dee cannot reach holds nothing Dee sees");
   // Pages: one at a time, every item once, and a cursor is for the filters it was given with.
   const seen: string[] = [];
@@ -570,7 +575,7 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
 
   // What waits on Dee, as the page lists it: Pat's approval is in a box she may not enter, and the draft's consent is the draft.
   const items = await inbox(phone.token);
-  assert.deepEqual(items.map(item => item.id).sort(), ["approval:ap-reach", "approval:ap-self", "close-proposal:t1", "outbox:dr-1", `question:${box.questionId}`].sort());
+  assert.deepEqual(items.map(item => item.id).sort(), ["approval:ap-reach", "approval:ap-self", "outbox:dr-1", `question:${box.questionId}`].sort());
   const reach = items.find(item => item.id === "approval:ap-reach")!, self = items.find(item => item.id === "approval:ap-self")!;
   assert.deepEqual([reach.stepUpRequired, reach.approval?.tier, self.stepUpRequired, self.approval?.tier], [true, "reach", false, "self"], "the gate's own tiers decide the step-up");
   assert.deepEqual(items.find(item => item.kind === "outbox")!.stepUpRequired, true, "a draft goes outside the box");
@@ -579,6 +584,16 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
   assert.equal(first.items[0]!.id, "outbox:dr-1", "what stops work comes first");
   // A viewer sees what waits in the boxes they are in, and answers none of it.
   assert.ok((await inbox(viewer)).every(item => item.actions.length === 0 || item.actions.join() === "open-on-page"));
+  // A push's words carry what the inbox says to act on the item and where it opens, field for field and absent where the inbox's
+  // is, for each caller (INV-2704): the phone needs no second request. Pat's item is no more Dee's here than there.
+  const acting = ["actions", "stepUpRequired", "agentId", "agentName", "conversationId", "workId"] as const;
+  for (const token of [phone.token, viewer]) {
+    for (const item of await inbox(token)) {
+      const words = await read<Record<string, unknown>>(box.call(op("getNotification"), { token, id: String(await box.inboxSeq(token, item.id)) }));
+      const listed = item as unknown as Record<string, unknown>;
+      assert.deepEqual(acting.map(field => words[field]), acting.map(field => listed[field]), `${item.id}: as the inbox says`);
+    }
+  }
 
   // An outside action: a script cannot allow it, `always` is never granted, a wrong proof is refused, the right one allows it.
   const allow = (token: string, body: Record<string, unknown>) => box.call(op("decideApproval"), { token, id: "ap-reach", body: { decision: "allow", ...body } });
@@ -598,8 +613,8 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
   await assertRefusal(await box.call(op("answerInboxItem"), { token: phone.token, id: "outbox:dr-1", body: { action: "edit", body: words, stepUp: phone.proof("outbox:dr-1", "edit", createHash("sha256").update("other words").digest("base64url")) } }), "step-up-invalid", "a proof for other words");
   // A wake-only push for the draft, while it waits: its words come from here, for Dee.
   const seq = await box.inboxSeq(phone.token, "outbox:dr-1");
-  const pushed = await read<{ itemId: string; kind: string; title: string }>(box.call(op("getNotification"), { token: phone.token, id: String(seq) }));
-  assert.deepEqual([pushed.itemId, pushed.kind], ["outbox:dr-1", "outbox"]);
+  const pushed = await read<{ itemId: string; kind: string; title: string; actions?: string[]; stepUpRequired?: boolean }>(box.call(op("getNotification"), { token: phone.token, id: String(seq) }));
+  assert.deepEqual([pushed.itemId, pushed.kind, pushed.actions, pushed.stepUpRequired], ["outbox:dr-1", "outbox", ["approve", "edit", "reject"], true]);
   // Pat's approval, in Pat's own box: Dee is not told of its change, and its seq gives Dee no words.
   const patSeq = await box.inboxSeq((await box.mint({ principalId: "pat", label: "pat", scopes: SCOPE_NAMES })).token, "approval:ap-pat");
   const deeChanges = await read<{ items: { type: string; id: string }[] }>(box.call(op("getChanges"), { token: phone.token, query: "?since=0&limit=1000" }));
@@ -622,4 +637,25 @@ test("decisions from a phone: the page's own inbox, an outside action allowed on
   assert.match(String(policy.find(line => line.kind === "approval-denied" && line.id === "ap-self")?.by), /^user:dee token:tok_/);
   assert.match(String(policy.find(line => line.kind === "approval-granted" && line.id === "ap-draft")?.by), new RegExp(`^user:dee device:${phone.deviceId}$`));
   assert.match(readFileSync(join(box.home, "outbox-drafts.jsonl"), "utf8"), /"decision":"approved"[^\n]*"body":"The December issue is out — with the blue cover."/);
+});
+
+test("the page's Needs you and /api/v1/inbox are one list for the same person: only what needs them, each saying what silence does; the rest is to read on both (INV-2738)", async t => {
+  const box = await server(t, { door: true });
+  type Listed = AttentionItem & { decision: boolean };
+  // A driver and an Admin, each signed in on the page and holding a token: what the server lists beside the board counts for both.
+  for (const [principalId, identity] of [["dee", "ding:dee-staff"], ["ann", "ding:ann-staff"]] as const) {
+    const token = (await box.mint({ principalId, label: "parity", scopes: SCOPE_NAMES })).token;
+    const { mine, unread } = await (await fetch(`${box.base}/api/attention`, { headers: { cookie: box.session(identity) } })).json() as { mine: Listed[]; unread: Listed[] };
+    const list = async (query = "") => ((await (await box.call(box.op("listInbox"), { token, query })).json()) as { items: { id: string; decision: boolean; ifIgnored?: string }[] }).items;
+    const needs = await list(), everything = await list("?include=information");
+    assert.deepEqual(needs.map(item => item.id).sort(), mine.map(itemIdOf).sort(), `${principalId}: the same items need them on the page and on a phone`);
+    assert.deepEqual(everything.map(item => item.id).sort(), [...mine, ...unread].map(itemIdOf).sort(), `${principalId}: and the same are to read`);
+    assert.ok(mine.length > 0 && mine.every(item => item.decision === true && item.ignored !== undefined), `${principalId}: each says what happens if they do nothing`);
+    assert.ok(needs.every(item => item.decision && (item.ifIgnored ?? "").trim() !== ""), `${principalId}: on the phone too`);
+    assert.ok(unread.every(item => item.decision === false) && everything.filter(item => !item.decision).length === unread.length);
+  }
+  // Dee's close proposal closes by itself: hers to read, with its default, never under what needs her.
+  const dee = (await box.mint({ principalId: "dee", label: "check", scopes: SCOPE_NAMES })).token;
+  const told = ((await (await box.call(box.op("listInbox"), { token: dee, query: "?include=information" })).json()) as { items: { id: string; decision: boolean; ifIgnored?: string }[] }).items;
+  assert.deepEqual(told.filter(item => !item.decision).map(item => [item.id, /^It closes at /.test(item.ifIgnored ?? "")]), [[`close-proposal:${box.ids.t1}`, true]]);
 });

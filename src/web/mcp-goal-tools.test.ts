@@ -5,13 +5,16 @@ import { test } from "node:test";
 import { TaskStore } from "../host/tasks.ts";
 import { SIDE_DOOR_CAPABILITIES } from "./mcp-contract.ts";
 import { goalConversation, mcpGoalTools } from "./mcp-goal-tools.ts";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { OWNER_ID } from "../host/installation.ts";
 import { Principals } from "../host/principals.ts";
 import { applyPendingMerge, confirmMerge, mergePreview } from "../host/self-merge.ts";
 import { SIX, sixPaths, writeSixIdentities } from "../host/testing/six-identities.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function setup(options: { mayDrive?: boolean; board?: TaskStore; aliasesOf?: (id: string) => readonly string[]; owns?: (requester: string | undefined, id: string) => boolean } = {}) {
   const board = options.board ?? new TaskStore(null);
@@ -112,7 +115,7 @@ test("a blank agent is not named, and an unknown one is refused with the team (I
 });
 
 test("a goal started before the merge continues in its own conversation when the Owner sends its key again (INV-1705)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "mcp-goal-merge-"));
+  const home = tempDir("mcp-goal-merge-");
   try {
     writeSixIdentities(home, { ledgers: false });
     const paths = sixPaths(home);

@@ -6,12 +6,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AcpService } from "./acp-service.ts";
 import type { AcpEvent } from "../protocol/index.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const ENGINE = fileURLToPath(new URL("./testing/fake-acp-engine.mjs", import.meta.url));
 const command = `node ${ENGINE}`;
@@ -41,7 +44,7 @@ const text = (events: AcpEvent[]) =>
     .join("");
 
 test("open, prompt, updates in order, response, close; the record names the engine session", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "acp-"));
+  const dir = tempDir("acp-");
   const acp = new AcpService(dir);
   try {
     const opened = await acp.open({ session_id: "job-aaaaaaaa", command, cwd: dir, ...base });
@@ -69,7 +72,7 @@ test("open, prompt, updates in order, response, close; the record names the engi
 });
 
 test("a steer lands mid-turn, a duplicate is a duplicate, and a cancel answers the prompt as cancelled", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "acp-"));
+  const dir = tempDir("acp-");
   const acp = new AcpService(dir);
   try {
     const { engine_session_id: sid } = await acp.open({ session_id: "job-bbbbbbbb", command, cwd: dir, ...base });
@@ -97,7 +100,7 @@ test("a steer lands mid-turn, a duplicate is a duplicate, and a cancel answers t
 });
 
 test("the engine's own request arrives as an event and is answered by id", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "acp-"));
+  const dir = tempDir("acp-");
   const acp = new AcpService(dir);
   try {
     const { engine_session_id: sid } = await acp.open({ session_id: "job-cccccccc", command, cwd: dir, ...base });
@@ -117,7 +120,7 @@ test("the engine's own request arrives as an event and is answered by id", async
 });
 
 test("a crash mid-turn is an exit event with the code, and the pending prompt gets an error response", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "acp-"));
+  const dir = tempDir("acp-");
   const acp = new AcpService(dir);
   try {
     const { engine_session_id: sid } = await acp.open({ session_id: "job-dddddddd", command, cwd: dir, ...base });
@@ -135,7 +138,7 @@ test("a crash mid-turn is an exit event with the code, and the pending prompt ge
 });
 
 test("after a restart the record is listed detached, and opening the same id loads the engine session — in the same cwd only", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "acp-"));
+  const dir = tempDir("acp-");
   const state = join(dir, "fake-state.json");
   const env = { FAKE_ACP_STATE: state };
   const first = new AcpService(dir);

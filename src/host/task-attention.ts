@@ -7,13 +7,41 @@ export const taskHoldsAttention = (task: Task | undefined, conversation: string)
   !!task &&
   !(task.workRoot?.automatic && !task.pursuit && !task.blockedBy?.length && (task.status === "open" || task.status === "doing")) &&
   contextTaskBlockers([task], conversation).length > 0;
+/**
+ * Whether a plan left open when a turn ends holds its conversation: open todos, or a task that does.
+ *
+ * Only for work somebody can answer or stop: a person's request, or a goal, which its own loop
+ * carries on. A turn the host picked back up for itself (a routine's run the process ended under)
+ * has no request behind it, so nobody would ever be asked, and held it refused every later run in
+ * that conversation as "waiting on an earlier request" for as long as the todo stayed open.
+ */
+export const planHolds = (work: { messages: readonly string[] } | undefined, goal: boolean, todos: readonly { status: string }[] | undefined, task: Task | undefined, conversation: string): boolean =>
+  (goal || (work?.messages.length ?? 0) > 0) && (!!todos?.some(item => item.status !== "done") || taskHoldsAttention(task, conversation));
+/** A card that ends when its turn answers: a person's one-shot ask, and work the host opened for itself with no request in it. */
+export const closesWithTurn = (card: Task | undefined): boolean =>
+  !!card?.workRoot && (card.workRoot.automatic === true || (card.requester === "host" && card.pursuit === undefined && card.workRoot.state.messages.length === 0 && !card.workRoot.requests?.length));
+/**
+ * Whether a card's own request is what its conversation waits behind, read off the card (INV-2676): waiting, and neither
+ * queued behind another request nor set aside when the conversation moved on to one. Nothing else is let in behind it.
+ */
+export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
+  const root = task.workRoot;
+  return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && root.state.wait !== "focus" && root.state.wait !== "queue";
+}
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
-  if (task.workRoot?.automatic && !task.pursuit) return; // Execution lifecycle is owned by the root transitions, not inferred from the board.
+  // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a
+  // person stopped or counted as done kept its conversation, and every routine in it, waiting behind work that was over.
+  const ended = task.status === "done" || task.status === "dropped";
+  if (task.workRoot?.automatic && !task.pursuit && !ended) return;
   const conversation = task.conversation ?? "main";
   if (!task.assigneeId || taskHoldsAttention(task, conversation) || bus.isActive(task.assigneeId, conversation)) return;
   const work = bus.workAttention?.get(task.assigneeId, conversation);
   if (work?.taskId !== task.id) return;
-  bus.workAttention!.settle(work, "answered");
+  // A stopped card's own request is stopped with it, in the root's word for that: the two records may not say different
+  // things (docs/99 §4), and what was still queued for it is revoked rather than run later.
+  const last = task.history.at(-1);
+  if (task.status === "dropped" && task.workRoot?.state.id === work.id) bus.workAttention!.cancel(work, last?.by ?? "host", last?.note ?? "stopped on the board");
+  else bus.workAttention!.settle(work, "answered");
   void bus.wake(task.assigneeId);
 }
 

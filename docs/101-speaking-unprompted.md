@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: unprompted-speech
-     updated: 2026-11-20
+     updated: 2026-12-04
 -->
 # 101. Speaking unprompted: what a member says to a person nobody asked it to say
 
@@ -36,6 +36,45 @@ Unchanged by this document, and owned by the code that counts: each member has a
 of unprompted messages (`push-budget.ts`), each room a daily allowance of the host's own
 (`follow-up-budget.ts`). Past the allowance a message is held for the room's digest. What needs a
 person is never held.
+
+A routine that has stopped running behind something only a person can end — its agent is paused,
+or its chat is waiting on an earlier request — is one of those: it is said once per cause, not
+once per skipped window, counted on the agent's day and never held (`routine-stall.ts`, INV-2646).
+It is also what §4.5 calls work that is stuck on the person, so it does not wait for a quiet
+conversation.
+
+An urgent event is another (`event-intake.ts`, INV-2643, [docs/118](118-event-intake.md)): what
+the host says when a routine whose file declares `urgency: urgent` is fired, and that routine's own
+report. Both are counted on the agent's day as what needs a person and never held, and neither
+waits for a quiet conversation. Urgency is declared in the routine's file by a person; an agent's
+write cannot add it (`routine-written.ts`), so the allowance is not something a member can lift
+for itself.
+
+The result of work a person asked for in a chat and the agent took to the background is not
+unprompted at all (§1): it is owed, delivered by the host to the chat that asked, and counted
+nowhere.
+
+### 2.1 Waking a phone, and its quiet hours
+
+A phone that asked to be woken (`PUT /api/v1/devices/self/push`, docs/110 §5) is woken by three
+classes of wake, and which are held back is one table (`wake-rules.ts`, INV-2705) that the device
+push path asks for every wake, a test wake included:
+
+| Class | What it is | Held back by | In the phone's quiet hours |
+| --- | --- | --- | --- |
+| `completion` | work the person asked for reached `done` or `dropped` | the device's `level` being `needs-you`; its quiet hours | not sent |
+| `needs-you` | something now waits on the person (an `/inbox` item), and a test wake | its agent's spent daily allowance (§2) | sent, shown without sound (`Notification.silent`) |
+| `urgent` | an event raised as urgent (§2, [docs/118](118-event-intake.md)) | nothing, ever | sent, and not silenced |
+
+Quiet hours decide how loud, not whether: what needs the person reaches the phone at night and is
+shown silently, so an approval asked at 02:00 is on the lock screen at 07:00. **After quiet hours
+end, nothing a completion was held for is sent again** (`quietCatchUp: none`): the work is on
+`/work` and `/changes` as ever, and the phone's diagnostics (`GET /devices/self/push/diagnostics`,
+INV-2706) say each one was held and why. **The daily allowance holds `needs-you`** (INV-2712): once
+an item's agent has spent its day's allowance of unprompted messages (§2, `push-budget.ts`), what it
+puts before the person waits in the inbox without waking a phone (outcome `daily-allowance`). A
+completion is owed to the person who asked and counted on no allowance; `urgent` is never held. An
+`/inbox` item that is urgent (`InboxItem.urgent`) wakes as `urgent`.
 
 ## 3. Whether anybody is there
 

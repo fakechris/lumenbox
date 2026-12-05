@@ -10,60 +10,70 @@
 export const WORDS = {
   zh: {
     report: "生成季度报告", essay: "写一段很长的总结",
-    ask: "问我一个问题", askAnswer: "欧洲",
+    offlineHintFalse: "浏览器显示离线时仍然发送", failedRequestDraft: "请求失败后重试这条草稿",
+    quoteDraft: "保留这段虚构草稿", quoteReply: "再补充一个虚构细节",
+    ask: "问我一个问题", askAnswer: "欧洲", askInboxTopic: "在独立话题里提个问题", askTopic: "在话题里再问我一个问题", askTopicAnswer: "话题里回答：欧洲", crossPerson: "我不是 Chris，这个问题还在等他。",
     park: "十月对账推进一下", aside: "发票是发到哪个邮箱的？", parkAgain: "十月的对账卡在哪了", parkReply: "已经下载好了，放在 inbox/ 里",
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
-    deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
+    answered: "我在等哪些事？把清单写进一个文件", deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件",
-    setup: "把 aimdr 配好",
+    workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
+    setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary",
-    ask: "Ask me something", askAnswer: "Europe",
+    offlineHintFalse: "Send this while the browser says offline", failedRequestDraft: "Keep this draft after request failure",
+    quoteDraft: "Keep this fictional draft", quoteReply: "Add one fictional detail",
+    ask: "Ask me something", askAnswer: "Europe", askInboxTopic: "Ask a separate question in this topic", askTopic: "Ask me another question in the topic", askTopicAnswer: "Topic answer: Europe", crossPerson: "I am not Chris; this question is still waiting for them.",
     park: "Please reconcile October", aside: "Which mailbox does the invoice go to?", parkAgain: "Where is October's reconciliation stuck?", parkReply: "Downloaded it, it is in inbox/",
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
-    deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
+    answered: "What is waiting for me? Put the list in a file", deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file",
-    setup: "Set up aimdr",
+    workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
+    setup: "Set up aimdr", setupAgain: "Set up aimdr again",
   },
 };
 
 /** What the agent says, by language: the replies whose words the walk looks for in the thread. */
 export const SAYS = {
   zh: {
-    reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。",
+    reportDone: "季度报告生成好了。", essay: "这是一段很长的总结。", region: "用哪个区域：欧洲还是美国？", askWait: "等你回答。", regionDone: "好，用欧洲。", topicRegionDone: "话题里的答案收到了。", crossPersonDone: "我会等 Chris 回答这个问题。",
     parkNote: "请你做：登录供应商后台，下载十月发票\n为什么是你：验证码只发到你的手机。", parkWait: "发票要你来下。",
     aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
     tellWait: "告诉我名字和模板的位置，我就开始建。", tellDone: "收到：按 templates/ops.md 建 Lumen。",
-    consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
+    answeredDone: "清单在 waiting.md 里：合同盖章和十月发票。", consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
+    notesDraft: "发布说明初稿", notesRevised: "标题带上了版本号", notesEvidence: "发布说明正文",
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
+    workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
     fileRead: "读到了，里面写着 WALK-42。", fileMissing: "文件里没有我要找的内容。",
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
     setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。",
     urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
   },
   en: {
-    reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.",
+    reportDone: "The quarterly report is ready.", essay: "Here is a very long summary.", region: "Which region: Europe or the US?", askWait: "Waiting for your answer.", regionDone: "Europe it is.", topicRegionDone: "I got the answer in the topic.", crossPersonDone: "I will wait for Chris to answer this question.",
     parkNote: "Please do: Sign in to the vendor portal and download the October invoice\nWhy you: The code goes to your phone.",
     parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
     tellNote: "Please tell me: what to call the new agent, and where the template is\nWhat happened: There is no template in the workspace.\nWhy you: The name and the template are yours.",
     tellWait: "Tell me the name and where the template is, and I'll start.", tellDone: "Got it: building Lumen from templates/ops.md.",
-    consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
+    answeredDone: "The list is in waiting.md: the contract stamp and the October invoice.", consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
     delivered: "The release notes are with you.", queuedDone: "June checked too: the numbers match.",
+    notesDraft: "the first draft", notesRevised: "the version in the title", notesEvidence: "the release notes",
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
+    workerStarted: "The file-check worker is underway.", workerFollowupDone: "Got it; I have noted that follow-up too.", workerDone: "The file has been read.",
     fileRead: "Read it: it says WALK-42.", fileMissing: "The file did not say what I expected.",
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
     setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.",
@@ -76,6 +86,9 @@ export const SETUP = { url: "https://aimdr.example.test/api", key: "FAKE-KEY-012
 
 /** The file the walk gives the agent in the conversation (INV-2492), and the words in it the agent's answer repeats. */
 export const FILE = { name: "walk-notes.txt", text: "WALK-42" };
+
+/** The release notes the agent writes and delivers twice, a draft and its revision (INV-2740): one file with two versions on its panel. */
+export const NOTES = "/home/box/work/notes.md";
 
 let ids = 0;
 /** A tool call, tagged in its id so the next request can tell which steps of the plan were already taken. */
@@ -90,6 +103,33 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  */
 export function reply(lang, said, turn) {
   const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
+  const workerPath = /^## Assignment: (?:文件检查|File check)[^\r\n]*\n(?:读取文件|Read the file): (\/[^\r\n]+)/m.exec(said)?.[1];
+  if (workerPath) {
+    return rounds < 1
+      ? [call("read_file", { path: workerPath }, "workerRead")]
+      : [text(`${s.workerDone}\nHANDOFF: ${JSON.stringify({ status: "done", reason: "The synthetic file was read." })}`, { wait: 20000 })];
+  }
+  if (has(w.workerStart)) {
+    const path = said.startsWith(w.workerStart) ? said.slice(w.workerStart.length).trim() : "";
+    if (!path) return [text(s.workerStarted)];
+    return rounds < 1
+      ? [call("Fork", { action: "spawn", background: true, briefs: [{
+        title: lang === "zh" ? "文件检查" : "File check",
+        scope: `${lang === "zh" ? "读取文件" : "Read the file"}: ${path}`,
+        mode: "explore",
+        done_when: lang === "zh" ? "报告文件已读取" : "Report that the file was read",
+      }] }, "workerFork")]
+      : [text(s.workerStarted)];
+  }
+  // One piece of work, two background runs (INV-2676): its panel lists both. Only the person's own words send them out.
+  if (said.startsWith(w.workerPair)) {
+    const path = said.slice(w.workerPair.length).trim(), brief = part => ({
+      title: `${lang === "zh" ? "文件检查" : "File check"} ${part}`, scope: `${lang === "zh" ? "读取文件" : "Read the file"}: ${path}`, mode: "explore",
+      done_when: lang === "zh" ? "报告文件已读取" : "Report that the file was read",
+    });
+    return rounds < 1 ? [call("Fork", { action: "spawn", background: true, briefs: [brief("A"), brief("B")] }, "pairFork")] : [text(s.workerStarted)];
+  }
+  if (has(w.workerFollowup)) return [text(s.workerFollowupDone)];
   // A file handed with the message (the note the host adds, drop-files.ts): read it, then say what it says.
   const handed = /\[随这条消息收到的文件: (\S+) \(/.exec(said)?.[1];
   if (handed) return rounds < 1 ? [call("read_file", { path: handed }, "read")] : [text(String(turn.seen ?? "").includes(FILE.text) ? s.fileRead : s.fileMissing)];
@@ -115,7 +155,7 @@ export function reply(lang, said, turn) {
   const onTask = words => ["create", () => (taskOf(words) ? null : call("Tasks", { action: "create", title: words }, "create"))];
   const update = (words, input, tag = "update") => [tag, () => call("Tasks", { action: "update", id: taskOf(words), ...input }, tag)];
   // One long step: what the person sends meanwhile waits for its end, the next boundary, and is "not read yet" until then.
-  if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone)];
+  if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone, { wait: 4000 })];
   if (has(w.queued1) || has(w.queued2)) return [text(s.queuedDone)];
   if (has(w.sendNowFirst) && has(w.sendNowSecond)) return [text(s.ok)];
   if (has(w.sendNowBusy)) return rounds < 1 ? [call("read_file", { path: "/work/annual.txt" })] : [text(s.ok)];
@@ -124,8 +164,12 @@ export function reply(lang, said, turn) {
   if (has(w.streamed)) return rounds < 2 ? [text(rounds < 1 ? s.streamA : s.streamB), call("bash", { command: `grep -c denied auth-${rounds + 1}.log` }, "grep", { wait: 4000 })] : [text(s.ok)];
   if (has(w.report)) return rounds < 3 ? [call("bash", { command: `python report.py --step ${rounds + 1}` })] : [text(s.reportDone)];
   if (has(w.essay)) return [text(s.essay, { wait: 60000 })];
+  if (has(w.crossPerson)) return [text(s.crossPersonDone)];
+  if (has(w.askTopicAnswer)) return [text(s.topicRegionDone)];
+  if (has(w.askAnswer)) return [text(s.regionDone)];
+  if (has(w.askInboxTopic)) return plan([["ask-inbox-topic", () => call("AskUser", { question: s.region }, "ask-inbox-topic")]], s.askWait);
+  if (has(w.askTopic)) return plan([["ask-topic", () => call("AskUser", { question: s.region }, "ask-topic")]], s.askWait);
   if (has(w.ask)) return plan([["ask", () => call("AskUser", { question: s.region }, "ask")]], s.askWait);
-  if (has(w.askAnswer) && said.length < 40) return [text(s.regionDone)];
   // The host telling the agent what the person said on a card: the agent carries on from it and moves the work on, as it should.
   const notice = /answered on (t\d+)/.exec(said)?.[1];
   // `wait`: the agent takes a moment before moving it on, so the line the answer left can be read before it becomes "ended".
@@ -134,6 +178,13 @@ export function reply(lang, said, turn) {
   if (has(w.aside)) return [text(s.aside)];
   if (has(w.asideConsent)) return [text(s.asideConsent)];
   if (has(w.asideResult)) return [text(s.asideResult)];
+  // A question answered in a file and submitted, as the tool teaches: nobody set it up to be accepted, so it asks nothing (docs/121 §5).
+  if (has(w.answered)) {
+    const path = "/home/box/work/waiting.md";
+    return plan([["write", () => call("write_file", { path, content: "- contract stamp\n- October invoice\n" }, "write")],
+      ["hand", () => call("DeliverFile", { path, note: s.answeredDone }, "hand")],
+      ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.answered), note: s.answeredDone, evidence: ["waiting.md: the list"] }, "submit")]], s.answeredDone);
+  }
   // Asked again where it is stuck: the agent parks the same work on the person again, a new request (INV-2491).
   if (has(w.parkAgain)) return plan([update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
   if (has(w.park)) return plan([onTask(w.park), update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
@@ -142,11 +193,14 @@ export function reply(lang, said, turn) {
   const named = /(?:建一个叫|Create one called) (\w+)/.exec(said)?.[1];
   if (named) return plan([["make", () => call("CreateAgent", { name: named, role: "Runs the ops checklist" }, "make")]], s.consentWait);
   if (has(w.two)) return rounds < 1 ? [call("CreateAgent", { name: "OpsThree", role: "Ops" }), call("CreateAgent", { name: "OpsFour", role: "Ops" })] : [text(s.twoWait)];
-  if (has(w.sendBack)) return plan([["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: s.notesV2, evidence: ["notes.md: the release notes, v2"] }, "submit")]], s.delivered);
+  // The notes as a file, delivered and submitted with a line of evidence naming it by its path in the sandbox; sent back, the same path again.
+  const notes = (words, note) => [["write", () => call("write_file", { path: NOTES, content: words, overwrite: true }, "write")],
+    ["handover", () => call("DeliverFile", { path: NOTES, note, task_id: taskOf(w.deliver) }, "handover")]];
+  const submit = words => ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: words, evidence: [`${NOTES}: ${s.notesEvidence}`] }, "submit")];
+  if (has(w.sendBack)) return plan([...notes(s.notesV2, s.notesRevised), submit(s.notesV2)], s.delivered);
   if (notice) return plan([close(notice)], s.ok);
   if (has(w.deliver)) {
-    return plan([onTask(w.deliver), update(w.deliver, { status: "doing", sign_off: true }),
-      ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: s.notesV1, evidence: ["notes.md: the release notes"] }, "submit")]], s.delivered);
+    return plan([onTask(w.deliver), update(w.deliver, { status: "doing", sign_off: true }), ...notes(s.notesV1, s.notesDraft), submit(s.notesV1)], s.delivered);
   }
   if (has(w.later)) return plan([onTask(w.later), update(w.later, { status: "blocked", note: s.laterNote })], s.laterWait);
   if (has(w.local)) return plan([["run", () => call("local_run", { command: "npm test", why: lang === "zh" ? "看看文件夹里有什么" : "See what is in the folder" }, "run")]], s.localWait);

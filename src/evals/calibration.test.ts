@@ -6,8 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,6 +16,10 @@ import { type JudgeSection, type JudgeVerdict, outputDigestOf } from "./judges.t
 import { renderReport } from "./report.ts";
 import type { EvalRun } from "./runner.ts";
 import { scorecardModelSection, summarise } from "./summary.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const tasks = loadCorpus(join(root, "evals/corpus")).test;
@@ -100,7 +103,7 @@ test("the label file: an unfilled row is not a label yet, an unsigned or misspel
   assert.throws(() => parseLabels(JSON.stringify({ question: "q", outputDigest: digest, label: "yes", by: BY }), "f"), /f:1: label must be "present" or "absent"/);
   assert.throws(() => parseLabels(JSON.stringify({ question: "q", outputDigest: digest, label: "absent", by: "" }), "f"), /by is required/);
   assert.throws(() => parseLabels(JSON.stringify({ question: "q", outputDigest: "short", label: "absent", by: BY }), "f"), /outputDigest/);
-  const dir = mkdtempSync(join(tmpdir(), "inv1772-labels-"));
+  const dir = tempDir("inv1772-labels-");
   try {
     assert.deepEqual(loadLabels(join(dir, "none")), [], "no directory is no labels");
     writeFileSync(join(dir, "a.jsonl"), sheet);

@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   keepFetchedPage,
@@ -24,8 +23,12 @@ import {
 import { keepToolResult, RESULT_KEPT_MARKER } from "./results.ts";
 import { storableResult } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function home(): { path: string; cleanup: () => void } {
-  const path = mkdtempSync(join(tmpdir(), "agentbox-pointer-"));
+  const path = tempDir("agentbox-pointer-");
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }
 

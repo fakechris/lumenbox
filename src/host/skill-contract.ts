@@ -24,7 +24,7 @@
  * Writes through `bash` are not seen here; skill-provenance records them.
  */
 import { createHash } from "node:crypto";
-import { orgSkillsBeside } from "./box-paths.ts";
+import { DOCKER_WORK, orgSkillsBeside } from "./box-paths.ts";
 import { credentialIn } from "./secret-scan.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
 import { SKILLS_DIR } from "./skills.ts";
@@ -237,7 +237,7 @@ export async function skillWriteRefusal(
   skills: string = SKILLS_DIR
 ): Promise<string | undefined> {
   // The organisation's skills are the server's to write (INV-2222): the same in every box, and written over at the next sync.
-  if ((skills === SKILLS_DIR ? absolutePath.replace(/^~\/work\//, "/home/box/work/") : absolutePath).startsWith(`${orgSkillsBeside(skills)}/`)) {
+  if ((skills === SKILLS_DIR ? absolutePath.replace(/^~\/work\//, `${DOCKER_WORK}/`) : absolutePath).startsWith(`${orgSkillsBeside(skills)}/`)) {
     return `That is one of the organisation's skills: read-only in every box, and written over from the server. An Admin changes it by publishing a new version. For a variant of your own, write a skill under ${skills}.`;
   }
   const slug = skillSlugOf(absolutePath, skills);
@@ -251,7 +251,7 @@ export async function skillWriteRefusal(
       return undefined;
     }
   };
-  const relPath = (skills === SKILLS_DIR ? absolutePath.replace(/^~\/work\//, "/home/box/work/") : absolutePath).slice(dir.length + 1);
+  const relPath = (skills === SKILLS_DIR ? absolutePath.replace(/^~\/work\//, `${DOCKER_WORK}/`) : absolutePath).slice(dir.length + 1);
   const text = await read(`${dir}/${CONTRACT_FILE}`);
   if (text === undefined) return undefined;
   let contract: SkillContract;
@@ -265,5 +265,5 @@ export async function skillWriteRefusal(
     .listDir(sub === "" ? dir : `${dir}/${sub}`)
     .then(result => result.entries.filter(entry => entry.type === "file").map(entry => (sub === "" ? entry.name : `${sub}/${entry.name}`)))
     .catch(() => [] as string[]);
-  return contractRefusal(contract, relPath, await read(absolutePath.replace(/^~\/work\//, "/home/box/work/")), after, siblings);
+  return contractRefusal(contract, relPath, await read(absolutePath.replace(/^~\/work\//, `${DOCKER_WORK}/`)), after, siblings);
 }

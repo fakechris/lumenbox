@@ -21,3 +21,26 @@ export function silenceForMessage(entries: readonly unknown[], messageId: string
   const entry = records.find(entry => entry.silent !== undefined && entry.turnId !== undefined && turns.has(entry.turnId));
   return entry?.silent === undefined ? undefined : { silent: entry.silent };
 }
+
+/**
+ * The agent's own prose since a transcript position — what an extractor reasons over, and what a
+ * chat channel sends back as the reply. A host-authored line (the empty-output note, INV-775) is
+ * for the record, not a reply.
+ */
+export function replyAfter(entries: readonly unknown[], from: number): string {
+  return (entries as readonly { role?: string; text?: string; kind?: string; host?: true }[])
+    .slice(from)
+    .filter(entry => entry.role === "assistant" && entry.kind === undefined && entry.host !== true && entry.text)
+    .map(entry => entry.text as string)
+    .join("\n\n");
+}
+
+/** Whether the turn since a transcript position ended by calling `NothingToSay` (INV-775), and why. */
+export function silenceAfter(entries: readonly unknown[], from: number): { silent: { reason: string } } | undefined {
+  const records = entries as readonly { silent?: { reason: string } }[];
+  for (let i = records.length - 1; i >= from; i -= 1) {
+    const silent = records[i]?.silent;
+    if (silent !== undefined) return { silent };
+  }
+  return undefined;
+}

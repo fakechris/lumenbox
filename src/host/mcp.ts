@@ -31,6 +31,7 @@ import { type HostProcessDeps, proxyEnvironment } from "./host-runner.ts";
 import { minimalEnv } from "./minimal-env.ts";
 import type { CapabilityLedger } from "./mcp-capabilities.ts";
 import { expandEnv, pinnedPackage } from "./mcp-connectors.ts";
+import { ownGroup, stopProcessGroup } from "./process-group.ts";
 
 /** A description's first sentence, clamped — enough to choose by, not to call by. */
 function firstSentence(text: string): string {
@@ -161,6 +162,8 @@ class McpServer {
   private tools: McpTool[] = [];
   private detail = "not started";
   private startPromise: Promise<void> | undefined;
+  /** Counts stops, so a start that was waiting when a stop came knows it was told not to (INV-2626). */
+  private stops = 0;
 
   constructor(
     readonly config: McpServerConfig,
@@ -209,28 +212,36 @@ class McpServer {
   /** Starts if needed, and resolves once the tool list is known. Never throws to callers. */
   ensureStarted(): Promise<void> {
     if (this.startPromise !== undefined) return this.startPromise;
+    const stops = this.stops;
     this.startPromise = this.start().catch(error => {
+      // A start that a stop overtook is not this server's news any more: a later start may be running.
+      if (stops !== this.stops) return;
+      // Stopped, which also clears the promise so a later turn retries: a server that was down
+      // when the box booted should not be dead for the life of the process.
+      this.stop();
       this.detail = error instanceof Error ? error.message : String(error);
       this.log(`mcp ${this.config.name}: ${this.detail}`);
-      // Cleared so a later turn retries: a server that was down when the box booted
-      // should not be dead for the life of the process.
-      this.startPromise = undefined;
-      this.stop();
     });
     return this.startPromise;
   }
 
   private async start(): Promise<void> {
     if (this.config.url !== undefined) throw new Error(`${this.config.name} is a remote server; use RemoteMcpServer`);
+    const stops = this.stops;
     const confined = await this.confine();
+    // Stopped while the sandbox was being prepared: a process started now would have nobody to stop it.
+    if (stops !== this.stops) throw new Error(`${this.config.name} was stopped before it started`);
     const parent = this.host?.environment ?? process.env;
     const child = spawn(confined.command, confined.args, {
       stdio: ["pipe", "pipe", "pipe"],
+      // The leader of a group of its own, so a stop reaches what it started too (process-group.ts).
+      detached: process.platform !== "win32",
       // Built, not inherited (INV-2404): what a program needs to run, the sandbox's variables, then the
       // person's `env` block, which is how a server gets its credential (the doors fill it from theirs).
       env: { ...minimalEnv(parent), ...confined.env, ...Object.fromEntries(Object.entries(this.config.env ?? {}).map(([name, value]) => [name, expandEnv(value, parent)])) },
     });
     this.child = child;
+    ownGroup(child);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", chunk => this.onData(chunk as string));
     child.stderr.setEncoding("utf8");
@@ -239,8 +250,15 @@ class McpServer {
       const line = String(chunk).trim();
       if (line !== "") this.log(`mcp ${this.config.name}: ${line.slice(0, 200)}`);
     });
-    child.on("error", error => this.fail(error.message));
-    child.on("exit", code => this.fail(`exited (${code ?? "signal"})`));
+    // Only while it is the current process: one that was stopped has been answered for already.
+    child.on("error", error => { if (this.child === child) this.fail(error.message); });
+    child.on("exit", code => {
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.fail(`exited (${code ?? "signal"})`);
+      // What it started may have outlived it, holding the pipes this process reads.
+      this.end(child);
+    });
 
     await this.request(
       "initialize",
@@ -370,10 +388,26 @@ class McpServer {
     }
   }
 
+  /**
+   * Stops the server and everything it started — the sandbox's launcher is not the server, and a
+   * signal to it alone can leave the server running (INV-2626). Returns at once; the group is gone within the grace period.
+   */
   stop(): void {
-    this.child?.kill();
+    this.stops++;
+    this.startPromise = undefined;
+    const child = this.child;
     this.child = undefined;
     this.tools = [];
+    if (child === undefined) return;
+    this.fail("stopped");
+    this.end(child);
+  }
+
+  /** Ends the child's whole process group, bounded; says so if part of it could not be ended. */
+  private end(child: ChildProcessWithoutNullStreams): void {
+    void stopProcessGroup(child).then(gone => {
+      if (!gone) this.log(`mcp ${this.config.name}: part of its process group outlived SIGKILL`);
+    });
   }
 }
 
@@ -693,6 +727,20 @@ export class McpManager {
     await Promise.all(this.servers.map(server => server.ensureStarted()));
   }
 
+  /** Starts everything and waits up to `timeoutMs` for servers to report in; never rejects. */
+  async waitReady(timeoutMs = 5_000): Promise<void> {
+    if (this.servers.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.ready().catch(() => undefined),
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
   /**
    * Kicks every server off and returns immediately.
    *
@@ -757,8 +805,9 @@ export class McpManager {
    * `pattern` filters by a plain substring over name and description, because a
    * regular expression from a model is a way to get an error instead of an answer.
    */
-  describeTools(input: { server?: string; tool?: string; pattern?: string } = {}): string {
-    const all = this.tools();
+  describeTools(input: { server?: string; tool?: string; pattern?: string } = {}, allowed?: readonly string[]): string {
+    const allowSet = allowed === undefined ? undefined : new Set(allowed);
+    const all = allowSet === undefined ? this.tools() : this.tools().filter(tool => allowSet.has(tool.name));
     if (all.length === 0) return "No MCP servers are connected.";
 
     // One named tool: the whole thing, schema included, which is what a caller needs.

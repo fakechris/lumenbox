@@ -4,8 +4,10 @@
  * the person afterwards, which "Needs you" must say; `reload` reloads the page after the step and checks it all again.
  * Every step is also held to the rules in walk-page.mjs `invariants`. The words are scripts/lib/walk-script.mjs's.
  */
-import { until } from "./walk-page.mjs";
+import { needsCount, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
 const sq = text => String(text ?? "").replace(/\s+/g, "");
@@ -41,6 +43,135 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2738 (docs/121 §3): what carries a safe default is to read, never counted; it says what happens by itself, and has its one button.
+    name: "a close proposal is to read: Needs you does not count it, and the inbox lists it under For your information, saying when it closes, with Keep it open",
+    when: c => c.meta.closing !== undefined,
+    act: async c => {
+      const read = await c.get("/api/attention");
+      c.closeItem = (read.unread ?? []).find(item => item.ref === c.meta.closing.id);
+      c.closeCounted = (read.mine ?? []).some(item => item.ref === c.meta.closing.id);
+      await c.open();
+      const toRead = c.page.locator("#needs-meta .side-to-read");
+      c.closeSaid = await toRead.waitFor({ state: "visible", timeout: 10000 }).then(() => toRead.innerText(), () => "");
+      if (c.closeSaid) await toRead.click();
+      const row = c.page.locator("#view .row[data-to-read]", { hasText: c.meta.closing.title }).first();
+      c.closeRow = await row.waitFor({ state: "visible", timeout: 10000 }).then(() => row.innerText(), () => "");
+      c.closeHeading = await c.page.locator("#view h2[data-to-read]").count();
+      c.closeKeep = c.closeRow ? await row.locator("button", { hasText: c.t("ui.next.act.keepOpen") }).count() : 0;
+      await c.open();
+    },
+    expect: async c => {
+      const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
+      return [
+        ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
+        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n: 1 })), `the sidebar does not say there is one to read: "${c.closeSaid}"`),
+        ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
+        ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
+      ];
+    },
+    needs: 0,
+  },
+  {
+    name: "send with navigator.onLine=false, keep a draft after failure, then retry",
+    act: async c => {
+      const pattern = "**/api/prompt", fail = route => route.abort("failed");
+      await c.page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
+      try {
+        await c.send(c.w.offlineHintFalse);
+        c.offlineSendAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.offlineHintFalse), 10000, 50);
+        await c.idle();
+        await c.page.route(pattern, fail);
+        await c.page.fill("#composer-text", c.w.failedRequestDraft);
+        await c.page.keyboard.press("Enter");
+        c.failureDraftRetained = await until(c.page, async () => {
+          const draft = await c.page.locator("#composer-text").inputValue(), status = await c.page.locator("#composer-send-status").innerText();
+          if (draft !== c.w.failedRequestDraft || !status || await c.page.locator("#composer-send").isDisabled()) return false;
+          c.failureNotice = status;
+          return true;
+        }, 10000, 50);
+        await c.page.unroute(pattern, fail);
+        await c.send(c.w.failedRequestDraft);
+        c.retryAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.failedRequestDraft), 10000, 50);
+        c.retryClearedDraft = await c.page.locator("#composer-text").inputValue() === "";
+        await c.idle();
+      } finally {
+        await c.page.unroute(pattern, fail);
+        await c.page.evaluate(() => { delete navigator.onLine; });
+      }
+    },
+    expect: async c => [
+      ...want(c.offlineSendAccepted, "navigator.onLine=false prevented the reachable backend from accepting a message"),
+      ...want(c.failureDraftRetained && !!c.failureNotice, "the failed request did not leave a recoverable draft and notice"),
+      ...want(c.retryAccepted && c.retryClearedDraft, "retry did not send the retained draft and clear it after acceptance"),
+    ],
+    needs: 0,
+  },
+  {
+    name: "quoting a message shows its author and excerpt, can be replaced or canceled without losing the draft, and is sent",
+    act: async c => {
+      const assistant = c.page.locator(".thread .msg").filter({ hasText: c.s.reportDone }).first();
+      await c.page.fill("#composer-text", c.w.quoteDraft);
+      await assistant.hover();
+      await assistant.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quoteAgentAuthor = await c.page.locator("#composer-quote-author").innerText();
+      c.quoteAgentText = await c.page.locator("#composer-quote-text").innerText();
+      c.quoteDraftAfterSelect = await c.page.locator("#composer-text").inputValue();
+      const person = c.page.locator(".thread .msg-me").filter({ hasText: c.w.report }).first();
+      await person.hover();
+      await person.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quotePersonAuthor = await c.page.locator("#composer-quote-author").innerText();
+      c.quoteDraftAfterReplace = await c.page.locator("#composer-text").inputValue();
+      await c.page.keyboard.press("Escape");
+      c.quoteCanceled = await c.page.locator("#composer-quote").isHidden();
+      c.quoteDraftAfterCancel = await c.page.locator("#composer-text").inputValue();
+      await assistant.hover();
+      await assistant.getByRole("button", { name: c.t("ui.next.msg.quote"), exact: true }).click();
+      c.quoteSentText = `> ${c.s.reportDone}\n\n${c.w.quoteReply}`;
+      await c.send(c.w.quoteReply, c.quoteSentText);
+      c.quoteSent = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.quoteSentText.replace(/\s+/g, " ").trim()), 5000, 50);
+      c.quoteCleared = await c.page.locator("#composer-quote").isHidden() && await c.page.locator("#composer-text").inputValue() === "";
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.quoteAgentAuthor === "Ada" && c.quoteAgentText === c.s.reportDone, `the assistant quote preview has the wrong source: ${JSON.stringify([c.quoteAgentAuthor, c.quoteAgentText])}`),
+      ...want(c.quoteDraftAfterSelect === c.w.quoteDraft && c.quoteDraftAfterReplace === c.w.quoteDraft && c.quoteDraftAfterCancel === c.w.quoteDraft, "selecting, replacing, or canceling the quote changed the draft"),
+      ...want(c.quotePersonAuthor === c.t("ui.next.chat.you"), `the replaced quote is not attributed to ${c.t("ui.next.chat.you")}: ${c.quotePersonAuthor}`),
+      ...want(c.quoteCanceled && c.quoteCleared, "cancel or successful send left a quote preview behind"),
+      ...want(c.quoteSent, `the sent message did not include the quote and reply: ${c.quoteSentText}`),
+    ],
+    needs: 0,
+  },
+  {
+    // A routine's run is in the routine's own conversation (INV-2641): the thread a person reads gains nothing from it, and the
+    // run's line in its history says what it reported. (The one-line hint for a scheduled prompt, INV-2579, is still what a
+    // run recorded in this thread before that looks like; next-page-ui.test.ts holds it.)
+    name: "a scheduled task runs in a conversation of its own: the thread gains nothing and its run says what it reported",
+    act: async c => {
+      c.ordinary = "Synthetic ordinary note: the fictional queue has one sample.";
+      await c.send(c.ordinary); await c.idle();
+      const before = await c.page.locator(".thread .msg, .thread .msg-me").count();
+      const created = await c.api("/api/automations", { name: `Synthetic ${c.lang} scheduled run ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent });
+      await c.api("/api/schedules/resume", { slug: created.slug });
+      await c.api("/api/schedules/run", { slug: created.slug });
+      const runs = `/api/schedules/runs?slug=${encodeURIComponent(created.slug)}`;
+      await until(c.page, async () => { const run = (await c.get(runs)).runs?.[0]; return run !== undefined && run.outcome !== "running"; }, 30000, 150);
+      c.run = (await c.get(runs)).runs?.[0];
+      await c.page.waitForTimeout(600); await c.idle();
+      await c.api("/api/schedules/pause", { slug: created.slug });
+      c.threadGrew = (await c.page.locator(".thread .msg, .thread .msg-me").count()) - before;
+      c.hints = await c.page.locator(".msg-scheduled-hint").count();
+      c.keptVisible = inc((await c.seen()).visible, c.ordinary);
+    },
+    expect: async c => [
+      ...want(c.run?.outcome === "done" && c.run?.own === true && String(c.run?.conversation).startsWith("routine/"), `the run is not a finished one in the routine's own conversation: ${JSON.stringify(c.run)}`),
+      ...want(c.run?.said === (c.lang === "zh" ? "好的。" : "OK."), `the run's line does not say what it reported: ${JSON.stringify(c.run?.said)}`),
+      ...want(c.threadGrew === 0 && c.hints === 0, `the run showed up in the person's thread: ${c.threadGrew} new message(s), ${c.hints} scheduled hint(s)`),
+      ...want(c.keptVisible, "the ordinary user message disappeared"),
+    ],
+    needs: 0,
+    note: c => `run ${c.run?.outcome}, reported ${JSON.stringify(c.run?.said)}, in ${c.run?.conversation}`,
+  },
+  {
     name: "while it works with the box empty the send button is Stop; with words typed it is Send",
     act: async c => {
       await c.send(c.w.essay); await until(c.page, async () => (await c.seen()).live.length > 0, 10000);
@@ -68,17 +199,162 @@ export const STEPS = [
   },
   {
     name: "the agent asks with AskUser: the question is in the thread and Needs you says 1",
-    act: async c => { await c.send(c.w.ask); await until(c.page, async () => (await c.seen()).asks.length > 0, 15000); await c.idle(); },
-    expect: async (c, seen) => want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+    act: async c => {
+      c.questionTopic = "inbox-long-topic";
+      c.questionTopicMessages = [];
+      for (let index = 0; index < 12; index++) {
+        const text = c.lang === "zh" ? `之前的对话 ${index + 1}` : `Earlier exchange ${index + 1}`;
+        if (index === 0) c.questionTopicFirstLine = text;
+        await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text }); c.said.push(text); c.questionTopicMessages.push(text); await c.idle();
+      }
+      await c.addOtherPerson();
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.ask }); c.said.push(c.w.ask); c.questionTopicMessages.push(c.w.ask);
+      await until(c.page, async () => (await c.seen()).needsText, 15000, 50); await c.idle();
+      for (let index = 0; index < 10; index++) {
+        const text = c.lang === "zh" ? `其他人后来的消息 ${index + 1}` : `Other's later message ${index + 1}`;
+        await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text }, { "x-agentbox-user": "web:other" }); c.said.push(text); c.questionTopicMessages.push(text); await c.idle();
+      }
+      const needs = c.page.locator("#needs"); await needs.waitFor({ state: "visible", timeout: 15000 }); await needs.click();
+      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      c.questionId = await row.getAttribute("data-question-id");
+      if (!c.questionId) throw new Error("Inbox question did not expose its stable questionId");
+      await row.locator(".open").click();
+      const card = c.page.locator(`.ask[data-question-id="${c.questionId}"]`);
+      await card.waitFor({ state: "visible", timeout: 10000 });
+      await c.page.waitForTimeout(300);
+      const cardBox = await card.boundingBox(), viewBox = await c.page.locator("#view").boundingBox();
+      c.questionCardLandingBox = { card: cardBox, view: viewBox };
+      c.questionCardOnLanding = Boolean(cardBox && viewBox && cardBox.y + cardBox.height > viewBox.y && cardBox.y < viewBox.y + viewBox.height);
+    },
+    expect: async (c, seen) => [...want(has(seen.asks, c.s.region), `no question "${c.s.region}" in the thread: ${JSON.stringify(seen.asks)}`),
+      ...want(Boolean(c.questionId), "Inbox navigation did not focus the original question by stable id"),
+      ...want(c.questionCardOnLanding, `Inbox opened the topic but left its pending question outside the viewport: ${JSON.stringify(c.questionCardLandingBox)}`)],
+    needs: 1,
+  },
+  {
+    name: "another person's later message leaves the intended person's question visible",
+    act: async c => {
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.crossPerson }, { "x-agentbox-user": "web:other" });
+      c.said.push(c.w.crossPerson); c.questionTopicMessages.push(c.w.crossPerson);
+      await c.idle();
+      await c.restorePersonalRoster();
+    },
+    expect: async (c, seen) => [...want(Boolean(c.questionId), "the question id was lost before another person spoke"),
+      ...want(await c.page.locator(`.ask[data-question-id="${c.questionId}"]`).count() === 1, "the original question card disappeared after another person spoke"),
+      ...want(has(seen.asks, c.s.region), "the pending question is no longer in the thread")],
     needs: 1,
   },
   {
     name: "answered by typing: the question leaves Needs you within a second",
-    act: async c => { const at = Date.now(); await c.send(c.w.askAnswer); c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at; await c.idle(); },
+    act: async c => {
+      const at = Date.now(); const needs = c.page.locator("#needs"); await needs.waitFor({ state: "visible", timeout: 10000 }); await needs.click();
+      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      await row.locator(".question-answer textarea").fill(c.w.askAnswer);
+      await row.locator(".question-answer button").click();
+      c.said.push(c.w.askAnswer); c.questionTopicMessages.push(c.w.askAnswer);
+      c.cleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50); c.clearedIn = Date.now() - at;
+      await c.page.locator("#agents .agent", { hasText: "Ada" }).first().click(); await c.idle();
+      const topic = c.page.locator(`[data-topic="${c.questionTopic}"]`);
+      await until(c.page, async () => {
+        const body = topic.locator(".topic-body");
+        if (!(await body.count())) return false;
+        c.questionTopicText = await body.innerText();
+        return inc(c.questionTopicText, c.w.askAnswer) && inc(c.questionTopicText, c.s.regionDone);
+      }, 15000, 50);
+      await topic.locator(".topic-foot button").click();
+      await until(c.page, async () => (await topic.locator(".topic-body").count()) === 0, 5000, 50);
+      c.said = c.said.filter(text => !c.questionTopicMessages.includes(text) || text === c.questionTopicFirstLine);
+    },
     expect: async (c, seen) => [...want(c.cleared && c.clearedIn <= 1500, `Needs you ${c.cleared ? `cleared after ${c.clearedIn} ms` : "was still shown after 5 s"}`),
-      ...want(inc(seen.visible, c.s.regionDone), `no "${c.s.regionDone}" after the answer`)],
+      ...want(inc(c.questionTopicText, c.s.regionDone), `the topic omitted the agent's reply after the answer: ${JSON.stringify(c.questionTopicText)}`)],
     needs: 0,
     note: c => `cleared ${c.clearedIn} ms after sending`,
+  },
+  {
+    name: "an Inbox answer refreshes its already-open non-main topic and it stays collapsed",
+    act: async c => {
+      c.questionTopic = "inbox-isolation-topic";
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.askInboxTopic }); c.said.push(c.w.askInboxTopic);
+      await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
+      await until(c.page, async () => await c.page.locator(`[data-topic="${c.questionTopic}"]`).count() > 0, 15000, 50);
+      const topic = c.page.locator(`[data-topic="${c.questionTopic}"]`);
+      await topic.locator(".topic-foot button").click();
+      const card = topic.locator(".ask[data-question-id]"); await card.waitFor({ state: "visible", timeout: 15000 });
+      c.topicQuestionId = await card.getAttribute("data-question-id");
+      await c.page.locator("#needs").click();
+      const row = c.page.locator("#view .row", { hasText: c.s.region }).first(); await row.waitFor({ state: "visible", timeout: 10000 });
+      c.inboxQuestionId = await row.getAttribute("data-question-id");
+      if (c.topicQuestionId !== c.inboxQuestionId) throw new Error("the inline and Inbox rows do not target the same question");
+      await row.locator(".question-answer textarea").fill(c.w.askAnswer);
+      await row.locator(".question-answer button").click();
+      c.topicQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
+      await c.page.locator("#agents .agent", { hasText: "Ada" }).first().click(); await c.idle();
+      await until(c.page, async () => {
+        const body = topic.locator(".topic-body");
+        if (!(await body.count())) return false;
+        const text = await body.innerText(); return inc(text, c.w.askAnswer) && inc(text, c.s.regionDone);
+      }, 15000, 50);
+      c.topicAnswerText = await topic.locator(".topic-body").innerText();
+      await topic.locator(".topic-foot button").click(); await c.page.waitForTimeout(500);
+      c.topicCollapsed = (await topic.locator(".topic-body").count()) === 0;
+    },
+    expect: async c => [
+      ...want(Boolean(c.topicQuestionId) && c.topicQuestionId === c.inboxQuestionId, "the Inbox answer did not target the question shown in the open topic"),
+      ...want(c.topicQuestionCleared, "Needs you still includes the answered non-main question"),
+      ...want(inc(c.topicAnswerText, c.w.askAnswer) && inc(c.topicAnswerText, c.s.regionDone), `the refreshed topic omits the answer or Ada reply: ${JSON.stringify(c.topicAnswerText)}`),
+      ...want(c.topicCollapsed, "the answered topic reopened immediately after being collapsed"),
+    ],
+    needs: 0,
+  },
+  {
+    name: "an inline non-main AskUser answer uses the rendered conversation",
+    act: async c => {
+      c.inlineQuestionTopic = "inbox-inline-topic";
+      await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.inlineQuestionTopic, text: c.w.askTopic }); c.said.push(c.w.askTopic);
+      await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
+      await until(c.page, async () => await c.page.locator(`[data-topic="${c.inlineQuestionTopic}"]`).count() > 0, 15000, 50);
+      const topic = c.page.locator(`[data-topic="${c.inlineQuestionTopic}"]`);
+      if (!(await topic.locator(".topic-body").count())) await topic.locator(".topic-foot button").click();
+      const card = topic.locator(".ask[data-question-id]").last(); await card.waitFor({ state: "visible", timeout: 15000 });
+      c.inlineTopicQuestionId = await card.getAttribute("data-question-id");
+      c.inlineAskCount = await topic.locator(".ask[data-question-id]").count();
+      await card.locator(".question-answer textarea").fill(c.w.askTopicAnswer);
+      await card.locator(".question-answer button").click();
+      c.inlineQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
+      await until(c.page, async () => {
+        const text = await topic.locator(".topic-body").innerText(); return inc(text, c.w.askTopicAnswer) && inc(text, c.s.topicRegionDone);
+      }, 15000, 50);
+      const topicBody = topic.locator(".topic-body");
+      c.inlineTopicAnswerText = await topicBody.innerText();
+      const local = await topicBody.evaluate((body, { question, answer, reply }) => {
+        const own = node => {
+          const copy = node.cloneNode(true);
+          for (const part of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, button, .handed")) part.remove();
+          return (copy.textContent || "").replace(/\s+/g, " ").trim();
+        };
+        const entries = [...body.querySelectorAll(".msg-me, .msg")].map(node => ({
+          person: node.classList.contains("msg-me"), text: own(node),
+        }));
+        const questionAt = entries.findIndex(entry => entry.person && entry.text.includes(question));
+        const answerAt = entries.findIndex(entry => entry.person && entry.text.includes(answer));
+        const answerBubbles = entries.filter(entry => entry.person && entry.text.includes(answer)).length;
+        const replyAt = entries.findIndex(entry => !entry.person && entry.text.includes(reply));
+        return { answerBubbles, ordered: questionAt >= 0 && answerAt > questionAt && replyAt > answerAt };
+      }, { question: c.w.askTopic, answer: c.w.askTopicAnswer, reply: c.s.topicRegionDone });
+      c.inlineTopicAnswerBubbles = local.answerBubbles;
+      c.inlineTopicAnswerOrdered = local.ordered;
+      await topic.locator(".topic-foot button").click();
+      await until(c.page, async () => !(await topic.locator(".topic-body").count()), 5000, 50);
+    },
+    expect: async c => [
+      ...want(Boolean(c.inlineTopicQuestionId), "the inline topic did not expose its stable question id"),
+      ...want(c.inlineAskCount === 1, `the inline scripted turn repeated AskUser (${c.inlineAskCount} cards)`),
+      ...want(c.inlineQuestionCleared, "the inline non-main answer was not accepted for its own question"),
+      ...want(c.inlineTopicAnswerBubbles === 1, `the expanded topic shows ${c.inlineTopicAnswerBubbles} answer bubbles, not one`),
+      ...want(c.inlineTopicAnswerOrdered, "the expanded topic's prompt, answer and reply are out of order"),
+      ...want(inc(c.inlineTopicAnswerText, c.w.askTopicAnswer) && inc(c.inlineTopicAnswerText, c.s.topicRegionDone), `the inline topic omits its answer or Ada reply: ${JSON.stringify(c.inlineTopicAnswerText)}`),
+    ],
+    needs: 0,
   },
   {
     name: "a \"Please do\" request: top floating pill opens the focused card",
@@ -88,6 +364,45 @@ export const STEPS = [
       // No Skip (INV-2491): it sent a canned sentence as the person's message and started a turn.
       ...want(!!seen.dock && !/跳过|Skip/.test(seen.dock.text), `the card still offers Skip: ${JSON.stringify(seen.dock?.text)}`)],
     needs: 1,
+  },
+  {
+    // INV-2739, docs/121 §4: an item is answered where it was asked. The pill lands on the agent's message that asked,
+    // centred and marked, and the card opens from beside it; so it does when that message is older than the window the
+    // conversation opened with — the read is centred on it instead of the newest part.
+    name: "pressing \"1 needs you\" lands on the message that asked, centred and marked, also when it is older than the loaded window",
+    act: async c => {
+      if (await c.page.locator("#need-focus").isVisible()) await c.page.keyboard.press("Escape");
+      const land = async () => {
+        await c.page.locator("#need-pill .need-pill").click();
+        const marked = await until(c.page, async () => (await c.page.locator(".thread .landed", { hasText: c.s.parkWait }).count()) === 1, 10000, 50);
+        await c.page.waitForTimeout(400);
+        return c.page.evaluate(marked => {
+          const node = document.querySelector(".thread .landed"), view = document.getElementById("view"), a = node?.getBoundingClientRect(), b = view.getBoundingClientRect();
+          return { marked, text: node ? node.innerText : "", off: a ? Math.round((a.top + a.bottom - b.top - b.bottom) / 2) : null, half: Math.round(b.height / 2),
+            inView: !!a && a.top >= b.top - 1 && a.bottom <= b.bottom + 1, atEnd: view.scrollTop + view.clientHeight >= view.scrollHeight - 2, card: !document.getElementById("need-focus").hidden };
+        }, marked);
+      };
+      c.landNear = await land();
+      // Older than the window: 450 of Ada's lines after it, then the conversation opened again; now it has lines below it to be centred among.
+      await fetch(`${c.meta.model}/walk/filler?n=450`, { method: "POST" });
+      await c.open();
+      c.outOfWindow = (await c.page.locator(".thread .msg", { hasText: c.s.parkWait }).count()) === 0;
+      c.landFar = await land();
+      await c.page.locator(".thread .land-open").first().click();
+      c.cardFromBeside = await until(c.page, async () => !!(await c.seen()).dock?.open, 5000, 50);
+      await c.page.keyboard.press("Escape");
+      await fetch(`${c.meta.model}/walk/filler-remove`, { method: "POST" });
+      await c.open();
+    },
+    expect: async c => [["in the window", c.landNear], ["older than the window", c.landFar]].flatMap(([where, got]) => [
+      ...want(got?.marked === true && inc(got.text, c.s.parkWait), `${where}: the pill did not land on the asking message "${c.s.parkWait}": ${JSON.stringify(got)}`),
+      // The newest message cannot be scrolled above the end; one with lines below it is in the middle.
+      ...want(got?.inView === true && (Math.abs(got.off ?? Infinity) < got.half / 2 || (where === "in the window" && got.atEnd)), `${where}: the asking message is not in the middle of the view: ${JSON.stringify(got)}`),
+      ...want(got?.card === false, `${where}: a card covers the message the pill landed on`),
+    ]).concat(want(c.outOfWindow, "the asking message was still in the loaded window, so the case was not walked"),
+      want(c.cardFromBeside, "the card did not open from beside the landed message")),
+    needs: 1,
+    note: c => `${c.landNear?.off}px and ${c.landFar?.off}px from the middle`,
   },
   {
     name: "the person's next message answers it, no button pressed: one bubble, an Answered line, exactly one turn",
@@ -111,14 +426,16 @@ export const STEPS = [
   {
     name: "parked again; Reply on the card: the bubble quotes the request and the agent gets exactly one turn",
     act: async c => {
+      c.parkReplyTurnsBefore = c.turns().filter(([said]) => said.includes(c.w.parkReply)).reduce((n, [, count]) => n + count, 0);
       await c.send(c.w.parkAgain); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle();
       await c.dockButton(c.t("ui.next.need.reply")); c.replying = (await c.seen()).replyTo;
       await c.send(c.w.parkReply); await until(c.page, async () => inc((await c.seen()).visible, c.s.parkDone), 15000); await c.idle(); await c.page.waitForTimeout(1500);
     },
     expect: async (c, seen) => {
-      const bubble = seen.bubbles.find(b => inc(b.text, c.w.parkReply)), turns = c.turns().filter(([said]) => said.includes(c.w.parkReply)).reduce((n, [, k]) => n + k, 0);
+      const bubble = seen.bubbles.find(b => inc(b.text, c.w.parkReply)), matchingTurns = c.turns().filter(([said]) => said.includes(c.w.parkReply));
+      const totalTurns = matchingTurns.reduce((n, [, count]) => n + count, 0), turns = totalTurns - c.parkReplyTurnsBefore;
       return [...want(!!c.replying, "Reply did not mark the box as a reply"), ...want(!!bubble?.quote, `the reply bubble quotes nothing: ${JSON.stringify(bubble)}`),
-        ...want(turns === 1, `the agent got ${turns} turn(s) from the reply`), ...want(!seen.needPill, "the answered card still waits")];
+        ...want(turns === 1, `the reply started ${turns} new turn(s) (counted ${totalTurns}, previously ${c.parkReplyTurnsBefore})`), ...want(!seen.needPill, "the answered card still waits")];
     },
     needs: 0,
   },
@@ -180,6 +497,12 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a question answered in a file and submitted asks nothing: no Confirm, nothing under Needs you",
+    act: async c => { await c.send(c.w.answered); await until(c.page, async () => inc((await c.seen()).visible, c.s.answeredDone), 15000); await c.idle(); await c.page.waitForTimeout(800); },
+    expect: async (c, seen) => want(!seen.needPill && !seen.dock, `an answered question waits to be accepted: ${JSON.stringify(seen.dock)}`),
+    needs: 0,
+  },
+  {
     name: "the agent delivers a result to look at",
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
@@ -208,6 +531,28 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-2740: a revision was a second entry with the same name, the panel's files only downloaded (nothing visible in the
+    // desktop app), and the submission's evidence line was an absolute path drawn as a file that opened nothing.
+    name: "the notes delivered twice are one file on the work's panel with two versions, opened in place, with no sandbox path",
+    act: async c => {
+      await c.openNeed(); await c.page.locator("#need-focus button.elsewhere").first().click({ timeout: 5000 });
+      const entries = c.page.locator("#panel-inner .delivered");
+      await entries.first().waitFor({ state: "visible", timeout: 10000 });
+      c.notesEntries = await entries.count(); c.notesVersions = await c.page.locator("#panel-inner .delivered .version").count();
+      c.panelText = await c.page.locator("#panel-inner").innerText();
+      await c.page.locator("#panel-inner .delivered button.file").first().click();
+      const shown = c.page.locator("#panel-inner .delivered .preview");
+      await until(c.page, async () => inc(await shown.first().innerText().catch(() => ""), c.s.notesV2), 10000);
+      c.notesPreview = await shown.first().innerText();
+      await c.page.locator("#panel-close").click();
+    },
+    expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
+      ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
+      ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
+      ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],
+    needs: 1,
+  },
+  {
     name: "accepted: the result card closes into a line",
     act: async c => { await c.dockButton(c.t("ui.next.act.accept")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.page.waitForTimeout(800); },
     expect: async (c, seen) => want(has(seen.receipts, c.t("ui.next.receipt.accepted", { title: "" }).trim()), `no "${c.t("ui.next.receipt.accepted", { title: "" }).trim()}" line: ${JSON.stringify(seen.receipts)}`),
@@ -227,14 +572,28 @@ export const STEPS = [
   {
     name: "taken in: the marks go, the agent answers",
     act: async c => {
-      await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      c.failedTranscriptReads = 0; c.failTranscriptReads = true; c.recoveryPromptPosts = 0;
+      const failTranscript = async route => {
+        const request = new URL(route.request().url());
+        if (c.failTranscriptReads && c.failedTranscriptReads === 0 && request.pathname === "/api/transcript" && request.searchParams.get("agent") === c.meta.agent && request.searchParams.get("conversation") === "main" && request.searchParams.get("unread") === "1" && request.searchParams.get("sync") === "1") {
+          c.failedTranscriptReads++;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "synthetic transcript read failure" }) });
+        } else await route.continue();
+      };
+      const notePrompt = request => { const url = new URL(request.url()); if (request.method() === "POST" && url.pathname === "/api/prompt") c.recoveryPromptPosts++; };
+      await c.page.route("**/api/transcript**", failTranscript); c.page.on("request", notePrompt);
+      try {
+        await c.idle(); c.failTranscriptReads = false;
+        await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
+      } finally { c.failTranscriptReads = false; c.page.off("request", notePrompt); await c.page.unroute("**/api/transcript**", failTranscript); }
       // Known defect (reported with INV-2388): the two messages are recorded as one entry once taken in, and drawn as one
       // bubble. Seen, it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
       const joined = `${c.w.queued1} ${c.w.queued2}`;
       c.merged = (await c.seen()).bubbles.some(bubble => bubble.text === joined);
       if (c.merged) c.said.splice(c.said.indexOf(c.w.queued1), 2, joined);
     },
-    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`)],
+    expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`),
+      ...want(c.failedTranscriptReads > 0, "the synthetic transcript read failure was not exercised"), ...want(c.recoveryPromptPosts === 0, `${c.recoveryPromptPosts} prompt(s) were resubmitted during transcript recovery`)],
     known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
     needs: 0,
   },
@@ -298,20 +657,119 @@ export const STEPS = [
     name: "a message sent while the agent's words are on screen stays below them: sent, taken in, turn ended",
     act: async c => {
       // Delay the captured HTTP snapshot while SSE continues on its separate connection (INV-2550).
+      let transcriptReads = 0, transcriptReadsInFlight = 0;
       const pattern = "**/api/transcript?**", delayed = async route => {
-        const response = await route.fetch(); await c.page.waitForTimeout(250); await route.fulfill({ response });
+        transcriptReadsInFlight++;
+        try {
+          const response = await route.fetch(); transcriptReads++;
+          await c.page.waitForTimeout(250); await route.fulfill({ response });
+        } finally { transcriptReadsInFlight--; }
       };
       await c.page.route(pattern, delayed);
       try {
         await c.send(c.w.streamed);
         await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50);
-        await c.send(c.w.midway); c.orders = { sent: placed(c, await c.seen()) };
-        await until(c.page, async () => (await c.seen()).unread === 0, 20000, 50); c.orders["taken in"] = placed(c, await c.seen());
-        await c.idle(); c.orders["turn ended"] = placed(c, await c.seen());
+        const accepted = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/prompt" && response.request().method() === "POST");
+        await c.send(c.w.midway); c.midwayAcceptedAt = (await (await accepted).json()).at;
+        await until(c.page, async () => (await c.seen()).messageTimes.some(time => time.text.includes(c.w.midway)), 10000, 50);
+        const summary = c.page.locator(".msg-me").filter({ hasText: c.w.midway }).last().locator("details.msg-time > summary");
+        const opened = async () => {
+          const time = (await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway));
+          return !!time?.open && time.exactVisible === time.exact;
+        };
+        const closed = async () => !(await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway))?.open;
+        await summary.focus(); await c.page.keyboard.press("Enter");
+        c.exactTimeKeyboard = await until(c.page, opened, 5000, 50);
+        await summary.press("Enter"); await until(c.page, closed, 5000, 50);
+        await summary.click();
+        c.exactTimePointer = await until(c.page, opened, 5000, 50);
+        await until(c.page, async () => (await c.seen()).unread > 0, 5000, 50);
+        await until(c.page, () => transcriptReadsInFlight === 0, 5000, 50);
+        await c.page.waitForTimeout(300);
+        const readsBeforeRetry = transcriptReads, focusedSummary = await summary.elementHandle();
+        await summary.focus();
+        await until(c.page, () => transcriptReads > readsBeforeRetry, 5000, 50);
+        c.queuedSummaryReplaced = !!focusedSummary && await until(c.page, () => focusedSummary.evaluate(node => !node.isConnected), 5000, 50);
+        // Read in one pass with the bubble found there and then: redraws come in bursts, and a node found in one call and
+        // asked in the next may be the one a redraw just replaced, which never has focus (INV-2681).
+        const refreshed = (await c.seen()).messageTimes.find(item => item.text.includes(c.w.midway));
+        c.queuedFocusPreserved = !!refreshed?.focused; c.queuedDisclosureOpen = !!refreshed?.open;
+        if (focusedSummary) await focusedSummary.dispose();
+        const beforeTurnEnds = await c.seen(), timeFor = text => beforeTurnEnds.messageTimes.find(time => time.text.includes(text));
+        c.midwayTime = timeFor(c.w.midway); c.streamATime = timeFor(c.s.streamA);
+        c.orders = { sent: placed(c, beforeTurnEnds) };
+        // Taken in, the message is drawn from the record and no longer from the queue: the same message, its time as the person left it (INV-2681).
+        let takenIn;
+        await until(c.page, async () => { takenIn = await c.seen(); return takenIn.unread === 0; }, 20000, 50); c.orders["taken in"] = placed(c, takenIn);
+        const takenInTime = takenIn.messageTimes.find(item => item.text.includes(c.w.midway));
+        c.takenInFocusPreserved = !!takenInTime?.focused; c.takenInDisclosureOpen = !!takenInTime?.open;
+        await c.idle();
+        const afterTurn = await c.seen();
+        c.orders["turn ended"] = placed(c, afterTurn);
+        c.midwayTimeAfterTurn = afterTurn.messageTimes.find(time => time.text.includes(c.w.midway));
+        const viewport = c.page.viewportSize();
+        const outgoingTime = c.page.locator(".thread .msg-me").filter({ hasText: c.w.midway }).last().locator("details.msg-time");
+        const assistantTime = c.page.locator(".thread .msg").filter({ hasText: c.s.midwayDone }).last().locator("details.msg-time");
+        const assistantSummary = assistantTime.locator("summary");
+        await c.page.setViewportSize({ width: 320, height: viewport.height });
+        try {
+          c.consecutiveDisclosureLowerInitiallyOpen = await assistantTime.evaluate(node => node.open);
+          if (c.consecutiveDisclosureLowerInitiallyOpen) {
+            await assistantSummary.click();
+            await until(c.page, () => assistantTime.evaluate(node => !node.open), 5000, 50);
+          }
+          const outgoingSummary = outgoingTime.locator("summary");
+          await outgoingSummary.focus();
+          c.consecutiveUpperFocused = await outgoingSummary.evaluate(node => document.activeElement === node);
+          if (await outgoingTime.evaluate(node => node.open)) {
+            await outgoingSummary.press("Enter");
+            await until(c.page, () => outgoingTime.evaluate(node => !node.open), 5000, 50);
+          }
+          await outgoingSummary.press("Enter");
+          c.consecutiveDisclosureUpperOpen = await until(c.page, () => outgoingTime.evaluate(node => node.open), 5000, 50);
+          await assistantSummary.scrollIntoViewIfNeeded();
+          const target = await assistantSummary.evaluate(node => {
+            const rect = node.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2, hit = document.elementFromPoint(x, y);
+            return { x, y, top: rect.top + window.scrollY, hit: hit ? hit.tagName.toLowerCase() + "." + String(hit.className) : "none" };
+          });
+          await c.page.mouse.click(target.x, target.y);
+          c.consecutiveDisclosureLowerOpen = await until(c.page, () => assistantTime.evaluate(node => node.open), 5000, 50);
+          c.consecutiveDisclosureTargetHit = target.hit;
+          c.consecutiveDisclosureActive = await c.page.evaluate(() => {
+            const node = document.activeElement;
+            return node ? node.tagName.toLowerCase() + "." + String(node.className) : "none";
+          });
+          const afterDisclosure = await assistantTime.evaluate(node => {
+            const rect = node.querySelector("summary").getBoundingClientRect();
+            return { open: node.open, top: rect.top + window.scrollY };
+          });
+          c.consecutiveDisclosureShift = afterDisclosure.top - target.top;
+          c.consecutiveDisclosureStable = c.consecutiveDisclosureUpperOpen && c.consecutiveDisclosureLowerOpen && Math.abs(c.consecutiveDisclosureShift) < 1;
+        } finally { await c.page.setViewportSize(viewport); }
       } finally { await c.page.unroute(pattern, delayed); }
     },
-    expect: async (c, seen) => Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
-      want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),
+    expect: async (c, seen) => {
+      const afterReload = text => seen.messageTimes.find(time => time.text.includes(text));
+      const userTime = afterReload(c.w.midway), assistantTime = afterReload(c.s.streamA);
+      return [
+        ...Object.entries({ ...c.orders, now: placed(c, seen) }).flatMap(([when, order]) =>
+          want(order === "A B P", `${when}: the agent's two lines and the person's message are "${order}", not "A B P" (A, B: what the agent said first; P: the person; -: not shown)`)),
+        ...want(c.midwayAcceptedAt && c.midwayTime?.datetime === c.midwayAcceptedAt, "the queued user bubble does not use the host admission timestamp"),
+        ...want(c.midwayTimeAfterTurn?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed when its turn completed"),
+        ...want(c.midwayTime?.label.includes(c.midwayTime?.exact || "") && !!c.midwayTime?.exact, "the user timestamp does not expose precise local time accessibly"),
+        ...want(c.exactTimeKeyboard, "the exact local time could not be opened with the keyboard"),
+        ...want(c.exactTimePointer, "the exact local time could not be opened by pointer"),
+        ...want(c.queuedSummaryReplaced, "the queued-message transcript refresh did not redraw the focused timestamp disclosure"),
+        ...want(c.queuedFocusPreserved, "the queued-message transcript refresh moved keyboard focus off its timestamp disclosure"),
+        ...want(c.queuedDisclosureOpen, "the queued-message transcript refresh closed its focused timestamp disclosure"),
+        ...want(c.takenInFocusPreserved, "keyboard focus left the message's timestamp disclosure when the turn took the message in"),
+        ...want(c.takenInDisclosureOpen, "the message's opened timestamp disclosure closed when the turn took the message in"),
+        ...want(c.consecutiveDisclosureStable, "opening the lower assistant timestamp moved its target when the outgoing timestamp lost focus (focused: " + c.consecutiveUpperFocused + ", upper: " + c.consecutiveDisclosureUpperOpen + ", lower: " + c.consecutiveDisclosureLowerOpen + ", initially open: " + c.consecutiveDisclosureLowerInitiallyOpen + ", shift: " + c.consecutiveDisclosureShift + "px, hit: " + c.consecutiveDisclosureTargetHit + ", active: " + c.consecutiveDisclosureActive + ")"),
+        ...want(userTime?.datetime === c.midwayAcceptedAt, "the queued user timestamp changed after reload"),
+        ...want(!!c.streamATime?.datetime && assistantTime?.datetime === c.streamATime.datetime, "the live assistant timestamp did not survive transcript reload"),
+      ];
+    },
     needs: 0,
     reload: "once the turn has ended",
   },
@@ -401,19 +859,29 @@ export const STEPS = [
     reload: "after the file",
   },
   {
-    // INV-2496: the agent asked for one value at a time, and the key it was given never reached its sandbox.
-    name: "one card asks for an address and a key: both filled, its sandbox command uses the key, and the key is nowhere on the page",
+    // INV-2496, INV-2591: the agent asks for the same setting name again in a new generation.
+    name: "one card asks for an address and a key: a same-name re-ask is a fresh editable generation, and the key is nowhere on the page",
     when: c => c.meta.ask,
     act: async c => {
       await c.send(c.w.setup); await c.idle();
       await c.openNeed();
       const card = c.page.locator("#need-focus .card-ask");
       await card.waitFor({ timeout: 10000 });
+      c.askGeneration = await card.getAttribute("data-held");
       c.askCard = await card.innerText();
       c.scope = await card.locator("select").inputValue();
       const fields = card.locator(".ask-items input");
       await fields.nth(0).fill(SETUP.url); await fields.nth(1).fill(SETUP.key);
       await card.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
+      await until(c.page, async () => (await c.page.locator("#need-focus .card-ask").count()) === 0, 10000);
+      await c.page.waitForTimeout(600); await c.idle();
+      await c.send(c.w.setupAgain); await c.idle(); await c.openNeed();
+      const nextCard = c.page.locator("#need-focus .card-ask"); await nextCard.waitFor({ timeout: 10000 });
+      c.reaskGeneration = await nextCard.getAttribute("data-held");
+      c.reasked = await nextCard.innerText();
+      const nextAddress = nextCard.locator('.ask-item[data-ask="AIMDR_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled(); c.reaskBlank = (await nextAddress.inputValue()) === "";
+      await nextAddress.fill(SETUP.url);
+      await nextCard.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
       await until(c.page, async () => (await c.page.locator("#need-focus .card-ask").count()) === 0, 10000);
       await c.page.waitForTimeout(600); await c.idle();
       c.html = await c.page.content();
@@ -423,6 +891,7 @@ export const STEPS = [
       ...want(inc(c.askCard, "AIMDR_BASE_URL") && inc(c.askCard, "AIMDR_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
       ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
       ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
+      ...want(inc(c.reasked, "AIMDR_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
       ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
       ...want(!c.html.includes(SETUP.key), "the key is somewhere in the page"),
       ...want((c.vault.secrets ?? []).some(one => one.id === "AIMDR_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
@@ -440,6 +909,930 @@ export const STEPS = [
       await c.page.keyboard.press("Escape"); await c.open();
     },
     expect: async c => want(inc(c.panel, c.t("ui.next.new.inYours")), `the panel does not say "${c.t("ui.next.new.inYours")}": ${JSON.stringify(c.panel.slice(0, 200))}`),
+    needs: 0,
+  },
+  {
+    name: "a same-name template import can be renamed without changing the file or source agent",
+    when: c => c.meta.lab,
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      c.importSource = await c.page.evaluate(() => {
+        const agent = next.agents[chat.agentId];
+        return { id: chat.agentId, name: agent?.name ?? "", boxId: agent?.boxId ?? "" };
+      });
+      c.importSourceTemplate = JSON.stringify({
+        format: "lumenbox-template/1",
+        profile: { name: c.importSource.name, title: "walk copy", description: "A synthetic template for the import walk.", tools: "desk" },
+        memory: [], skills: [], routines: [], connectors: [], meta: { createdBy: "walk" },
+      });
+      await c.page.click("#agent-new");
+      await c.page.locator('[data-way="import"]').click();
+      const target = c.page.locator(".member-target select");
+      if (await target.count()) await target.selectOption(c.importSource.boxId);
+      const previewResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/preview") && response.request().method() === "POST");
+      await c.page.locator("#template-file").setInputFiles({
+        name: "same-name.lumenbox-template.json", mimeType: "application/json", buffer: Buffer.from(c.importSourceTemplate),
+      });
+      c.importPreviewDocument = (await (await previewResponse).json()).document;
+      await c.page.locator("#template-import-name").waitFor({ state: "visible" });
+      c.importNameLabel = await c.page.locator("#template-import-name").evaluate(input => input.parentElement?.innerText ?? "");
+      c.importInitialName = await c.page.locator("#template-import-name").inputValue();
+
+      const conflictResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/import"));
+      const conflictRequest = c.page.waitForRequest(request => request.url().endsWith("/api/templates/import"));
+      await c.page.locator('button[data-creates="1"]').click();
+      const [conflict, attempted] = await Promise.all([conflictResponse, conflictRequest]);
+      c.importConflictStatus = conflict.status();
+      c.importConflictError = String((await conflict.json()).error ?? "");
+      c.importConflictBody = attempted.postDataJSON();
+      await c.page.locator("#toast").waitFor({ state: "visible" });
+      c.importConflictToast = await c.page.locator("#toast").innerText();
+      await until(c.page, async () => c.page.locator('button[data-creates="1"]').isEnabled(), 5000, 50);
+      c.importNameAfterConflict = await c.page.locator("#template-import-name").inputValue();
+
+      c.importRenamedName = `${c.importSource.name} copy`;
+      await c.page.locator("#template-import-name").fill(c.importRenamedName);
+      const retryResponse = c.page.waitForResponse(response => response.url().endsWith("/api/templates/import"));
+      const retryRequest = c.page.waitForRequest(request => request.url().endsWith("/api/templates/import"));
+      await c.page.locator('button[data-creates="1"]').click();
+      const [retry, retried] = await Promise.all([retryResponse, retryRequest]);
+      c.importRetryStatus = retry.status();
+      c.importRetryBody = retried.postDataJSON();
+      await c.page.waitForFunction(name => Object.values(next.agents).some(agent => agent.name === name), c.importRenamedName);
+      c.importAfter = await c.page.evaluate(({ id, name }) => {
+        const source = next.agents[id];
+        const imported = Object.values(next.agents).find(agent => agent.name === name);
+        return {
+          sourceName: source?.name ?? "", sourceBox: source?.boxId ?? "",
+          importedName: imported?.name ?? "", importedBox: imported?.boxId ?? "",
+        };
+      }, { id: c.importSource.id, name: c.importRenamedName });
+      await c.page.locator(".agent .title").getByText(c.importSource.name, { exact: true }).click();
+      await until(c.page, async () => {
+        const loaded = await c.page.evaluate(id => chat.agentId === id && chat.loadedFor === id && chat.loading !== id, c.importSource.id);
+        const bubbles = (await c.seen()).bubbles.map(bubble => bubble.text);
+        return loaded && c.said.every(words => bubbles.some(text => text === words.replace(/\s+/g, " ").trim()));
+      }, 15000, 100);
+    },
+    expect: async c => {
+      const first = c.importConflictBody ?? {}, retried = c.importRetryBody ?? {}, state = c.importAfter ?? {};
+      return [
+        ...want(c.importSource?.name !== "" && c.importSource?.boxId !== "", "the source agent and its sandbox were not found"),
+        ...want(inc(c.importNameLabel, c.t("ui.page.name")) && c.importInitialName === c.importSource.name, "the editable name was not shown with the source name"),
+        ...want(c.importConflictStatus === 409 && c.importConflictError.includes("already exists here"), `the original name did not conflict: ${c.importConflictStatus} ${c.importConflictError}`),
+        ...want(c.importNameAfterConflict === c.importSource.name && inc(c.importConflictToast, "Nothing was changed") && inc(c.importConflictToast, "under a different name") && inc(c.importConflictToast, "create a copy") && inc(c.importConflictToast, "will not update the original agent"), "the conflict did not preserve the name and explain the copy retry"),
+        ...want(first.name === c.importSource.name && first.boxId === c.importSource.boxId, "the first attempt did not target the source agent's sandbox"),
+        ...want(c.importRetryStatus === 200 && retried.name === c.importRenamedName, `the renamed retry did not create the second agent: ${c.importRetryStatus}`),
+        ...want(c.importPreviewDocument === c.importSourceTemplate && first.template === c.importSourceTemplate && retried.template === c.importSourceTemplate, "the reviewed file changed before import"),
+        ...want(state.sourceName === c.importSource.name && state.sourceBox === c.importSource.boxId, "the original agent was not preserved"),
+        ...want(state.importedName === c.importRenamedName && state.importedBox === c.importSource.boxId, "the second agent was not created in the source sandbox"),
+      ];
+    },
+    needs: 0,
+  },
+  {
+    name: "conversation workspace paths load the current Box in Files",
+    act: async c => {
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
+      const root = String(listing.root ?? "").replace(/\/+$/, "");
+      c.workspaceBox = boxId;
+      c.workspacePath = `${root}/examples/demo/report.md`;
+      c.accessDeniedPath = `${root}/examples/demo/access-denied-47.txt`;
+      const report = "# Synthetic workspace report\n\nFictional acceptance content.";
+      await c.api("/api/file", { path: c.workspacePath, base64: Buffer.from(report).toString("base64") });
+      await c.api("/api/file", { path: c.accessDeniedPath, base64: Buffer.from("Fictional restricted content.").toString("base64") });
+      const commaParent = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/"));
+      c.commaSpacedPaths = [commaParent + "/comma space first.md", commaParent + "/comma space second.md"];
+      c.commaTightPaths = [commaParent + "/comma-tight-first.md", commaParent + "/comma-tight-second.md"];
+      c.commaFilenamePaths = [commaParent + "/report, draft.md", commaParent + "/a,b.md"];
+      c.commaExpectedPaths = [...c.commaSpacedPaths, ...c.commaTightPaths, ...c.commaFilenamePaths];
+      c.commaFileNames = c.commaExpectedPaths.map(path => path.slice(commaParent.length + 1));
+      for (const [index, path] of c.commaExpectedPaths.entries()) {
+        await c.api("/api/file", { path, base64: Buffer.from("Synthetic comma path " + index + ".").toString("base64") });
+      }
+      const parent = `${root}/examples/demo`;
+      const seeded = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}&dir=${encodeURIComponent(parent)}`);
+      c.seededNames = (seeded.entries ?? []).map(entry => entry.name);
+      c.missingPath = c.workspacePath.slice(0, c.workspacePath.lastIndexOf("/")) + "/SKILL.md";
+      c.deletedFolderPath = `${root}/examples/deleted-folder-778d/file.md`;
+      c.workBrowsingPath = `${root}/examples/legacy-47/notes.md`;
+      c.traversePath = `${root}/traverse-only-47/readable.txt`;
+      c.traversePdfPath = `${root}/traverse-only-47/readable-47.pdf`;
+      c.deniedPdfPath = `${root}/traverse-only-47/denied-47.pdf`;
+      c.largeFilePath = `${root}/examples/demo/large-47.md`;
+      c.workspaceAgent = await c.page.evaluate(() => chat.agentId);
+      const externalReference = "https://example.test/reference";
+      await c.page.evaluate(({ path, missingPath, deletedFolderPath, externalReference }) => {
+        const tick = String.fromCharCode(96);
+        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nDeleted folder: [Deleted-folder artifact](" + deletedFolderPath + ")\nExternal: [Public reference](" + externalReference + ")";
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: message }]);
+        render();
+      }, { path: c.workspacePath, missingPath: c.missingPath, deletedFolderPath: c.deletedFolderPath, externalReference });
+      const artifactLink = c.page.locator("a.workspace-file-path").filter({ hasText: "Generated brief" });
+      await artifactLink.waitFor({ state: "visible", timeout: 5000 });
+      c.artifactHref = await artifactLink.getAttribute("href");
+      c.artifactPath = await artifactLink.getAttribute("aria-label");
+      const externalLink = c.page.locator('a[href="https://example.test/reference"]');
+      c.externalHref = await externalLink.getAttribute("href");
+      c.externalClass = await externalLink.getAttribute("class");
+      c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
+      await artifactLink.press("Space");
+      await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path: c.workspacePath }), 15000, 100);
+      c.openedWorkspacePath = await c.page.evaluate(() => screen2.preview);
+      c.previewHeading = await c.page.locator("#screen-body .report h1").textContent();
+      c.previewBox = await c.page.evaluate(() => screen2.box);
+      c.fileActions = await c.page.locator("#screen-body .files .acts a.act").evaluateAll(nodes => nodes.map(node => node.getAttribute("href")));
+      await c.page.locator("#screen-body .files .acts button.act").click();
+      c.rawPreview = await c.page.locator("#screen-body .files pre.raw").textContent();
+      await c.page.locator("#screen-body .files .acts button.act").click();
+      c.downloadedFile = await c.page.evaluate(async href => {
+        const response = await fetch(href);
+        return { ok: response.ok, text: await response.text() };
+      }, c.fileActions[1]);
+      const tick = String.fromCharCode(96);
+      const commaMessage = [
+        tick + c.commaSpacedPaths[0] + ", " + c.commaSpacedPaths[1] + tick + "。",
+        tick + c.commaTightPaths[0] + "," + c.commaTightPaths[1] + tick + "。",
+        tick + c.commaFilenamePaths[0] + tick + " and " + tick + c.commaFilenamePaths[1] + tick + "。",
+      ].join("\n");
+      await c.page.evaluate(text => {
+        chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text }]);
+        render();
+      }, commaMessage);
+      await until(c.page, async () => {
+        const links = await c.page.locator(".workspace-file-path").allTextContents();
+        return c.commaExpectedPaths.every(path => links.includes(path));
+      }, 5000, 50);
+      c.commaPathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => c.commaExpectedPaths.includes(path));
+      c.commaOpenedPaths = [];
+      for (const path of c.commaExpectedPaths) {
+        await c.page.locator(".workspace-file-path[aria-label='" + path + "']").click();
+        await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+          screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.text !== null, { boxId, path }), 15000, 100);
+        c.commaOpenedPaths.push(await c.page.evaluate(() => screen2.preview));
+      }
+
+      await c.page.locator("#screen-close").click();
+      const missingResponse = c.page.waitForResponse(response => {
+        const request = new URL(response.url());
+        return request.pathname === "/api/file" && request.searchParams.get("path") === c.missingPath;
+      });
+      await c.page.locator("a.workspace-file-path").filter({ hasText: "Missing artifact" }).click();
+      const missingResult = await missingResponse;
+      c.missingHttpStatus = missingResult.status();
+      c.missingHttpBody = await missingResult.text();
+      try { c.missingHttpCode = JSON.parse(c.missingHttpBody).code; } catch {}
+      await until(c.page, async () => c.page.evaluate(({ boxId, path }) =>
+        screen2.open && screen2.tab === "files" && screen2.box === boxId && screen2.preview === path && screen2.previewFailure === "file-not-found",
+      { boxId, path: c.missingPath }), 15000, 100);
+      c.missingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      c.missingFailure = await c.page.evaluate(() => screen2.previewFailure);
+      c.missingActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+      c.missingErrorWhiteSpace = await c.page.locator("#screen-body .files .why").last().evaluate(node => getComputedStyle(node).whiteSpace);
+      c.missingBack = await c.page.locator("#screen-body .files button.file").textContent();
+      await c.page.locator("#screen-body .files button.file").click();
+      await until(c.page, async () => c.page.evaluate(() => screen2.preview === ""), 5000, 100);
+      await c.page.locator("#screen-close").click();
+      c.chatContextAfterMissing = await c.page.evaluate(() => ({
+        agentId: chat.agentId,
+        hasGeneratedMessage: chat.entries.some(entry => entry.role === "assistant" && entry.text.includes("Generated brief")),
+        filesClosed: !screen2.open,
+      }));
+
+      const deletedParent = c.deletedFolderPath.slice(0, c.deletedFolderPath.lastIndexOf("/"));
+      const rejectDeletedArtifact = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === deletedParent) {
+          c.deletedFolderListingIntercepted = true;
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "file-not-found", error: "file not found", root }) });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deletedFolderPath) {
+          c.deletedFolderFileIntercepted = true;
+          await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "file-not-found", error: "file not found" }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectDeletedArtifact);
+      try {
+        await c.page.locator("a.workspace-file-path").filter({ hasText: "Deleted-folder artifact" }).click();
+        await until(c.page, async () => c.page.evaluate(({ path, root }) => screen2.preview === path && screen2.dir === root && !screen2.loading, { path: c.deletedFolderPath, root }), 15000, 100);
+        c.deletedFolderPreviewErrorVisible = await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-not-found"), 15000, 100);
+        c.deletedFolderState = await c.page.evaluate(() => ({
+          root: screen2.root,
+          dir: screen2.dir,
+          listingError: screen2.error,
+          previewError: screen2.previewError,
+          previewFailure: screen2.previewFailure,
+          backCount: document.querySelectorAll("#screen-body .files button.file").length,
+          actionCount: document.querySelectorAll("#screen-body .files .acts a, #screen-body .files .acts button").length,
+        }));
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(root => screen2.preview === "" && screen2.dir === root && !screen2.loading && !screen2.error, root), 5000, 100);
+        c.deletedFolderReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && screen2.preview === "" && !screen2.error, root);
+      } finally {
+        await c.page.unroute("**/api/**", rejectDeletedArtifact);
+      }
+
+      c.unreadableFolderPath = `${root}/examples`;
+      c.unreadableFolderListingIntercepted = false;
+      const rejectUnreadableFolder = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === c.unreadableFolderPath) {
+          c.unreadableFolderListingIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied", root }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectUnreadableFolder);
+      try {
+        const unreadableListing = c.page.waitForResponse(response => {
+          const request = new URL(response.url());
+          return request.pathname === "/api/files" && request.searchParams.get("dir") === c.unreadableFolderPath;
+        });
+        await c.page.locator("#screen-body .files button.file").filter({ hasText: "examples/" }).click();
+        await unreadableListing;
+        await until(c.page, async () => c.page.evaluate(() => !screen2.loading), 10000, 100);
+        c.unreadableFolderState = await c.page.evaluate(() => ({
+          root: screen2.root,
+          dir: screen2.dir,
+          error: screen2.error,
+          errorCode: screen2.errorCode,
+          errorText: Array.from(document.querySelectorAll("#screen-body .files .why"), node => node.textContent).join(" "),
+          upCount: document.querySelectorAll("#screen-body .files button.file").length,
+        }));
+        if (c.unreadableFolderState.dir === c.unreadableFolderPath && c.unreadableFolderState.error) {
+          await c.page.locator("#screen-body .files button.file").first().click();
+          await until(c.page, async () => c.page.evaluate(root => screen2.dir === root && !screen2.loading && !screen2.error, root), 5000, 100);
+          c.unreadableFolderReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && !screen2.error, root);
+        } else c.unreadableFolderReturnedToRoot = false;
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnreadableFolder);
+      }
+      await c.page.locator("#screen-close").click();
+
+      const rejectUnreadableFile = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.accessDeniedPath) {
+          c.unreadableFileIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+        } else await route.continue();
+      };
+      c.unreadableFileIntercepted = false;
+      await c.page.route("**/api/**", rejectUnreadableFile);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.accessDeniedPath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied"), 15000, 100);
+        c.accessDeniedError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.accessDeniedFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.accessDeniedActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnreadableFile);
+      }
+
+      c.workBrowsingListingIntercepted = false;
+      const rejectLegacyBrowse = async route => {
+        const request = new URL(route.request().url());
+        const parent = c.workBrowsingPath.slice(0, c.workBrowsingPath.lastIndexOf("/"));
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === parent) {
+          c.workBrowsingListingIntercepted = true;
+          const error = c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder.";
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "work-browsing-needs-update", error, root }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectLegacyBrowse);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.workBrowsingPath);
+        await until(c.page, async () => c.page.evaluate(() => !screen2.loading && screen2.errorCode === "work-browsing-needs-update"), 15000, 100);
+        c.workBrowsingCode = await c.page.evaluate(() => screen2.errorCode);
+        c.workBrowsingError = await c.page.locator("#screen-body .files .why").last().textContent();
+      } finally {
+        await c.page.unroute("**/api/**", rejectLegacyBrowse);
+      }
+
+      c.traverseListingIntercepted = false;
+      c.traverseFileIntercepted = false;
+      c.traversePdfReadCount = 0;
+      c.deniedPdfReadCount = 0;
+      const allowTraverseOnlyRead = async route => {
+        const request = new URL(route.request().url());
+        const parent = c.traversePath.slice(0, c.traversePath.lastIndexOf("/"));
+        if (request.pathname === "/api/files" && request.searchParams.get("dir") === parent) {
+          c.traverseListingIntercepted = true;
+          await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied", root }) });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePath) {
+          c.traverseFileIntercepted = true;
+          await route.fulfill({ status: 200, contentType: "text/plain", body: "Readable through execute-only parent" });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.traversePdfPath) {
+          c.traversePdfReadCount += 1;
+          await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\\nreadable test artifact" });
+        } else if (request.pathname === "/api/file" && request.searchParams.get("path") === c.deniedPdfPath) {
+          c.deniedPdfReadCount += 1;
+          if (c.deniedPdfReadCount === 1) await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "file-access-denied", error: "permission denied" }) });
+          else await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\\nrestored test artifact" });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", allowTraverseOnlyRead);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.traversePath);
+        await until(c.page, async () => c.page.evaluate(({ path }) => screen2.preview === path && screen2.text === "Readable through execute-only parent" && !screen2.loading, { path: c.traversePath }), 15000, 100);
+        c.traversePreviewText = await c.page.evaluate(() => screen2.text);
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+        c.traverseBackErrorCode = await c.page.evaluate(() => screen2.errorCode);
+        c.traverseUpCount = await c.page.locator("#screen-body .files button.file").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(root => screen2.dir === root && !screen2.error && !screen2.loading, root), 10000, 100);
+        c.traverseReturnedToRoot = await c.page.evaluate(root => screen2.dir === root && !screen2.error, root);
+
+        await c.page.evaluate(path => window.openSandboxFile(path), c.traversePdfPath);
+        await until(c.page, async () => c.page.evaluate(path => screen2.preview === path && screen2.previewReady && !screen2.previewLoading, c.traversePdfPath), 15000, 100);
+        c.traversePdfActions = await c.page.locator("#screen-body .files .acts a").count();
+        c.traversePdfOpenHref = await c.page.locator("#screen-body .files .acts a").nth(0).getAttribute("href");
+        c.traversePdfDownloadHref = await c.page.locator("#screen-body .files .acts a").nth(1).getAttribute("href");
+        c.traversePdfDownloadName = await c.page.locator("#screen-body .files .acts a").nth(1).getAttribute("download");
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+
+        await c.page.evaluate(path => window.openSandboxFile(path), c.deniedPdfPath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-access-denied" && !screen2.previewLoading), 15000, 100);
+        c.deniedPdfFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.deniedPdfError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.deniedPdfActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        c.deniedPdfRetry = await c.page.locator("#screen-body .files button.act").count();
+        await c.page.locator("#screen-body .files button.act").click();
+        await until(c.page, async () => c.page.evaluate(path => screen2.preview === path && screen2.previewReady && !screen2.previewLoading, c.deniedPdfPath), 15000, 100);
+        c.deniedPdfRecoveryActions = await c.page.locator("#screen-body .files .acts a").count();
+        c.deniedPdfRecoveryHref = await c.page.locator("#screen-body .files .acts a").nth(0).getAttribute("href");
+        c.deniedPdfRecoveryName = await c.page.locator("#screen-body .files .acts a").nth(1).getAttribute("download");
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && screen2.errorCode === "file-access-denied" && !screen2.loading), 5000, 100);
+        c.deniedPdfBackErrorCode = await c.page.evaluate(() => screen2.errorCode);
+        c.deniedPdfUpCount = await c.page.locator("#screen-body .files button.file").count();
+      } finally {
+        await c.page.unroute("**/api/**", allowTraverseOnlyRead);
+      }
+
+      c.largeFileIntercepted = false;
+      const refuseLargeFile = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.largeFilePath) {
+          c.largeFileIntercepted = true;
+          await route.fulfill({ status: 413, contentType: "application/json", body: JSON.stringify({ code: "file-too-large", error: "Archive or split this file before previewing it." }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", refuseLargeFile);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.largeFilePath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-too-large"), 15000, 100);
+        c.largeFileFailure = await c.page.evaluate(() => screen2.previewFailure);
+        c.largeFileError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.largeFileActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        c.largeFileBackCount = await c.page.locator("#screen-body .files button.file").count();
+        await c.page.locator("#screen-body .files button.file").first().click();
+        await until(c.page, async () => c.page.evaluate(() => screen2.preview === "" && !screen2.loading), 5000, 100);
+        c.largeFileReturned = await c.page.evaluate(() => screen2.preview === "");
+      } finally {
+        await c.page.unroute("**/api/**", refuseLargeFile);
+      }
+
+      let unavailableAttempts = 0;
+      const rejectUnavailablePreview = async route => {
+        const request = new URL(route.request().url());
+        if (request.pathname === "/api/file" && request.searchParams.get("path") === c.workspacePath) {
+          unavailableAttempts += 1;
+          await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "file-unavailable", error: "box unavailable" }) });
+        } else await route.continue();
+      };
+      await c.page.route("**/api/**", rejectUnavailablePreview);
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), c.workspacePath);
+        await until(c.page, async () => c.page.evaluate(() => screen2.previewFailure === "file-unavailable"), 15000, 100);
+        c.offlinePreviewError = await c.page.locator("#screen-body .files .why").last().textContent();
+        c.offlinePreviewActions = await c.page.locator("#screen-body .files .acts a, #screen-body .files .acts button").count();
+        await c.page.locator("#screen-body .files button.act").click();
+        await until(c.page, async () => (await c.page.evaluate(() => screen2.previewFailure === "file-unavailable")) && unavailableAttempts >= 2, 15000, 100);
+        c.offlinePreviewAttempts = unavailableAttempts;
+      } finally {
+        await c.page.unroute("**/api/**", rejectUnavailablePreview);
+      }
+
+      const slowPath = `${root}/annual.pdf`;
+      let beginSlow, releaseSlow;
+      const slowStarted = new Promise(resolve => { beginSlow = resolve; });
+      const slowPending = new Promise(resolve => { releaseSlow = resolve; });
+      const holdSlowPreview = async route => {
+        if (new URL(route.request().url()).searchParams.get("path") === slowPath) {
+          beginSlow();
+          await slowPending;
+        }
+        await route.continue();
+      };
+      await c.page.route(/\/api\/file\?/, holdSlowPreview);
+      let slowStartTimeout;
+      try {
+        await c.page.evaluate(path => window.openSandboxFile(path), slowPath);
+        await Promise.race([
+          slowStarted,
+          new Promise((_, reject) => { slowStartTimeout = setTimeout(() => reject(new Error("the slow preview request did not start")), 10000); }),
+        ]);
+        const slowResponse = c.page.waitForResponse(response => new URL(response.url()).searchParams.get("path") === slowPath);
+        await c.page.evaluate(box => {
+          const agent = next.agents[chat.agentId];
+          agent.boxId = "synthetic-stale-box";
+          renderScreen();
+          agent.boxId = box;
+          renderScreen();
+        }, boxId);
+        await until(c.page, async () => c.page.evaluate(box => screen2.box === box && !screen2.loading && !screen2.error, boxId), 10000, 100);
+        releaseSlow();
+        await slowResponse;
+        await c.page.waitForTimeout(100);
+        c.staleBoxState = await c.page.evaluate(() => ({ box: screen2.box, preview: screen2.preview, text: screen2.text, error: screen2.error, previewObjectUrl: screen2.previewObjectUrl, previewReady: screen2.previewReady }));
+      } finally {
+        clearTimeout(slowStartTimeout);
+        releaseSlow();
+        await c.page.unroute(/\/api\/file\?/, holdSlowPreview);
+      }
+    },
+    expect: async c => [
+      ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
+      ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
+      ...want(c.artifactHref === "#" && c.artifactPath === c.workspacePath, "the generated Markdown href was not intercepted for its exact Box path"),
+      ...want(c.externalHref === "https://example.test/reference" && !String(c.externalClass ?? "").includes("workspace-file-path"), "an external Markdown link was changed into a sandbox-file link"),
+      ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt") && c.commaFileNames.every(name => c.seededNames.includes(name)), "synthetic Files were not present in the current Box"),
+      ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),
+      ...want(c.fileActions.length === 2 && c.fileActions[1]?.endsWith("&download=1"), "the full-file download link is missing"),
+      ...want(c.downloadedFile?.ok && c.downloadedFile.text === c.rawPreview, "the generated artifact download differs from the preview content"),
+      ...want(c.missingHttpStatus === 404 && c.missingHttpCode === "file-not-found" && c.missingFailure === "file-not-found" && c.missingActions === 0 && c.missingErrorWhiteSpace === "normal" && !String(c.missingError).includes("/fs/download") && !String(c.missingError).includes("effect is unknown"), `a nonexistent file did not show a complete scoped error without invalid actions: ${JSON.stringify({ status: c.missingHttpStatus, code: c.missingHttpCode, failure: c.missingFailure, error: c.missingError, actions: c.missingActions, whiteSpace: c.missingErrorWhiteSpace })}`),
+      ...want(inc(c.missingBack, "SKILL.md") && c.chatContextAfterMissing?.agentId === c.workspaceAgent && c.chatContextAfterMissing.hasGeneratedMessage && c.chatContextAfterMissing.filesClosed, "the missing-file preview had no usable return to the same conversation"),
+      ...want(c.deletedFolderListingIntercepted && c.deletedFolderFileIntercepted && c.deletedFolderPreviewErrorVisible && c.deletedFolderState?.dir === c.deletedFolderState.root && !c.deletedFolderState?.listingError && c.deletedFolderState?.previewFailure === "file-not-found" && c.deletedFolderState?.backCount > 0 && c.deletedFolderState?.actionCount === 0 && c.deletedFolderReturnedToRoot, `a missing parent folder hid the artifact error or the usable return to the workspace root: ${JSON.stringify(c.deletedFolderState)}; returned=${c.deletedFolderReturnedToRoot}`),
+      ...want(c.unreadableFolderListingIntercepted && c.unreadableFolderState?.dir === c.unreadableFolderPath && c.unreadableFolderState?.errorCode === "file-access-denied" && c.unreadableFolderState?.upCount > 0 && c.unreadableFolderReturnedToRoot, `an unreadable folder was redirected or had no usable error/recovery: ${JSON.stringify(c.unreadableFolderState)}; returned=${c.unreadableFolderReturnedToRoot}`),
+      ...want(c.unreadableFileIntercepted && c.accessDeniedFailure === "file-access-denied" && c.accessDeniedActions === 0 && !String(c.accessDeniedError).includes("/fs/download"), "an unreadable file did not show a safe permission error without preview actions"),
+      ...want(c.workBrowsingListingIntercepted && c.workBrowsingCode === "work-browsing-needs-update" && c.workBrowsingError === (c.lang === "zh" ? "请更新沙盒后再浏览工作目录的子文件夹。" : "Update the sandbox to browse subfolders in its work folder."), `a running old Box's version requirement was not preserved: ${JSON.stringify({ code: c.workBrowsingCode, error: c.workBrowsingError })}`),
+      ...want(c.traverseListingIntercepted && c.traverseFileIntercepted && c.traversePreviewText === "Readable through execute-only parent" && c.traverseBackErrorCode === "file-access-denied" && c.traverseUpCount > 0 && c.traverseReturnedToRoot, `a readable artifact behind a traverse-only parent was blocked or lost its listing recovery: ${JSON.stringify({ listing: c.traverseListingIntercepted, read: c.traverseFileIntercepted, text: c.traversePreviewText, error: c.traverseBackErrorCode, up: c.traverseUpCount, returned: c.traverseReturnedToRoot })}`),
+      ...want(c.traversePdfReadCount === 1 && c.traversePdfActions === 2 && String(c.traversePdfOpenHref).startsWith("blob:") && c.traversePdfDownloadHref === c.traversePdfOpenHref && c.traversePdfDownloadName === "readable-47.pdf", `a readable PDF did not reuse one read for its named actions: ${JSON.stringify({ reads: c.traversePdfReadCount, actions: c.traversePdfActions, open: c.traversePdfOpenHref, download: c.traversePdfDownloadHref, filename: c.traversePdfDownloadName })}`),
+      ...want(c.deniedPdfReadCount === 2 && c.deniedPdfFailure === "file-access-denied" && c.deniedPdfError === c.t("ui.next.screen.fileAccessDenied") && c.deniedPdfActions === 0 && c.deniedPdfRetry === 1 && c.deniedPdfRecoveryActions === 2 && String(c.deniedPdfRecoveryHref).startsWith("blob:") && c.deniedPdfRecoveryName === "denied-47.pdf" && c.deniedPdfBackErrorCode === "file-access-denied" && c.deniedPdfUpCount > 0, `an unreadable PDF exposed actions or failed to recover after permissions changed: ${JSON.stringify({ reads: c.deniedPdfReadCount, failure: c.deniedPdfFailure, error: c.deniedPdfError, actions: c.deniedPdfActions, retry: c.deniedPdfRetry, recoveryActions: c.deniedPdfRecoveryActions, recoveryHref: c.deniedPdfRecoveryHref, recoveryName: c.deniedPdfRecoveryName, backError: c.deniedPdfBackErrorCode, up: c.deniedPdfUpCount })}`),
+      ...want(c.largeFileIntercepted && c.largeFileFailure === "file-too-large" && c.largeFileError === c.t("ui.next.screen.fileTooLarge") && c.largeFileActions === 0 && c.largeFileBackCount > 0 && c.largeFileReturned, `an oversized artifact lost its actionable limit guidance or Back recovery: ${JSON.stringify({ intercepted: c.largeFileIntercepted, failure: c.largeFileFailure, error: c.largeFileError, actions: c.largeFileActions, back: c.largeFileBackCount, returned: c.largeFileReturned })}`),
+      ...want(c.offlinePreviewAttempts >= 2 && c.offlinePreviewActions === 0 && !String(c.offlinePreviewError).includes("effect is unknown"), "an unavailable preview lacked a retry or still exposed invalid actions"),
+      ...want(c.staleBoxState?.box === c.workspaceBox && c.staleBoxState.preview === "" && c.staleBoxState.text === null && c.staleBoxState.error === "" && c.staleBoxState.previewObjectUrl === "" && c.staleBoxState.previewReady === false, "a stale file response changed the current Box panel"),
+      ...want(c.commaPathLinkTexts.length === c.commaExpectedPaths.length && c.commaExpectedPaths.every((path, index) => c.commaPathLinkTexts[index] === path), "the comma-separated paths or comma filenames were not preserved: " + JSON.stringify(c.commaPathLinkTexts)),
+      ...want(JSON.stringify(c.commaOpenedPaths) === JSON.stringify(c.commaExpectedPaths), "the comma paths did not open separately in Files: " + JSON.stringify(c.commaOpenedPaths)),
+      ...want(c.pathLinkTexts.length === 2 && c.pathLinkTexts.every(path => path === c.workspacePath), `the conversation did not link both prose and inline-code paths: ${JSON.stringify(c.pathLinkTexts)}`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "a worker pill stays with its spawning reply and the inspector keeps clickable completed file history and a collapsed contract after Stop",
+    act: async c => {
+      const stageWait = async (label, run) => {
+        console.log(`  worker wait: ${label}`);
+        try { return await run(); } catch (error) {
+          const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+          throw new Error(`${label}: ${detail}`);
+        }
+      };
+      const waitFor = (label, locator, options) => stageWait(label, () => locator.waitFor(options));
+      const waitUntil = (label, check, timeout, interval) => stageWait(label, () => until(c.page, check, timeout, interval));
+      await c.open();
+      await waitUntil("chat loaded", async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const listing = await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`);
+      const root = String(listing.root ?? "").replace(/\/+$/, "");
+      c.workerPath = `${root}/examples/demo/worker report with spaces.md`;
+      c.workerTitle = c.lang === "zh" ? "文件检查" : "File check";
+      await c.api("/api/file", { path: c.workerPath, base64: Buffer.from("# Synthetic workspace report\n\nFictional acceptance content.").toString("base64") });
+
+      await c.send(`${c.w.workerStart} ${c.workerPath}`);
+      await c.idle();
+      await waitUntil("worker fork running", async () => c.page.evaluate(title =>
+        (chat.forks || []).some(fork => fork.title === title && fork.status === "running"), c.workerTitle), 20000, 100);
+      c.workerId = await c.page.evaluate(title => (chat.forks || []).find(fork => fork.title === title)?.id ?? "", c.workerTitle);
+
+      const followupContext = c.lang === "zh"
+        ? [
+          "工作区中的周报和合同都是虚构测试文件。",
+          "收据和演示材料也不代表真实记录。",
+          "这些背景与并行的文件检查子任务无关。",
+          "请让该任务按原计划继续运行。",
+        ]
+        : [
+          "The reports and contracts in the workspace are fictional test files.",
+          "The receipts and demo notes are not real records either.",
+          "This background is unrelated to the parallel file-check worker.",
+          "Let that worker continue its existing plan.",
+        ];
+      const followup = `${c.w.workerFollowup}\n\n${Array.from({ length: 4 }, () => followupContext).flat().join("\n")}`;
+      await c.send(followup, followup);
+      await c.idle();
+      await waitUntil("follow-up reply visible", async () => c.page.evaluate(followup => {
+        const messages = Array.from(document.querySelectorAll(".thread .msg, .thread .msg-me"));
+        const user = messages.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
+        return !!user && messages.slice(messages.indexOf(user) + 1).some(node => !node.classList.contains("msg-me"));
+      }, c.w.workerFollowup), 15000, 100);
+      c.workerAnchor = await c.page.evaluate(({ forkId, started, followup }) => {
+        const thread = document.querySelector(".thread");
+        if (!thread) return null;
+        const chip = thread.querySelector(`.fork-chip[data-fork-id="${forkId}"]`);
+        const strip = chip?.closest(".fork-strip");
+        const bubbles = Array.from(thread.querySelectorAll(".msg, .msg-me"));
+        const spawn = bubbles.find(node => node.innerText.includes(started));
+        const userFollowup = bubbles.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
+        const followupIndex = bubbles.indexOf(userFollowup);
+        const laterReply = followupIndex >= 0 ? bubbles.slice(followupIndex + 1).find(node => !node.classList.contains("msg-me")) : null;
+        const follows = (first, second) => !!(first && second && (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING));
+        return {
+          afterSpawn: !!spawn && !!strip && spawn.nextElementSibling === strip,
+          beforeFollowup: follows(strip, userFollowup),
+          beforeFollowupReply: follows(strip, laterReply),
+        };
+      }, { forkId: c.workerId, started: c.s.workerStarted, followup: c.w.workerFollowup });
+      await stageWait("expand follow-up context", () => c.page.locator(".msg-me").last().locator(".msg-more").click());
+
+      const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
+      if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
+      const viewport = c.page.viewportSize();
+      await c.page.setViewportSize({ width: 640, height: viewport.height });
+      await c.page.locator("#view").evaluate(node => node.scrollTo({ top: 0 }));
+      const jump = c.page.locator("#chat-jump");
+      const jumpState = await c.page.evaluate(() => {
+        const view = document.querySelector("#view");
+        return {
+          scrollTop: view.scrollTop,
+          scrollHeight: view.scrollHeight,
+          clientHeight: view.clientHeight,
+          gap: view.scrollHeight - view.scrollTop - view.clientHeight,
+          barHidden: document.querySelector("#jump-bar").hidden,
+          chatView: next.view === "chat",
+          loaded: chat.loadedFor === chat.agentId,
+          findOpen: !!chat.find,
+        };
+      });
+      console.log(`  worker 640px scroll geometry: ${JSON.stringify(jumpState)}`);
+      await waitFor("Latest visible before drawer", jump, { state: "visible", timeout: 5000 });
+      c.workerJumpBeforeDrawer = await jump.isVisible();
+      await chip.click();
+      await waitFor("worker drawer visible after chip click", c.page.locator(".fork-pane"), { state: "visible", timeout: 5000 });
+      c.workerJumpCoveredByDrawer = await jump.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return !!top && !!top.closest("#screen");
+      });
+      await c.page.locator("#screen-close").click();
+      await waitUntil("drawer screen hidden after close", async () => c.page.locator("#screen").evaluate(node => node.hidden), 5000, 50);
+      await waitFor("Latest visible after drawer close", jump, { state: "visible", timeout: 5000 });
+      c.workerJumpAfterClose = await jump.isVisible();
+      await jump.click();
+      await waitUntil("chat scrolled to latest", async () => c.page.locator("#view").evaluate(node =>
+        node.scrollHeight - node.scrollTop - node.clientHeight < 80), 5000, 50);
+      c.workerJumpWorksAfterClose = await c.page.locator("#view").evaluate(node =>
+        node.scrollHeight - node.scrollTop - node.clientHeight < 80);
+      await c.page.setViewportSize(viewport);
+      await chip.click();
+      await waitUntil("worker tool fold available", async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
+      await waitUntil("completed read_file result visible", async () => c.page.evaluate(() =>
+        (forkUi.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
+          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content.")))), 20000, 100);
+      c.workerToolHistory = await c.page.evaluate(() => (forkUi.entries || []).some(entry =>
+        entry.kind === "tools" && (entry.tools || []).some(tool =>
+          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content."))));
+      await c.page.locator(".fork-pane .fork-stream .fold > summary").first().click();
+      const fileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await waitFor("completed file path link visible", fileLink, { state: "visible", timeout: 10000 });
+      c.workerFileLink = await fileLink.getAttribute("aria-label");
+      await fileLink.click();
+      await waitUntil("completed file path opens in Files", async () => c.page.evaluate(path =>
+        screen2.open && screen2.tab === "files" && screen2.preview === path && screen2.text !== null, c.workerPath), 15000, 100);
+      c.workerOpenedPath = await c.page.evaluate(() => screen2.preview);
+      c.workerPreviewHeading = await c.page.locator("#screen-body .report h1").textContent();
+
+      await chip.click();
+      await waitFor("contract summary visible after drawer reopen", c.page.locator(".fork-pane .fork-contract summary"), { state: "visible", timeout: 5000 });
+      const reopenedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
+      c.workerFoldAfterRedraw = await reopenedFold.evaluate(node => node.open);
+      const contract = c.page.locator(".fork-pane .fork-contract");
+      if (await contract.evaluate(node => node.open)) await contract.locator("summary").click();
+      await waitUntil("contract collapsed before Stop", async () => !(await contract.evaluate(node => node.open)), 5000, 50);
+      let cancelStatus = 0;
+      const onResponse = response => {
+        if (new URL(response.url()).pathname === "/api/forks/cancel") cancelStatus = response.status();
+      };
+      c.page.on("response", onResponse);
+      await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
+      // The first press says what becomes of what the run found and of what it was sent for (INV-2741); the second stops it.
+      const stopWords = c.page.locator(`.fork-pane [data-fork-stop-words="${c.workerId}"]`);
+      c.workerStopWords = await stopWords.waitFor({ state: "visible", timeout: 5000 }).then(() => stopWords.innerText(), () => "");
+      await c.page.locator(`.fork-pane [data-fork-stop-confirm="${c.workerId}"]`).click();
+      await waitUntil("worker cancelled after Stop", async () => c.page.evaluate(id =>
+        (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
+      c.page.off("response", onResponse);
+      c.workerCancelStatus = cancelStatus;
+      c.workerStatus = await c.page.evaluate(id => (chat.forks || []).find(fork => fork.id === id)?.status ?? "", c.workerId);
+      c.workerContractAfterStop = await c.page.locator(".fork-pane .fork-contract").evaluate(node => node.open);
+      const stoppedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
+      c.workerFoldAfterStop = await stoppedFold.evaluate(node => node.open);
+      const stoppedFileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await waitFor("completed file path link visible after Stop", stoppedFileLink, { state: "visible", timeout: 10000 });
+      c.workerFileLinkAfterStop = await stoppedFileLink.getAttribute("aria-label");
+      await stoppedFileLink.click();
+      await waitUntil("completed file path reopens in Files after Stop", async () => c.page.evaluate(path =>
+        screen2.open && screen2.tab === "files" && screen2.preview === path, c.workerPath), 15000, 100);
+      c.workerOpenedAfterStop = await c.page.evaluate(() => screen2.preview);
+    },
+    expect: async c => [
+      ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
+      ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
+      ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
+      ...want(c.workerJumpBeforeDrawer === true, "Latest did not appear when the 640px chat was scrolled up"),
+      ...want(c.workerJumpCoveredByDrawer === true, "Latest remained above the full-screen worker drawer"),
+      ...want(c.workerJumpAfterClose === true && c.workerJumpWorksAfterClose === true, "Latest was not usable after closing the worker drawer"),
+      ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
+      ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
+      ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
+      ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the inspector redrew"),
+      ...want(inc(c.workerStopWords, c.t("ui.next.stopWork.fork.findings", { agent: "Ada" })) && inc(c.workerStopWords, c.t("ui.next.stopWork.fork.final")), `Stop did not first say what becomes of the run's findings and that it cannot be resumed: "${c.workerStopWords}"`),
+      ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
+      ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
+      ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop rerendered the inspector"),
+      ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop rerendered the inspector"),
+    ],
+    note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
+    needs: 0,
+  },
+  {
+    // INV-2676: on 2026-12-03 a record the host had opened itself held a conversation and every routine in it, and the
+    // page had no place it could be opened from: such records were a count on the System page.
+    name: "a record the host opened waits in a conversation: Needs you lists it, its agent's page names it and opens its panel, All work leaves it out, System work lists it",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      const held = c.meta.hostWork, progress = () => c.get(`/api/progress?agent=${c.meta.agent}&conversation=${held.conversation}`);
+      c.heldBefore = (await progress()).attention;
+      // Put off by the fixture until here, so the steps before count only their own; looked at again now, it waits on somebody.
+      await c.api("/api/tasks/update", { id: held.id, snoozeUntil: "" });
+      const listed = async () => ((await c.get("/api/attention")).mine ?? []).find(item => item.holds !== undefined);
+      await until(c.page, async () => (await listed()) !== undefined, 10000, 200);
+      c.heldItem = await listed();
+      await c.open();
+      await until(c.page, async () => needsCount(await c.seen()) === 1, 10000, 250);
+      await c.page.locator("#needs").click();
+      await c.page.locator("#view .row", { hasText: held.title }).first().waitFor({ state: "visible", timeout: 10000 });
+      c.heldRow = await c.page.locator("#view .row", { hasText: held.title }).first().innerText();
+      // On its agent's page: one line naming it, and pressing it opens its panel.
+      await c.open();
+      const line = c.page.locator(`.thread .pin[data-holds="${held.id}"]`);
+      c.heldLineShown = await line.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.heldLine = c.heldLineShown ? await line.innerText() : "";
+      if (c.heldLineShown) { await line.click(); await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 }); c.heldLinePanel = await c.page.locator("#panel-inner h3").innerText(); await c.page.locator("#panel-close").click(); }
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.locator("#work-system").waitFor({ state: "visible", timeout: 5000 });
+      c.heldInDefault = await c.page.locator("#view .row .title", { hasText: held.title }).count();
+      await c.page.locator("#work-system").click();
+      const row = c.page.locator("#view .row", { hasText: held.title });
+      await row.waitFor({ state: "visible", timeout: 10000 });
+      c.heldHint = await c.page.locator("#view-hint").innerText();
+      await row.locator("button.open").click();
+      await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
+      c.heldPanel = await c.page.locator("#panel-inner h3").innerText();
+      // Stop is in the work's "…" menu, not a red button at the foot (INV-2741).
+      c.heldStop = await c.page.locator("#panel-inner .foot .split-act .split-menu button").first().textContent();
+      c.heldRedStop = await c.page.locator("#panel-inner .foot button.act-danger").count();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.heldBefore?.status === "waiting" && c.heldBefore?.taskId === c.meta.hostWork.id, `the record does not hold its conversation to begin with: ${JSON.stringify(c.heldBefore)}`),
+      ...want(c.heldItem?.ref === c.meta.hostWork.id && inc(c.heldRow, c.t("ui.next.inbox.holds", { agent: "Ada" })), `Needs you does not list the record that holds a conversation, in the page's words: ${JSON.stringify(c.heldItem)} / "${c.heldRow}"`),
+      ...want(c.heldLineShown && inc(c.heldLine, c.meta.hostWork.title) && inc(c.heldLine, c.t("ui.next.inbox.holds", { agent: "Ada" })), `its agent's page does not name it: "${c.heldLine}"`),
+      ...want(c.heldLinePanel === c.meta.hostWork.title, `the line on its agent's page did not open the record's panel: "${c.heldLinePanel}"`),
+      ...want(c.heldInDefault === 0, "All work lists the host's own record beside what people asked for"),
+      ...want(inc(c.heldHint, c.t("ui.next.work.systemHint")), `the list does not say what System work is: "${c.heldHint}"`),
+      ...want(c.heldPanel === c.meta.hostWork.title, `its row did not open its panel: "${c.heldPanel}"`),
+      ...want(c.heldStop === c.t("ui.next.stopWork.item") && c.heldRedStop === 0, `the panel's "…" menu offers no "${c.t("ui.next.stopWork.item")}", or Stop is still a red button: "${c.heldStop}", ${c.heldRedStop}`),
+    ],
+    needs: 1,
+  },
+  {
+    // INV-2741: Stop moved into the "…" menu and says what it cuts off; with nothing running or waiting it stops at once.
+    name: "stopped from its panel's \"…\" menu: nothing was running or waiting, so it stops at once and says what ended; the record has ended, its conversation is no longer held, and it has left System work, Needs you and its agent's page",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      const held = c.meta.hostWork, foot = c.page.locator("#panel-inner .foot");
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.locator("#work-system").click();
+      await c.page.locator("#view .row", { hasText: held.title }).locator("button.open").click();
+      await foot.locator(".split-act > button").click();
+      await foot.locator(".split-menu button", { hasText: c.t("ui.next.stopWork.item") }).click();
+      // Nothing of it runs or waits: no confirmation, and the page says what ended. A confirmation here would be a list of
+      // what it cuts off, read as it stands, and pressed so the rest of the step still runs.
+      const said = c.page.locator("#toast", { hasText: held.title });
+      c.heldAsked = await foot.locator("[data-stop-work]").waitFor({ state: "visible", timeout: 1500 }).then(() => foot.locator("[data-stop-work]").innerText(), () => "");
+      if (c.heldAsked) await foot.locator("[data-stop-work] button.act-danger").click();
+      c.heldSaid = await said.waitFor({ state: "visible", timeout: 10000 }).then(() => said.innerText(), () => "");
+      const ended = async () => ["dropped", "done"].includes((await c.get(`/api/tasks/item?task=${held.id}`)).task?.status);
+      await until(c.page, ended, 15000, 200);
+      c.heldEnded = (await c.get(`/api/tasks/item?task=${held.id}`)).task;
+      c.heldAfter = (await c.get(`/api/progress?agent=${c.meta.agent}&conversation=${held.conversation}`)).attention;
+      await c.page.locator("#panel-close").click();
+      await until(c.page, async () => (await c.page.locator("#view .row", { hasText: held.title }).count()) === 0, 10000, 200);
+      c.heldListed = await c.page.locator("#view .row", { hasText: held.title }).count();
+      c.heldEmpty = await c.page.locator("#view").innerText();
+      c.heldStillListed = ((await c.get("/api/attention")).mine ?? []).some(item => item.holds !== undefined);
+      await c.open();
+      c.heldLineLeft = await c.page.locator(".thread .pin[data-holds]").count();
+    },
+    expect: async c => [
+      ...want(c.heldAsked === "" && inc(c.heldSaid, c.t("ui.next.stopWork.endedNothing", { title: c.meta.hostWork.title })), `with nothing running or waiting it did not stop at once and say what ended: asked "${c.heldAsked}", said "${c.heldSaid}"`),
+      ...want(c.heldEnded?.status === "dropped", `the record did not end: ${JSON.stringify({ status: c.heldEnded?.status, work: c.heldEnded?.work })}`),
+      ...want(c.heldAfter?.status !== "waiting", `its conversation is still held: ${JSON.stringify(c.heldAfter)}`),
+      ...want(c.heldListed === 0 && inc(c.heldEmpty, c.t("ui.next.work.systemEmpty")), `System work still lists what was stopped: "${c.heldEmpty.slice(0, 200)}"`),
+      ...want(c.heldStillListed === false && c.heldLineLeft === 0, `what was stopped is still under Needs you (${c.heldStillListed}) or named in its conversation (${c.heldLineLeft})`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-2676: a background run was reachable only from the conversation that sent it; from the work it was sent out for,
+    // nobody could see which runs it had.
+    name: "work that sent out two background runs lists both on its panel; one opens the inspector, which names the work and leads back to it",
+    when: c => c.meta.hostWork !== undefined,
+    act: async c => {
+      await c.open();
+      await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const boxId = await c.page.evaluate(() => next.agents[chat.agentId]?.boxId ?? "");
+      const path = `${String((await c.get(`/api/files?boxId=${encodeURIComponent(boxId)}`)).root ?? "").replace(/\/+$/, "")}/examples/demo/pair.md`;
+      await c.api("/api/file", { path, base64: Buffer.from("# Synthetic pair report\n").toString("base64") });
+      await c.send(`${c.w.workerPair} ${path}`);
+      await c.idle();
+      // The work the runs were sent out for is the one this conversation was on: the request itself, or what it continued.
+      const sent = () => c.page.evaluate(() => (chat.forks || []).filter(fork => / [AB]$/.test(fork.title)).map(fork => fork.taskId || ""));
+      await until(c.page, async () => (await sent()).filter(Boolean).length === 2, 20000, 200);
+      c.pairWork = (await c.get(`/api/tasks/item?task=${(await sent())[0]}`)).task;
+      // As a person finds it: All work, by its words.
+      await c.page.locator('[data-nav="work"]').click();
+      await c.page.fill("#work-find", c.pairWork?.title ?? "");
+      const row = c.page.locator("#view .row", { hasText: c.pairWork?.title ?? "" });
+      await row.first().waitFor({ state: "visible", timeout: 10000 });
+      await row.first().locator("button.open").click();
+      const chips = c.page.locator("#panel-inner .fork-chip");
+      await chips.first().waitFor({ state: "visible", timeout: 10000 });
+      c.pairChips = await chips.evaluateAll(nodes => nodes.filter(node => / [AB]$/.test(node.querySelector(".fork-chip-title")?.textContent ?? "")).map(node => ({ title: node.querySelector(".fork-chip-title")?.textContent ?? "", did: node.querySelector(".fork-chip-sub")?.textContent ?? "", state: node.querySelector(".fork-chip-badge")?.textContent ?? "" })));
+      c.pairListed = await chips.count();
+      c.pairHeading = await c.page.locator("#panel-inner h2", { hasText: c.t("ui.next.panel.forks", { n: c.pairListed }) }).count();
+      await chips.filter({ has: c.page.locator(".fork-chip-title", { hasText: / A$/ }) }).first().click();
+      await c.page.locator(".fork-pane h3").waitFor({ state: "visible", timeout: 10000 });
+      c.pairPanelClosed = await c.page.locator("#panel").isHidden();
+      c.pairInspector = await c.page.locator(".fork-pane h3").innerText();
+      const back = c.page.locator(".fork-pane [data-fork-work]");
+      c.pairBack = await back.innerText();
+      await until(c.page, async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
+      c.pairStream = await c.page.locator(".fork-pane .fork-stream .fold").count();
+      await back.click();
+      await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
+      c.pairReturned = await c.page.locator("#panel-inner h3").innerText();
+      await c.page.locator("#panel-close").click();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.pairChips?.length === 2 && c.pairHeading === 1, `the panel does not list the two runs under "${c.t("ui.next.panel.forks", { n: c.pairListed })}": ${JSON.stringify(c.pairChips)}`),
+      ...want((c.pairChips ?? []).every(chip => chip.title && chip.did && chip.state), `a run's row lacks its state, its title or what it did last: ${JSON.stringify(c.pairChips)}`),
+      ...want(c.pairPanelClosed === true && c.pairInspector === c.pairChips?.[0]?.title, `the run did not open in the inspector: "${c.pairInspector}"`),
+      ...want(c.pairStream > 0, "the inspector opened from the panel did not read the run's steps"),
+      ...want(inc(c.pairBack, c.t("ui.next.fork.ofWork", { work: c.pairWork?.title })), `the inspector does not say which work the run belongs to: "${c.pairBack}"`),
+      ...want(c.pairReturned === c.pairWork?.title, `the way back did not open the work: "${c.pairReturned}"`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-2695: what became of a question in a chat could be read only from a file on the server.
+    name: "System → Events: a question taken to the background reads as still owed and opens its background work; one whose result was delivered reads as delivered",
+    when: c => c.meta.events !== undefined,
+    act: async c => {
+      const { owed, delivered } = c.meta.events;
+      await c.page.evaluate(() => navigateView("system"));
+      const row = id => c.page.locator(`#view .event-row[data-event="${id}"]`);
+      c.eventsShown = await row(owed).waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.eventOwed = c.eventsShown ? await row(owed).innerText() : "";
+      c.eventDelivered = await row(delivered).innerText().catch(() => "");
+      c.eventOpens = await row(owed).locator("button[data-fork]").count();
+      if (c.eventOpens > 0) {
+        // The press shows the agent's thread with the conversation the event was taken in asked for by name, and the inspector
+        // on its run. That conversation is a door's chat, which the walk has none of (its words would be bubbles nobody typed
+        // here), so the page asking for it is what is read; showing a topic that exists is the panel's walked path (openTaskFork).
+        const asked = c.page.waitForRequest(request => request.url().includes("/api/conversations?") && request.url().includes("ids=feishu-oc_walk"), { timeout: 10000 }).then(() => "feishu-oc_walk", () => "");
+        await row(owed).locator("button[data-fork]").click();
+        c.eventForkWanted = [await c.page.evaluate(() => next.view), await asked, ...(await c.page.evaluate(() => [forkUi.wanted, screen2.tab]))].join(" ");
+      }
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.eventsShown, "the System page lists no Events"),
+      ...want(inc(c.eventOwed, c.meta.events.words) && inc(c.eventOwed, c.t("ui.next.events.how.accepted")) && inc(c.eventOwed, c.t("ui.next.events.owed")), `the question still owed does not say so, with its words: "${c.eventOwed}"`),
+      ...want(inc(c.eventOwed, c.t("ui.next.events.toChat", { chat: "feishu:oc_walk" })), `it does not say where its answer goes: "${c.eventOwed}"`),
+      ...want(inc(c.eventDelivered, c.t("ui.next.events.how.delivered")) && !inc(c.eventDelivered, c.t("ui.next.events.owed")), `the delivered one does not read as delivered: "${c.eventDelivered}"`),
+      ...want(c.eventOpens === 1 && c.eventForkWanted === "chat feishu-oc_walk pw-walk-1 worker", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
+    // Last, so no step after it moves in time.
+    name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",
+    act: async c => {
+      await c.open();
+      await c.api("/api/agents/pause", { id: c.meta.agent, reason: c.lang === "zh" ? "演练暂停" : "paused for the walk" });
+      const made = await c.api("/api/automations", { name: `Synthetic ${c.lang} watch ${randomUUID()}`, body: "Review the fictional queue and report its sample count.", triggerType: "schedule", schedule: "* * * * *", timezone: "UTC", agent: c.meta.agent });
+      await c.api("/api/schedules/resume", { slug: made.slug });
+      c.stalled = made;
+      c.stallNow = async () => ((await c.get("/api/attention")).mine ?? []).find(item => item.stall !== undefined);
+      c.stallRowNow = async () => {
+        await c.open(); // the list as the page reads it now
+        await c.page.locator("#needs").click();
+        await until(c.page, async () => (await c.page.locator(".row .why").count()) > 0, 5000, 100);
+        const row = (await c.page.locator(".row .body").allInnerTexts()).join("\n");
+        await c.open();
+        return row;
+      };
+      await until(c.page, async () => (await c.stallNow()) !== undefined, 45000, 500); // the scheduler's next tick, half a minute at most
+      c.stallItem = await c.stallNow();
+      await until(c.page, async () => needsCount(await c.seen()) === 1, 10000, 250);
+      c.stallRow = await c.stallRowNow();
+    },
+    expect: async c => {
+      const [title] = c.t("ui.next.stall.title", { name: "|", n: "|", since: "|" }).split("|"), [, , way] = c.t("ui.next.stall.member_paused", { agent: "Ada", by: "|" }).split("|");
+      return [
+        ...want(c.stallItem?.stall?.code === "member_paused" && c.stallItem?.stall?.count >= 1 && c.stallItem?.decision === true, `the routine's skipped windows are not one decision that waits: ${JSON.stringify(c.stallItem)}`),
+        ...want(inc(c.stallRow, title) && inc(c.stallRow, way), `the inbox row does not say "${title}…" and "…${way}": ${JSON.stringify(c.stallRow)}`),
+        // What silence does, on every item that needs the person (INV-2738, docs/121 §4).
+        ...want(inc(c.stallRow, c.t("ui.next.ignored.routine-skips")), `the inbox row does not say what happens if nobody acts: ${JSON.stringify(c.stallRow)}`),
+      ];
+    },
+    needs: 1,
+  },
+  {
+    // Resuming and running again is the scenario's (scenario.test.ts). Here the routine is switched off, which leaves
+    // nothing due; the agent is resumed in the step after.
+    name: "the routine switched off: nothing is due, and its entry leaves Needs you by itself",
+    act: async c => {
+      await c.api("/api/schedules/pause", { slug: c.stalled.slug });
+      await until(c.page, async () => (await c.stallNow()) === undefined, 45000, 500); // seen at the scheduler's next tick
+      c.stallClosed = ((await c.get("/api/exceptions")).groups ?? []).flatMap(group => group.entries).find(entry => entry.skip !== undefined);
+      await c.open();
+    },
+    expect: async c => want(c.stallClosed?.resolution === "dismissed" && c.stallClosed?.resolvedBy === "host", `the entry was not closed by the host: ${JSON.stringify(c.stallClosed)}`),
+    needs: 0,
+  },
+  {
+    // INV-2677: the note the host writes the agent on a resume was drawn as the person's bubble, markup and all. Nobody
+    // typed it: the agent takes it up and answers, and the page shows no bubble for it, live or after a reload.
+    name: "the agent resumed: it takes up the host's note, which is nobody's bubble and shows no markup",
+    act: async c => {
+      const turns = (await c.fetchTurns()).length;
+      await c.api("/api/agents/resume", { id: c.meta.agent });
+      c.resumeTaken = await until(c.page, async () => (await c.fetchTurns()).length > turns, 20000, 250);
+      await c.idle();
+    },
+    // The rules every step is held to say the rest: no bubble that nobody typed, none of the host's markup on the page.
+    expect: async c => want(c.resumeTaken, "the agent did not start on the note it was resumed with"),
+    needs: 0,
+    reload: "after the resume",
+  },
+  {
+    // INV-2747: before every sandbox carries an organisation skill, the Admin reads in one block what its set-up does; and a
+    // check line that looks at nothing a rebuild keeps is refused, in the page's language. Read on an organisation, then back.
+    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; a check a rebuild cannot keep is refused",
+    act: async c => {
+      await c.addOtherPerson();
+      try {
+        const files = Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(new URL(`../../src/host/fixtures/org-skill-hello/${path}`, import.meta.url), "utf8")]));
+        await c.api("/api/org-skills/publish", { files });
+        const unkept = { "SKILL.md": files["SKILL.md"].replace(/^installed: .*$/m, "installed: command -v hello") };
+        c.unkeptRefusal = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept }).then(() => "published", error => String(error.message));
+        await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
+        const row = c.page.locator('[data-org-skill="hello-tool"]');
+        await row.waitFor({ state: "visible", timeout: 15000 });
+        await row.locator("summary").first().click();
+        const block = row.locator("[data-org-skill-setup]");
+        await block.waitFor({ state: "visible", timeout: 5000 });
+        c.setupBlock = await block.innerText();
+      } finally {
+        await c.restorePersonalRoster();
+        await c.open();
+      }
+    },
+    expect: async c => {
+      const sentences = [
+        c.t("ui.next.orgSkills.setup.title"),
+        c.t("ui.next.orgSkills.setup.install", { run: "sh scripts/install.sh" }),
+        c.t("ui.next.orgSkills.setup.programs", { paths: "$LUMENBOX_TOOLS/bin/hello" }),
+        c.t("ui.next.orgSkills.setup.state", { paths: "$LUMENBOX_TOOLS/state/hello-tool" }),
+        c.t("ui.next.orgSkills.setup.signIn", { name: "Hello", start: "sh scripts/hello login" }),
+        c.t("ui.next.orgSkills.setup.installed", { check: 'test -x "$LUMENBOX_TOOLS/bin/hello"' }),
+        c.t("ui.next.orgSkills.setup.signedIn", { check: 'test -s "$LUMENBOX_TOOLS/state/hello-tool/session"' }),
+      ];
+      const refusal = c.t("err.org-skill-unkept", { why: "installed: command -v hello" });
+      return [
+        ...sentences.flatMap(words => want(inc(c.setupBlock, words), `the set-up block does not say "${words}": ${JSON.stringify(c.setupBlock)}`)),
+        ...want(inc(c.unkeptRefusal, '"code":"org-skill-unkept"') && inc(c.unkeptRefusal, refusal.slice(0, 40)), `a check line on no volume was not refused in this language: ${c.unkeptRefusal}`),
+      ];
+    },
     needs: 0,
   },
 ];

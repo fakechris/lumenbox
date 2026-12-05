@@ -9,7 +9,10 @@ import { progressScope } from "./task-progress.ts";
  * unchanged across continuations (stalled), a count of continuations, and active time. At a
  * count or time limit the last turn is one round with no tools that reports where things
  * stand, and that report is the one continuation text the person is sent. A continuation
- * that fails is retried with backoff, then the goal pauses and says so.
+ * that fails is retried with backoff, then the goal pauses and says so. A continuation that
+ * could not start — the conversation is held, the mandate lapsed, the wake gate refused — is
+ * held, not dropped (INV-2659): the loop looks again by itself, and past a limit the person is
+ * told what the goal is waiting on. An active goal always has a turn running or one arranged.
  *
  * What this file does not do: decide that a goal is finished. That is the gate (INV-771),
  * which the executor asks for through the Goal tool; the loop only keeps the work moving
@@ -40,6 +43,16 @@ export const MAX_CONTINUATION_RETRIES = 2;
 export const CONTINUATION_DELAY_MS = 1_500;
 /** Backoff after a failed continuation turn: this × 2^(failures-1). */
 export const RETRY_BACKOFF_MS = 30_000;
+/** A continuation that could not start is looked at again after this long, doubling up to the cap (INV-2659). */
+export const HELD_RECHECK_MS = 30_000;
+export const HELD_RECHECK_MAX_MS = 5 * 60_000;
+/** Held this long, the person is told what the goal is waiting on: once per wait. */
+export const HELD_NOTICE_MS = 30 * 60_000;
+
+/** What the person is told when an active goal has waited past the limit to take its next step. */
+export function heldNotice(task: Pick<Task, "id">, reasons: readonly string[], waitedMs: number): string {
+  return `目标 ${task.id} 仍在进行，但下一步已经等了 ${Math.round(waitedMs / 60_000)} 分钟没能开始：${reasons.join("；")}。解除后会自动继续；/goal 查看，/goal pause 暂停。`;
+}
 
 export interface GoalTurnReport {
   marker: GoalMarker;
@@ -69,7 +82,10 @@ export interface GoalLoopDeps {
     sendFromUser(agentId: string, text: string, options: { conversation?: string; steerable?: boolean; lane?: "user" | "agent" | "background"; synthetic?: boolean; goal?: GoalMarker }): number | undefined;
     wake(agentId: string): Promise<void>;
   };
-  /** Anything else that holds the conversation: an open turn in the ledger, a question, an approval. */
+  /**
+   * Anything else that holds the conversation: an open turn in the ledger, a question, an approval a turn here is parked on.
+   * Each is a phrase the person can read: a wait past `HELD_NOTICE_MS` is reported in these words.
+   */
   busy: (agentId: string, conversation: string) => string[];
   /** The wake gate (policy): a stopped agent or one over its wake rate is refused. */
   wakeGate: (agentId: string) => { allowed: boolean; reason?: string };
@@ -108,6 +124,8 @@ export class GoalLoop {
   private readonly personSeq = new Map<string, number>();
   private readonly pending = new Map<string, Pending>();
   private readonly running = new Map<string, { seq: number; startedAt: number; agentId: string; conversation: string }>();
+  /** Pursuits whose continuation could not start: what the person has waited since (unset while only the conversation's own turn is in the way), and the look that is arranged. */
+  private readonly held = new Map<string, { since?: number; checks: number; told: boolean; cancel: () => void }>();
   private seq = 0;
 
   constructor(private readonly deps: GoalLoopDeps) {}
@@ -150,7 +168,7 @@ export class GoalLoop {
   onTaskChanged(task: Task): void {
     if (task.pursuit === undefined) return;
     if (task.pursuit.status === "active") this.consider(task);
-    else this.cancelPending(task.id);
+    else { this.cancelPending(task.id); this.release(task.id); }
   }
 
   /**
@@ -218,18 +236,53 @@ export class GoalLoop {
     this.pending.delete(taskId);
   }
 
+  private release(taskId: string): void {
+    this.held.get(taskId)?.cancel();
+    this.held.delete(taskId);
+  }
+
+  /**
+   * The continuation cannot start now. It is held, not dropped (INV-2659): the loop looks again
+   * after a delay that doubles up to a cap, whether or not anything else reconsiders the goal
+   * first — an approval that expires, a wake window that rolls and a mandate a person restores
+   * end no turn. `reasons` are what the person would have to know; none means only the
+   * conversation's own turn or queue is in the way, which is not a wait worth reporting.
+   */
+  private hold(task: Task, reasons: readonly string[]): void {
+    const earlier = this.held.get(task.id);
+    earlier?.cancel();
+    const now = this.now();
+    const since = reasons.length === 0 ? undefined : earlier?.since ?? now;
+    const checks = (earlier?.checks ?? 0) + 1;
+    let told = since !== undefined && earlier?.told === true;
+    if (since !== undefined && !told && now - since >= HELD_NOTICE_MS) {
+      told = true;
+      this.deps.log(`goal ${task.id}: held ${Math.round((now - since) / 60_000)} min (${reasons.join("; ")}); telling the person`);
+      void this.tell(task, heldNotice(task, reasons, now - since));
+    }
+    const timer = this.schedule(() => {
+      const current = this.deps.tasks.get(task.id);
+      if (current === undefined) this.release(task.id);
+      else this.consider(current);
+    }, Math.min(HELD_RECHECK_MS * 2 ** (checks - 1), HELD_RECHECK_MAX_MS));
+    this.held.set(task.id, { ...(since !== undefined ? { since } : {}), checks, told, cancel: timer.cancel });
+  }
+
+  /** What stands in the way of a continuation right now: undefined when nothing does, empty when only the conversation's own turn or queue. */
+  private inTheWay(key: Key): string[] | undefined {
+    if (this.deps.bus.isActive(key.agentId, key.conversation) || this.deps.bus.queuedCount(key.agentId, key.conversation) > 0) return [];
+    const reasons = this.deps.busy(key.agentId, key.conversation);
+    return reasons.length > 0 ? reasons : undefined;
+  }
+
   /** Decide whether this pursuit should get a continuation now, and arm one if so. */
   consider(task: Task): void {
     const key = this.keyOf(task);
     const pursuit = task.pursuit;
-    if (key === undefined || pursuit === undefined || pursuit.status !== "active") return;
+    if (key === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(task.id); return; }
     if (this.pending.has(task.id) || this.running.has(task.id)) return;
-    const busy = [
-      ...(this.deps.bus.isActive(key.agentId, key.conversation) ? ["a turn is running"] : []),
-      ...(this.deps.bus.queuedCount(key.agentId, key.conversation) > 0 ? ["messages are queued"] : []),
-      ...this.deps.busy(key.agentId, key.conversation),
-    ];
-    if (busy.length > 0) return;
+    const blocked = this.inTheWay(key);
+    if (blocked !== undefined) { this.hold(task, blocked); return; }
     const seq = ++this.seq;
     const personSeq = this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0;
     const timer = this.schedule(() => {
@@ -254,22 +307,26 @@ export class GoalLoop {
   private start(key: Key, seq: number, personSeq: number): void {
     const task = this.deps.tasks.get(key.taskId);
     const pursuit = task?.pursuit;
-    if (task === undefined || pursuit === undefined || pursuit.status !== "active") return;
+    if (task === undefined || pursuit === undefined || pursuit.status !== "active") { this.release(key.taskId); return; }
     // Re-checked at the moment of starting, not only when scheduled: a person may have spoken
-    // during the delay (then the sequence moved and this wake is dropped at turnStarting), or
-    // a turn may have begun.
+    // during the delay (then the sequence moved and this wake is dropped at turnStarting; their
+    // turn's end reconsiders the goal), or a turn may have begun.
     if ((this.personSeq.get(this.convKey(key.agentId, key.conversation)) ?? 0) !== personSeq) return;
-    if (this.deps.bus.isActive(key.agentId, key.conversation) || this.deps.bus.queuedCount(key.agentId, key.conversation) > 0 || this.deps.busy(key.agentId, key.conversation).length > 0) return;
+    const blocked = this.inTheWay(key);
+    if (blocked !== undefined) { this.hold(task, blocked); return; }
     if (this.deps.revalidate?.(task) === false) {
       this.deps.log(`goal ${task.id}: continuation held, the mandate no longer holds; waiting for the person`);
+      this.hold(task, ["这件事的授权已经不成立，需要你重新确认"]);
       return;
     }
     const limit = this.limitReached(pursuit); // recheck durable holds and a person's changed limits at the actual wake
     const gate = this.deps.wakeGate(key.agentId);
     if (!gate.allowed) {
       this.deps.log(`goal ${task.id}: continuation held by the wake gate${gate.reason !== undefined ? ` (${gate.reason})` : ""}`);
+      this.hold(task, ["唤醒被拦下了（唤醒过于频繁，或 agent 被停下）"]);
       return;
     }
+    this.release(task.id);
     const marker: GoalMarker = {
       taskId: task.id, progressScope: progressScope(task),
       workId: pursuit.workId,

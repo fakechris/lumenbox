@@ -5,10 +5,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RuleStore, decidingRule, parseRuleFile, ruleMatches, renderRulesForReview } from "./rules.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const file = (meta: string, body = "Because we said so.") => `---\n${meta}\n---\n${body}\n`;
 
@@ -55,7 +58,7 @@ test("the strictest matching rule decides: deny over ask over allow", () => {
 });
 
 test("the store reads a directory, reports what it ignored, and tells its listener when the set changed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-rules-"));
+  const dir = tempDir("agentbox-rules-");
   try {
     const changes: { hash: string; ids: string[] }[] = [];
     writeFileSync(join(dir, "a.md"), file("effect: allow\ntool: bash\ncommand: ls"));

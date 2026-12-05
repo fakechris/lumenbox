@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { contextTaskBlockers, newContext } from "./context-recovery.ts";
 import { Rememberer, EXTRACT_EVERY } from "./remember.ts";
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "lumenbox-recovery-"));
+  const root = tempDir("lumenbox-recovery-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Nova", boxId: registry.box.id });
   const input = { agentId: agent.id, conversation: "feishu-private", operationId: "m1", identity: "user", privateChat: true };
@@ -160,6 +159,10 @@ test("a buffered old exchange cannot hitchhike in a later new-epoch extraction b
 
 import { readHandoffDraft, snapshotOf, writeHandoffDraft } from "./handoff-draft.ts";
 import { historyToMessages } from "./turn.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const handoffLine = (text: string) =>
   `${JSON.stringify({ role: "user", kind: "summary", covers: 0, handoff: { fromEpoch: 0 }, text, personWords: [{ source: "e0#0", text: "永远不要直接推 main", at: "2026-10-15T00:00:00.000Z" }], at: "2026-10-15T00:00:00.000Z" })}\n`;

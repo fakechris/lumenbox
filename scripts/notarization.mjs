@@ -38,6 +38,14 @@ export function macArtifacts(distDir, version, readVersion = app => JSON.parse(r
   return found;
 }
 
+/** The two release ZIPs, kept separate because ZIPs are signed but not notarized as artifacts. */
+export function macZipArtifacts(distDir, version) {
+  if (!existsSync(distDir)) return [];
+  return ["LumenBox-" + version + "-mac.zip", "LumenBox-" + version + "-arm64-mac.zip"]
+    .filter(name => existsSync(join(distDir, name)))
+    .map(name => ({ kind: "zip", path: join(distDir, name) }));
+}
+
 /**
  * The verdict from the two readings. `stapler` and `spctl` are { code, output } as the tools
  * answered (exit code and stdout+stderr together).

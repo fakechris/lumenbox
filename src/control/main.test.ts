@@ -10,13 +10,16 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_NAMESPACE } from "./kubernetes.ts";
 import { type RunningControlPlane, startControlPlane } from "./main.ts";
 import { fakeKubeApi } from "./testing/fake-kube.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 async function withControlPlane(
   env: Record<string, string | undefined>,
@@ -28,7 +31,7 @@ async function withControlPlane(
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-main-"));
+  const dir = tempDir("agentbox-main-");
   let plane: RunningControlPlane | undefined;
   try {
     plane = await startControlPlane({
@@ -91,7 +94,7 @@ test("the packaged deployment gets its token key from a Secret, and a start says
 
   // Part two: what a start says. Not silent either way — an operator should be able to read one
   // line and know whether the tokens' key is on the same disk as the tokens.
-  const home = mkdtempSync(join(tmpdir(), "agentbox-key-"));
+  const home = tempDir("agentbox-key-");
   const previous = process.env.AGENTBOX_CONTROL_KEY;
   delete process.env.AGENTBOX_CONTROL_KEY;
   const lines: string[] = [];

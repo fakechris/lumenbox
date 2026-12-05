@@ -6,14 +6,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SentRootsLedger, sentRootsPath } from "./sent-roots.ts";
 import { conversationKeyFor } from "./feishu.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function freshPath(): string {
-  return sentRootsPath(mkdtempSync(join(tmpdir(), "sent-roots-")));
+  return sentRootsPath(tempDir("sent-roots-"));
 }
 
 test("a reply under a bot-sent root continues the authoring conversation", () => {

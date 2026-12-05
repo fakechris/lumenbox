@@ -186,7 +186,11 @@ test("clampSummaryToBudget leaves a fitting summary untouched and marks a clippe
   const bounded = clampSummaryToBudget(protectedEntry as never, [user("tail")] as never, policy);
   assert.equal(bounded.personWords?.[0]?.text, "KEEP_ORIGINAL_IDS", "verbatim constraints survive when exemplars would exceed the budget");
   assert.ok(estimateTokens([bounded, user("tail")] as never) <= policy.triggerTokens);
-
+  // A summary carried past the generation bound is not an exemplar: it stays while the text is clipped (INV-2636).
+  const carried = summaryEntry("CARRIED-AS-IT-IS", 9, new Date(), { from: 0, to: 9, generation: 4 });
+  const kept = clampSummaryToBudget({ ...protectedEntry, pinned: [carried, ...protectedEntry.pinned] } as never, [user("tail")] as never, policy);
+  assert.deepEqual(kept.pinned, [carried], "the exemplars went first and the carried summary did not go with them");
+  assert.ok(estimateTokens([kept, user("tail")] as never) <= policy.triggerTokens);
 });
 
 test("INV-1187: what the person said survives two summaries that omitted it, verbatim, once, and reaches the next request", async () => {
@@ -203,4 +207,28 @@ test("INV-1187: what the person said survives two summaries that omitted it, ver
   const request = JSON.stringify(historyToMessages(twice));
   assert.ok(request.includes(JSON.stringify(NEVER).slice(1, -1)), "the next request holds the person's words verbatim");
   assert.match(request, /\[e0#0 · /, "with the anchor ReadHistory understands, even after a /new");
+});
+test("INV-2636: a summary folded to the bound reaches the model as it is and is not folded again", async () => {
+  const h = harness("generation-bound");
+  const marked = (pass: number) => (): string => `**Threads**\n- pass ${pass}, open\n**Done**\n- FOLD-${pass}-RECORD\n**State**\n- working\n**Artifacts**\nnone`;
+  const head = (history: TranscriptEntry[]) => activeWindow(history as never)[0] as { replaced?: { generation: number } };
+  let history: TranscriptEntry[] = [user(CONSTRAINT)];
+  const requests: string[] = [];
+  const generations: number[] = [];
+  for (let pass = 1; pass <= 6; pass++) {
+    history = await h.run([...history, ...Array.from({ length: 14 }, (_, i) => pair(pass * 100 + i)).flat()], faithfulClient(h.seen, marked(pass)));
+    assert.equal(h.persisted.length, pass, `pass ${pass} compacted`);
+    generations.push(head(history).replaced!.generation);
+    requests.push(JSON.stringify(historyToMessages(history)));
+    assert.ok(estimateTokens(activeWindow(history as never) as never) <= policyForModel(MODEL).triggerTokens, `the window after pass ${pass} fits`);
+  }
+  // Four folds, then the count starts again: the fifth summary is of new entries only.
+  assert.deepEqual(generations, [1, 2, 3, 4, 1, 2]);
+  assert.ok(h.seen[3]!.includes("FOLD-3-RECORD"), "below the bound the previous summary is still the update input");
+  for (const pass of [5, 6]) {
+    assert.ok(requests[pass - 1]!.includes("FOLD-4-RECORD"), `request ${pass} holds the fourth-generation summary word for word`);
+    assert.ok(!h.seen[pass - 1]!.includes("FOLD-4-RECORD"), `summariser call ${pass} was not given it to paraphrase`);
+    assert.ok(requests[pass - 1]!.indexOf("FOLD-4-RECORD") < requests[pass - 1]!.indexOf(`FOLD-${pass}-RECORD`), "and it reads before the newer summary");
+  }
+  assert.ok(h.seen[5]!.includes("FOLD-5-RECORD"), "the summary that started again is folded as usual");
 });

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { TaskStore } from "./tasks.ts";
 import { recoverTask } from "./task-recovery.ts";
 import type { MessageRecord } from "../channels/messages.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "lumenbox-task-recovery-"));
+  const root = tempDir("lumenbox-task-recovery-");
   const registry = new AgentRegistry(join(root, "agents"));
   const agent = registry.create({ name: "Nova", boxId: registry.box.id });
   const tasks = new TaskStore(join(root, "tasks.jsonl"));

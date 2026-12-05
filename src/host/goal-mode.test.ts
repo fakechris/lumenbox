@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore } from "./tasks.ts";
 import {
@@ -19,10 +18,14 @@ import {
   type GoalCommandDeps,
 } from "./goal-mode.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const T0 = new Date("2026-09-27T09:00:00Z");
 
 function board() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-goal-mode-"));
+  const dir = tempDir("agentbox-goal-mode-");
   return { tasks: new TaskStore(join(dir, "tasks.jsonl")), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

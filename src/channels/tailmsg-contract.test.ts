@@ -1,11 +1,13 @@
 /** The tailmsg door against the adapter contract (INV-129, INV-1288): letters through accept(), whois scripted. */
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ContractEvent, runAdapterContract } from "./contract.ts";
 import type { InboundMessage } from "./manager.ts";
 import { TailmsgDoor } from "./tailmsg.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 runAdapterContract({
   adapterClass: "TailmsgDoor",
@@ -24,7 +26,7 @@ runAdapterContract({
         self: async () => ({ name: "self.example.ts.net", address: "127.0.0.1" }),
         whois: async ip => ({ name: ip }),
         agentKnown: () => true,
-        dir: mkdtempSync(join(tmpdir(), "tailmsg-contract-")),
+        dir: tempDir("tailmsg-contract-"),
         log: line => dropped.push(line),
         tailnetAddress: () => true,
       }

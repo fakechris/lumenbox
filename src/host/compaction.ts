@@ -27,7 +27,10 @@ import { envNumber } from "../config.ts";
 import { AGENT_WAKE_CUE } from "../agents/bus.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isHostAuthored } from "./legacy-host-prompts.ts";
+import { chooseGoverning, renderPersonWords } from "./governing-words.ts";
+export { renderPersonWords };
 import { entryChannel } from "./model-text.ts";
+import { atGenerationBound, carriedSummaries, MAX_SUMMARY_GENERATIONS, shedToFit } from "./summary-carry.ts";
 
 /**
  * Characters per token, and the per-message overhead the API adds.
@@ -194,15 +197,7 @@ export interface SummaryEntry {
   at: string;
 }
 
-/**
- * How many times a stretch of history may be re-summarised before it is left alone.
- *
- * Past this, a prior summary is carried through verbatim instead of being folded again.
- * Four was chosen as the point where the text is further from the events than it is from
- * the last paraphrase of them; it is a judgement, not a measurement, and it is written down
- * so it can be argued with.
- */
-export const MAX_SUMMARY_GENERATIONS = 4;
+export { MAX_SUMMARY_GENERATIONS }; // the bound and what carrying means live in summary-carry.ts
 
 export type HistoryEntry =
   | { role: "user" | "assistant"; text: string; at: string; host?: true; fromPerson?: true }
@@ -473,18 +468,9 @@ export function choosePinnedEntries(
   const pinned: HistoryEntry[] = [];
   const budget = options.budgetTokens ?? PINNED_TOKEN_CAP;
 
-  // A summary that has already been folded MAX_SUMMARY_GENERATIONS times is carried
-  // through as it is rather than paraphrased again.
-  //
-  // Repeat compaction summarises the previous summary, and nobody bounds the compounding —
-  // not Anthropic's on-demand compaction, which says outright that it re-summarises, and
-  // not any paper in the survey (docs/71 §1). Each pass moves the text one step further
-  // from the events and one step closer to being a paraphrase of a paraphrase. Past the
-  // limit the honest move is to stop paraphrasing, not to paraphrase more carefully.
-  for (const entry of older) {
-    const generation = (entry as SummaryEntry).replaced?.generation;
-    if (typeof generation === "number" && generation >= MAX_SUMMARY_GENERATIONS) pinned.push(entry);
-  }
+  // A summary folded MAX_SUMMARY_GENERATIONS times is carried as it is, not paraphrased again,
+  // and outside the exemplars' budget: the cap below never takes it (summary-carry.ts).
+  const carried = carriedSummaries(older);
 
   // The ask is what a person (or a teammate) said, never what the host said to the model.
   // A continuation prompt, a last-round notice and a Stop-hook note are all plain user
@@ -573,7 +559,7 @@ export function choosePinnedEntries(
     pinned.splice(firstPair, 2);
   }
 
-  return pinned;
+  return [...carried, ...pinned];
 }
 
 function resultText(block: unknown): string {
@@ -635,6 +621,8 @@ export interface PersonWord {
   source: string;
   text: string;
   at: string;
+  /** Not the whole message: cut to what governs, or a superseded sentence replaced (governing-words.ts). */
+  shortened?: true;
 }
 
 /** One message of the person's is kept up to this; ReadHistory around its anchor has the rest. */
@@ -647,16 +635,6 @@ export const PERSON_WORD_CHARS = 800;
  */
 export const SURVIVOR_TOKEN_CAP = 4_000;
 
-const PERSON_WORDS_HEADING =
-  "[What the person said in the part summarised above, word for word, oldest first. A later message of theirs overrides an earlier one. ReadHistory around an anchor shows the whole message.]";
-
-/** The block the person's words are sent as. */
-export function renderPersonWords(words: readonly PersonWord[], omitted = 0): string {
-  const lines = words.map(word => `[${word.source} · ${word.at.slice(0, 16).replace("T", " ")}] ${word.text}`);
-  const more = omitted > 0 ? [`(${omitted} earlier message${omitted === 1 ? "" : "s"} from the person are not shown; ReadHistory finds them.)`] : [];
-  return [PERSON_WORDS_HEADING, ...more, ...lines].join("\n");
-}
-
 /**
  * The person's words from a range about to be summarised, carried forward (INV-1187).
  *
@@ -664,8 +642,8 @@ export function renderPersonWords(words: readonly PersonWord[], omitted = 0): st
  * webhook's prompt, a fork delivery, a host note and every tool result share the user role
  * and none of them is the person (INV-799). A previous summary's words ride forward first,
  * then this range's own; one entry is one source, so the same message is never carried
- * twice across passes. Newest are kept first within the budget, because the newest word
- * on a subject is the one that holds.
+ * twice across passes. Which of them the budget keeps is governing-words.ts's: the first
+ * request, the rules and corrections, then the newest (INV-2734).
  */
 export function choosePersonWords(
   older: readonly HistoryEntry[],
@@ -695,24 +673,14 @@ export function choosePersonWords(
       at: entry.at,
     });
   }
-  // One source, one entry: the later copy wins, in the position of the later one.
+  // One source, one entry: the first copy — the message itself when the record has it — in the
+  // order it was said, so the oldest is the request the work began with wherever it was carried.
   const seen = new Set<string>();
-  const unique: PersonWord[] = [];
-  for (let index = all.length - 1; index >= 0; index--) {
-    const word = all[index]!;
+  const unique = all.filter(word => {
     const key = /^(?:e\d+)?#\d+$/.test(word.source) ? word.source : `${word.source}\u0000${word.text}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(word);
-  }
-  // `unique` is newest first: fill the budget from the newest end.
-  const kept: PersonWord[] = [];
-  for (const word of unique) {
-    const next = [word, ...kept];
-    if (Math.ceil(renderPersonWords(next).length / CHARS_PER_TOKEN) > budgetTokens) break;
-    kept.unshift(word);
-  }
-  return { words: kept, omitted: unique.length - kept.length };
+    return !seen.has(key) && seen.add(key);
+  }).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return chooseGoverning(unique, (words, omitted) => Math.ceil(renderPersonWords(words, omitted).length / CHARS_PER_TOKEN), budgetTokens);
 }
 
 /**
@@ -936,8 +904,8 @@ export function buildSummaryPrompt(entries: readonly HistoryEntry[]): string {
 export function clampSummaryToBudget(entry: SummaryEntry, tail: readonly HistoryEntry[], policy: CompactionPolicy): SummaryEntry {
   const room = policy.triggerTokens - estimateTokens(tail);
   if (estimateTokens([entry]) <= room) return entry;
-  const bounded = { ...entry };
-  delete bounded.pinned; // tool exemplars yield before the person's own words
+  // Tool exemplars yield first, carried summaries only when they alone would not fit; never the person's words.
+  const bounded = shedToFit(entry, candidate => estimateTokens([{ ...candidate, text: "" }]) <= room);
   const overhead = estimateTokens([{ ...bounded, text: "" }]);
   const budgetChars = Math.max(0, Math.floor((room - overhead) * CHARS_PER_TOKEN));
   if (bounded.text.length <= budgetChars) return bounded;
@@ -1011,7 +979,7 @@ export function replacedRange(entries: readonly HistoryEntry[], from: number): N
     const id = (entry as { turnId?: string }).turnId;
     if (typeof id === "string" && id !== "" && !turnIds.includes(id)) turnIds.push(id);
     const prior = (entry as SummaryEntry).replaced?.generation;
-    if (typeof prior === "number" && prior > generation) generation = prior;
+    if (typeof prior === "number" && prior > generation && !atGenerationBound(entry)) generation = prior; // carried, not folded
   }
   return {
     from,

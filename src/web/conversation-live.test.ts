@@ -6,11 +6,13 @@ test("the snapshot represents transient text, durable overlap, discarded drafts 
   const state = new ConversationLive();
   const event = (value: Parameters<ConversationLive["event"]>[0]) => state.event({ agentId: "a", conversation: "other", executionId: "one", ...value });
   const read = () => state.snapshot("a", "other", [], true);
-  event({ type: "turn_started" }); event({ type: "text", delta: "ABC", textEnd: 3 });
+  const at = "2026-12-03T10:00:00.000Z";
+  event({ type: "turn_started" }); event({ type: "text", delta: "ABC", textEnd: 3, at });
   assert.equal(read()?.text, "ABC");
+  assert.equal(read()?.at, at, "the live snapshot retains the host time of the streamed message");
   assert.equal(state.snapshot("a", "other", [{ kind: "text", role: "assistant", text: "A", executionId: "one", textThrough: 1 }], true)?.text, "BC");
-  event({ type: "retrying", discardPartial: true }); assert.equal(read()?.text, "");
-  event({ type: "text", delta: "D", textEnd: 4 }); event({ type: "step_interrupted" });
+  event({ type: "retrying", discardPartial: true }); assert.equal(read()?.text, ""); assert.equal(read()?.at, undefined);
+  event({ type: "text", delta: "D", textEnd: 4, at: "2026-12-03T10:01:00.000Z" }); event({ type: "step_interrupted" });
   assert.equal(read()?.text, ""); assert.equal(read()?.interrupting, true);
   event({ type: "steered" }); assert.equal(read()?.interrupting, false);
   event({ type: "tool_start", phrase: { en: "Reading", zh: "读取" } }); assert.deepEqual(read()?.doing, { en: "Reading", zh: "读取" });

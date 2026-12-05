@@ -3,15 +3,18 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { personalQuotaFor } from "./box-quota.ts";
 import { PersonalBoxes } from "./personal-boxes.ts";
 import type { BoxEntry } from "../box/boxes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("personal creation reserves quota before awaiting, deduplicates requests and survives reopening", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-boxes-"));
+  const home = tempDir("personal-boxes-");
   const entries: BoxEntry[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -68,7 +71,7 @@ test("personal creation reserves quota before awaiting, deduplicates requests an
 });
 
 test("failed starts release reservations; retry preserves identity and removal explicitly retains or erases data", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-lifecycle-"));
+  const home = tempDir("personal-lifecycle-");
   const entries: BoxEntry[] = [];
   let fail = true;
   const removed: boolean[] = [];
@@ -124,7 +127,7 @@ test("failed starts release reservations; retry preserves identity and removal e
 });
 
 test("revocation during Docker start cleans up before releasing quota and never publishes access", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-revoke-"));
+  const home = tempDir("personal-revoke-");
   let permitted = true,
     cleanupFails = true,
     attached = 0;
@@ -170,7 +173,7 @@ test("revocation during Docker start cleans up before releasing quota and never 
 });
 
 test("two managers sharing durable reservations do not duplicate effects", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-two-managers-"));
+  const home = tempDir("personal-two-managers-");
   let starts = 0,
     release!: () => void;
   const gate = new Promise<void>((r) => {
@@ -209,7 +212,7 @@ test("two managers sharing durable reservations do not duplicate effects", async
 });
 
 test("a killed provisioning process recovers the same box and reservation after restart", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-restart-"));
+  const home = tempDir("personal-restart-");
   const moduleUrl = new URL("./personal-boxes.ts", import.meta.url).href;
   const child = spawn(
     process.execPath,
@@ -271,7 +274,7 @@ test("a killed provisioning process recovers the same box and reservation after 
 });
 
 test("new allocations use the strictest department quota and stale directory membership denies recovery", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-departments-"));
+  const home = tempDir("personal-departments-");
   let eligible = true;
   const entries: BoxEntry[] = [];
   const boxes = new PersonalBoxes({
@@ -303,7 +306,7 @@ test("new allocations use the strictest department quota and stale directory mem
 });
 
 test("deletion intent survives an interrupted detach and cleanup does not require creation permission", async () => {
-  const home = mkdtempSync(join(tmpdir(), "personal-delete-recovery-"));
+  const home = tempDir("personal-delete-recovery-");
   const entries: BoxEntry[] = [];
   let interrupted = true,
     permitted = true;

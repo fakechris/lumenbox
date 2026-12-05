@@ -30,6 +30,7 @@ import {
 } from "./skills.ts";
 import { starterSkillsWithEvals } from "./starter-skills.ts";
 import { Scheduler } from "./schedule.ts";
+import { routinesOf } from "./routine-kinds.ts";
 
 function skill(name: string, scope: Skill["scope"] = "global", owner?: string): Skill {
   return {
@@ -537,6 +538,12 @@ test("authoring hints: a description without when, and an unattended body pointi
   assert.match(hint("---\ndescription: Use when asked.\nschedule: \"0 9 * * 1\"\n---\nSend the report as above to the team.").join(" "), /refers to earlier conversation/);
   assert.deepEqual(hint("---\ndescription: Use when asked.\n---\nSend the report as above."), [], "a skill a person runs can point at the chat it is run in");
   assert.match(hint("---\ndescription: Use when asked.\ntrigger: message\nmatch: deploy\n---\n按刚才说的格式回复。").join(" "), /refers to earlier conversation/);
+  // A routine has a desktop only when it declares one (INV-2684): a body that speaks of the screen and declares none is told.
+  const onScreen = (lines: string) => hint(`---\ndescription: Use when asked.\n${lines}---\nOpen the portal on the desktop and take a screenshot.`).join(" ");
+  assert.match(onScreen('schedule: "0 9 * * 1"\n'), /has a desktop only when it declares one.*`allowed-tools:`/);
+  assert.match(onScreen('schedule: "0 9 * * 1"\nallowed-tools: bash, read_file\n'), /has a desktop only when it declares one/, "tools that name no desktop tool declare none");
+  assert.equal(onScreen('schedule: "0 9 * * 1"\nallowed-tools: computer, read_file\n'), "", "one that declares it is told nothing");
+  assert.equal(onScreen(""), "", "nor is a skill a person runs, in the main conversation where the desktop is");
 
   const agentWritten = skillFrom("x", parseSkillFile("---\ndescription: Summarise the inbox.\nauthored_by: Ada\n---\nbody"));
   assert.ok("skill" in agentWritten);
@@ -572,6 +579,19 @@ test("when_idle: run keeps a routine going when nobody is writing; a wrong word 
   assert.ok("skill" in none && none.skill.whenIdle === undefined, "absent pauses with the rest");
   const wrong = skillFrom("weekly", parseSkillFile(`${base}when_idle: always\n---\nbody`));
   assert.ok("problem" in wrong && /when_idle must be "run" or "pause"/.test(wrong.problem), "a misspelt exemption must not read as one");
+});
+
+test("urgency: urgent marks a routine whose events take attention; absent or normal is an ordinary one, and a wrong word is refused (INV-2643)", () => {
+  const base = "---\ndescription: the disk is filling\ntrigger: webhook\n";
+  const urgent = skillFrom("disk-alert", parseSkillFile(`${base}urgency: urgent\n---\nbody`));
+  assert.ok("skill" in urgent && urgent.skill.urgency === "urgent");
+  assert.equal(routinesOf("box-1", "skill" in urgent ? [urgent.skill] : []).hooked[0]?.urgency, "urgent", "and the scheduler sees it on the routine");
+  for (const line of ["", "urgency: normal\n"]) {
+    const ordinary = skillFrom("disk-alert", parseSkillFile(`${base}${line}---\nbody`));
+    assert.ok("skill" in ordinary && ordinary.skill.urgency === undefined, "an ordinary routine carries nothing");
+  }
+  const wrong = skillFrom("disk-alert", parseSkillFile(`${base}urgency: high\n---\nbody`));
+  assert.ok("problem" in wrong && /urgency must be "normal" or "urgent", not "high"/.test(wrong.problem), "a word that is not one must not read as urgent, nor silently as normal");
 });
 
 test("the index carries the sentences that decide, not the paragraph (INV-760)", () => {

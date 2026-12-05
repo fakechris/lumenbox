@@ -7,24 +7,28 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, speakersOf, spokeSince, UNSIGNED } from "./question-expiry.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 
 test("an answered question clears; an expired one goes to its default and says so; one without a default is skipped", () => {
   const watch = new QuestionWatch();
-  watch.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "EU or US region?", fallback: "EU, as last quarter", now: T0 });
+  const linked = watch.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "EU or US region?", fallback: "EU, as last quarter", options: ["EU", "US"], turnId: "turn-1", toolUseId: "call-1", now: T0 }).question;
   watch.ask({ agentId: "a2", agentName: "Bob", conversation: "feishu-x", question: "Which account?", now: T0 });
   watch.ask({ agentId: "a3", agentName: "Cy", conversation: "main", question: "Ship Friday?", fallback: "yes", now: T0 });
-  assert.equal(watch.list().length, 3);
+  assert.equal(watch.list(T0).length, 3);
+  assert.deepEqual(watch.list(T0).find(question => question.id === linked.id), linked, "the answer options and original tool identity survive persistence in the watch");
 
   // Before the window: nothing due, except the one that was answered.
   const early = watch.sweep(q => q.agentId === "a3", T0 + 60_000);
   assert.deepEqual(early.map(e => [e.question.agentId, e.verdict]), [["a3", "answered"]]);
-  assert.equal(watch.list().length, 2);
+  assert.equal(watch.list(T0 + 60_000).length, 2);
 
   const due = watch.sweep(() => false, T0 + QUESTION_TTL_MS + 1);
   assert.deepEqual(due.map(e => [e.question.agentId, e.verdict]), [["a1", "default"], ["a2", "skipped"]]);
@@ -36,7 +40,7 @@ test("an answered question clears; an expired one goes to its default and says s
   const skipped = due[1]!;
   assert.ok(skipped.verdict === "skipped");
   assert.match(skipped.cue, /The person has moved on; treat it as skipped: decide it yourself/);
-  assert.equal(watch.list().length, 0, "settled either way");
+  assert.equal(watch.list(T0 + QUESTION_TTL_MS + 1).length, 0, "settled either way");
   assert.deepEqual(watch.sweep(() => false, T0 + QUESTION_TTL_MS * 2), [], "nothing fires twice");
 });
 
@@ -47,7 +51,8 @@ test("the window is bounded, and a second question in the same conversation repl
   const second = watch.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "q2", ttlMs: 365 * 86_400_000, now: T0 });
   assert.equal(second.question.expiresAt - second.question.askedAt, QUESTION_TTL_MAX_MS);
   assert.equal(second.superseded?.question, "q", "the first is settled, not silently dropped");
-  assert.deepEqual(watch.list().map(q => q.question), ["q2"], "one open question per conversation");
+  assert.deepEqual(watch.list(T0).map(q => q.question), ["q2"], "one open question per conversation");
+  assert.deepEqual(watch.list(T0 + QUESTION_TTL_MAX_MS + 1), [], "an expired item is not pending while the sweep is waiting");
 });
 
 test("only the person who was asked answers it (INV-533)", () => {
@@ -57,7 +62,7 @@ test("only the person who was asked answers it (INV-533)", () => {
   // A colleague in the same room says something. The transcript rule would call that an
   // answer; the watch does not, because the question was put to somebody.
   assert.deepEqual(watch.sweep(() => true, T0 + 60_000), [], "somebody else talking is not an answer");
-  assert.equal(watch.list().length, 1);
+  assert.equal(watch.list(T0 + 60_000).length, 1);
 
   // Their own reply is.
   assert.deepEqual(watch.noteReply("a1", "feishu:ou_mia", asked.id, asked.conversation, T0 + 1).length, 0, "a reply from the wrong person changes nothing");
@@ -94,19 +99,19 @@ test("only the person who was asked answers it (INV-533)", () => {
   const again = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", forPerson: "dee", now: T0 }).question;
   assert.deepEqual(page.noteReply("a1", "ivy", again.id, "main", T0 + 1), [], "Ivy cannot answer it from her inbox");
   assert.deepEqual(page.noteReply("a1", "dee", again.id, "main", T0 + 1).map(q => q.id), [again.id], "Dee can, from hers");
-  assert.deepEqual(page.list(), []);
+  assert.deepEqual(page.list(T0 + QUESTION_TTL_MS + 1), []);
   // INV-2398: typed on the page, the answer was left in "needs you" until the next sweep, up to a minute: it leaves when the
   // message arrives, by the same rule — Ivy's message does not answer Dee's question, Dee's does, another conversation's nothing.
   const typed = page.ask({ agentId: "a1", agentName: "Ada", conversation: "main", question: "Which account?", forPerson: "dee", now: T0 }).question;
   page.noteSaid("a1", "main", "ivy", resolve, "ann", T0 + 1);
   page.noteSaid("a1", "goal-3", "ding:dee-staff", resolve, "ann", T0 + 1);
-  assert.deepEqual(page.list().map(q => q.id), [typed.id]);
+  assert.deepEqual(page.list(T0 + 1).map(q => q.id), [typed.id]);
   page.noteSaid("a1", "main", "ding:dee-staff", resolve, "ann", T0 + 2);
-  assert.deepEqual([page.list(), page.sweep(() => false, T0 + QUESTION_TTL_MS + 1).map(e => e.verdict)], [[], ["answered"]], "gone at once, and never its default");
+  assert.deepEqual([page.list(T0 + 2), page.sweep(() => false, T0 + QUESTION_TTL_MS + 1).map(e => e.verdict)], [[], ["answered"]], "gone at once, and never its default");
 });
 
 test("an explicitly answered question cannot apply its default after restart before the sweep", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-answered-"));
+  const dir = tempDir("agentbox-answered-");
   try {
     const path = join(dir, "questions.jsonl");
     const first = new QuestionWatch(path);
@@ -114,13 +119,13 @@ test("an explicitly answered question cannot apply its default after restart bef
     assert.equal(first.noteReply("a1", "one", q.id, "room", T0 + 1).length, 1);
     assert.equal(first.noteReply("a1", "one", q.id, "room", T0 + 2).length, 0);
     const restored = new QuestionWatch(path);
-    assert.deepEqual(restored.list(), []);
+    assert.deepEqual(restored.list(T0), []);
     assert.deepEqual(restored.sweep(() => false, T0 + QUESTION_TTL_MS), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a pending question survives a restart, with its default and its clock (INV-533)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-questions-"));
+  const dir = tempDir("agentbox-questions-");
   try {
     const path = join(dir, "questions.jsonl");
     const first = new QuestionWatch(path);
@@ -130,19 +135,19 @@ test("a pending question survives a restart, with its default and its clock (INV
 
     // The process stops. Everything still open is still open, with the same window.
     const after = new QuestionWatch(path);
-    assert.deepEqual(after.list().map(q => [q.id, q.question, q.fallback, q.asker, q.expiresAt]), [[asked.id, "Which account?", "work", "feishu:ou_chris", T0 + QUESTION_TTL_MS]]);
+    assert.deepEqual(after.list(T0).map(q => [q.id, q.question, q.fallback, q.asker, q.expiresAt]), [[asked.id, "Which account?", "work", "feishu:ou_chris", T0 + QUESTION_TTL_MS]]);
     const due = after.sweep(() => false, T0 + QUESTION_TTL_MS + 1);
     assert.deepEqual(due.map(e => e.verdict), ["default"]);
 
     // And a third start sees nothing open: the settlement is on the ledger too.
-    assert.deepEqual(new QuestionWatch(path).list(), []);
+    assert.deepEqual(new QuestionWatch(path).list(T0 + QUESTION_TTL_MS + 1), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("expiry retains the work version that asked, rather than adopting a later user request", () => {
-  const dir=mkdtempSync(join(tmpdir(),"question-work-scope-"));
+  const dir=tempDir("question-work-scope-");
   try {
     const path=join(dir,"questions.jsonl"), work={id:"install",owner:"Mia",conversation:"main",generation:2,epoch:1};
     new QuestionWatch(path).ask({agentId:"Mia",agentName:"Mia",conversation:"main",question:"Which directory?",work,now:T0});

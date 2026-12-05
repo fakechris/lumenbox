@@ -2,7 +2,7 @@
      title: Coordination as protocol, slice one: a fork ledger that survives restarts, and fenced children
      family: decision
      status: current
-     updated: 2026-11-06
+     updated: 2026-12-03
 -->
 # 32 — Coordination as protocol, slice one: a fork ledger that survives restarts, and fenced children
 
@@ -317,3 +317,50 @@ task's requester like every other event); and one line under a chat reply whose 
 A fork's thread is read-only on the page: `POST /api/prompt` refuses a `fork/…` conversation,
 because nobody but the turn that forked it talks to a fork. Nothing here changes the fence, the
 ledger or recovery; it only records what they did.
+
+## 12. Addendum 2026-12-03 (INV-2644): a background fork goes on after a restart
+
+§1 settled every open fork as `dropped` on a start, on the ground that "a fork never resumes
+across a restart". That was right for a fork joined inside its parent's turn and wrong for the
+rest. A background fork is work somebody was told is under way (docs/117 §3.3 hands whole
+questions to one), and it has nobody waiting inside a turn: dropping it left the parent to start
+over. Worse, a fork a steer had started again was not in the ledger at all — its record had been
+settled when it first reported — so a restart lost it without the note, and its chain went on
+reading "running".
+
+**What the ledger now says.** Three things, all so a start knows which forks report by message:
+`data.background` on `prepared`; a `detached` record when a join is cut short (a new instruction,
+a pause) and leaves forks behind; and a second `prepared` under the same id when a steer starts a
+settled fork again (`reopen` — durable before the steer is queued, or the steer is refused). A
+`resumed` record counts each start that picks a fork up.
+
+**What a start does** (`sweep`, then `resumeForks` after the inbox has replayed):
+
+- A joined fork: dropped and its parent told, as before. Its parent's turn was interrupted with it
+  and is resumed with that note in front of it.
+- A background fork that can go on keeps its queued brief and its interrupted turn — the only
+  `fork/*` admissions and turns the sweep leaves. The brief is replayed with the inbox; the turn
+  continues through `resumeInterrupted`, asked for by name, so it has the same checkpoints, parked
+  approvals and limits as any turn; a fork that had finished unread is read. `reportWhenDone`
+  (fork-tool.ts) then hands the parent its findings — the routine a steered fork ends with, one
+  note, the record settled only once the note is admitted. A pause of the agent holds it as it
+  holds one in the process that started it (fork-pause.ts), across the restart too.
+- A background fork that cannot go on ends as `partial`: the parent is told once, with what the
+  fork had said — its replies and what it wrote beside its tool calls — and that the same fork can
+  be steered on. Its chain reads stuck, not running.
+
+**What stops it** (`forkRefusal`, fork-recovery.ts): three pick-ups since it was started or last
+steered, of any kind; its turn started again as often as the turn ledger allows after a crash (a
+clean shutdown is not counted, and now marks fork turns too); twenty-four hours since it was
+started — a fork is not a standing worker; or no brief left anywhere.
+
+**Bounds that came with outliving the turn.** One agent may have twelve background forks out at
+once, across calls; one more is refused with the ids of what is out. And the worktree kept for a
+fork that stopped short (docs/116 §2.5 said it would be pruned "once the parent work closes";
+nothing did) is looked at after seven days, before a spawn and on a start: one with no edits and
+no commits of its own is removed and its fork closed, one that holds work is never removed — the
+parent conversation is told once that it is theirs to merge or discard.
+
+**One thing the sweep's notes needed.** A note the sweep delivers is admitted and may already be
+in a turn that has not acknowledged it when `bus.recover()` replays the inbox; it was replayed and
+the parent told twice. The bus now skips what its own process admitted.

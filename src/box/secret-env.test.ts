@@ -2,11 +2,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { docker } from "./docker.ts";
 import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const TOKEN = "f3dd28f5d86ddc329b27f0d54a797e7e72abfa8e8db8ebcfd8ae69fd1abc6520";
 
@@ -18,7 +21,7 @@ test("secret --env values leave the argv and travel as environment; ordinary one
 });
 
 test("a docker run that fails says why without the token, and docker still receives it", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-secret-env-"));
+  const dir = tempDir("agentbox-secret-env-");
   const previousPath = process.env.PATH;
   try {
     // Fails the worst way: echoing its whole command line back on stderr.

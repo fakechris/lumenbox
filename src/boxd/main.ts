@@ -84,6 +84,8 @@ import {
   type TeachDoneRequest,
 } from "../protocol/index.ts";
 import { DisplayManager, DisplayOwnershipError, DisplayGuardError, UserInControlError } from "./displays.ts";
+import { borrowDesktop, returnDesktop } from "./borrowed-desktop.ts";
+import { containerMemory, imageContract } from "./box-facts.ts";
 import { CdpError } from "./cdp.ts";
 import { TeachService, TeachBindingConflict, defaultInputSpawner } from "./teach-service.ts";
 import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
@@ -97,8 +99,9 @@ import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-servic
 import { AcpOpenError, AcpService } from "./acp-service.ts";
 import { JobService } from "./job-service.ts"; import { JobLimitError, jobLimitsFrom } from "./job-limits.ts"; import { logLimitsFrom } from "./log-retention.ts"; import { diskSpace, outputLimitsFrom } from "./job-output-guard.ts";
 import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./browser-service.ts";
+import { handleSiteSessionOp } from "./browser-session-handoff.ts";
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
-import { currentRoots, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
+import { currentRoots, DOWNLOAD_ROOT, downloadFile, listDir, readFile, uploadFile, writeFile } from "./fs-service.ts";
 import { headlessRefusal } from "./headless.ts"; import { ConfinementRefused, confinementFor } from "./confinement.ts"; import { nativeScreenFor } from "./native-screen.ts";
 import { XWatchdogService } from "./xwatchdog-service.ts"; import { uploadPart } from "./upload-part.ts";
 import { DesktopOperations } from "./desktop-operations.ts";
@@ -201,21 +204,12 @@ function recentCrashes(): HealthResult["crashes"] {
   }
 }
 
-function containerMemory(): { memory_bytes?: number } {
-  try {
-    const bytes = Number(readFileSync("/sys/fs/cgroup/memory.current", "utf8").trim());
-    return Number.isSafeInteger(bytes) && bytes >= 0 ? { memory_bytes: bytes } : {};
-  } catch { return {}; }
-}
-
 async function handleHealth(): Promise<HealthResult> {
   // Never block on a desktop coming up: shell and fs work without one, and the
   // container health check must not hang while Xvfb starts.
   const running = displays.list();
   const primary = running.find(entry => entry.index === defaultDisplayIndex);
-  // The default desktop's resolution, even before anyone has registered it here: after a
-  // restart the desktop is up and an agent's, and "no display" would be a claim about this
-  // process's bookkeeping presented as a fact about the screen.
+  // Default desktop resolution even before registration: after a restart the desktop is up.
   let resolution = primary?.resolution;
   if (resolution === undefined && !HEADLESS) {
     try {
@@ -230,7 +224,7 @@ async function handleHealth(): Promise<HealthResult> {
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
     protocol: BOXD_PROTOCOL,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),
-    display,
+    display, work_dir: DOWNLOAD_ROOT,
     ...(HEADLESS ? { headless: true, confinement: confinement?.state() ?? { active: false, reason: "no confinement" } } : {}),
     ...(currentRoots().restricted ? { repositories: currentRoots().list() } : {}),
     resolution,
@@ -243,18 +237,6 @@ async function handleHealth(): Promise<HealthResult> {
   };
 }
 
-/** The image's own statement of what it carries; read once, absent on older images. */
-let contractCache: { contract: number; engines: Record<string, string>; builtAt?: string } | null | undefined;
-function imageContract(): { contract: number; engines: Record<string, string>; builtAt?: string } | undefined {
-  if (contractCache === undefined) {
-    try {
-      contractCache = JSON.parse(readFileSync("/etc/lumenbox/contract.json", "utf8")) as typeof contractCache;
-    } catch {
-      contractCache = null;
-    }
-  }
-  return contractCache ?? undefined;
-}
 
 async function handleComputer(body: ComputerRequest): Promise<ComputerResult> {
   if (!Array.isArray(body.actions) || body.actions.length === 0) {
@@ -570,6 +552,9 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
       }
       case "fill_secret":
         return browser.fillSecret(display, String(body.ref ?? ""), String(body.secret_value ?? ""), body.domains ?? [], body.snapshot);
+      case "import_session":
+      case "revoke_session":
+        return handleSiteSessionOp(body.op, await browser.sessionCdp(display), body.session);
       case "wait":
         return browser.waitFor(
           display,
@@ -861,6 +846,8 @@ const routes: Record<string, Handler> = {
       vnc_path: DisplayManager.vncPath(desktop.index),
     };
   },
+  "POST /displays/borrow": body => borrowDesktop(displays, body),
+  "POST /displays/return": body => returnDesktop(displays, browser, body),
   "POST /fs/download": (body: DownloadFileRequest): Promise<DownloadFileResult> =>
     downloadFile(body),
 

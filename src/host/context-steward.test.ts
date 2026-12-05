@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { ContextSteward, HANDOFF_HEADINGS, keepRealAnchors, parseStewardDecision, STEWARD_COOLDOWN_MS, SUGGESTION_TEXT } from "./context-steward.ts";
@@ -17,11 +16,15 @@ import { FollowUpBudget } from "./follow-up-budget.ts";
 import { newContext } from "./context-recovery.ts";
 import { historyToMessages } from "./turn.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const CONVERSATION = "feishu-private";
 const NOTE = HANDOFF_HEADINGS.map(heading => `## ${heading}\n- ${heading === "Where to look" ? "the constraint is at [e0#0]" : "x"}`).join("\n");
 
 function harness(options: { decide?: string; notes?: { text: string; truncated?: boolean }[]; during?: () => void; spent?: number } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "steward-"));
+  const root = tempDir("steward-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Nova", boxId: registry.box.id });
   registry.appendTranscript(agent.id, { role: "user", text: "永远不要直接推 main", at: "2026-10-15T00:00:00.000Z", fromPerson: true }, CONVERSATION);
@@ -62,6 +65,13 @@ test("below the check line the steward does not even ask", async () => {
   try {
     const small = new ContextSteward({ registry: h.registry, ask: async () => { throw new Error("must not ask"); }, triggerTokens: () => 1_000_000, followUps: h.followUps, push: async () => ({ delivered: true }), log: () => {} });
     assert.equal(await small.consider({ agentId: h.agent.id, conversation: CONVERSATION, chatKey: "c" }), "below-line");
+    // A small window whose summary is already a summary of a summary is worth a look all the same. The check
+    // counted the summaries in the window, which is never more than one, so it could not be reached (INV-2642).
+    h.registry.appendTranscript(h.agent.id, { role: "user", kind: "summary", covers: 7, text: "twice folded", replaced: { from: 0, to: 7, generation: 2 }, at: "2026-10-15T00:10:00.000Z" }, CONVERSATION);
+    const asked: string[] = [];
+    const folded = new ContextSteward({ registry: h.registry, ask: async (_id, request) => { asked.push(request.prompt); return { text: '{"action":"compact","reason":"still working"}', truncated: false }; }, triggerTokens: () => 1_000_000, followUps: h.followUps, push: async () => ({ delivered: true }), log: () => {} });
+    assert.equal(await folded.consider({ agentId: h.agent.id, conversation: CONVERSATION, chatKey: "c" }), "compact");
+    assert.match(asked[0]!, /^Condensed so far: 2 times\./, "and the steward is told how often it was folded, not how many summaries are in view");
   } finally { h.cleanup(); }
 });
 

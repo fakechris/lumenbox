@@ -6,15 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { AgentRegistry } from "../agents/registry.ts";
 import { adminActor, administrationLedger } from "../host/admin-ledger.ts";
 import { verifyAuditPackage } from "../host/audit-verify.ts";
 import { auditExportRoute, organisationAuditStream, organisationAuditTimeline, type AuditExportDeps } from "./audit-export-routes.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** A response that keeps what was written: its head and its bytes. */
 function response(): { res: ServerResponse; head: () => Record<string, unknown> | undefined; bytes: () => Buffer } {
@@ -26,7 +29,7 @@ function response(): { res: ServerResponse; head: () => Record<string, unknown> 
 }
 
 test("an Admin's export is written to the ledger first, and its link works once, for them, streaming a whole package", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-audit-route-"));
+  const home = tempDir("agentbox-audit-route-");
   try {
     const registry = new AgentRegistry(join(home, "agents"));
     writeFileSync(join(home, "sign-ins.jsonl"), `${JSON.stringify({ at: "2026-09-10T09:00:00Z", door: "door", outcome: "signed-in", account: "p-ann" })}\n`);

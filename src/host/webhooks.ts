@@ -22,6 +22,7 @@
 import { randomBytes, timingSafeEqual, createHash, createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileRevision } from "./file-revision.ts";
 
 export interface WebhookRecord {
   /** In the URL, so it is public. Random rather than the slug: a slug names the work. */
@@ -59,7 +60,7 @@ export function webhooksPath(home: string): string {
  */
 export class Webhooks {
   private rows: WebhookRecord[] = [];
-  private loadedAt = -1;
+  private loadedAt = "";
 
   constructor(private readonly path: string) {
     this.reload();
@@ -74,20 +75,20 @@ export class Webhooks {
    * rows.
    */
   private reload(): void {
-    let mtime = -1;
+    let revision: string;
     try {
-      mtime = statSync(this.path).mtimeMs;
+      revision = fileRevision(statSync(this.path, { bigint: true }));
     } catch {
       // No file is the normal state until the first webhook routine exists.
       this.rows = [];
-      this.loadedAt = -1;
+      this.loadedAt = "";
       return;
     }
-    if (mtime === this.loadedAt) return;
+    if (revision === this.loadedAt) return;
     try {
       const parsed = JSON.parse(readFileSync(this.path, "utf8")) as { hooks?: WebhookRecord[] };
       this.rows = Array.isArray(parsed.hooks) ? parsed.hooks : [];
-      this.loadedAt = mtime;
+      this.loadedAt = revision;
     } catch {
       // A half-written or hand-edited file: keep what is in memory rather than losing the URLs.
     }
@@ -182,9 +183,9 @@ export class Webhooks {
     renameSync(temporary, this.path);
     // Our own write must not look like somebody else's, or the next read reloads for nothing.
     try {
-      this.loadedAt = statSync(this.path).mtimeMs;
+      this.loadedAt = fileRevision(statSync(this.path, { bigint: true }));
     } catch {
-      this.loadedAt = -1;
+      this.loadedAt = "";
     }
   }
 }
@@ -256,6 +257,26 @@ export const WEBHOOK_AUTH_HEADERS = {
 
 /** How far from now a signed timestamp may be: Stripe's default, and enough for any clock a phone keeps. */
 export const REPLAY_WINDOW_MS = 5 * 60_000;
+
+/** Who called, as far as the request says: the event a forge names, else the caller's own description of itself, kept short. */
+export function webhookCaller(headers: Record<string, string | string[] | undefined>): string | undefined {
+  return String(headers["x-github-event"] ?? "") || String(headers["user-agent"] ?? "").slice(0, 80) || undefined;
+}
+
+/** How long a caller asked to wait for the routine's answer (`?wait=`), in seconds: capped below the timeouts a phone and a proxy impose. */
+export function waitSecondsOf(asked: string | null): number {
+  const seconds = Number(asked ?? "0");
+  return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), 55) : 0;
+}
+
+/**
+ * What a caller is told, with a 409, when its call started nothing. 409 rather than 500: "already running" and "paused"
+ * are states the caller can act on, and a shortcut that retries into a 500 forever is worse than one that is told why.
+ * `recorded`: the call is on the event record all the same, and is not run later (event-undelivered.ts, INV-2694).
+ */
+export function notStarted(fired: { reason: string; recorded?: true }): { error: string; recorded?: true } {
+  return { error: fired.reason, ...(fired.recorded === true ? { recorded: true as const } : {}) };
+}
 
 /** The timestamp a sender offered beside its signature, as unix seconds (Stripe) or an ISO instant. */
 export function presentedTimestamp(

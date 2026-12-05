@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { HostRunner, hostRunnerConfig } from "./host-runner.ts";
 import { buildTools } from "./tools.ts";
@@ -36,7 +35,7 @@ test("disabled means the tool is not offered at all — absent, not refused", ()
 
 test("host execution always needs approval, whatever the approval list says", () => {
   const gate = new PolicyGate({
-    path: join(mkdtempSync(join(tmpdir(), "hostrun-policy-")), "policy.jsonl"),
+    path: join(tempDir("hostrun-policy-"), "policy.jsonl"),
     limits: {
       budgetWindowHours: 24,
       wakesPerWindow: 30,
@@ -63,7 +62,7 @@ test("a disabled runner refuses to run, with a reason a person can act on", asyn
 });
 
 test("an enabled runner runs under its directory and returns output and code", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hostrun-"));
+  const dir = tempDir("hostrun-");
   writeFileSync(join(dir, "marker.txt"), "here");
   try {
     const runner = new HostRunner(hostRunnerConfig({ enabled: true, cwd: dir, sandbox: "off" }));
@@ -88,7 +87,7 @@ test("an enabled runner runs under its directory and returns output and code", a
 });
 
 test("a host command gets the minimal environment, the login PATH and what was granted for it, not the server's keys (INV-2404) nor what the profile exports or prints (INV-2408)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hostrun-env-"));
+  const dir = tempDir("hostrun-env-");
   try {
     // The server's environment, faked: a model key, the page token, the person's ssh-agent. A fake
     // home, so the login shell reads no profile of the real one; the real PATH, so tools resolve.
@@ -115,7 +114,7 @@ test("a host command gets the minimal environment, the login PATH and what was g
 });
 
 test("output past the cap is truncated with a count, not dropped silently", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hostrun-cap-"));
+  const dir = tempDir("hostrun-cap-");
   try {
     const runner = new HostRunner(hostRunnerConfig({ enabled: true, cwd: dir, sandbox: "off", maxOutputBytes: 1000 }));
     const result = await runner.run("head -c 5000 /dev/zero | tr '\\0' 'x'");
@@ -130,8 +129,12 @@ test("output past the cap is truncated with a count, not dropped silently", asyn
 
 import { HostSandbox } from "./host-sandbox.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("sandboxed by default: without a sandbox wired in, or with one that cannot apply, the command is refused with the reason — never run bare", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hostrun-"));
+  const dir = tempDir("hostrun-");
   try {
     assert.equal(hostRunnerConfig({ enabled: true, cwd: dir }).sandbox, "on", "the default is on");
     const unwired = new HostRunner(hostRunnerConfig({ enabled: true, cwd: dir }));
@@ -149,8 +152,8 @@ test("sandboxed by default: without a sandbox wired in, or with one that cannot 
 const liveSandbox = new HostSandbox();
 
 test("under the live sandbox a command writes in cwd, is refused outside it with the violations block on the result, and gets the egress proxy in its environment", { skip: liveSandbox.unavailableReason() }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hostrun-"));
-  const outside = mkdtempSync(join(tmpdir(), "hostrun-outside-"));
+  const dir = tempDir("hostrun-");
+  const outside = tempDir("hostrun-outside-");
   try {
     const egress = { port: 48791, calls: { begin: () => () => {} } };
     // A fake home and a fake temp directory, so the real temp directory — where this test's
@@ -180,7 +183,7 @@ test("under the live sandbox a command writes in cwd, is refused outside it with
 });
 
 test("cancelling one host command retains escalation for a TERM-ignoring descendant after its shell closes", async()=>{
-  const dir=mkdtempSync(join(tmpdir(),"hostrun-cancel-"));let pid:number|undefined;
+  const dir=tempDir("hostrun-cancel-");let pid:number|undefined;
   const runner=new HostRunner(hostRunnerConfig({enabled:true,cwd:dir,sandbox:"off",timeoutMs:10_000}));
   try {
     const running=runner.run("sh -c 'trap \"\" TERM; echo $$ > child.pid; exec sleep 20' >/dev/null 2>&1 & wait",{},undefined,{workId:"cancel-me"});

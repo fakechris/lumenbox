@@ -5,13 +5,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_PLACE_INSTRUCTIONS_CHARS, readInstallationInstructions, renderPlace } from "./place.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("the installation's instructions are read when present, empty is nothing, long is cut", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-place-"));
+  const dir = tempDir("agentbox-place-");
   try {
     const path = join(dir, "instructions.md");
     assert.equal(readInstallationInstructions(path), undefined, "no file is nothing");

@@ -1,15 +1,18 @@
+import { NEXT_LAND_CSS, NEXT_LAND_JS } from "./next-land-ui.ts";
 /**
  * Inline decision checkpoints and the centered focus decision popover (INV-2546, docs/115).
  *
  * Instead of pinning a permanent 160–200 px dock box above the composer whenever anything waits,
  * the conversation keeps a single-line floating pill at the top ("<agent> · N needs you").
- * Pressing it (or picking an item from the sidebar's inline pending list) opens a centered focus
- * card with 1/N paging, Esc dismiss, and automatic "Replying to" binding on the composer.
+ * Pressing it (or picking an item from the sidebar's inline pending list) lands on the message the
+ * item is about (next-land-ui.ts, INV-2739); the centered focus card — 1/N paging, Esc dismiss and
+ * automatic "Replying to" binding on the composer — opens from beside that message, from a checklist
+ * in a message, or by itself for what is about no message (a secret, a consent held here).
  *
  * Multi-item decisions inside an agent message render an inline status badge ("Needs you" ->
  * "Addressed") with per-item strikethrough as each decision is settled.
  */
-export const NEXT_FOCUS_CSS = `
+export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .need-pill-bar { display: flex; justify-content: center; padding: 6px 24px 0; flex: none; }
 .need-pill-bar[hidden] { display: none; }
 .need-pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 8px; border-radius: 999px; }
@@ -49,11 +52,13 @@ export const NEXT_FOCUS_CSS = `
 .side-need-item:hover { background: var(--surface); color: var(--text); }
 .side-need-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-needs-meta { display: flex; gap: 10px; padding: 2px 10px; font-size: 11.5px; color: var(--muted); }
+.side-to-read { color: inherit; font-size: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.row .ignored { color: var(--soft); font-size: 12.5px; white-space: normal; } /* what happens if nobody acts (INV-2738) */
 .agent .role.role-warn { color: var(--warn); font-weight: 500; }
 .agent .deliver-mark { font-size: 11px; color: var(--muted); margin-left: 6px; flex: none; }
 `;
 
-export const NEXT_FOCUS_JS = `
+export const NEXT_FOCUS_JS = `${NEXT_LAND_JS}
 /** Opens the centered focus decision popover for the current agent (optional target entry id). */
 function openFocusNeed(entryId) {
   var agent = next.agents[chat.agentId];
@@ -95,7 +100,7 @@ function renderFocusNeed(agent) {
   pill.appendChild(el("span", "who", initial(agent.name)));
   pill.appendChild(el("span", "pill-name", agent.name));
   pill.appendChild(el("span", "pill-count", tCount("ui.next.need.pillCount", total)));
-  pill.addEventListener("click", function () { if (need.focusOpen) closeFocusNeed(); else openFocusNeed(); });
+  pill.addEventListener("click", function () { if (need.focusOpen) closeFocusNeed(); else pressNeedPill(shown); }); // lands on its message (next-land-ui.ts)
   pillBar.replaceChildren(pill);
   pillBar.hidden = false;
 
@@ -204,20 +209,21 @@ function expiredAskCard(tool, agent) {
 function renderSideNeeds() {
   var box = $("needs-box"), needs = $("needs"), list = $("needs-list"), meta = $("needs-meta");
   if (!needs) return;
-  var count = next.mine.length;
+  var count = next.mine.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
   needs.hidden = count === 0;
   needs.textContent = t("ui.next.side.needs", { n: count });
   var snoozed = next.rows.filter(function (row) { return putOff(row); }).length;
   var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   var resolvedToday = next.rows.filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
-  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0;
+  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0;
   if (list) {
     list.replaceChildren();
     next.mine.slice(0, 3).forEach(function (item) {
       var btn = el("button", "side-need-item");
       btn.type = "button";
-      btn.appendChild(el("span", "", item.title || owedText(item)));
+      btn.appendChild(el("span", "", item.stall ? stallTitle(item.stall) : item.title || owedText(item)));
       btn.addEventListener("click", function () {
+        if (goToItem(item)) return; // its message, else the place that resolves it, as its inbox row (next-land-ui.ts)
         var row = next.rows.filter(function (candidate) { return candidate.id === item.ref; })[0];
         var targetAgent = (row && row.assigneeId) || (item.answer && item.answer.agentId) || item.agentId;
         var targetConv = (row && row.conversation) || (item.answer && item.answer.conversation) || "main";
@@ -231,6 +237,11 @@ function renderSideNeeds() {
   }
   if (meta) {
     meta.replaceChildren();
+    if (toRead > 0) { // what is only to read: said, and opened, apart from what needs you
+      var read = el("button", "side-to-read", t("ui.next.side.toRead", { n: toRead }));
+      read.type = "button"; read.addEventListener("click", function () { navigateView("inbox"); });
+      meta.appendChild(read);
+    }
     if (snoozed > 0) meta.appendChild(el("span", "", t("ui.next.side.snoozed", { n: snoozed })));
     if (resolvedToday > 0) meta.appendChild(el("span", "", t("ui.next.side.resolvedToday", { n: resolvedToday })));
     meta.hidden = meta.childNodes.length === 0;

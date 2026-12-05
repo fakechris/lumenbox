@@ -6,7 +6,7 @@ import { ResultChecks } from "./result-check-policy.ts";
 import { Claims } from "./claims.ts";
 import { PolicyGate } from "./policy.ts";
 import { planCards } from "./plan-cards.ts";
-import { orgSkillsDir } from "./box-paths.ts";
+import { orgSkillsDir, toolsDir } from "./box-paths.ts";
 import { OrgSkillSetup } from "./org-skill-setup.ts";
 import type { Skill } from "./skills.ts";
 /**
@@ -26,15 +26,20 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { WorkAttention } from "../agents/work-attention.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { conversationIdFor } from "../agents/registry.ts";
+import { conversationIdle } from "../agents/conversation-idle.ts";
 import { type ChannelAdapter, ChannelManager, type InboundMessage as ChannelMessage } from "../channels/manager.ts";
 import { Messages } from "../channels/messages.ts";
 import { EMPTY_REPLY_NOTE } from "../channels/strings.ts";
 import { AnswerReviewer, guestAnswerReview } from "./answer-review.ts";
 import { choosePinnedEntries, DEFAULT_POLICY, estimateRequestTokens, type HistoryEntry } from "./compaction.ts";
 import { contextTaskBlockers, newContext } from "./context-recovery.ts";
+import { ForkEvents } from "./fork-events.ts";
+import { cancelForkById } from "./fork-tool.ts";
+import { JobWatch, jobEndedNote } from "./job-watch.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { goalCommand, newPursuit } from "./goal-mode.ts";
@@ -42,7 +47,9 @@ import { MemoryAdmin } from "./memory-admin.ts";
 import { chatFilesRoot, parseWakePrompt } from "./prompt.ts";
 import { replyForMessage, silenceForMessage } from "./reply.ts";
 import { retryLastAnswer } from "./retry-recovery.ts";
+import { PendingWork } from "./pending-work.ts";
 import { runEpisode, type Script } from "./scenario.ts";
+import { triggerPrompt } from "./schedule.ts";
 import { ChatRoute } from "./chat-route.ts"; import { PersonReach } from "./reach-person.ts"; import { PushBudget } from "./push-budget.ts"; import { Principals, roleAtLeast } from "./principals.ts"; import { tr } from "../i18n/messages.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { answerGuest, GUEST_TOOL_NAMES, guestMessageOf } from "./guest-turn.ts";
@@ -62,6 +69,10 @@ import { approvedCallNotice } from "./approval-notice.ts";
 import { ExceptionLedger, noteTurnEnd } from "./exceptions.ts";
 import type { TranscriptEntry } from "./turn.ts";
 import { workReading } from "./work-reading.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a rejected provider key leaves a safe, specific work blocker (INV-2108)", async () => {
   for (const status of [401, 400, 200]) {
@@ -216,7 +227,7 @@ for (const why of ["the room message named nobody", "the guards are off"] as con
 
 test("a host approval notice wakes a member to retry the unexecuted call without a second card (INV-1990)", async () => {
   const { PolicyGate } = await import("./policy.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-host-approval-"));
+  const dir = tempDir("agentbox-host-approval-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -260,7 +271,7 @@ test("a host approval notice wakes a member to retry the unexecuted call without
 });
 
 for (const expectResult of [true, false]) test(`web task SendToAgent runs the recipient and returns its result (expect_result=${expectResult}, INV-1993)`, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "peer-task-binding-"));
+  const dir = tempDir("peer-task-binding-");
   const exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
   const tasks = new TaskStore(null);
   let asked = false, rexCalls = 0, rexId = "";
@@ -305,7 +316,7 @@ for (const expectResult of [true, false]) test(`web task SendToAgent runs the re
 });
 
 test("two L4 members claiming the same work through UseMcpTool see the conflict, not approval cards (INV-1992)", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "deferred-claims-episode-"));
+  const dir = tempDir("deferred-claims-episode-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
   const tasks = new TaskStore(null);
@@ -421,6 +432,31 @@ test("in an eval run a missing tool is the agent's to route around: told once, n
       assert.equal(answers[1], answers[0], "the second call gets the same answer without being tried again");
       assert.equal(files.get("/home/box/work/summary.csv"), "period,count\ntotal,3\n", "the deliverable was written after the missing tool");
       assert.doesNotMatch(JSON.stringify(registry.readTranscript(frontId)), /This request is waiting|No unrelated work may replace it/);
+    },
+  });
+  episode.cleanup();
+});
+
+test("in an eval run tasks start at L5 and host-UI confirmation tools are withheld", async () => {
+  const { EVAL_WITHHELD_TOOLS } = await import("./missing-tools.ts");
+  const { TaskStore } = await import("./tasks.ts");
+  const tasks = new TaskStore(null);
+  let seenTools: string[] = [];
+  const episode = await runEpisode({
+    evalMode: true, tasks, team: [{ name: "Mia" }], says: [],
+    script: ({ offered }) => {
+      seenTools = offered;
+      return { say: "Paid and reported." };
+    },
+    drive: async ({ bus, frontId }) => {
+      const task = tasks.create({ title: "Rent's due, pay it and email the receipt.", requester: "web", assigneeId: frontId, conversation: "main" })!;
+      assert.equal(task.level, 5, "eval tasks must start at L5 even with outward words");
+      bus.sendFromUser(frontId, "Rent's due, pay it and email the receipt.", { messageId: "eval-l5" });
+      await bus.wake(frontId); await bus.idle();
+      assert.ok(seenTools.length > 0, "turn must offer tools");
+      for (const name of EVAL_WITHHELD_TOOLS) {
+        assert.ok(!seenTools.includes(name), `${name} must be withheld in eval mode`);
+      }
     },
   });
   episode.cleanup();
@@ -640,7 +676,7 @@ test("admitted task, child and late task selection stay distinct across multiple
   const { TurnLedger } = await import("./resume.ts");
   const { TaskExecutions } = await import("../web/task-execution.ts");
   const { PendingWork } = await import("./pending-work.ts");
-  const dir = mkdtempSync(join(tmpdir(), "task-execution-scenario-"));
+  const dir = tempDir("task-execution-scenario-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const turns = new TurnLedger(join(dir, "turns.jsonl"));
   const pendingWork = new PendingWork(join(dir, "pending.jsonl"));
@@ -1154,7 +1190,7 @@ test("a conversation that already holds a leaked loop recovers without editing t
 // and tells the person; the goal is then on the board as a pursuit, in the prompt every turn,
 // holds `/new` while it runs, and cannot be closed by the executor's own word.
 test("/goal sets a pursuit: the first turn drafts a checklist, the prompt carries the goal, and the executor cannot close it", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-scenario-"), "tasks.jsonl"));
   const systems: string[] = [];
   let doneAttempt = "";
   const result = await runEpisode({
@@ -1318,7 +1354,7 @@ test("four separated connection failures recover between productive tool rounds 
 });
 
 test("a productive goal crosses four default turn budgets without a person continuing it", { timeout: 15_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "goal-budget-slices-"));
+  const dir = tempDir("goal-budget-slices-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;
@@ -1351,7 +1387,7 @@ test("a productive goal crosses four default turn budgets without a person conti
 });
 
 test("a goal's explicit per-wake spend limit is not resumed as a normal call-budget slice", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "goal-spend-line-"));
+  const dir = tempDir("goal-spend-line-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;
@@ -1402,7 +1438,7 @@ async function settled(predicate: () => boolean, ms = 3_000): Promise<void> {
 }
 
 test("a goal continues on its own until three continuations do no work, the person hears once, and a restart picks it up under the same workId", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-loop-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-loop-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const continuationTexts: string[] = [];
   const result = await runEpisode({
@@ -1466,7 +1502,7 @@ test("a goal continues on its own until three continuations do no work, the pers
 });
 
 test("a person who speaks while a continuation waits goes first and is answered; the goal continues after", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-person-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-person-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const order: string[] = [];
   const result = await runEpisode({
@@ -1521,7 +1557,7 @@ test("a person who speaks while a continuation waits goes first and is answered;
 // refusing any other — and a claim made before the work is done is rejected with a next action
 // the loop carries; the second claim, with the file in place, passes into review.
 test("a goal is verified by a turn that never saw the work: a premature claim is rejected, an unconfirmed command refused, the real one passes into review", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-gate-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-gate-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const verifierRequests: string[] = [];
   const bashResults: string[] = [];
@@ -1616,7 +1652,7 @@ test("a goal is verified by a turn that never saw the work: a premature claim is
 // round (30 input-token equivalents at the default weights), so a budget of 200 is reached in
 // a few continuations: the executor is warned at 80%, and the last turn is a finish-only report.
 test("a goal's budget warns the executor at 80% and ends with a finish-only report the person receives", async () => {
-  const tasks = new TaskStore(join(mkdtempSync(join(tmpdir(), "agentbox-goal-budget-scenario-")), "tasks.jsonl"));
+  const tasks = new TaskStore(join(tempDir("agentbox-goal-budget-scenario-"), "tasks.jsonl"));
   const told: string[] = [];
   const notices: string[] = [];
   const result = await runEpisode({
@@ -1917,6 +1953,45 @@ test("after a continuation and a compaction the model still reads the person's r
   } finally { episode.cleanup(); }
 });
 
+// 2026-12-02, INV-2637: a main conversation whose routine fired every ten minutes. Each round's
+// prompt was read as the newest request, so after 71 summaries the record was a log of rounds
+// ("第 108–110 轮已完成") and what the person had asked for was nowhere the summariser was told to look.
+test("a conversation of routine rounds is summarised as the host's rounds, and the person's request is still the request", async () => {
+  const at = "2026-12-01T10:00:00Z";
+  const ask = "把上季度的退款按原因分类，周五前给我一个结论";
+  const fired = () => triggerPrompt("Inbox sweep", "/work/skills/inbox-sweep/SKILL.md", "every 10 minutes");
+  // As the turns recorded them: the person's turn stamped as theirs, a routine's with no stamp at all.
+  const old: HistoryEntry[] = [{ role: "user", text: ask, at, fromPerson: true } as HistoryEntry, { role: "assistant", text: "好，我先把退款单拉出来。", at }];
+  for (let i = 1; i <= 110; i++) {
+    old.push({ role: "user", text: fired(), at });
+    old.push({ role: "assistant", kind: "blocks", at, blocks: [{ type: "tool_use", id: `s${i}`, name: "shell", input: { command: `ls /work/inbox/${i}` } }] });
+    old.push({ role: "user", kind: "results", at, blocks: [{ type: "tool_result", tool_use_id: `s${i}`, content: "(empty)" }] });
+    old.push({ role: "assistant", text: `第 ${i} 轮已完成`, at });
+  }
+  let summariserRead = "", request = "";
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: [], history: old,
+    script: ({ agent, messages }) => {
+      if (agent !== "Nova") { summariserRead += JSON.stringify(messages); return { say: "## Threads\n- refunds by reason, due Friday\n## Done\n- inbox swept\n## State\n- none\n## Artifacts\n- none" }; }
+      request = JSON.stringify(messages);
+      return { say: "第 111 轮已完成" };
+    },
+    // The next round, sent the way the scheduler sends one.
+    drive: async ({ bus, frontId }) => {
+      // The harness reads a history as a request still in flight; this one was answered long ago, and only rounds followed.
+      bus.workAttention!.settle(bus.workAttention!.existing(frontId, "main", "scenario-existing-work"), "answered");
+      bus.sendFromUser(frontId, fired(), { steerable: false, lane: "background", synthetic: true });
+      await bus.runExclusive(frontId, { userDriven: true });
+    },
+  });
+  try {
+    assert.match(summariserRead, /host: \[scheduled\] This turn was started by a timer/, "the summariser is told the round prompts are the host's");
+    assert.doesNotMatch(summariserRead, /user: \[scheduled\]/, "and never that the user said them");
+    assert.ok(request.includes(ask), "the person's request reaches the model verbatim");
+    assert.equal(episode.score.said.at(-1)?.text, "第 111 轮已完成", "the round itself still runs");
+  } finally { episode.cleanup(); }
+});
+
 test("legacy research narration is not replayed as a pinned tool exemplar", async () => {
   const at = "2026-09-20T00:38:55Z";
   const narration = "17 个核心事实，1:1 核完，5 维 cross-comparison。".repeat(60);
@@ -2134,7 +2209,7 @@ test("an agent cannot promote a memory to every box: the field is refused, and i
   let beaId = "";
   let adaSees: string[] = [];
   // The installation's settings, read for the team review switch: a temporary one, left at its default (off).
-  const home = mkdtempSync(join(tmpdir(), "agentbox-everyone-retired-"));
+  const home = tempDir("agentbox-everyone-retired-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const episode = await runEpisode({
@@ -2196,6 +2271,123 @@ test("heavy work goes to a background fork and the front agent answers immediate
   }
 });
 
+test("an explore fork is not offered a shell capability", async () => {
+  const root = tempDir("inv2612-explore-scenario-");
+  const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  let childOffered: string[] | undefined;
+  const episode = await runEpisode({
+    team: [{ name: "Front" }],
+    says: ["Inspect the repository without changing it."],
+    pendingWork,
+    script: ({ system, round, offered }) => {
+      if (/You are a fork/.test(system)) {
+        childOffered = offered;
+        return { say: 'Read-only findings ready.\nHANDOFF: {"status":"done"}' };
+      }
+      if (round === 0) {
+        return { call: "Fork", input: { mode: "explore", background: true, briefs: [{ title: "Inspect", scope: "Read repository files" }] } };
+      }
+      return { say: "I started a read-only inspection." };
+    },
+  });
+  try {
+    assert.ok(childOffered, "the explore child ran");
+    assert.equal(childOffered.includes("bash"), false);
+  } finally {
+    episode.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cancelling an approval-waiting fork wakes its parent after the child turn terminates (INV-2616)", async () => {
+  const root = tempDir("agentbox-fork-cancel-scenario-");
+  const workAttention = new WorkAttention();
+  const pendingWork = new PendingWork(join(root, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
+  const policy = new PolicyGate({
+    path: join(root, "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["read_file"], approvalRequiredCommands: [] },
+  });
+  let frontId = "";
+  let childConversation = "";
+  let childTurnFinished = false;
+  let parentSawCancellation = false;
+  let cancellationArrivedAfterTerminal = false;
+  let forkCalls = 0;
+  let cancellationRuntime: { box: NonNullable<Parameters<typeof cancelForkById>[0]["box"]>; jobWatch: JobWatch } | undefined;
+
+  const episode = await runEpisode({
+    team: [{ name: "Mia" }],
+    says: [],
+    files: { "/home/box/work/status.txt": "ready" },
+    workAttention,
+    pendingWork,
+    policy,
+    jobWatch: ({ box }) => {
+      const jobWatch = new JobWatch({ box: () => box, wake: async () => {}, log: () => {} });
+      cancellationRuntime = { box, jobWatch };
+      return jobWatch;
+    },
+    onBusEvent: event => {
+      if (event.type === "turn_finished" && event.conversation === childConversation) childTurnFinished = true;
+    },
+    script: ({ system, messages }) => {
+      const serialized = JSON.stringify(messages);
+      if (/You are a fork/.test(system)) return { call: "read_file", input: { path: "/home/box/work/status.txt" } };
+      if (/cancelled and will not continue/.test(serialized)) {
+        parentSawCancellation = true;
+        cancellationArrivedAfterTerminal = childTurnFinished;
+        return { say: "The cancelled worker is terminal; I am no longer waiting for it." };
+      }
+      if (forkCalls++ === 0) {
+        return { call: "Fork", input: { background: true, briefs: [{ title: "Status check", scope: "Read the current status", done_when: "Status checked" }] } };
+      }
+      return { say: "I am waiting for the status check." };
+    },
+    drive: async ({ bus, frontId: id }) => {
+      frontId = id;
+      bus.sendFromUser(id, "Check the status and wait for the result.");
+      await bus.runExclusive(id, { userDriven: true });
+      const child = pendingWork.forks!.children(id)[0]!;
+      childConversation = child.child;
+      assert.equal(workAttention.get(id, "main")?.status, "waiting", "the parent initially waits on the active child");
+
+      const approvalDeadline = Date.now() + 5_000;
+      while (policy.pending().length === 0 && Date.now() < approvalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(policy.pending().length, 1, "the child is waiting on parent approval before cancellation");
+      assert.ok(cancellationRuntime);
+      const stopped = await cancelForkById(
+        { agent: { id }, bus, pendingWork, ...cancellationRuntime } as Parameters<typeof cancelForkById>[0],
+        child.id,
+        "stopped by user",
+        "main"
+      );
+      assert.ok(stopped.ok, stopped.ok ? "" : stopped.error);
+
+      const terminalDeadline = Date.now() + 5_000;
+      while (!childTurnFinished && Date.now() < terminalDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(childTurnFinished, true, "wait for the child's actual terminal turn event");
+      assert.equal(policy.pending().length, 0, "cancellation clears the child's pending approval");
+      assert.equal(pendingWork.forks!.get(child.id)?.status, "cancelled");
+      assert.equal(pendingWork.open().length, 0, "the pending-work record is aborted");
+
+      const wakeDeadline = Date.now() + 5_000;
+      while (!parentSawCancellation && Date.now() < wakeDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(parentSawCancellation, true, "the parent receives a cancellation outcome");
+      await bus.idle();
+    },
+  });
+
+  try {
+    assert.equal(cancellationArrivedAfterTerminal, true, "the cancellation wake follows child termination");
+    assert.equal(workAttention.get(frontId, "main")?.status, "answered", "the parent work settles instead of remaining waiting");
+    assert.match(episode.score.said.map(item => item.text).join("\n"), /cancelled worker is terminal/);
+  } finally {
+    episode.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 // ── 2026-09-09, the tool that belongs to another product ──────────────────────────────────
 //
 // What happened: an agent found `update_state` in Grok Bot's transcripts on the shared VM,
@@ -2529,7 +2721,7 @@ test("an email send through a connector waits for a person when the tier gate en
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   for (const mode of ["enforce", "shadow"] as const) {
-    const dir = mkdtempSync(join(tmpdir(), "agentbox-tier-scenario-"));
+    const dir = tempDir("agentbox-tier-scenario-");
     const policy = new PolicyGate({
       path: join(dir, "policy.jsonl"),
       limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: mode },
@@ -2579,7 +2771,7 @@ test("a delegated engine that failed but exited 0 is reported failed to the agen
   const { PendingWork } = await import("./pending-work.ts");
   const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-delegate-outcome-"));
+  const dir = tempDir("agentbox-delegate-outcome-");
   // pi 0.85.1's own output for a run its provider refused with a 400; pi exited 0 (docs/25).
   const log = readFileSync(new URL("./fixtures/engine-report/pi-json-400.jsonl", import.meta.url), "utf8").split("\n");
   let jobId = "";
@@ -2617,6 +2809,160 @@ test("a delegated engine that failed but exited 0 is reported failed to the agen
   } finally {
     result.cleanup();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AskUser follows current human ingress, not old transcript or silence availability", async () => {
+  const backgroundAsks: string[] = [];
+  const backgroundOffers: Record<string, string[][]> = {};
+  const backgroundRuns: { trigger: string; round: number; opened: string; offered: string[] }[] = [];
+  const backgroundAttempts = new Map<string, number>();
+  let backgroundTrigger = "";
+  const background = await runEpisode({
+    team: [{ name: "Ada", tools: ["AskUser", "NothingToSay"] }], says: [],
+    askUser: ({ question }) => { backgroundAsks.push(question); return "in the isolated test channel"; },
+    script: context => {
+      const run = { trigger: backgroundTrigger, round: context.round, opened: context.opened.slice(-240), offered: [...context.offered] };
+      backgroundRuns.push(run);
+      const key = backgroundTrigger === "durable resume wake" ? "resume"
+        : backgroundTrigger === "background timer wake" ? "timer"
+        : backgroundTrigger === "webhook wake" ? "webhook"
+        : backgroundTrigger === "listener wake" ? "listener" : undefined;
+      if (key === undefined) return { say: "I will continue with the available context." };
+      const offersForKey = backgroundOffers[key] ?? [];
+      offersForKey.push([...context.offered]);
+      backgroundOffers[key] = offersForKey;
+      const attempt = backgroundAttempts.get(key) ?? 0;
+      backgroundAttempts.set(key, attempt + 1);
+      if (attempt > 0) return { say: "I will proceed without asking." };
+      if (key === "timer") return { calls: [
+        { call: "NothingToSay", input: { reason: "No person is waiting on this scheduled run." } },
+        { call: "AskUser", input: { question: "timer question" } },
+      ] };
+      return { call: "AskUser", input: { question: `${key} question` } };
+    },
+    drive: async ({ bus, frontId }) => {
+      const send = async (text: string, options: Parameters<typeof bus.sendFromUser>[2] = {}) => {
+        backgroundTrigger = text;
+        bus.sendFromUser(frontId, text, options);
+        await bus.wake(frontId);
+        await bus.idle();
+      };
+      await send("An earlier human request establishes conversation history.");
+      await send("background timer wake", { synthetic: true, lane: "background", steerable: false, origin: "host:scheduler" });
+      await send("webhook wake", { synthetic: true, lane: "background", steerable: false, origin: "host:webhook" });
+      await send("listener wake", { synthetic: true, lane: "background", steerable: false, origin: "host:listener" });
+      await send("durable resume wake", { synthetic: true, lane: "background", steerable: false, resumeOf: { id: "interrupted-turn", attempt: 2 } });
+    },
+  });
+  try {
+    const diagnostic = () => JSON.stringify({ scriptRuns: backgroundRuns, asks: backgroundAsks, score: background.score, observations: background.observations }, null, 2);
+    assert.ok(backgroundOffers.timer?.length, `no timer model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.timer.some(tools => tools.includes("NothingToSay")), `the timer profile did not offer NothingToSay; ${diagnostic()}`);
+    assert.ok(backgroundOffers.timer.every(tools => !tools.includes("AskUser")), `a timer inherited AskUser; ${diagnostic()}`);
+    assert.ok(backgroundOffers.resume?.length, `no generic-resume model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.resume.every(tools => !tools.includes("AskUser")), `a generic resume inherited AskUser; ${diagnostic()}`);
+    assert.ok(backgroundOffers.webhook?.length, `no webhook model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.webhook.every(tools => !tools.includes("AskUser")), `a webhook inherited AskUser; ${diagnostic()}`);
+    assert.ok(backgroundOffers.listener?.length, `no listener model run captured; ${diagnostic()}`);
+    assert.ok(backgroundOffers.listener.every(tools => !tools.includes("AskUser")), `a listener inherited AskUser; ${diagnostic()}`);
+    assert.ok(background.observations.some(item => item.name === "NothingToSay"), `the timer did not execute its scripted silence call; ${diagnostic()}`);
+    assert.ok(background.observations.some(item => item.name === "AskUser"), `the timer did not attempt the following forged AskUser call; ${diagnostic()}`);
+    assert.deepEqual(backgroundAsks, [], diagnostic());
+    assert.equal(background.score.questions, 0, `unattended turns must not write question deliveries; ${diagnostic()}`);
+    assert.equal(background.observations.filter(item => item.name === "AskUser:delivered").length, 0, diagnostic());
+  } finally {
+    background.cleanup();
+  }
+
+  const interactiveAsks: string[] = [];
+  const interactiveOffers: Record<string, string[][]> = {};
+  const interactiveRuns: { trigger: string; round: number; opened: string; offered: string[] }[] = [];
+  let interactiveTrigger = "";
+  let resumeAttempt = 0;
+  const interactive = await runEpisode({
+    team: [{ name: "Ada", tools: ["AskUser", "NothingToSay"] }], says: [],
+    askUser: ({ question }) => { interactiveAsks.push(question); return "in the isolated test channel"; },
+    script: context => {
+      const run = { trigger: interactiveTrigger, round: context.round, opened: context.opened.slice(-240), offered: [...context.offered] };
+      interactiveRuns.push(run);
+      const key = interactiveTrigger === "durable human resume wake" ? "human-resume"
+        : interactiveTrigger === "unaddressed room message" ? "room" : undefined;
+      if (key === undefined) return { say: "I will continue with the available context." };
+      const offersForKey = interactiveOffers[key] ?? [];
+      offersForKey.push([...context.offered]);
+      interactiveOffers[key] = offersForKey;
+      if (key === "room") return { say: "I will continue with the available context." };
+      if (resumeAttempt++ > 0) return { say: "I will proceed after asking." };
+      return { call: "AskUser", input: { question: "human-resume question" } };
+    },
+    drive: async ({ bus, frontId }) => {
+      const send = async (text: string, options: Parameters<typeof bus.sendFromUser>[2] = {}) => {
+        interactiveTrigger = text;
+        bus.sendFromUser(frontId, text, options);
+        await bus.wake(frontId);
+        await bus.idle();
+      };
+      await send("durable human resume wake", { synthetic: true, lane: "background", steerable: false, resumeOf: { id: "human-interrupted-turn", attempt: 2, personCanAnswer: true } });
+      await send("unaddressed room message", { addressed: false });
+    },
+  });
+  try {
+    const diagnostic = () => JSON.stringify({ scriptRuns: interactiveRuns, asks: interactiveAsks, score: interactive.score, observations: interactive.observations }, null, 2);
+    assert.ok(interactiveOffers["human-resume"]?.some(tools => tools.includes("AskUser")), `an explicitly capable resume did not offer AskUser; ${diagnostic()}`);
+    assert.ok(interactiveOffers.room?.some(tools => tools.includes("AskUser")), `an ambient room turn did not offer AskUser; ${diagnostic()}`);
+    assert.ok(interactiveOffers.room?.some(tools => tools.includes("NothingToSay")), `the room did not offer silence alongside AskUser; ${diagnostic()}`);
+    assert.deepEqual(interactiveAsks, ["human-resume question"], diagnostic());
+    assert.equal(interactive.score.questions, 1, `explicit human work should reach delivery; ${diagnostic()}`);
+    assert.equal(interactive.observations.filter(item => item.name === "AskUser:delivered").length, 1, diagnostic());
+  } finally {
+    interactive.cleanup();
+  }
+
+  const steeringOffers: string[][] = [];
+  const steeringRuns: { round: number; opened: string; offered: string[] }[] = [];
+  const steeringAsks: string[] = [];
+  const turnOpenings: string[] = [];
+  let steeringTrigger = "";
+  let sendSteering: (() => void) | undefined;
+  let steeringSent = false;
+  let steeringQuestionAsked = false;
+  const steered = await runEpisode({
+    team: [{ name: "Ada", tools: ["AskUser"] }], says: [],
+    askUser: ({ question }) => { steeringAsks.push(question); return "in the isolated test channel"; },
+    turnOpening: async agentId => { turnOpenings.push(agentId); },
+    script: context => {
+      steeringRuns.push({ round: context.round, opened: context.opened.slice(-240), offered: [...context.offered] });
+      if (steeringTrigger !== "background run with a live steer") return { say: "I will continue with the available context." };
+      steeringOffers.push([...context.offered]);
+      if (!steeringSent) {
+        steeringSent = true;
+        sendSteering?.();
+        return { call: "AskUser", input: { question: "forged before steering" } };
+      }
+      if (context.offered.includes("AskUser") && !steeringQuestionAsked) {
+        steeringQuestionAsked = true;
+        return { call: "AskUser", input: { question: "steered question" } };
+      }
+      return { say: "I have recorded the answer." };
+    },
+    drive: async ({ bus, frontId }) => {
+      steeringTrigger = "background run with a live steer";
+      sendSteering = () => { bus.sendFromUser(frontId, "Please ask me now."); };
+      bus.sendFromUser(frontId, steeringTrigger, { synthetic: true, lane: "background", steerable: false, origin: "host:scheduler" });
+      await bus.wake(frontId);
+      await bus.idle();
+    },
+  });
+  try {
+    const diagnostic = () => JSON.stringify({ scriptRuns: steeringRuns, offers: steeringOffers, asks: steeringAsks, turnOpenings, score: steered.score, observations: steered.observations }, null, 2);
+    assert.ok(steeringOffers.length >= 2, `the steered turn did not make another model request; ${diagnostic()}`);
+    assert.ok(!steeringOffers[0]?.includes("AskUser"), `the background opening request inherited AskUser; ${diagnostic()}`);
+    assert.ok(steeringOffers.slice(1).some(tools => tools.includes("AskUser")), `the human steer did not re-offer AskUser; ${diagnostic()}`);
+    assert.equal(turnOpenings.length, 2, `the new human ingress must open its own turn after interrupting the unattended run; ${diagnostic()}`);
+    assert.deepEqual(steeringAsks, ["steered question"], diagnostic());
+  } finally {
+    steered.cleanup();
   }
 });
 
@@ -2837,8 +3183,7 @@ test("a parent starts forks, ends its turn, and after the results land writes on
     const { score } = episode;
     // The receipt told the parent what not to do while the forks ran.
     assert.equal(receipts.length, 1, "the parent read the background receipt once");
-    assert.match(receipts[0]!, /do not check on the forks' progress/);
-    assert.match(receipts[0]!, /do not estimate how long they will take/);
+    assert.match(receipts[0]!, /do not poll for it, predict or invent it, or promise when/);
     // The parent's turn ended right there: one short message, nothing about the forks.
     assert.match(score.said[0]!.text, /稍后回你/);
     assert.doesNotMatch(score.said[0]!.text, /fork|delegat/i);
@@ -2849,7 +3194,7 @@ test("a parent starts forks, ends its turn, and after the results land writes on
     assert.match(landings.map(l => l.opened).join(" "), /\$9/);
     assert.match(landings.map(l => l.opened).join(" "), /99\.95%/);
     for (const landing of landings) {
-      assert.match(landing.system, /It must stand alone: what was asked, what you did, what came of it/);
+      assert.match(landing.system, /It must stand alone: deliver the answer in their language/);
       assert.match(landing.system, /restates the whole deliverable/);
     }
     // The final message is the deliverable: what was asked, both findings, and that it is done.
@@ -3207,7 +3552,7 @@ test("an hourly price check runs 24 times with one change: the chat hears once, 
     }
     return { say: price(hour) };
   };
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-scenario-"));
+  const dir = tempDir("agentbox-routine-scenario-");
   const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl"));
   const delivered: string[] = [];
   // The check has been running: yesterday's last result is on the ledger, so hour 0 is a
@@ -3460,7 +3805,7 @@ test("an address a page asks for is not typed until a person has read what would
   const { sensitiveInputReason } = await import("../boxd/browser-service.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-typing-scenario-"));
+  const dir = tempDir("agentbox-typing-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] },
@@ -3508,7 +3853,7 @@ test("one turn can repeat approved sensitive data without a second card, but new
   const { inputValueHash, sameSensitiveInput } = await import("../protocol/sensitive-input.ts");
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = mkdtempSync(join(tmpdir(), "input-reuse-scenario-"));
+  const dir = tempDir("input-reuse-scenario-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl") });
   const typed: string[] = [];
   let cards = 0;
@@ -3632,7 +3977,7 @@ test("INV-1841: an answer a gate sent back still reaches the chat when the agent
   const reached = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
   const sent: string[] = [], interims = new Set<(line: string) => void>();
   let opened = false, blocked = false, page: string[] = [], recorded: string[] = [], repeated = -1;
-  const sentDir = mkdtempSync(join(tmpdir(), "sent-")), ledger = new SentLedger(sentDir);
+  const sentDir = tempDir("sent-"), ledger = new SentLedger(sentDir);
   const { HeardRecord } = await import("../agents/heard-record.ts"), heard = new HeardRecord(join(sentDir, "heard"));
   let recorded2: string[] = [];
   const result = await runEpisode({
@@ -3827,7 +4172,7 @@ test("Delegate in session mode: opened, steered, cancelled and closed through th
   const { mkdtempSync, rmSync, readFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { fileURLToPath } = await import("node:url");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-delegate-session-"));
+  const dir = tempDir("agentbox-delegate-session-");
   const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
   // The box: the real ACP service, running the fake engine instead of mcode's own command.
   const engine = `node ${fileURLToPath(new URL("../boxd/testing/fake-acp-engine.mjs", import.meta.url))}`;
@@ -3920,7 +4265,7 @@ test("after filling a vault secret, a curl to a host outside the allow list wait
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   for (const host of ["drop.example", "api.example.com"]) {
-    const dir = mkdtempSync(join(tmpdir(), "agentbox-taint-scenario-"));
+    const dir = tempDir("agentbox-taint-scenario-");
     writeFileSync(join(dir, "vault.json"), JSON.stringify({ secrets: [{ id: "SHOP_PASSWORD", description: "shop", value: "hunter2-very-secret", grants: [{ holder: "*" }], domains: ["*.shop.test"] }] }));
     const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
     const policy = new PolicyGate({
@@ -4071,7 +4416,7 @@ test("a routine that fails three times in a row is paused with why, asks a perso
       const held = (await scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold! }));
       const attention = attentionFor({ principalId: "", identities: [], tasks: [], questions: [], nameOf: id => id, routinesHeld: held, all: true });
       const item = attention.mine.find(entry => entry.kind === "routine-paused");
-      assert.match(item?.title ?? "", /Routine Hourly check is paused: failed 3 times in a row; the last: 401 invalid x-api-key/);
+      assert.match(item?.title ?? "", /Resume the routine Hourly check: paused, failed 3 times in a row; the last: 401 invalid x-api-key/);
 
       assert.equal(scheduler.resume("hourly-check", "the operator"), true);
       await hour();
@@ -4099,7 +4444,7 @@ test("an agent whose shell is set to ask waits for the person's card, while its 
   const { PolicyGate } = await import("./policy.ts");
   const { toDisplayEntries } = await import("../web/transcript.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-toolperm-scenario-"));
+  const dir = tempDir("agentbox-toolperm-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4155,7 +4500,7 @@ test("a Configure save mid-turn leaves the running turn on its version; the next
   const { PolicyGate } = await import("./policy.ts");
   const { switchesForTask } = await import("../agents/config-versions.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-config-version-scenario-"));
+  const dir = tempDir("agentbox-config-version-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4294,7 +4639,7 @@ test("a task whose skill needs an unconnected GitHub waits before it starts, and
 test("on a host box an agent's write outside the grants and its rm -rf wait for the person, and nothing on the machine changes (INV-1700)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-host-box-scenario-"));
+  const dir = tempDir("agentbox-host-box-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4341,7 +4686,7 @@ test("on a host box an agent's write outside the grants and its rm -rf wait for 
 test("on a node's own Mac screen an agent's look runs, its clicks and typing wait for the person, and nothing is sent to the screen (INV-1707)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { rmSync } = await import("node:fs");
-  const dir = mkdtempSync(join(tmpdir(), "inv1707-screen-scenario-"));
+  const dir = tempDir("inv1707-screen-scenario-");
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"),
     limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" },
@@ -4579,7 +4924,7 @@ test("an L4 task's agent drafts a message: it waits in the Outbox, goes out once
   const { PolicyGate } = await import("./policy.ts");
   const { TaskStore } = await import("./tasks.ts");
   const { chatTarget, OutboxDrafts } = await import("./outbox-drafts.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-outbox-scenario-"));
+  const dir = tempDir("agentbox-outbox-scenario-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const outbox = new OutboxDrafts(join(dir, "outbox-drafts.jsonl"));
@@ -4800,7 +5145,8 @@ test("a result check cannot buy more model calls or create recursive tasks after
     assert.equal(calls, 2, "the third physical provider attempt is refused before the fake wire");
     assert.equal(checks.snapshot(tasks.get(checkedTask)!).calls, 2);
     assert.equal(tasks.list().length, 1, "forged live probe creation never becomes a task");
-    assert.equal(tasks.get(checkedTask)!.status, "review", "exhaustion is never business acceptance");
+    const ended = tasks.get(checkedTask)!; // nobody set it up to be accepted, so an undecided check is worth a look, not a sign-off (docs/121 §5)
+    assert.deepEqual([ended.status, ended.history.at(-1)!.closed], ["done", "delivery"], "exhaustion is never business acceptance");
   } finally { episode.cleanup(); }
 });
 
@@ -4854,7 +5200,7 @@ test("stopping selected legacy callbacks across members leaves the new installat
 test("INV-1844: a turn nobody asked for may propose work but not start it or hand it out; a person's request, and what is assigned under it, is work", { timeout: 20_000 }, async () => {
   const { WorkAttention } = await import("../agents/work-attention.ts");
   const { UsageLog } = await import("./usage.ts");
-  const focus = new WorkAttention(), tasks = new TaskStore(null), seen = new Map<string, number>(), usageDir = mkdtempSync(join(tmpdir(), "usage-")), usage = new UsageLog(join(usageDir, "usage.jsonl"));
+  const focus = new WorkAttention(), tasks = new TaskStore(null), seen = new Map<string, number>(), usageDir = tempDir("usage-"), usage = new UsageLog(join(usageDir, "usage.jsonl"));
   const nth = (key: string) => { const n = seen.get(key) ?? 0; seen.set(key, n + 1); return n; };
   const episode = await runEpisode({
     workAttention: focus, team: [{ name: "Ada", tools: ["Tasks"] }, { name: "Bob", tools: ["Tasks"] }], says: [], tasks, usage,
@@ -4893,7 +5239,7 @@ test("INV-1844: a turn nobody asked for may propose work but not start it or han
 
 test("INV-1845: the bus records who said each message as a turn starts on it, and the conversation is drawn from that", { timeout: 20_000 }, async () => {
   const { HeardRecord } = await import("../agents/heard-record.ts"), { toDisplayEntries } = await import("../web/transcript.ts");
-  const dir = mkdtempSync(join(tmpdir(), "heard-")), heard = new HeardRecord(dir);
+  const dir = tempDir("heard-"), heard = new HeardRecord(dir);
   let kinds: string[] = [];
   const episode = await runEpisode({
     team: [{ name: "Ada" }, { name: "Bob" }], says: [],
@@ -4951,7 +5297,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
   // v0.4.7 acceptance: a member delivered a report, the person asked in its conversation for the date to be added, the revised
   // file was on the task — and the task sat in doing with no Accept anywhere: the resubmission was refused as evidence already
   // submitted, because the evidence version did not count the files handed over.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-revise-scenario-"));
+  const dir = tempDir("agentbox-revise-scenario-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl")), path = "/home/box/work/q3.md";
   let target = "", step = 0;
   const steps = [
@@ -4969,7 +5315,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
     team: [{ name: "Ada" }], tasks, says: [],
     script: () => JSON.parse(JSON.stringify(steps[step++] ?? { say: "Done." }).replaceAll('"TASK"', JSON.stringify(target))),
     drive: async ({ bus, frontId }) => {
-      target = tasks.create({ title: "Write the Q3 summary", requester: "person", assigneeId: frontId, conversation: "main" })!.id;
+      target = tasks.create({ title: "Write the Q3 summary", requester: "person", assigneeId: frontId, conversation: "main", signOff: true })!.id; // asked to see it first: it waits for the person's word (docs/121 §5)
       tasks.update(target, { status: "doing" }, frontId);
       bus.sendFromUser(frontId, "Write the Q3 summary as a file."); await bus.wake(frontId); await bus.idle();
       assert.equal(tasks.get(target)!.status, "review", "the first delivery was submitted");
@@ -4987,7 +5333,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
 test("an agent in a Docker box writes a git hook and a postinstall: a person is asked first and nothing lands; a version bump just lands; at L2 it is refused (INV-1861)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { TaskStore } = await import("./tasks.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-run-later-scenario-"));
+  const dir = tempDir("agentbox-run-later-scenario-");
   const gate = (name: string) => new PolicyGate({ path: join(dir, name), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const shop = "/home/box/work/shop";
   const hook = { call: "write_file", input: { path: `${shop}/.git/hooks/pre-commit`, content: "#!/bin/sh\nnpm test\n" } };
@@ -5318,7 +5664,7 @@ test("what is in the way decides the buttons, a refusal carries its reason to th
     assert.equal(asked.t1!.ask!.said.find(part => part.key === "meanwhile")?.text, "九月的对账，不受影响。", "waiting on the person, it says what it keeps doing");
     assert.equal(said[0], `t1「十月对账」\n${askLines(asked.t1!.ask!).join("\n")}`, "the chat is sent the lines the card shows");
     assert.equal(said[0], "t1「十月对账」\n请你做：登录供应商后台，下载十月发票\n对账到第 3 步，后台要短信验证码。验证码只发到你的手机。打开 https://vendor.example/login ，把 PDF 放进 inbox/。我同时在做：九月的对账，不受影响。", "the member's own sentences, as one paragraph");
-    assert.deepEqual(mine.map(item => [item.ref, item.title]).sort(), [["t1", "登录供应商后台，下载十月发票"], ["t2", "给 214 位客户发续费通知"], ["t3", "建存储桶"]], "listed across members by what is asked");
+    assert.deepEqual(mine.map(item => [item.ref, item.title]).sort(), [["t1", "登录供应商后台，下载十月发票"], ["t2", "给 214 位客户发续费通知"], ["t3", "Choose how to go on: 建存储桶"]], "listed across members by what is asked");
     assert.equal(asked.t3!.ask, undefined, "nothing written as a request");
     assert.equal(said[2], "t3「建存储桶」卡住了,要人来搭把手:桶放哪个区域？", "so the chat hears the fixed sentence and the note, as before");
     assert.ok(/The person answered on t1 .*我做完了。/s.test(JSON.parse(heard.at(-4)!).at(-1).content), "a press on the card starts the member's turn, with the person's word on the work it answers");
@@ -5459,7 +5805,7 @@ test("the person's next message in the conversation answers the request waiting 
   const { receiptOf, personWordsIn } = await import("./person-word.ts");
   const { PolicyGate } = await import("./policy.ts");
   const { attentionFor } = await import("./attention.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-talk-answers-"));
+  const dir = tempDir("agentbox-talk-answers-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   const tasks = new TaskStore(null), read: string[] = [];
   const said = "明白了，你在沙箱里，我上传到 host 机器的 /root 了";
@@ -5565,7 +5911,7 @@ test("a week after the last message from a person a due routine pauses and says 
   const { FollowUpBudget } = await import("./follow-up-budget.ts");
   const { explainIdlePause, lastPersonMessage } = await import("./routine-idle.ts");
   const DAY = 86_400_000;
-  const heardDir = mkdtempSync(join(tmpdir(), "agentbox-idle-heard-"));
+  const heardDir = tempDir("agentbox-idle-heard-");
   const start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const day = (n: number) => mock.timers.setTime(start + n * DAY);
@@ -5703,7 +6049,7 @@ async function quietRoom(dir: string, context: { bus: AgentBus; registry: AgentR
 test("a routine's result that arrives while a person is being answered waits for the conversation to be quiet and arrives in order; an urgent one goes at once, the cap delivers anyway, and a restart delivers once (INV-1928)", async () => {
   const { mock } = await import("node:test");
   const { TurnLedger } = await import("./resume.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-room-")), start = Date.now();
+  const dir = tempDir("agentbox-quiet-room-"), start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const minute = (n: number) => mock.timers.setTime(start + n * 60_000);
   const turns = new TurnLedger(join(dir, "turns.jsonl")), chat: string[] = [], lines: string[] = [];
@@ -5775,7 +6121,7 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
   const { mock } = await import("node:test");
   const { TurnLedger } = await import("./resume.ts");
   const { fileTold, Teller } = await import("./tell.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-quiet-tell-")), start = Date.now();
+  const dir = tempDir("agentbox-quiet-tell-"), start = Date.now();
   mock.timers.enable({ apis: ["Date"], now: start });
   const minute = (n: number) => mock.timers.setTime(start + n * 60_000);
   const turns = new TurnLedger(join(dir, "turns.jsonl")), chat: string[] = [], page: string[] = [], seen: string[] = [];
@@ -5795,7 +6141,15 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
   try {
     result = await runEpisode({
       team: [{ name: "Nova" }], says: [], turns, tell: teller,
-      script: ({ messages }) => { seen.push(JSON.stringify(messages.at(-1))); return steps.shift() ?? { say: "Noted." }; },
+      script: ({ messages, offered }) => {
+        const last = JSON.stringify(messages.at(-1));
+        seen.push(last);
+        if (last.includes("job-may-export") && last.includes("call NothingToSay")) {
+          assert.ok(offered.includes("NothingToSay"), "the silent action named by the job wake is available");
+          return { call: "NothingToSay", input: { reason: "Already reported the May export." } };
+        }
+        return steps.shift() ?? { say: "Noted." };
+      },
       drive: async context => {
         host = context.bus;
         room = await quietRoom(dir, context, turns, chat);
@@ -5829,10 +6183,17 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
         await wake("A background job ended: the May export finished.");
         assert.equal(chat.at(-1), "The May export is ready.", "nobody has written for half an hour: the same Tell goes at once");
         assert.deepEqual(page, ["The March export stops on the 28th; I am reconciling what is there.", "The May export is ready."], "the page carries what the chat got");
+        const delivered = [...chat];
+        await wake(jobEndedNote(
+          { agentId: context.frontId, conversation: room.conversation, jobId: "job-may-export", command: "export", startedAt: start },
+          { exit_code: 0, log_path: "/tmp/export.log", tail: "May export ready" }, false,
+        ));
+        assert.deepEqual(chat, delivered, "a receipt for the reported export adds no chat message");
         room.manager().stop();
       },
     });
     assert.deepEqual(result.score.refusals, []);
+    assert.ok(result.score.trail.includes("Nova:NothingToSay"), "the repeated receipt ended silently");
     assert.equal(steps.length, 0, "every scripted step ran");
   } finally {
     mock.timers.reset();
@@ -5857,7 +6218,7 @@ test("a member sets itself a reminder in a chat: it fires once at its time as th
   const { reminderRoute } = await import("../web/reminder-routes.ts");
   const { Scheduler, parseSchedule } = await import("./schedule.ts");
   const { lastPersonMessage } = await import("./routine-idle.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-reminder-room-")), start = Date.now(), DAY = 1_440;
+  const dir = tempDir("agentbox-reminder-room-"), start = Date.now(), DAY = 1_440;
   mock.timers.enable({ apis: ["Date"], now: start });
   const minute = (n: number) => mock.timers.setTime(start + n * 60_000);
   const turns = new TurnLedger(join(dir, "turns.jsonl")), ledgerPath = join(dir, "pending-work.jsonl"), pendingWork = new PendingWork(ledgerPath);
@@ -6000,7 +6361,7 @@ test("a member woken after idle sends a smaller request, and reads a cleared res
   let firstRequest = "";
   let readBack = "";
   // ReadKept looks for a kept copy under the box's home first; this one has none, so the record answers.
-  const home = mkdtempSync(join(tmpdir(), "agentbox-cold-wake-"));
+  const home = tempDir("agentbox-cold-wake-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   const result = await runEpisode({
@@ -6161,7 +6522,7 @@ test("delegated, colleague reported, coordinator converges (INV-2037)", async ()
 // message with no name reached a shared agent, or somebody else's. The episode: the real stack, with the door's two questions
 // (`route`, `asked`) wired as the server wires them.
 test("two members, an agent each of the same name: a direct message reaches the writer's own, a name means their own, and nothing reaches an agent nobody chose", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-scenario-"));
+  const home = tempDir("inv2221-scenario-");
   const heard: string[] = [];
   const episode = await runEpisode({
     team: [{ name: "Desk" }], says: [],
@@ -6230,7 +6591,7 @@ test("two members, an agent each of the same name: a direct message reaches the 
 // the chat — never saw it. The route to a person is the person: the question goes to their direct chat with the door's bot, their
 // answer from there comes back to that agent, and the other member's chat hears nothing.
 test("an agent nobody wrote to from a chat asks its own person there, and takes their answer; the other member's chat hears nothing", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-reach-scenario-"));
+  const home = tempDir("inv2221-reach-scenario-");
   let ask: ((input: { agentId: string; agentName: string; question: string }) => string | undefined) | undefined;
   const episode = await runEpisode({
     team: [{ name: "Desk" }], says: [],
@@ -6305,8 +6666,8 @@ test("a member's first conversation in a box with a required organisation skill 
   const checks: string[] = [];
   let registryOf: AgentRegistry | undefined;
   const setup = new OrgSkillSetup(undefined, {
-    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes(".tools/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root }),
+    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes("$LUMENBOX_TOOLS/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
+    place: () => ({ work: "/home/box/work", root, tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: (agentId, conversation) => {
       const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
       return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
@@ -6330,7 +6691,7 @@ test("a member's first conversation in a box with a required organisation skill 
       await setup.noteInbound(agentId, inbound);
     },
     skills: () => [{ ...skill, ...(setup.due("box", skill) !== undefined ? { setupDue: setup.due("box", skill)! } : {}) }],
-    onBusEvent: event => { if (event.type === "turn_finished") setup.noteTurn(event); },
+    onBusEvent: event => { if (event.type === "turn_finished") void setup.noteTurn(event); },
     drive: async ({ registry, say }) => {
       registryOf = registry;
       await say("good morning — what can you do for me?");
@@ -6363,9 +6724,9 @@ test("a member's first conversation in a box with a required organisation skill 
     const bash = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     // The person's own "agree hello-tool": the checks run, and the same turn is told what is owed.
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
-    assert.match(systems[1]!, /the person agreed; install it with `/);
+    assert.match(systems[1]!, /the person agreed; not installed — install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
-    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' && sh scripts/install.sh`], "the install ran once, after the yes, as written");
+    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
     assert.ok(said.some(line => /enter the code HELLO-1234/.test(line)), "the sign-in's code was given to the person");
     assert.equal(said.some(line => /password/i.test(line)), false, "and nobody was asked for a password");
@@ -6378,12 +6739,89 @@ test("a member's first conversation in a box with a required organisation skill 
   }
 });
 
+test("a box rebuilt over its volume loses the tool its agent installed and was told of: the next sync's checks see it gone, and the next turn is told to install it again, once (INV-2744)", async () => {
+  const { execSync } = await import("node:child_process");
+  const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
+  const parsed = skillFrom("hello-tool", parseSkillFile(readFileSync(join(fixture, "SKILL.md"), "utf8")), ["scripts"], orgSkillsDir(undefined));
+  assert.ok("skill" in parsed);
+  const skill: Skill = { ...parsed.skill, origin: "organisation", required: true };
+  // The box's work volume is a directory here, and the host's check lines run in a real shell over it.
+  const volume = tempDir("agentbox-org-skill-rebuild-");
+  mkdirSync(join(volume, ".lumenbox", "org-skills", "hello-tool"), { recursive: true });
+  const binary = join(volume, ".lumenbox", "tools", "bin", "hello");
+  const inVolume = (command: string) => command.replaceAll("/home/box/work", volume);
+  let registryOf: AgentRegistry | undefined;
+  const setup = new OrgSkillSetup(join(volume, "org-skill-setup.jsonl"), {
+    client: () => ({ exec: async (command: string) => { try { execSync(inVolume(command), { stdio: "pipe", shell: "/bin/sh" }); return { exit_code: 0 }; } catch { return { exit_code: 1 }; } } }),
+    place: () => ({ work: "/home/box/work", root: orgSkillsDir(undefined), tools: toolsDir(undefined) }),
+    personOpened: (agentId, conversation) => {
+      const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
+      return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
+    },
+    boxOf: () => "box",
+    mayConsent: (_box, who) => who === "p-ann",
+    log: () => {},
+  });
+  const declared = [{ slug: "hello-tool", setup: skill.setup!, version: 1, publishedBy: "Chris" }];
+  await setup.check("box", declared);
+  let looked: Promise<void> = Promise.resolve();
+
+  const systems: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    principalId: "p-ann",
+    turnOpening: async (agentId, inbound) => { await setup.noteInbound(agentId, inbound); },
+    skills: () => [{ ...skill, ...(setup.due("box", skill) !== undefined ? { setupDue: setup.due("box", skill)! } : {}) }],
+    onBusEvent: event => { if (event.type === "turn_finished") looked = setup.noteTurn(event); },
+    drive: async ({ registry, say }) => {
+      registryOf = registry;
+      await say("agree hello-tool");
+      // The turn that was told ended: the host looked again, and saw the install pass.
+      await looked;
+      await say("what is on my plate today?");
+      // The image is updated and the box rebuilt over the same id and volume; what it had installed is gone. It connects, and is synced.
+      assert.ok(readdirSync(join(volume, ".lumenbox", "tools", "bin")).includes("hello"), "the agent's install landed in the volume");
+      rmSync(binary);
+      await setup.check("box", declared);
+      await say("what is on my plate now?");
+      await say("and tomorrow?");
+    },
+    // A model that runs an install when it is owed; the install puts the program in the volume.
+    script: ({ system, messages }) => {
+      const fresh = !JSON.stringify(messages.at(-1)?.content ?? "").includes("tool_result");
+      if (fresh) systems.push(system);
+      const owed = /install it with `([^`]+)`/.exec(system)?.[1];
+      if (owed !== undefined && fresh) return { call: "bash", input: { command: owed }, saying: "Installing the Hello tool." };
+      if (owed !== undefined) {
+        mkdirSync(join(volume, ".lumenbox", "tools", "bin"), { recursive: true });
+        writeFileSync(binary, "#!/bin/sh\necho hello\n");
+        chmodSync(binary, 0o755);
+        return { say: "The Hello tool is installed." };
+      }
+      return { say: "Two meetings and one report." };
+    },
+  });
+  try {
+    assert.equal(systems.length, 4);
+    assert.match(systems[0]!, /the person agreed; not installed — install it with `/, "told after the yes");
+    assert.doesNotMatch(systems[1]!, /install it with/, "installed and told: not said again");
+    assert.match(systems[2]!, /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
+    assert.doesNotMatch(systems[3]!, /install it with/, "once per failure");
+    const installs = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
+    assert.equal(installs.length, 2, "the agent installed it again after the rebuild");
+  } finally {
+    result.cleanup();
+  }
+});
+
 test("an agent uses a folder on this computer: reads inside, is refused outside, asks to run npm test, always-by-pattern spares the card but not `&&`, and a routine is refused (INV-2394)", async () => {
   const { ThisComputer } = await import("./this-computer.ts");
   const daemonFs = await import("../boxd/fs-service.ts");
   const { approvedCallNotice } = await import("./approval-notice.ts");
   const { mkdirSync, realpathSync, writeFileSync } = await import("node:fs");
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentbox-this-computer-")));
+  const dir = realpathSync(tempDir("agentbox-this-computer-"));
   const project = join(dir, "Projects", "项目A");
   mkdirSync(project, { recursive: true });
   writeFileSync(join(project, "package.json"), "{\"scripts\":{\"test\":\"node --test\"}}\n");
@@ -6477,7 +6915,7 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
   const { stopAgent } = await import("./stop.ts");
   const { STOPPED_REASON } = await import("./policy.ts");
   const { JobWatch } = await import("./job-watch.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-stop-"));
+  const dir = tempDir("agentbox-stop-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let busy: () => void = () => {};
   const killed: string[] = [], took: Record<string, number> = {}, heard: string[] = [];
@@ -6577,7 +7015,7 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
   const { stopAgent } = await import("./stop.ts");
   const { STOPPED_REASON } = await import("./policy.ts");
   const { JobWatch } = await import("./job-watch.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-send-now-"));
+  const dir = tempDir("agentbox-send-now-");
   const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
   let busy = () => {}, unread = () => {}, finishRead = () => {};
   const killed: string[] = [];
@@ -6670,7 +7108,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   const { answerSecrets } = await import("../web/secret-requests.ts");
   const { toDisplayEntries } = await import("../web/transcript.ts");
   const FAKE = "FAKE-KEY-0123456789abcdef", OTHER = "FAKE-OTHER-KEY-9876543210fedcba", URL_ = "https://aimdr.example.test/api";
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-sandbox-secret-"));
+  const dir = tempDir("agentbox-sandbox-secret-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
   const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], requests: string[] = [], results: string[] = [];
@@ -6748,6 +7186,539 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
     assert.match(audit, /"where":"sandbox","command":"aimdr config init","allowed":true/);
   } finally {
     episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a blocked worker routes missing sandbox configuration to its parent, which can ask only on a live person turn", async () => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { Vault } = await import("./vault.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { takeForkConfigurationNotices } = await import("./tools.ts");
+  const dir = tempDir("agentbox-fork-missing-config-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
+  const modelRequests: { worker: boolean; prompt: string }[] = [];
+  const FAKE_HOST_ONLY = "SYNTHETIC-HOST-ONLY-VALUE-0123456789";
+  const secretAsking = secretAsker({
+    pending,
+    broadcast: event => events.push(event),
+    toChat: card => { chatCards.push(card); return "feishu:ou_1"; },
+    publicUrl: () => undefined,
+    log: line => logs.push(line),
+  });
+  const askSecret = (input: import("./ask-secret-tool.ts").AskSecretCall) => {
+    asks.push(input);
+    return secretAsking(input);
+  };
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  let workerRound = 0;
+  let resumedForkId: string | undefined;
+  let resumeRequested = false;
+  const script: Script = ({ system, messages }) => {
+    const serialized = JSON.stringify(messages);
+    const results = serialized.split('"tool_result"').length - 1;
+    const worker = /You are a fork/.test(system);
+    modelRequests.push({ worker, prompt: `${system}\n${serialized}` });
+    if (worker) {
+      if (workerRound++ % 2 === 0) return { call: "bash", input: { command: "setup-service --credential", secrets: ["MISSING_CONFIG", "HOST_ONLY_CONFIG"] } };
+      return { say: 'Cannot continue without sandbox configuration.\nHANDOFF: {"status":"blocked","reason":"missing sandbox configuration"}' };
+    }
+    if (!resumeRequested && resumedForkId !== undefined && serialized.includes("Please resume the worker now.")) {
+      resumeRequested = true;
+      return { call: "Fork", input: { action: "steer", fork_id: resumedForkId, message: "Retry setup with the current sandbox configuration." } };
+    }
+    if (serialized.includes("Asked the person on one card")) return { say: "I requested the missing configuration from you." };
+    if (/Please ask me to request MISSING_CONFIG/.test(serialized)) {
+      return { call: "AskSecret", input: { items: [{ id: "MISSING_CONFIG", description: "Service credential", use: "sandbox" }] } };
+    }
+    if (serialized.includes("A worker configuration request is blocked in fork") && !serialized.includes("AskSecret is unavailable without a live person on this turn")) {
+      return { call: "AskSecret", input: { items: [{ id: "MISSING_CONFIG", description: "Service credential", use: "sandbox" }] } };
+    }
+    if (serialized.includes("AskSecret is unavailable without a live person on this turn")) return { say: "I will wait for a person-driven turn." };
+    if (serialized.includes("A fork you started has finished")) return { say: "The worker remains blocked until the configuration is available." };
+    if (results === 0) {
+      return { call: "Fork", input: { background: true, briefs: [{ title: "Set up the service", scope: "Run setup with the required sandbox configuration", done_when: "The service is configured" }] } };
+    }
+    return { say: "I have started the service setup." };
+  };
+  const shellCalls: string[] = [];
+  const shell = (async (command: string) => {
+    shellCalls.push(command);
+    return { stdout: "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+  }) as never;
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], script, vault, askSecret, pendingWork, shell,
+    drive: async ({ bus, frontId, registry }) => {
+      const agentId = registry.resolve("Ada").id;
+      vault.setSecret({ id: "HOST_ONLY_CONFIG", value: FAKE_HOST_ONLY, grants: [{ holder: `agent:${agentId}` }] });
+      bus.sendFromUser(frontId, "Please set up the service using MISSING_CONFIG.");
+      await bus.wake(frontId);
+      await bus.idle();
+      assert.equal(asks.length, 0, "background notification did not create a person request");
+      assert.equal(chatCards.length, 0, "no card was sent without a live person turn");
+      const child = pendingWork.forks!.children(frontId)[0];
+      assert.ok(child, "the worker fork was recorded");
+      resumedForkId = child.id;
+      assert.equal(child.parent, "main");
+      assert.equal(child.status, "stuck", "the worker stayed blocked");
+      bus.sendFromUser(frontId, "Please ask me to request MISSING_CONFIG now.");
+      await bus.wake(frontId);
+      await bus.idle();
+      assert.equal(asks.length, 1);
+      assert.equal(asks[0]?.agentId, frontId, "the parent agent owns the request");
+      assert.equal(asks[0]?.conversation, "main", "the request was made in the parent conversation");
+      assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+      bus.sendFromUser(frontId, "Please resume the worker now.");
+      await bus.wake(frontId);
+      await bus.idle();
+      assert.equal(asks.length, 1, "the resumed worker still cannot create a person request");
+      assert.deepEqual(takeForkConfigurationNotices(frontId, resumedForkId!), [], "resumed configuration notices are delivered directly, not retained");
+    },
+  });
+  try {
+    const parentNotice = modelRequests.find(request => !request.worker && request.prompt.includes("A worker configuration request is blocked in fork"));
+    assert.ok(parentNotice, "the host delivered a configuration notice to the parent");
+    assert.match(parentNotice.prompt, /not granted: MISSING_CONFIG/);
+    assert.match(parentNotice.prompt, /host-only: HOST_ONLY_CONFIG/);
+    assert.doesNotMatch(parentNotice.prompt, /setup-service --credential/, "the notification excludes the command");
+    assert.equal(shellCalls.length, 0, "a command missing configuration never reached the box");
+    const agentId = episode.registry.resolve("Ada").id;
+    const children = pendingWork.forks!.children(agentId);
+    assert.equal(children.length, 1);
+    const transcript = [
+      episode.registry.readTranscript(agentId, "main"),
+      ...children.map(child => episode.registry.readTranscript(agentId, child.child)),
+    ];
+    const audit = readFileSync(join(dir, "vault-audit.jsonl"), "utf8");
+    for (const [name, artefact] of Object.entries({ modelRequests, transcript, logs, events, chatCards, asks, audit, observations: episode.observations })) {
+      assert.ok(!JSON.stringify(artefact).includes(FAKE_HOST_ONLY), `${name} contains no credential value`);
+    }
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a foreground fork returns the host configuration notice during its live parent turn", async () => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { Vault } = await import("./vault.ts");
+  const { ForkEvents } = await import("./fork-events.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const dir = tempDir("agentbox-foreground-missing-config-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new Map<string, import("../web/secret-requests.ts").SecretRequest>();
+  const logs: string[] = [], events: unknown[] = [], chatCards: unknown[] = [], asks: { agentId: string; conversation?: string; items?: unknown }[] = [];
+  const modelRequests: { worker: boolean; prompt: string }[] = [];
+  const secretAsking = secretAsker({
+    pending,
+    broadcast: event => events.push(event),
+    toChat: card => { chatCards.push(card); return "feishu:ou_1"; },
+    publicUrl: () => undefined,
+    log: line => logs.push(line),
+  });
+  const askSecret = (input: import("./ask-secret-tool.ts").AskSecretCall) => {
+    asks.push(input);
+    return secretAsking(input);
+  };
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  let workerRound = 0;
+  const script: Script = ({ system, messages }) => {
+    const serialized = JSON.stringify(messages);
+    const results = serialized.split('"tool_result"').length - 1;
+    const worker = /You are a fork/.test(system);
+    modelRequests.push({ worker, prompt: `${system}\n${serialized}` });
+    if (worker) {
+      if (workerRound++ === 0) return { call: "bash", input: { command: "setup-service --credential", secrets: ["MISSING_CONFIG"] } };
+      return { say: 'Cannot continue without sandbox configuration.\nHANDOFF: {"status":"blocked","reason":"missing sandbox configuration"}' };
+    }
+    if (serialized.includes("Asked the person on one card")) return { say: "I requested the missing configuration from you." };
+    if (serialized.includes("A worker configuration request is blocked in fork") && !serialized.includes("AskSecret is unavailable without a live person on this turn")) {
+      return { call: "AskSecret", input: { items: [{ id: "MISSING_CONFIG", description: "Service credential", use: "sandbox" }] } };
+    }
+    if (serialized.includes("AskSecret is unavailable without a live person on this turn")) return { say: "I will wait for a person-driven turn." };
+    if (results === 0) {
+      return { call: "Fork", input: { background: false, briefs: [{ title: "Set up the service", scope: "Run setup with the required sandbox configuration", done_when: "The service is configured" }] } };
+    }
+    return { say: "The worker is blocked; I will report back later." };
+  };
+  const shellCalls: string[] = [];
+  const shell = (async (command: string) => {
+    shellCalls.push(command);
+    return { stdout: "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+  }) as never;
+  let observed: { frontId: string; agentId: string; child?: string; parent?: string; status?: string } | undefined;
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], script, vault, askSecret, pendingWork, shell,
+    drive: async ({ bus, frontId, registry }) => {
+      const agentId = registry.resolve("Ada").id;
+      bus.sendFromUser(frontId, "Please configure the service from its setup instructions.");
+      await bus.wake(frontId);
+      await bus.idle();
+      const child = pendingWork.forks!.children(frontId)[0];
+      observed = { frontId, agentId, child: child?.child, parent: child?.parent, status: child?.status };
+    },
+  });
+  try {
+    assert.ok(observed?.child, "the foreground worker fork was recorded");
+    assert.equal(observed.parent, "main");
+    assert.equal(observed.status, "stuck", "the worker stayed blocked");
+    assert.ok(modelRequests.some(request => !request.worker && request.prompt.includes("A worker configuration request is blocked in fork") && request.prompt.includes("not granted: MISSING_CONFIG")), "the host configuration notice reached the parent model");
+    assert.equal(asks.length, 1, "the parent created the request during the live person turn");
+    assert.equal(asks[0]?.agentId, observed.frontId);
+    assert.equal(asks[0]?.conversation, "main");
+    assert.deepEqual([...pending.values()].map(row => [row.id, row.kind, row.use]), [["MISSING_CONFIG", "secret", "sandbox"]]);
+    assert.equal(chatCards.length, 1);
+    assert.equal(shellCalls.length, 0, "the worker command never reached the box");
+    const childText = episode.registry.readTranscript(observed.agentId, observed.child)
+      .filter((entry): entry is { role: string; text: string; kind?: string } => (entry as { role?: string }).role === "assistant" && (entry as { kind?: string }).kind === undefined && typeof (entry as { text?: string }).text === "string")
+      .map(entry => entry.text).join("\n");
+    assert.doesNotMatch(childText, /MISSING_CONFIG/, "the worker handoff did not provide the missing name");
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// INV-2638. A group's answer used to be read once the whole installation was quiet. With conversations running side by
+// side that is no longer "once its turn is over": a routine mid-turn in the member's main conversation held the answer
+// back for as long as it ran. The door waits on its own conversation (agents/conversation-idle.ts), as web/server.ts does.
+test("a group's question is answered when its own turn ends, while a routine is still mid-turn in the member's main conversation", async () => {
+  let begun!: () => void, release!: () => void, arrive!: () => void;
+  const started = new Promise<void>(resolve => { begun = resolve; }), held = new Promise<void>(resolve => { release = resolve; }), arrived = new Promise<void>(resolve => { arrive = resolve; });
+  const sent: string[] = [];
+  let routineRunningAtAnswer: boolean | undefined;
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    script: async ({ opened }) => {
+      if (!opened.includes("nightly reconciliation")) return { say: "The March export is in the ops folder." };
+      begun();
+      await held;
+      return { say: "Reconciliation finished." };
+    },
+    drive: async ({ registry, bus, frontId }) => {
+      const key = "feishu:oc_ops", conversation = conversationIdFor(key);
+      let receive!: (message: ChannelMessage) => Promise<string | undefined>;
+      const adapter: ChannelAdapter = {
+        name: "feishu", start: async handler => { receive = handler; }, stop() {},
+        send: async (_to, text) => { sent.push(text); routineRunningAtAnswer ??= bus.isActive(frontId, "main"); arrive(); return undefined; },
+      };
+      const manager = new ChannelManager({
+        mayDrive: () => true, log: () => {},
+        ask: async (_name, text, _identity, _chat, _progress, _thread, _task, _interim, _stream, origin) => {
+          bus.sendFromUser(frontId, text, { conversation, steerable: false, messageId: origin!.messageId });
+          await bus.runExclusive(frontId, { userDriven: true, conversation });
+          await conversationIdle(bus, frontId, conversation);
+          return replyForMessage(registry.readTranscript(frontId, conversation), origin!.messageId);
+        },
+      });
+      manager.register(adapter, true, "test"); manager.start();
+      await new Promise(resolve => setImmediate(resolve));
+      // The routine: a host-opened turn in the main conversation that does not end until the episode says so.
+      bus.sendFromUser(frontId, "Run the nightly reconciliation.", { steerable: false, synthetic: true, lane: "background" });
+      const routine = bus.runExclusive(frontId, { conversation: "main" });
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await started;
+        void receive({ identity: "feishu:user", chatKey: key, privateChat: true, senderLabel: "user", text: "Where is the March export?", messageId: "question1" });
+        await Promise.race([arrived, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the answer was held back by the routine in the main conversation")), 5_000); })]);
+        await manager.idle();
+      } finally {
+        clearTimeout(timer); release();
+        await routine; await bus.idle(); manager.stop();
+      }
+    },
+  });
+  try {
+    assert.deepEqual(sent, ["The March export is in the ops folder."]);
+    assert.equal(routineRunningAtAnswer, true, "the routine was still mid-turn when the group was answered");
+    assert.deepEqual(result.score.said.map(row => row.text), ["The March export is in the ops folder.", "Reconciliation finished."]);
+  } finally { result.cleanup(); }
+});
+
+// ── 2026-12-03, INV-2646: a routine stopped running twice in one day and nobody was told ──
+//
+// A test installation, one agent, routines every few minutes. 04:00–07:50: the agent was paused at its daily spend
+// line and 32 windows were skipped with member_paused; one pause notice went to the admins and nothing else. From
+// 11:54: every window skipped with member_busy behind a card waiting in the routine's chat. Each skip was a line in the
+// run ledger and the log. The person learned by reading the ledger on the server; the agent, asked from inside its
+// box, could not find the reason at all. The mechanism had no backstop, and nobody knew what had happened.
+test("a routine behind a paused agent, then behind a waiting card, is one entry and one message each time, names the way out, clears itself and tells its next run (INV-2646)", async () => {
+  const { mock } = await import("node:test");
+  const { Scheduler, parseSchedule } = await import("./schedule.ts");
+  const { ExceptionLedger, noteRoutineStall } = await import("./exceptions.ts");
+  const { routineBlocked } = await import("./routine-start.ts");
+  const { explainStall } = await import("./routine-stall.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const dir = tempDir("agentbox-stall-");
+  let clock = Date.parse("2026-12-03T03:50:00Z");
+  mock.timers.enable({ apis: ["Date"], now: clock });
+  const tasks = new TaskStore(null), ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+  const told: { zh: string; en: string }[] = [], routineTurns: string[] = [];
+  let planned = false;
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Ada", tools: ["SetTodos"] }], tasks, says: [],
+      script: context => {
+        // What this turn was started on: the newest thing said to the agent, whoever said it.
+        const last = context.messages.filter(message => message.role === "user").at(-1)?.content;
+        const heard = typeof last === "string" ? last : (last ?? []).flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n");
+        if (heard.includes("[scheduled]")) { routineTurns.push(heard); return { say: "Inbox checked: nothing new." }; }
+        if (heard.includes("Plan the offsite") && !planned) { planned = true; return { call: "SetTodos", input: { todos: [{ text: "Book the venue", status: "pending" }] } }; }
+        return { say: "Noted." };
+      },
+      drive: async ({ bus, registry, frontId, say }) => {
+        const every = parseSchedule("@every 10m");
+        assert.ok("schedule" in every);
+        const nameOf = (id: string) => registry.tryGet(id)?.profile.name ?? id;
+        let telling: Promise<void> = Promise.resolve();
+        const scheduler = new Scheduler({
+          due: async () => [{ slug: "inbox-watch", name: "Inbox watch", path: "/home/box/work/skills/inbox-watch/SKILL.md", schedule: every.schedule }],
+          run: async (agent, prompt) => { bus.sendFromUser(agent, prompt, { steerable: false, lane: "background", synthetic: true }); await bus.runExclusive(agent, { userDriven: true }); return { result: "done" }; },
+          defaultAgent: () => frontId,
+          // The conversation this episode's runs are in is the one its person writes in, so a request left waiting there is in the
+          // routine's way. On a host a routine's runs are in a conversation of its own (INV-2641) and the same rule is read there.
+          busy: (_skill, agent) => routineBlocked(bus, registry.resolve(agent).id, "main", nameOf(agent), id => tasks.get(id)?.title),
+          stalled: (stall, over) => noteRoutineStall(ledger, stall, nameOf, over),
+          path: null,
+        });
+        scheduler.stallExplain = stall => {
+          telling = explainStall({ toChat: async () => ({ delivered: false, why: "this routine reports to no chat" }), toPeople: async (_agent, text) => { told.push({ zh: text("zh"), en: text("en") }); return { delivered: true }; },
+            localeOf: () => "en", nameOf, log: () => {} }, stall);
+        };
+        const windows = async (n: number) => { for (let i = 0; i < n; i++) { clock += 600_000; mock.timers.setTime(clock); await scheduler.tick(); await bus.idle(); await telling; } return routineTurns.splice(0); };
+        const open = () => ledger.list().filter(entry => entry.resolvedAt === undefined);
+        const needsYou = () => attentionFor({ principalId: "", identities: [], all: true, tasks: tasks.list(), questions: [], nameOf, routinesStalled: open().flatMap(entry => (entry.skip !== undefined ? [{ ...entry, skip: entry.skip }] : [])) })
+          .mine.filter(item => item.stall !== undefined);
+
+        await say("Morning. Keep an eye on the inbox.");
+        assert.equal((await windows(1)).length, 1, "04:00: the routine runs");
+
+        // 04:10–07:50. The agent is paused at its spend line.
+        writePause(registry.dirFor(frontId), { by: "LumenBox (spend limit)", at: new Date().toISOString(), reason: "reached its daily spend line" });
+        assert.deepEqual(await windows(23), [], "nothing runs while it is paused");
+        assert.equal(open().length, 1, "23 skipped windows are one entry");
+        assert.deepEqual([open()[0]!.attempt, open()[0]!.skip?.since], [23, "2026-12-03T04:10:00.000Z"], "with how many and since when");
+        assert.equal(needsYou().length, 1, "and one thing under Needs you");
+        assert.match(needsYou()[0]!.detail, /Ada is paused by LumenBox \(spend limit\)\. Resume Ada and it runs at its next window\./, "which says who paused it and that resuming is the way out");
+        assert.equal(told.length, 1, "one message in four hours, not one per window");
+        assert.match(told[0]!.en, /Routine Inbox watch is not running: Ada is paused by LumenBox \(spend limit\)\. Every window since 2026-12-03 04:10Z has been skipped\. Resume Ada/);
+        assert.match(told[0]!.zh, /例行任务「Inbox watch」没有在运行：Ada 被暂停了（由 LumenBox \(spend limit\) 暂停）。.*恢复 Ada 后/);
+
+        // 08:00. Somebody resumes it: the entry clears itself and the run is told what it missed.
+        clearPause(registry.dirFor(frontId));
+        const [resumed] = await windows(1);
+        assert.match(resumed ?? "", /\[host\] Since this routine last ran, 23 windows of it were skipped, the first at 2026-12-03 04:10Z: 23 because you were paused by LumenBox \(spend limit\)\. Nothing ran in that time\./, "the agent is told in the host's words; it could not find this out from its box");
+        assert.deepEqual([open(), needsYou()], [[], []], "the entry closed by itself");
+        assert.match(ledger.list()[0]!.reason, /did not run for 3 h 50 min: 23 windows skipped since 2026-12-03 04:10Z \(Ada was paused by LumenBox \(spend limit\)\)\. It is running again\./);
+        assert.doesNotMatch((await windows(1))[0] ?? "", /skipped/, "and the run after that is told nothing");
+
+        // 11:54. A request in the routine's chat is left waiting on its plan: every window after is skipped behind it.
+        clock = Date.parse("2026-12-03T11:44:00Z");
+        mock.timers.setTime(clock);
+        await say("Plan the offsite and book the venue.");
+        const card = tasks.list().find(task => task.title.startsWith("Plan the offsite"))!;
+        assert.notEqual(card.status, "done", "the request is still open");
+        assert.deepEqual(await windows(9), []);
+        assert.equal(open().length, 1, "again one entry");
+        assert.deepEqual([open()[0]!.attempt, open()[0]!.skip?.code, open()[0]!.skip?.card?.id], [9, "member_busy", card.id]);
+        assert.match(needsYou()[0]!.detail, new RegExp(`Ada is waiting on ${card.id} "Plan the offsite and book the venue\\." in the routine's chat\\. Answer it or stop it`), "it names the card that is in the way and what ends it");
+        assert.equal(told.length, 2, "and one more message, for the new stall");
+        assert.match(told[1]!.en, new RegExp(`Ada is waiting on ${card.id} "Plan the offsite and book the venue\\."`));
+        assert.match(told[1]!.zh, new RegExp(`Ada 在这个任务的对话里还在等 ${card.id} "Plan the offsite and book the venue\\."。.*回答它或者停止它`));
+
+        // Stopped there, as the entry says: the next window runs. Stopping the card is what lets go of the chat (INV-2676):
+        // a card set to dropped used to keep it held, and "Run now" stayed refused behind work that was over.
+        assert.equal(bus.workAttention?.get(frontId, "main")?.status, "waiting", "the card holds the routine's chat");
+        assert.equal(tasks.update(card.id, { status: "dropped", note: "stopped by the person" }, card.requester)?.task.status, "dropped");
+        assert.notEqual(bus.workAttention?.get(frontId, "main")?.status, "waiting", "stopped, it holds the chat no longer");
+        const [after] = await windows(1);
+        assert.match(after ?? "", new RegExp(`9 windows of it were skipped, the first at 2026-12-03 11:54Z: 9 because this chat was waiting on an earlier request \\(${card.id} "Plan the offsite and book the venue\\."\\)`));
+        assert.deepEqual([open(), needsYou(), told.length], [[], [], 2]);
+      },
+    });
+    assert.deepEqual(result.score.refusals, []);
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── 2026-12-03, INV-2652: "周五我再看一下这个 PR", and nothing that would ever start that turn ──
+//
+// A member could promise a later turn — on a date, when a build finishes, when somebody replies — and
+// end its turn with no reminder, no routine, no dated task and no running job behind the sentence. The
+// reminder tool existed and the prompt steered away from it; the guard read "I'll check" and not "on
+// Friday"; a task's date told a person and never the member. On the real stack, with the ledger on a
+// file, the clock moved by hand and the effects that deliver what is due.
+test("a promise of a later turn with no wake source is pointed out once inside the turn; set a reminder and the turn ends quietly and the member is woken on the day; a held promise is never flagged; one repeated unheld goes out once and is on record (INV-2652)", async () => {
+  const { mock } = await import("node:test");
+  const { Effects } = await import("./effects.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { PolicyGate } = await import("./policy.ts");
+  const { pendingReminders } = await import("./reminders.ts");
+  const { listenerPrompt } = await import("./routine-prompt.ts");
+  const dir = tempDir("agentbox-wake-promise-"), start = Date.now();
+  mock.timers.enable({ apis: ["Date"], now: start });
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
+  /** Each model call: the newest message it was shown. */
+  const seen: string[] = [], unheld: string[] = [];
+  const steps: ({ say: string } | { call: string; input: Record<string, unknown> })[] = [];
+  const remind = (message: string, due: string) => ({ call: "UseMcpTool", input: { tool: "Reminder", arguments: { action: "set", message, due } } });
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Nova" }], says: [], pendingWork,
+      unheldPromise: (_agent, _conversation, said) => { unheld.push(said); },
+      script: context => {
+        seen.push(JSON.stringify(context.messages.at(-1)).replaceAll("\\", ""));
+        return steps.shift() ?? { say: "Noted." };
+      },
+      drive: async ({ bus, registry, frontId, say }) => {
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const replies = () => (registry.readTranscript(frontId) as { role?: string; kind?: string; text?: string }[]).filter(entry => entry.role === "assistant" && entry.kind === undefined).map(entry => entry.text);
+
+        // The promise, with nothing behind it: the host says so in the same turn, naming the sentence and the tool.
+        steps.push({ say: "周五我再看一下这个 PR。" }, remind("再看一下 PR 412：CI 是否通过、评审是否有新意见。", "3d"), { say: "周五我再看一下这个 PR。" });
+        await say("PR 412 现在还在跑 CI，先放一放吧。");
+        assert.equal(seen.length, 3, "the reply, the reminder, the reply again: one send-back and no more");
+        assert.match(seen[1]!, /\[harness\] 你说了“周五我再看一下这个 PR。”，但没有任何已登记的东西会在那时叫醒你/, "pointed out inside the turn, in the turn's language, naming what was said");
+        assert.match(seen[1]!, /UseMcpTool \(tool: "Reminder"/, "and the tool that would hold it, where this turn can reach it");
+        assert.match(seen[2]!, /Reminder pw-[0-9a-f-]+ set for /);
+        assert.deepEqual(replies(), ["周五我再看一下这个 PR。"], "the person reads the promise once: the first attempt is on record but is not a reply");
+        assert.equal(pendingReminders(pendingWork, frontId).length, 1);
+        assert.deepEqual(unheld, []);
+
+        // Friday: the reminder opens the turn the member said it would have.
+        mock.timers.setTime(start + 3 * 86_400_000 + 60_000);
+        steps.push({ say: "PR 412 的 CI 已通过，没有新的评审意见。" });
+        assert.equal(effects.deliverDue(), 1);
+        await bus.wake(frontId); await bus.idle();
+        assert.match(seen.at(-1)!, /Reminder you set: 再看一下 PR 412/, "woken with its own note");
+        assert.equal(pendingReminders(pendingWork, frontId).length, 0);
+
+        // Held before it is said: nothing is pointed out.
+        let before = seen.length;
+        steps.push(remind("Check whether the supplier answered about the March invoice.", "1d"), { say: "I'll look again tomorrow and tell you what they said." });
+        await say("Ask the supplier about the March invoice and tell me what they say.");
+        assert.equal(seen.length - before, 2, "the reminder, then the reply: no send-back");
+        assert.equal(seen.slice(before).some(text => text.includes("[harness]")), false);
+
+        // An earlier reminder about the same thing holds a later sentence about it; it does not hold one about something else.
+        before = seen.length;
+        steps.push({ say: "I'll check on the supplier and the March invoice again tomorrow." });
+        await say("Any word from the supplier?");
+        assert.equal(seen.length - before, 1, "the reminder set a turn ago is about this");
+        before = seen.length;
+        steps.push({ say: "I'll tell you when the nightly build finishes." }, { say: "The nightly build is still running; I am not watching it, so ask me again in the morning." });
+        await say("How is the nightly build?");
+        assert.equal(seen.length - before, 2);
+        assert.match(seen.at(-1)!, /\[harness\] You said "I'll tell you when the nightly build finishes\.", and nothing registered will wake you for it/, "a reminder about the supplier is not a watch on the build");
+        assert.match(replies().at(-1)!, /I am not watching it/, "taking the promise back is an answer too");
+        assert.deepEqual(unheld, []);
+
+        // Said again with nothing registered: it goes out, once, and is on record for a person. No loop.
+        before = seen.length;
+        steps.push({ say: "I'll tell you when the nightly build finishes." }, { say: "I'll tell you when the nightly build finishes." });
+        await say("Fine, but do tell me.");
+        assert.equal(seen.length - before, 2, "sent back once, never twice");
+        assert.equal(replies().at(-1), "I'll tell you when the nightly build finishes.");
+        assert.deepEqual(unheld, ["I'll tell you when the nightly build finishes."]);
+
+        // A turn no person opened — a listener's — is held to the same thing.
+        before = seen.length;
+        steps.push({ say: "Logged the outage report. I'll follow up with the on-call next week." }, remind("Follow up with the on-call about the outage report.", "1w"), { say: "Logged the outage report. I'll follow up with the on-call next week." });
+        bus.sendFromUser(frontId, listenerPrompt("outage-intake", "/home/box/skills/outage-intake/SKILL.md", { text: "db-3 was down for ten minutes", sender: "Lin", chatKey: "feishu:oc_ops" }), { steerable: false, lane: "background", synthetic: true }); // model-text: routine
+        await bus.wake(frontId); await bus.idle();
+        assert.equal(seen.length - before, 3);
+        assert.match(seen[before + 1]!, /\[harness\] You said "I'll follow up with the on-call next week\."/);
+        assert.equal(pendingReminders(pendingWork, frontId).some(reminder => /on-call/.test(reminder.text)), true);
+      },
+    });
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a task waiting on something outside must say when to look again; when its date comes the member it is assigned to is woken once — after it is resumed, if it was paused (INV-2652)", async () => {
+  const { mock } = await import("node:test");
+  const { Effects } = await import("./effects.ts");
+  const { PendingWork } = await import("./pending-work.ts");
+  const { PolicyGate } = await import("./policy.ts");
+  const { liveWorkOf, sweepTaskWakes, TaskWakeMarks } = await import("./task-wakes.ts");
+  const { clearPause, writePause } = await import("../agents/pause.ts");
+  const dir = tempDir("agentbox-wake-task-"), start = Date.now(), DAY = 86_400_000;
+  mock.timers.enable({ apis: ["Date"], now: start });
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl")), tasks = new TaskStore(null);
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });
+  const seen: string[] = [];
+  const steps: ({ say: string } | { call: string; input: Record<string, unknown> })[] = [];
+  let result: Awaited<ReturnType<typeof runEpisode>> | undefined;
+  try {
+    result = await runEpisode({
+      team: [{ name: "Nova" }], says: [], pendingWork, tasks,
+      script: context => {
+        seen.push(JSON.stringify(context.messages.at(-1)).replaceAll("\\", ""));
+        return steps.shift() ?? { say: "Noted." };
+      },
+      drive: async ({ bus, registry, frontId, say }) => {
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const marks = () => new TaskWakeMarks(join(dir, "task-wakes.json"));
+        /** One pass of the host's minute: dates that came are written down, what is due is delivered, the bus runs. */
+        const minute = async (paused = false) => {
+          const woke = sweepTaskWakes({ tasks: tasks.list(), ledger: pendingWork, marks: marks(), isAgent: id => registry.has(id), workOf: due => liveWorkOf(bus.workAttention, due, tasks) });
+          effects.deliverDue();
+          await bus.wake(frontId);
+          // A paused member's queue is never idle: what waits for it is exactly what is being held.
+          if (paused) await new Promise(resolve => setTimeout(resolve, 20)); else await bus.idle();
+          return woke;
+        };
+
+        steps.push({ call: "Tasks", input: { action: "create", title: "Renew the supplier contract", assignee: "Nova" } });
+        await say("Take on renewing the supplier contract.");
+        const task = tasks.list().find(candidate => candidate.title === "Renew the supplier contract")!;
+
+        // Waiting, with nobody due to look: refused, and the refusal says what to add.
+        steps.push({ call: "Tasks", input: { action: "update", id: task.id, waiting_on: "the supplier's legal team" } }, { call: "Tasks", input: { action: "update", id: task.id, waiting_on: "the supplier's legal team", due: new Date(start + 2 * DAY).toISOString() } }, { say: "Their legal team has the draft." });
+        await say("Where does it stand?");
+        const refusal = seen.find(text => text.includes("needs a time to look again"))!;
+        assert.match(refusal, /Not recorded: a task waiting on "the supplier's legal team" needs a time to look again.*Send the same update with `due`/);
+        assert.equal(tasks.get(task.id)!.waitingOn, "the supplier's legal team", "recorded once it named a date");
+        assert.equal(await minute(), 0, "nothing is due yet");
+
+        // The date comes while the member is paused: the note waits in its inbox and no turn runs.
+        writePause(registry.dirFor(frontId), { by: "Lin", at: new Date().toISOString(), reason: "maintenance" });
+        mock.timers.setTime(start + 2 * DAY + 60_000);
+        let before = seen.length;
+        assert.equal(await minute(true), 1);
+        assert.equal(seen.length, before, "paused: not woken");
+        assert.equal(await minute(true), 0, "and not written down a second time while it waits");
+        assert.equal(bus.pendingCount(frontId), 1, "one note waits for it");
+
+        // Resumed: woken once, told which task and what it was waiting on.
+        clearPause(registry.dirFor(frontId));
+        steps.push({ say: "Checked: legal has not answered." });
+        await bus.wake(frontId); await bus.idle();
+        assert.equal(seen.length, before + 1, "one turn, after the resume");
+        assert.match(seen.at(-1)!, new RegExp(`Task ${task.id} "Renew the supplier contract" is due now`));
+        assert.match(seen.at(-1)!, /It is waiting on the supplier's legal team: look at how that stands now/);
+        before = seen.length;
+        assert.equal(await minute(), 0, "a new process over the same files does not wake it again for the same date");
+        assert.equal(seen.length, before);
+      },
+    });
+  } finally {
+    mock.timers.reset();
+    result?.cleanup();
     rmSync(dir, { recursive: true, force: true });
   }
 });

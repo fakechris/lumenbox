@@ -4,8 +4,8 @@
      status: current
      covers: box
      audience: user
-     source-updated: 2026-11-06
-     updated: 2026-11-06
+     source-updated: 2026-12-04
+     updated: 2026-12-04
 -->
 # 沙盒
 
@@ -48,8 +48,15 @@ agentbox box status        # 容器状态、端口和健康情况
 agentbox box list          # 每个 box，以及哪些 agent 住在里面
 agentbox box attach <name> <url> --token-file <file>
 agentbox box down          # 停止它；在你重新启动前它一直保持停止
+agentbox box rebuild       # 在同一个镜像上建一个新容器；工作文件和登录都保留
 agentbox box shot out.webp # 保存一张桌面截图
 ```
+
+**重建沙盒**：当智能体弄坏了它的系统（`apt install` 装坏了、删掉了某个库），或者出现重启也修不好的毛病时使用。
+`agentbox box rebuild` 先说明保留什么、丢掉什么，以及它发现哪些东西会丢，然后停下；运行
+`agentbox box rebuild --yes` 才真正执行。它用沙盒当前运行的镜像建一个新容器，保留两个卷：工作目录
+（`/home/box/work`）和存放浏览器登录的 `/home/box/.config`。其余一切都回到镜像的样子。沙盒里还有后台任务在运行时，它会拒绝重建。
+应用里没有对应的按钮；只有出现新镜像时才会显示*应用更新*。
 
 ## 在哪里看结果
 
@@ -62,6 +69,8 @@ agentbox box shot out.webp # 保存一张桌面截图
 - 智能体的沙盒只选一次。要在另一个沙盒上工作，就在那里新建一个智能体。
 - 本地沙盒需要 Docker Desktop 或 OrbStack。第一次启动可能要 10 到 40 分钟。
 - 共享的沙盒就是共享的：每个能打开它的人都能看到它的屏幕、读到它的文件。不要在上面登录你自己的账号。
+- 智能体安装的东西默认落在工作目录里，重建后仍在：用 `uv` 建的 Python 虚拟环境、`npm install -g` 装的包，以及包缓存。
+  用 `apt` 或 `sudo` 装的东西在镜像层里，重建或更新后就没了。镜像自带 Python（配 `uv`）和 Node（配 `npm`），不带 Go 和 Rust。
 - 如果 LumenBox 之外的东西停掉了本地沙盒，LumenBox 会重新启动它。你用 `agentbox box down` 停掉的沙盒会一直保持停止。
 
 ## 接下来

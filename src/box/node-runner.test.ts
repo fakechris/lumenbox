@@ -8,18 +8,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { holdsInstallation } from "../host/installation.ts";
 import { cmdBoxConnect, connectRefusal } from "./connect-cli.ts";
 import { cmdNode, NODE_REVOKED_EXIT } from "./node-cli.ts";
 import { NodeRunner } from "./node-runner.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const shell = createRequire(import.meta.url)("../../electron/machine-use.cjs") as { personalInstallationExists(home: string): boolean };
 
 function scratch(t: { after(fn: () => void): void }): string {
-  const dir = mkdtempSync(join(tmpdir(), "inv1697-node-"));
+  const dir = tempDir("inv1697-node-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

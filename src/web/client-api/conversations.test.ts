@@ -11,14 +11,17 @@
 
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { problemsOf } from "./routes.ts";
 import { OPERATIONS, SCHEMAS, SCOPE_NAMES, type Operation, type Schema } from "./schema.ts";
 import { conversationIdOf } from "./conversations.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
 import { capture } from "./testing/contract-world.test.ts";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_PUBLIC_URL", "ANTHROPIC_API_KEY", "AGENTBOX_BASE_URL", "AGENTBOX_API_KEY", "AGENTBOX_PROVIDER", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUSTED_PROXIES", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN"] as const;
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
@@ -28,7 +31,7 @@ async function server(t: TestContext, options: { model?: string } = {}) {
   const { AgentRegistry } = await import("../../agents/registry.ts");
   const { AttachedBoxProvisioner } = await import("../../box/provisioner.ts");
   const { startWebServer } = await import("../server.ts");
-  const home = mkdtempSync(join(tmpdir(), "client-api-chat-"));
+  const home = tempDir("client-api-chat-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   // A model credential that is never used (the agents are paused): ready as far as a send is concerned. Or the scripted model.
@@ -399,14 +402,14 @@ test("with a model that answers, a repeated message makes one turn; the stream c
   const body = { clientMessageId: "turn-once-0001", text: "Make it blue." };
   const sends = await Promise.all([1, 2, 3].map(n => box.read<{ messageId: string }>("sendMessage", { token: dee, id: main, body, headers: { "idempotency-key": `turn-once-key-${n}` } })));
   assert.equal(new Set(sends.map(sent => sent.messageId)).size, 1, "three sends, one message");
-  assert.ok(await until(/event: turn\ndata: \{"kind":"turn","turn":\{"state":"ended"\}\}/), seen);
-  assert.match(seen, /event: text\ndata: \{"kind":"text","text":\{"delta":"Done\."\}\}/, "the words as they came");
+  assert.ok(await until(/event: turn\ndata: \{"kind":"turn","turn":\{"state":"ended","turnId":"[^"]+"\}\}/), seen);
+  assert.match(seen, /event: text\ndata: \{"kind":"text","text":\{"delta":"Done\.","turnId":"[^"]+"\}\}/, "the words as they came");
   const turns = model.requests.filter(request => request.tools > 0 && request.last.includes("Make it blue."));
   assert.equal(turns.length, 1, `one turn for the message: ${JSON.stringify(model.requests.map(request => request.last.slice(0, 60)))}`);
   // Kept: the person's words and the answer, each with a change record and a `message` event.
   assert.ok(await until(/event: message\n/), seen);
   // The contract package's examples of the live stream (scripts/contract-package.mjs --capture): the first event of each kind, as sent.
-  for (const [, kind, data] of seen.matchAll(/event: ([a-z]+)\ndata: (\{[^\n]*\})\n/g)) capture("event", `streamConversation.${kind}`, JSON.parse(data!));
+  for (const [, kind, data] of seen.matchAll(/event: ([a-z_]+)\ndata: (\{[^\n]*\})\n/g)) capture("event", `streamConversation.${kind}`, JSON.parse(data!));
   const after = await box.read<{ items: { type: string; id: string; conversationId?: string }[] }>("getChanges", { token: dee, query: `?since=${before}` });
   const kept = after.items.filter(item => item.type === "message");
   assert.ok(kept.length >= 2 && kept.every(item => item.conversationId === main), JSON.stringify(after.items));

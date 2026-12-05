@@ -7,10 +7,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cacheMetering, UsageLog, type UsageRecord } from "./usage.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const entry = (agentName = "Ada", round = 0): Omit<UsageRecord, "seq" | "at"> => ({
   agentId: `id-${agentName}`,
@@ -25,7 +28,7 @@ const entry = (agentName = "Ada", round = 0): Omit<UsageRecord, "seq" | "at"> =>
 });
 
 function logPath(): string {
-  return join(mkdtempSync(join(tmpdir(), "agentbox-usage-")), "usage.jsonl");
+  return join(tempDir("agentbox-usage-"), "usage.jsonl");
 }
 
 test("records are numbered from one and carry who spent it", () => {

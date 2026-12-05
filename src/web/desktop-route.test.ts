@@ -14,6 +14,10 @@ import { DisplayManager } from "../boxd/displays.ts";
 import { desktopUpstreamPath } from "./server.ts";
 import { desktopWaitingPage } from "./server-pages.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("someone who may only watch is joined to the view-only stack", () => {
   assert.equal(desktopUpstreamPath("/desktop/1/websockify", "", true), "/vnc/1/websockify");
   assert.equal(desktopUpstreamPath("/desktop/1/websockify", "", false), "/vnc-ro/1/websockify");
@@ -80,7 +84,7 @@ test("the stream a signed-in person gets is their roster role's; a gateway's wor
   const { BOXD_PROTOCOL } = await import("../protocol/index.ts");
   const { startWebServer } = await import("./server.ts");
 
-  const home = mkdtempSync(join(tmpdir(), "desktop-role-"));
+  const home = tempDir("desktop-role-");
   const keys = ["AGENTBOX_HOME", "AGENTBOX_TRUST_GATEWAY_IDENTITY", "AGENTBOX_UI_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_EXPOSURE"] as const;
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];

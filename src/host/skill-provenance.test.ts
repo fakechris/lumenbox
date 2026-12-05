@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SkillProvenance, skillSlugOf, skillsWrittenBy } from "./skill-provenance.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a path names its skill only when it is under the skills directory", () => {
   assert.equal(skillSlugOf("/home/box/work/skills/weekly-retro/SKILL.md"), "weekly-retro");
@@ -21,7 +24,7 @@ test("a shell command is attributed when it looks like a write into a skill", ()
 });
 
 test("the last writer is remembered across a restart, and the ledger tolerates a torn line", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-prov-"));
+  const root = tempDir("agentbox-prov-");
   try {
     const path = join(root, "skill-provenance.jsonl");
     const first = new SkillProvenance(path);

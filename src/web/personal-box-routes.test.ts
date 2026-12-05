@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BoxEntry } from "../box/boxes.ts";
 import { ADMINISTRATION_LEDGER, administrationLedger, type WriteAdminAct } from "../host/admin-ledger.ts";
@@ -17,8 +16,12 @@ import { Principals, type Principal } from "../host/principals.ts";
 import { apiError } from "./api-error.ts";
 import { boxRules, personalBoxRoute, planBoxDispositions } from "./personal-box-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("an Admin cannot take a member's box; the owner's yes hands it over; after they leave an Admin may; every act is written first", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-personal-box-routes-"));
+  const home = tempDir("agentbox-personal-box-routes-");
   try {
     const people: Principal[] = [
       { id: "admin", name: "Ada", role: "admin", identities: ["web:admin"] },

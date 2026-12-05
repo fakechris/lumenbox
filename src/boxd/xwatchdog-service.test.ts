@@ -1,13 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { XWatchdogService } from "./xwatchdog-service.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("XWatchdogService handles missing files gracefully in fallback", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "xwatchdog-test-"));
+  const dir = tempDir("xwatchdog-test-");
   try {
     const service = new XWatchdogService({
       execLogPath: join(dir, "nonexistent-exec.log"),
@@ -28,7 +31,7 @@ test("XWatchdogService handles missing files gracefully in fallback", async () =
 });
 
 test("XWatchdogService parses exec commands and window-focus, and carries no typed content", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "xwatchdog-test-"));
+  const dir = tempDir("xwatchdog-test-");
   try {
     const execPath = join(dir, "exec.log");
     const guiPath = join(dir, "gui.log");
@@ -135,7 +138,7 @@ test("XWatchdogService proxies to native Go daemon if running", async () => {
 });
 
 test("XWatchdogService classifies sources (user, agent, system) and detects supervisor probes", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "xwatchdog-source-test-"));
+  const dir = tempDir("xwatchdog-source-test-");
   try {
     const execPath = join(dir, "exec.log");
     const guiPath = join(dir, "gui.log");
@@ -239,7 +242,7 @@ test("XWatchdogService queries tail from daemon and fallback files", async () =>
   }
 
   // Fallback tail test
-  const dir = mkdtempSync(join(tmpdir(), "xwatchdog-tail-test-"));
+  const dir = tempDir("xwatchdog-tail-test-");
   try {
     const eventsPath = join(dir, "events.jsonl");
     const lines = [];

@@ -41,7 +41,7 @@ export interface DisplayTool {
   result?: string;
   isError?: boolean;
   /** For AskUser: the question and its answers, so the page can draw the card again on reload. */
-  question?: { question: string; options?: string[]; fallback?: string };
+  question?: { question: string; options?: string[]; fallback?: string; questionId?: string };
   /** For ShowUI: the card as A2UI messages, so the page can draw it again on reload (docs/79). */
   surface?: SurfaceDraw;
   /** For edit_file: what changed, as `-`/`+` lines, so the row reads as a diff rather than two paragraphs (INV-112). */
@@ -95,18 +95,17 @@ export function questionOf(input: unknown): { question: string; options?: string
   };
 }
 
-
-/** The entry's own time, when the transcript kept one. */
 /** When a teammate's messages reached the agent, so the work they started is timed from then (INV-1924). */
 function heardAt(raw: unknown): { at?: string } {
   const at = stamp(raw).at;
   return at ? { at } : {};
 }
 
-function stamp(raw: unknown): { at?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
-  const entry = raw as { at?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
+function stamp(raw: unknown): { at?: string; messageAt?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
+  const entry = raw as { at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
   return { ...(Array.isArray(entry.causedBy) ? { causedBy: entry.causedBy.filter((id): id is string => typeof id === "string") } : {}),
     ...(typeof entry.at === "string" && entry.at ? { at: entry.at } : {}),
+    ...(entry.messageAt !== undefined ? { messageAt: typeof entry.messageAt === "string" ? entry.messageAt : "" } : {}),
     ...(typeof entry.turnId === "string" ? { turnId: entry.turnId } : {}),
     ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}),
     ...(typeof entry.textThrough === "number" ? { textThrough: entry.textThrough } : {}) };
@@ -163,6 +162,10 @@ export type DisplayEntry = (
 ) & {
   /** Part of a turn that no person's request opened: an audit the host dispatched, and what followed from it. */
   background?: true;
+  /** The host time this message was received or said; distinct from the transcript time used by the work fold. */
+  messageAt?: string;
+  /** The message a press on "Needs you" landed on (request-thread.ts `anchorAt`, INV-2739): the page scrolls to it and marks it. */
+  anchored?: true;
 };
 
 /** Who answered a consent, as a reader is told: a name (or "you") and the door it came through; the host has neither. */
@@ -229,6 +232,8 @@ function resultText(block: Record<string, unknown>): string {
 }
 
 /** How the host's audit request opens, stamped or not (audit.ts buildAuditPrompt). */
+/** The row where the host gave a long conversation a new stretch (INV-2642): one line that opens to the handoff it wrote. */
+const ROLLOVER_LABEL = "continued from a handoff the host wrote";
 const AUDIT_DISPATCH = /^(\[from the host \(host:audit\)[^\]]*\]\s*)?Audit task t\d+:|^\[from the host \(host:audit\)/;
 
 export function toDisplayEntries(
@@ -241,11 +246,21 @@ export function toDisplayEntries(
   /** What the host knew about a message when the agent started on it (heard-record.ts): where it has a row, it decides. */
   heardOf: (messageId: string) => HeardRow | undefined = () => undefined,
   /** What the host recorded the agent saying in a turn (heard-record.ts): where it has rows, they decide what is a bubble. */
-  saidOf: (turnId: string) => readonly SaidRow[] = () => []
+  saidOf: (turnId: string) => readonly SaidRow[] = () => [],
+  questionIdOf: (turnId: string, toolUseId: string) => string | undefined = () => undefined
 ): DisplayEntry[] {
   const saidHere = (turnId: unknown, kind: SaidRow["kind"], text: string): boolean | undefined => {
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
     return rows.length === 0 ? undefined : rows.some(row => row.kind === kind && (row.text.trim() === text.trim() || row.text.includes(text.trim())));
+  };
+  const saidAtIndex = new Map<string, number>();
+  const saidMessageAt = (turnId: unknown, kind: SaidRow["kind"], text: string): { messageAt?: string } => {
+    if (typeof turnId !== "string") return {};
+    const rows = saidOf(turnId), key = turnId + "\0" + kind, from = saidAtIndex.get(key) ?? 0;
+    const index = rows.findIndex((said, index) => index >= from && said.kind === kind && (said.text.trim() === text.trim() || said.text.includes(text.trim())));
+    if (index < 0) return {};
+    saidAtIndex.set(key, index + 1);
+    return { messageAt: rows[index]!.at };
   };
   const display: DisplayEntry[] = [];
   const knownNames = roster.map(entry => entry.name);
@@ -294,23 +309,32 @@ export function toDisplayEntries(
       if (text && told) owedOpening = false;
       if (text) {
         const decisions = told ? askCheckpoints(text) : [];
-        push({ kind: "text", role: "assistant", text, ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
+        push({
+          kind: "text", role: "assistant", text,
+          ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }),
+          ...(decisions.length > 0 ? { decisions } : {}),
+          ...(told ? saidMessageAt(entry.turnId, "opening", text) : {}), ...stamp(raw),
+        });
       }
 
-      const tools: DisplayTool[] = calls.map(block => ({
-        ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
-        name: String(block.name ?? "tool"), phrase: activityPhrases(String(block.name ?? "tool"), block.input),
-        detail: toolDetail(String(block.name ?? ""), block.input, roster),
-        ...delegateOf(String(block.name ?? ""), block.input, roster),
-        ...(block.name === "AskUser" && questionOf(block.input) !== undefined
-          ? { question: questionOf(block.input)! }
-          : {}),
-        ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
-          ? { surface: surfaceDrawOf(block.input)! }
-          : {}),
-        ...(editDiffOf(String(block.name ?? ""), block.input) !== undefined ? { diff: editDiffOf(String(block.name ?? ""), block.input)! } : {}),
-        ...(verdictOf(String(block.id ?? "")) !== undefined ? { gate: verdictOf(String(block.id ?? ""))! } : {}),
-      }));
+      const tools: DisplayTool[] = calls.map(block => {
+        const question = block.name === "AskUser" ? questionOf(block.input) : undefined;
+        const questionId = typeof entry.turnId === "string" && typeof block.id === "string" ? questionIdOf(entry.turnId, block.id) : undefined;
+        return {
+          ...(typeof entry.turnId === "string" && typeof block.id === "string" ? { turnId: entry.turnId, toolUseId: block.id, ...(typeof entry.executionId === "string" ? { executionId: entry.executionId } : {}), ...(typeof entry.attempt === "number" ? { attempt: entry.attempt } : {}) } : {}),
+          name: String(block.name ?? "tool"), phrase: activityPhrases(String(block.name ?? "tool"), block.input),
+          detail: toolDetail(String(block.name ?? ""), block.input, roster),
+          ...delegateOf(String(block.name ?? ""), block.input, roster),
+          ...(question !== undefined
+            ? { question: { ...question, ...(questionId !== undefined ? { questionId } : {}) } }
+            : {}),
+          ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
+            ? { surface: surfaceDrawOf(block.input)! }
+            : {}),
+          ...(editDiffOf(String(block.name ?? ""), block.input) !== undefined ? { diff: editDiffOf(String(block.name ?? ""), block.input)! } : {}),
+          ...(verdictOf(String(block.id ?? "")) !== undefined ? { gate: verdictOf(String(block.id ?? ""))! } : {}),
+        };
+      });
       if (tools.length > 0) {
         const entryWithTools = { kind: "tools" as const, tools, ...heardAt(raw) };
         push(entryWithTools);
@@ -342,7 +366,11 @@ export function toDisplayEntries(
         const files = row !== undefined ? row.files ?? [] : named;
         toldSoFar.set(turn, nth + 1);
         const toldText = row?.text ?? String(input.text ?? ""), toldDecisions = askCheckpoints(toldText);
-        push({ kind: "text", role: "assistant", text: toldText, told: true, ...(files.length > 0 ? { files } : {}), ...(toldDecisions.length > 0 ? { decisions: toldDecisions } : {}), ...stamp(raw) });
+        push({
+          kind: "text", role: "assistant", text: toldText, told: true,
+          ...(files.length > 0 ? { files } : {}), ...(toldDecisions.length > 0 ? { decisions: toldDecisions } : {}),
+          ...stamp(raw), ...(row !== undefined ? { messageAt: row.at } : {}),
+        });
       }
       awaiting = undefined;
       continue;
@@ -354,8 +382,13 @@ export function toDisplayEntries(
     // A handoff that opened this context (INV-1190): host context, not the person speaking.
     // Folded like any other harness cue, so the page shows a quiet row that opens to the note.
     if (entry.kind === "summary" && typeof entry.handoff === "object" && entry.handoff !== null) {
-      const lost = (entry.handoff as { lost?: unknown }).lost === true;
-      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : "carried over from the previous context", text, ...stamp(raw) });
+      const lost = (entry.handoff as { lost?: unknown }).lost === true, stretch = (entry.handoff as { rollover?: unknown }).rollover === true;
+      push({ kind: "trigger", label: lost ? "handoff lost in the switch" : stretch ? ROLLOVER_LABEL : "carried over from the previous context", ...(stretch ? { provenance: "host" as const } : {}), text, ...stamp(raw) });
+      continue;
+    }
+    // The same handoff, as the conversation's own record holds it when the turn's window is kept elsewhere (INV-2642).
+    if (entry.rollover === true && entry.host === true) {
+      push({ kind: "trigger", label: ROLLOVER_LABEL, provenance: "host", text, ...stamp(raw) });
       continue;
     }
 
@@ -382,17 +415,21 @@ export function toDisplayEntries(
       if (by("person")) {
         owedOpening = true; background = false; asked.clear();
         const door = /^(feishu|dingtalk|telegram)/.exec(heard[0]!.conversation)?.[1] as "feishu" | "dingtalk" | "telegram" | undefined;
-        push({ kind: "text", role: "user", text, ...(door !== undefined ? { source: door } : {}), ...stamp(raw) });
+        const receivedAt = heard.find(row => row.speaker.by === "person")?.at;
+        push({ kind: "text", role: "user", text, ...(door !== undefined ? { source: door } : {}), ...stamp(raw), ...(receivedAt !== undefined ? { messageAt: receivedAt } : {}) });
       } else if (by("teammate")) {
         background = !heard.some(row => row.asked);
         const messages = parseWakePrompt(text, knownNames) ?? heard.flatMap(row => row.speaker.by === "teammate" ? [{ from: row.speaker.from, priority: false, text }] : []);
         push({ kind: "peer", messages, ...heardAt(raw) });
       } else {
         // The harness's own cue for a first turn or a template setup is no brief anybody wrote (INV-2061): a quiet row,
-        // and what the agent says after it is said to the person, as it was asked to.
-        if (by("routine") && entryChannel(raw as HistoryEntry) === "cue") {
+        // and what the agent says after it is said to the person, as it was asked to. So is a note the host wrote for the
+        // person who set it off — a resume, a goal's continuation (INV-2677): the record says for whom it was queued, and
+        // whose words they are is the channel table's to say (model-text.ts), as it is for an entry with no record.
+        const reads = by("routine") ? entryChannel(raw as HistoryEntry) : undefined;
+        if (reads === "cue" || reads === "host") {
           owedOpening = true; background = false;
-          push({ kind: "trigger", label: triggerOf(text, false) ?? "first run", provenance: "host", text, ...stamp(raw) });
+          push({ kind: "trigger", label: reads === "host" ? "System context" : triggerOf(text, false) ?? "first run", provenance: "host", text, ...stamp(raw) });
           continue;
         }
         // A routine a person set opens a request; the host's own notes belong to one only when it stood behind them.
@@ -430,7 +467,7 @@ export function toDisplayEntries(
     // Where the host recorded what was said in this turn, text it did not record as a reply was not said to anyone.
     const reply = saidHere(entry.turnId, "reply", text);
     const decisions = reply === false ? [] : askCheckpoints(text);
-    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...stamp(raw) });
+    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...(reply === true ? saidMessageAt(entry.turnId, "reply", text) : {}), ...stamp(raw) });
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).

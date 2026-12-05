@@ -11,13 +11,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { BrowserEndpointRegistry, EndpointConflictError, EndpointPersistenceError, envEndpoints } from "./browser-endpoints.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function freshDir(): string {
-  return mkdtempSync(join(tmpdir(), "agentbox-endpoints-"));
+  return tempDir("agentbox-endpoints-");
 }
 
 function registry(dir: string, env: NodeJS.ProcessEnv = {}): BrowserEndpointRegistry {

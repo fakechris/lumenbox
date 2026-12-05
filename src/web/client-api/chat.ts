@@ -140,13 +140,14 @@ const PING_MS = 20_000;
 
 /** A live event as the stream sends it: `kind`, and its payload in the field of that name. */
 function frameOf(call: Call, event: LiveEvent, phrases: Map<string, string>): Record<string, unknown> {
-  if (event.kind === "text") return { kind: "text", text: { delta: event.delta } };
-  if (event.kind === "turn") return { kind: "turn", turn: { state: event.state } };
+  if (event.kind === "text") return { kind: "text", text: { delta: event.delta, ...(event.turnId ? { turnId: event.turnId } : {}) } };
+  if (event.kind === "turn") return { kind: "turn", turn: { state: event.state, ...(event.turnId ? { turnId: event.turnId } : {}) } };
+  if (event.kind === "turn_snapshot") return { kind: "turn_snapshot", turnSnapshot: event.activeTurnId ? { activeTurnId: event.activeTurnId } : {} };
   if (event.kind === "sent") return { kind: "sent", sent: { id: event.id } };
   // What a step is, in words that show the program and never the command; its end says the same words its start did.
   const phrase = (event.id !== undefined ? phrases.get(event.id) : undefined) ?? activityPhrases(event.tool, event.input)[call.locale];
   if (event.id !== undefined) { if (event.state === "started") phrases.set(event.id, phrase); else phrases.delete(event.id); }
-  return { kind: "step", step: { phrase, state: event.state, ...(event.state === "ended" ? { ok: event.ok !== false } : {}) } };
+  return { kind: "step", step: { phrase, state: event.state, ...(event.turnId ? { turnId: event.turnId } : {}), ...(event.state === "ended" ? { ok: event.ok !== false } : {}) } };
 }
 
 export function streamConversation(call: Call) {
@@ -159,10 +160,15 @@ export function streamConversation(call: Call) {
     const mayRead = (): boolean => call.stillValid() && sightOf(call).agent(found.agent.id);
     const phrases = new Map<string, string>();
     write(": connected\n\n");
-    const unwatch = call.deps.chat.watch(found.agent.id, found.conversation, event => {
+    const activeTurnId = call.deps.chat.activeTurnId(found.agent.id, found.conversation);
+    const buffered: LiveEvent[] = [];
+    let snapshotSent = false;
+    const publish = (event: LiveEvent) => {
+      if (!snapshotSent) { buffered.push(event); return; }
       if (event.kind === "turn" && event.state === "started" && !mayRead()) { end(res); return; }
       send(frameOf(call, event, phrases));
-    });
+    };
+    const unwatch = call.deps.chat.watch(found.agent.id, found.conversation, publish);
     // A message kept: what `/messages?after=` then reads.
     const unlisten = call.deps.world.changes.onAppend(line => {
       if (line.type === "message" && line.conversationId === found.id) send({ kind: "message", message: { id: line.id } });
@@ -178,6 +184,9 @@ export function streamConversation(call: Call) {
       unwatch(); unlisten(); closed(); untrack(); clearInterval(ping);
       if (!target.writableEnded) target.end();
     }
+    send(frameOf(call, { kind: "turn_snapshot", ...(activeTurnId ? { activeTurnId } : {}) }, phrases));
+    snapshotSent = true;
+    for (const event of buffered) publish(event);
     res.on("close", () => end(res));
     res.on("error", () => end(res));
   });

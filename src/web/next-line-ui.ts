@@ -72,7 +72,7 @@ function nowOnRow(row) {
 function reasonOf(row) {
   // What the agent itself asks of the person comes before any sentence from the table (INV-1923).
   if (row.ask && !putOff(row)) return row.ask.title;
-  var owed = next.mine.filter(function (item) { return item.ref === row.id; })[0];
+  var owed = next.mine.concat(next.unread || []).filter(function (item) { return item.ref === row.id; })[0];
   if (owed && owedText(owed)) return owedText(owed);
   var said = nowOnRow(row);
   if (said) return said;

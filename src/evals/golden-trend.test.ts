@@ -1,11 +1,14 @@
 /** Golden runs are kept and read back as a trend; one red row is not a regression (INV-821). */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type GoldenRecord, type GoldenRow, goldenFixtureVersion, readGoldenRecords, renderGoldenTrend, writeGoldenRecord } from "./golden-trend.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const row = (id: string, status: GoldenRow["status"]): GoldenRow => ({ id, status, detail: status, ms: 1200 });
 const run = (at: string, statuses: Record<string, GoldenRow["status"]>, more: Partial<GoldenRecord> = {}): Omit<GoldenRecord, "format"> => ({
@@ -14,7 +17,7 @@ const run = (at: string, statuses: Record<string, GoldenRow["status"]>, more: Pa
 const many = (passes: number, total: number): Record<string, GoldenRow["status"]> => Object.fromEntries(Array.from({ length: total }, (_, i) => [`t${String(i).padStart(2, "0")}`, i < passes ? "pass" : "fail"]));
 
 test("a run is written whole beside the scorecards and read back oldest first; a run that attempted nothing leaves no record", () => {
-  const dir = mkdtempSync(join(tmpdir(), "inv1772-golden-"));
+  const dir = tempDir("inv1772-golden-");
   try {
     const second = writeGoldenRecord(join(dir, "scorecards"), run("2026-11-19T02:00:00.000Z", { todo: "pass", shell: "fail", browse: "skipped" }))!;
     writeGoldenRecord(join(dir, "scorecards"), run("2026-11-18T02:00:00.000Z", { todo: "pass", shell: "error" }));

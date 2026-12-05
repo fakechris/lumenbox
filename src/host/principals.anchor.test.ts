@@ -6,13 +6,16 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Principals, emailAnchor } from "./principals.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fresh(): { p: Principals; cleanup: () => void; path: string } {
-  const dir = mkdtempSync(join(tmpdir(), "principals-anchor-"));
+  const dir = tempDir("principals-anchor-");
   const path = join(dir, "principals.json");
   return { p: new Principals(path), cleanup: () => rmSync(dir, { recursive: true, force: true }), path };
 }

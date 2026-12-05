@@ -5,10 +5,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { FOLLOW_UP_ITEMS_PER_MESSAGE, FOLLOW_UP_MESSAGES_PER_DAY, FOLLOW_UP_WINDOW_MS, FollowUpBudget } from "./follow-up-budget.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 const ask = (i: number) => ({ kind: "ask" as const, text: `t${i} is overdue — close / downgrade / continue?`, ref: `t${i}` });
@@ -46,7 +49,7 @@ test("two asks a day, and the third waits; an act goes out anyway and carries an
 });
 
 test("one room's budget is not another's, and the day's spending survives a restart", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-followups-"));
+  const dir = tempDir("agentbox-followups-");
   try {
     const path = join(dir, "follow-ups.jsonl");
     const budget = new FollowUpBudget(path);

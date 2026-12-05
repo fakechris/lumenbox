@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { adminRouteOf, handleAdmin } from "./admin.ts";
 import type { BoxHandle } from "./allocator.ts";
@@ -15,8 +14,12 @@ import { Collector } from "./collector.ts";
 import type { Session } from "./gateway.ts";
 import { SqliteControlStore } from "./store.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-control-mb-"));
+  const dir = tempDir("agentbox-control-mb-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const tenant = store.upsertTenant({ name: "acme" });
   const alice = store.upsertUser({ username: "alice" });

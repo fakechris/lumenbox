@@ -7,8 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createRequire } from "node:module";
@@ -22,12 +21,16 @@ import { directorySource } from "./host/directory.ts";
 import { enrolStandingActivations } from "./host/enrolment.ts";
 import { Principals } from "./host/principals.ts";
 
+import { tempDir, useTempDirCleanup } from "./testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const CURRENT = HOME_MIGRATIONS.length;
 const FIXTURE = fileURLToPath(new URL("./fixtures/home-0.4.9", import.meta.url));
 const at = () => new Date("2027-01-02T03:04:05.000Z");
 
 function scratch(t: { after(fn: () => void): void }): string {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-home-format-"));
+  const dir = tempDir("agentbox-home-format-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

@@ -17,7 +17,7 @@ import type { FollowUpBudget } from "./follow-up-budget.ts";
 
 /** Share of the compaction trigger at which a chat is worth a look. */
 export const STEWARD_CHECK_SHARE = 0.7;
-/** Two summaries deep, a fresh start beats a third paraphrase. */
+/** A summary of a summary: a fresh start beats a third paraphrase. Past the bound the host starts one itself (conversation-rollover.ts). */
 export const STEWARD_SUMMARY_GENERATIONS = 2;
 /** At most one look per conversation in this long. */
 export const STEWARD_COOLDOWN_MS = 30 * 60_000;
@@ -161,7 +161,9 @@ export class ContextSteward {
     const snapshot = snapshotOf(registry, input.agentId, input.conversation);
     const transcript = registry.readTranscript(input.agentId, input.conversation) as HistoryEntry[];
     const active = activeWindow(transcript);
-    const generations = active.filter(entry => "kind" in entry && entry.kind === "summary").length;
+    // How often what is in front of the model has been rewritten. The window only ever holds one
+    // summary, so counting summaries in it never reached two: the count is the one the summary records.
+    const generations = Math.max(0, ...active.map(entry => ("kind" in entry && entry.kind === "summary" ? entry.replaced?.generation ?? 1 : 0)));
     if (estimateTokens(active) < this.deps.triggerTokens(input.agentId) * STEWARD_CHECK_SHARE && generations < STEWARD_SUMMARY_GENERATIONS) return "below-line";
     if (readHandoffDraft(registry, input.agentId, input.conversation)?.status === "valid") return "unchanged";
     const epoch = snapshot.epoch;

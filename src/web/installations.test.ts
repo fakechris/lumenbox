@@ -2,12 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INSTALLATIONS_JS } from "./installations-ui.ts";
 import { localizeScript } from "./page-locale.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 type Counts = { reachable: true; unread: number; needsYou: number } | { reachable: false };
 type Entry = { id: string; kind: string; name?: string; role: string; selected: boolean; unread?: number; needsYou?: number; unknown?: boolean };
@@ -124,7 +127,7 @@ test("with no organisation the first level is not drawn: a column of one says no
 
 /** One `agentbox web` in its own process and its own AGENTBOX_HOME. */
 async function startInstallation(t: { after(fn: () => void): void }, label: string, args: string[]): Promise<{ base: string; child: ChildProcess }> {
-  const root = mkdtempSync(join(tmpdir(), `inst-${label}-`));
+  const root = tempDir(`inst-${label}-`);
   const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
   const child = spawn(process.execPath, ["--experimental-transform-types", cli, "web", "--port", "0", "--no-box", ...args], {
     env: { ...process.env, HOME: root, AGENTBOX_HOME: join(root, ".agentbox"), AGENTBOX_SCHEDULER: "0", NO_COLOR: "1" },

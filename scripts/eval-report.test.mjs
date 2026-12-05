@@ -2,11 +2,12 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { freezeRef } from "../src/evals/frozen.ts";
 import { main } from "./eval-report.mjs";
 import { SCENARIOS } from "./scenario-live.mjs";
 
@@ -112,9 +113,38 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     assert.match(same.text, /gate: NOT RED \(stand-in; not a measurement\)/);
     assert.match(same.text, /The two versions send the same prompt and the same tools/);
 
+    const versionHarness = mkdtempSync(join(dir, "version-harness-"));
+    symlinkSync(join(root, "src"), join(versionHarness, "src"), "dir");
+    symlinkSync(join(root, "evals"), join(versionHarness, "evals"), "dir");
+    symlinkSync(join(root, "node_modules"), join(versionHarness, "node_modules"), "dir");
+    const versionLock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
+    const originalVersion = versionLock.version;
+    const syntheticVersion = `${originalVersion}-root-version-only-test`;
+    assert.notEqual(syntheticVersion, originalVersion);
+    versionLock.version = syntheticVersion;
+    versionLock.packages[""].version = syntheticVersion;
+    writeFileSync(join(versionHarness, "package-lock.json"), `${JSON.stringify(versionLock, null, 2)}\n`);
+    const versionOnly = await freezeRef({ repo, harness: versionHarness, ref: "HEAD" });
+    try { assert.equal(versionOnly.ref, "HEAD", "a root-package-version-only lock change is accepted"); }
+    finally { versionOnly.release(); }
+
     await assert.rejects(collect([...common, "--report", join(root, "docs/evals/COMPARE-2099-01-01-aaaaaaa-bbbbbbb.md")]), /may not be written into docs\/evals/);
     await assert.rejects(collect(["--compare", "HEAD", "no-such-ref", "--repo", repo, "--fake"]), /no-such-ref names no commit/);
     await assert.rejects(collect(["--compare", "HEAD", "--fake"]), /--compare needs two refs/);
+
+    const lockPath = join(repo, "package-lock.json");
+    const lock = JSON.parse(readFileSync(lockPath, "utf8"));
+    const dependency = Object.keys(lock.packages).find(name => name !== "" && lock.packages[name].version !== undefined);
+    assert.ok(dependency, "the lock file has a dependency pin to protect");
+    lock.packages[dependency].version = "0.0.0-test";
+    writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+    git("add", "package-lock.json");
+    git("commit", "--quiet", "-m", "change a dependency pin");
+    await assert.rejects(
+      collect(["--compare", "HEAD~1", "HEAD", "--repo", repo, "--fake", "--only", "skill.", "--k", "2"]),
+      /pins other packages than this checkout/
+    );
+
     assert.deepEqual(readdirSync(scratch), [], "every frozen tree and scratch home was removed");
     assert.ok(existsSync(join(root, "node_modules/@anthropic-ai/sdk")), "and removing one left this checkout's packages where they are");
   } finally {

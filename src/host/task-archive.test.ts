@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { TaskStore, type Task } from "./tasks.ts";
 import { archivable, archiveEnded, restoreArchived } from "./task-archive.ts";
 import { taskArchiveRoute } from "../web/task-archive-routes.ts";
 import type { CurrentWork } from "../agents/work-attention.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const audience = (task: Task) => (task.requester === "agent-a" ? "internal" : "user");
 
@@ -20,7 +23,7 @@ function board(home: string) {
 }
 
 test("ended internal records leave the board for the month's archive; a person's, a live one and what a live one waits on stay", () => {
-  const home = mkdtempSync(join(tmpdir(), "task-archive-"));
+  const home = tempDir("task-archive-");
   try {
     const { store, probe, needed, running, asked } = board(home), now = new Date("2026-11-12T00:00:00Z");
     assert.deepEqual([archivable(store.list(), audience).take.map(task => task.id), archivable(store.list(), audience).live], [[probe.id], 1]);
@@ -35,7 +38,7 @@ test("ended internal records leave the board for the month's archive; a person's
 });
 
 test("archived records come back as they were, and one already on the board is not overwritten", () => {
-  const home = mkdtempSync(join(tmpdir(), "task-archive-"));
+  const home = tempDir("task-archive-");
   try {
     const { store, probe } = board(home), now = new Date("2026-11-12T00:00:00Z");
     const before = store.get(probe.id)!;
@@ -48,7 +51,7 @@ test("archived records come back as they were, and one already on the board is n
 });
 
 test("from the page: anybody counts, only an admin moves records, and the file is named, not located", async () => {
-  const home = mkdtempSync(join(tmpdir(), "task-archive-"));
+  const home = tempDir("task-archive-");
   try {
     const { store } = board(home);
     let admin = false, body: Record<string, unknown> = { action: "archive" };
@@ -69,7 +72,7 @@ test("from the page: anybody counts, only an admin moves records, and the file i
 });
 
 test("a chat request that was answered leaves the ledger for the archive once it has been closed a month; it used to stay for good", () => {
-  const home = mkdtempSync(join(tmpdir(), "task-archive-"));
+  const home = tempDir("task-archive-");
   try {
     const store = new TaskStore(join(home, "tasks.jsonl"));
     const root = (id: string, status: CurrentWork["status"]) => ({ state: { id, owner: "agent-b", conversation: "main", generation: 1, epoch: 0, messages: [id], peers: [], awaiting: [], status } as unknown as CurrentWork, automatic: true as const });

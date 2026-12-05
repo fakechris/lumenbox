@@ -2,15 +2,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decidePart, definePart, hashOf, parseOverride, partIn, partText, partView, strayOverrides } from "./prompt-parts.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 definePart({ key: "conduct", title: "How a turn works", about: "test", titleZh: "一个回合怎么进行", aboutZh: "测试", text: "Reply first.\nWork out loud." });
 
 function temp(): { dir: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-prompt-parts-"));
+  const dir = tempDir("agentbox-prompt-parts-");
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

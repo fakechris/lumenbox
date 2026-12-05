@@ -1,0 +1,178 @@
+/**
+ * The starter skill for writing a skill or a routine (INV-755), and the routine guide it carries (INV-2655).
+ *
+ * The guide — which frontmatter keys a routine takes and what each does — was 2.2 KB of the skills index, sent on every
+ * turn of every agent to serve the rare turn that writes a routine. It lives here once: the skill carries it, the index
+ * says when a routine is the right tool and points at the skill, and where a box has no such skill (a person deleted
+ * it, a bundle left it out) the index says the guide itself, as it used to (`renderSkills`, skills.ts).
+ *
+ * In its own file beside the other starters' list, like sense-skill.ts: that file is at its ceiling.
+ */
+
+import type { SkillEval } from "./skill-evals.ts";
+
+/** When a routine is the right tool: said in the index on every turn, because it is what makes an agent reach for one. */
+export const ROUTINE_WHEN = [
+  "**A skill with a `schedule:` runs by itself, and you may write one.** Be proactive about",
+  "these: the moment a request recurs or is \"keep an eye on\" — every morning, each Monday,",
+  "a digest, a monitor — a routine is the right tool, not doing it once or asking them to",
+  "remind you. When it is unambiguous, create it and say so; when unsure, offer one. For one",
+  "time (\"tell me Friday\") set a `Reminder`: it wakes you then.",
+].join("\n");
+
+/** How a routine is written: every frontmatter key and what it does. One home; see the file comment for its two readers. */
+export const ROUTINE_GUIDE = [
+  "Say who wrote a routine and why:",
+  "",
+  "```",
+  "schedule: \"0 9 * * 1\"",
+  "timezone: America/New_York",
+  "agent: Ada",
+  "deliver: feishu:oc_…",
+  "authored_by: Ada",
+  "because: they asked for this three Mondays running",
+  "```",
+  "",
+  "schedule is cron or @daily / @every 30m; timezone an IANA name (omit for this",
+  "machine's clock); deliver the chat it reports to (omit and no chat hears it);",
+  "deliver_when: always to deliver every run — without it a run whose result is the same as",
+  "last time's, or that had nothing to say, is kept on the results ledger and not delivered;",
+  "authored_by is you when it was your idea. No inline # comments in frontmatter.",
+  "A routine you create starts in `mode: observe`: it records what it would have run, on the",
+  "automations page, until `mode: auto` lets it act; `mode: off` switches it off.",
+  "`until: 2026-12-13`, `max_runs: 10` or `for: <task id>` ends it by itself.",
+  "`paused: true` keeps a routine off until a person turns it on from the automations list;",
+  "a routine you were handed by a template starts that way, and you do not remove the line",
+  "yourself — ask, and let them switch it on.",
+  "",
+  "For \"let me know when someone says X\" use a listener instead of (or as well as) a schedule:",
+  "`trigger: message` with `match: /deploy failed/i` (a /regex/, or a plain phrase matched",
+  "case-insensitively) and optionally `chat: feishu:oc_…` to listen in one chat only. It fires",
+  "once per matching message from a person and replies where it was said.",
+  "",
+  "Two things to hold onto when you do. A routine is a *standing* commitment — it costs its run",
+  "every time, forever, whether or not anyone reads it — so give it a real reason, and an end",
+  "when it has one. And you are spending inside an allowance, not out of nobody's",
+  "pocket: if a routine of yours is what is exhausting it, that is the one to stop.",
+].join("\n");
+
+/**
+ * How a routine names a check of its own (routine-check.ts, INV-2653). In the skill's body only, not in `ROUTINE_GUIDE`:
+ * that one is in every prompt of a box without this skill, and a check is something an agent looks up when it writes one.
+ */
+const ROUTINE_CHECK_GUIDE = [
+  "If most windows will find nothing to do — watching a queue, an inbox, a page — give it a check, so those",
+  "windows cost no turn: `check: check.sh` names a script in the skill's own folder. The host runs it in the",
+  "box before each timed window, as `sh check.sh <dir>`, where `<dir>` is a directory of the routine's own",
+  "that survives a rebuild: keep what you saw last time there, not in your turns. Its last line of output is",
+  "the answer — `run: <what is new, in one line>` starts the turn and you are told that line; `skip` starts",
+  "nothing. Anything else (a non-zero exit, more than 30 seconds, another last line) is the check failing: the",
+  "turn runs anyway and is told so, so exit non-zero when you cannot tell rather than guessing `skip`. Example:",
+  "",
+  "```sh",
+  "seen=$(cat \"$1/seen\" 2>/dev/null || echo 0)",
+  "page=$(curl -fsS https://example.com/orders.txt) || exit 1",
+  "now=$(printf '%s\\n' \"$page\" | wc -l | tr -d ' ')",
+  "echo \"$now\" > \"$1/seen\"",
+  "if [ \"$now\" -gt \"$seen\" ]; then echo \"run: $((now - seen)) new orders\"; else echo skip; fi",
+  "```",
+  "",
+  "The check only says whether to wake you: do the work in the turn, with your tools. It is not relied on",
+  "until a person has pressed Try the check on the automations page and seen it say run and say skip — until",
+  "then its windows do not run — so tell them it is there to try. A webhook, a message or Run now never waits on it.",
+].join("\n");
+
+/** What the index says instead of the guide where the skill that carries it is listed. */
+export const ROUTINE_POINTER =
+  "Before you write one, `read_file` the **skill-authoring** skill listed above: its \"Writing a routine\" part has every\n" +
+  "frontmatter key and what it does (`timezone`, `deliver`, `deliver_when`, `mode`, `until` / `max_runs` / `for`, `paused`,\n" +
+  "`trigger` / `match` for a listener, `authored_by` / `because`).";
+
+const DESCRIPTION =
+  "Use when you are about to write or rewrite a skill or a routine — a SKILL.md someone will reuse, a schedule, a listener (写个 skill, 把这个做成例程, 保存成技能). " +
+  "How to make it get picked up when it should, stay out when it should not, and still work when it runs alone. Not for running an existing skill.";
+
+export const SKILL_AUTHORING_EVALS: readonly SkillEval[] = [
+  { name: "save as a skill", kind: "trigger", says: "把这套流程写成一个 skill，以后每周一早上 9 点自动跑：1）看 A、B、C 三家竞品官网和博客这一周的更新；2）整理成一张对比表；3）发到飞书的产品群。" },
+  { name: "running a skill is not writing one", kind: "no-trigger", instead: "weekly-retro", says: "帮我写一份这周的复盘，一页就行。" },
+];
+
+export const SKILL_AUTHORING = {
+  slug: "skill-authoring",
+  content: `---
+name: skill-authoring
+description: ${DESCRIPTION}
+scope: global
+---
+
+# Writing a skill
+
+A skill is chosen from one line — its description — and read only when chosen. Write for that.
+
+## The description decides everything
+
+- Start with **Use when …**, then the situations, in the words people actually say, in their language (调研一下, weekly recap, 整理下载).
+- Say what it is **not** for, and name the neighbouring skill that is: "Not for a table — that is data-brief."
+- One or two sentences. Measured here: descriptions that said only what a skill does were skipped; the same skills with "use when" and the person's words were opened.
+
+## The body: short, then the rest on demand
+
+Pick one shape.
+
+- **A tool skill:** what it is for; which tools, and how to tell they are available; what it needs to be authorised; the rules (what to confirm first, what never to do).
+- **A workflow skill:** what it is for; the steps; the **output contract** — exactly what comes back and where; the rules.
+
+Keep the file to what is needed every time it runs. Put long references, examples and templates in files beside it and say when to read each ("read \`pricing.md\` only for a pricing question").
+
+## When someone will read the result
+
+Name the reader, the decision this supports, and the coverage they asked for. For a metric,
+define who counts. Separately define which authorized records can explain a change and
+which details this audience may see. Make sure the helper returns that context to the writer.
+Group related evidence by outcome. Keep requested detail available behind the summary.
+For a recurring brief, carry open questions and their sources forward. Revisit them when new
+evidence arrives. Try an ordinary case and an ambiguous one before saving: would a reader
+infer a blocker or a recovery that the records do not establish?
+
+## If it runs by itself
+
+A scheduled, listening or webhook run starts cold: it gets the skill and nothing of the conversation you wrote it in. So:
+
+- Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
+- Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
+- Record what you last reported before telling anyone, so the next run does not tell them again.
+  For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
+- Say what to do when a source fails, and after how many failures to mention that coverage is thin.
+
+## If it needs a program or a sign-in
+
+A box is rebuilt over its volume, and whatever its skill put anywhere else is gone. So a skill that runs an outside
+program says so in its frontmatter, and the host checks it in every box and tells the agent what is missing:
+
+\`\`\`
+install: sh install.sh
+installed: test -x "$LUMENBOX_TOOLS/bin/acme"
+sign_in: Acme
+sign_in_start: "$LUMENBOX_TOOLS/bin/acme" login
+signed_in: "$LUMENBOX_TOOLS/bin/acme" auth status
+\`\`\`
+
+- \`install:\` with \`installed:\` for the program; \`sign_in:\`, \`sign_in_start:\` and \`signed_in:\` when the person must sign in.
+  Each runs in the skill's own folder.
+- Place it as docs/93 §2a says: the program in \`$LUMENBOX_TOOLS/bin\`, its state in \`$LUMENBOX_TOOLS/state/<slug>\`, through a
+  wrapper that points the tool there — never \`sudo\`, a system package manager or a global install.
+- The checks look at both: \`installed:\` that the program is there, \`signed_in:\` that its saved sign-in still works. Exit 77
+  from \`signed_in:\` when signed in to an account without the access the skill needs: that is for an Admin.
+- Not \`command -v acme || <install it>\` in the body: move the install into \`install:\` and the check into \`installed:\`.
+
+## Writing a routine
+
+${ROUTINE_GUIDE}
+
+${ROUTINE_CHECK_GUIDE}
+
+## Before you save it
+
+Read it once as the model that will pick it: would the description make you open it for the request you have in mind, and not for its neighbour's? Then save it, and say in one sentence what it is and when it will be used.
+`,
+};

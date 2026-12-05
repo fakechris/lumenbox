@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AnswerVerdict } from "./answer-review.ts";
 import {
@@ -19,6 +18,10 @@ import {
   type Scenario,
   unifiedDiff,
 } from "./improve.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const profile: AgentProfileForImprove = {
   agentId: "a1", name: "Ada", description: "front desk",
@@ -56,7 +59,7 @@ test("a unified diff says what moved, line by line, and nothing when nothing did
 });
 
 test("the check-up runs every scenario in isolation, judges it, keeps the failures as cases, and proposes without applying", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "improve-"));
+  const dir = tempDir("improve-");
   try {
     const runs: { agentId: string; request: string; index: number }[] = [];
     const asked: string[] = [];

@@ -2,14 +2,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { changesFor, configDiff, ConfigVersions, permissionsInEffect } from "./config-versions.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function world() {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-config-versions-"));
+  const root = tempDir("agentbox-config-versions-");
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Nova", boxId: registry.box.id, description: "Writes the weekly report." });
   return { registry, agent, root, cleanup: () => rmSync(root, { recursive: true, force: true }) };

@@ -6,9 +6,12 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const KEYS = ["AGENTBOX_HOME", "AGENTBOX_TRUSTED_PROXIES", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTBOX_PUBLIC_URL", "AGENTBOX_INSECURE", "AGENTBOX_EXPOSURE", "AGENTBOX_TRUST_GATEWAY_IDENTITY", "AGENTBOX_GATEWAY_IDENTITY_KEY"] as const;
 type Env = Partial<Record<(typeof KEYS)[number], string>>;
@@ -18,7 +21,7 @@ const restore = () => { for (const key of KEYS) { if (ORIGINAL[key] === undefine
 /** A real server on a temporary home with exactly `env` of the settings a level is read from; an organisation's roster, so people can be invited. */
 async function serve(t: TestContext, options: { host?: string; token?: string; prepare?: (home: string) => void; loginFetch?: typeof fetch }, env: Env = {}) {
   const { startWebServer } = await import("./server.ts");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-exposure-"));
+  const home = tempDir("agentbox-exposure-");
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, env, { AGENTBOX_HOME: home });
   writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: [], installation: { mode: "organisation" } }));
@@ -123,7 +126,7 @@ test("the level is the bind address unless the operator says otherwise, and a we
 
 test("private: HTTPS or no start, Secure cookies and HSTS, and the installation token is a machine's, never a person's way in", async t => {
   const { startWebServer } = await import("./server.ts");
-  const refusedHome = mkdtempSync(join(tmpdir(), "agentbox-exposure-"));
+  const refusedHome = tempDir("agentbox-exposure-");
   for (const key of KEYS) delete process.env[key];
   Object.assign(process.env, { AGENTBOX_HOME: refusedHome, AGENTBOX_INSECURE: "1" });
   try {
@@ -179,7 +182,7 @@ test("a tenant's box behind the control plane's gateway still answers the gatewa
   // What the Kubernetes allocator gives a tenant's pod (src/control/kubernetes.ts): a wide bind, plain HTTP for the one hop, the gateway believed — what it signed (S-4).
   const box = await serve(t, { host: "0.0.0.0", token: TOKEN }, { AGENTBOX_INSECURE: "1", AGENTBOX_TRUST_GATEWAY_IDENTITY: "1", AGENTBOX_GATEWAY_IDENTITY_KEY: publicKeyText(signing.privateKey) });
 
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-exposure-gateway-"));
+  const dir = tempDir("agentbox-exposure-gateway-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const gateway = new Gateway({
     store, allocator: new StaticAllocator(store, { boxdUrl: "http://127.0.0.1:1", uiUrl: box.base, tokens: { box: "unused", ui: TOKEN } }),
@@ -233,7 +236,7 @@ test("the organisation manifest starts with the settings it ships, and the contr
   assert.doesNotMatch(page, /token/i);
 
   const { startControlPlane } = await import("../control/main.ts");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-exposure-control-"));
+  const home = tempDir("agentbox-exposure-control-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   await assert.rejects(
     () => startControlPlane({ port: 0, host: "0.0.0.0", allocator: "static", image: "agentbox/box:test", statePath: home, sweepSeconds: 0 }),

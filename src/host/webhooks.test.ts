@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Webhooks,
@@ -27,8 +26,12 @@ import {
 } from "./webhooks.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function store(): { hooks: Webhooks; path: string; cleanup: () => void } {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webhooks-"));
+  const home = tempDir("agentbox-webhooks-");
   const path = webhooksPath(home);
   return { hooks: new Webhooks(path), path, cleanup: () => rmSync(home, { recursive: true, force: true }) };
 }
@@ -84,19 +87,52 @@ test("a rotated secret keeps working through the overlap, then stops; a leak can
   }
 });
 
-test("the store survives a restart, and forgets routines that are gone", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webhooks-"));
+test("the store survives a restart, reloads same-time secret changes, and forgets gone routines", () => {
+  const home = tempDir("agentbox-webhooks-");
   try {
-    const first = new Webhooks(webhooksPath(home));
+    const path = webhooksPath(home);
+    const first = new Webhooks(path);
     const made = first.ensure("box-1", "file-it");
     first.ensure("box-1", "old-one");
 
-    const reopened = new Webhooks(webhooksPath(home));
+    const id = "fake-webhook-id";
+    const original = {
+      id,
+      boxId: "fake-box-id",
+      slug: "file-it",
+      secret: "fake-old-webhook-secret",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const fixedMtime = new Date("2026-01-01T00:00:00.000Z");
+    const temporary = `${path}.tmp`;
+    const initialRows = [...first.list(), original];
+    writeFileSync(temporary, JSON.stringify({ hooks: initialRows }), { mode: 0o600 });
+    utimesSync(temporary, fixedMtime, fixedMtime);
+    renameSync(temporary, path);
+    const originalStat = statSync(path, { bigint: true });
+    const server = new Webhooks(path);
+    const reopened = new Webhooks(path);
     assert.equal(reopened.byId(made.id)?.secret, made.secret);
+    assert.equal(server.byId(id)?.secret, original.secret);
+
+    const updated = { ...original, secret: "fake-new-webhook-secret" };
+    const updatedRows = initialRows.map((record) => record.id === id ? updated : record);
+    writeFileSync(temporary, JSON.stringify({ hooks: updatedRows }), { mode: 0o600 });
+    utimesSync(temporary, fixedMtime, fixedMtime);
+    renameSync(temporary, path);
+    const updatedStat = statSync(path, { bigint: true });
+    assert.equal(updatedStat.mtimeNs, originalStat.mtimeNs);
+    assert.notEqual(updatedStat.ino, originalStat.ino);
+
+    const latest = server.byId(id)!;
+    assert.equal(latest.secret, updated.secret);
+    assert.deepEqual(liveSecrets(latest), [updated.secret]);
+    assert.equal(secretMatches(original.secret, latest.secret), false);
+    assert.equal(reopened.byId(id)?.secret, updated.secret);
 
     reopened.prune([{ boxId: "box-1", slug: "file-it" }]);
     assert.equal(reopened.list().length, 1);
-    assert.equal(new Webhooks(webhooksPath(home)).list().length, 1, "the pruning was written down");
+    assert.equal(new Webhooks(path).list().length, 1, "the pruning was written down");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -150,7 +186,7 @@ test("trigger: webhook parses, and its mistakes are named", () => {
 // ── the door itself ────────────────────────────────────────────────────────────────────────
 
 test("the endpoint refuses a wrong secret and an unknown id the same way, and runs on the right one", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-webhook-http-"));
+  const home = tempDir("agentbox-webhook-http-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   // Its own port: two test files on one port fail whichever loses the race, which is a

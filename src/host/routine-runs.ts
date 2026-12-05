@@ -22,19 +22,26 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { SUPERSEDED } from "./event-urgency.ts";
 import type { RunResult } from "./run-result.ts";
 
 /** Why a routine did not run, or was stopped. `code` is for machines and tests; `text` is the line a person reads. */
 export interface RoutineReason {
   code: "overlap_in_flight" | "consecutive_failures" | (string & {});
   text: string;
+  /** What is in the way, when a skip can name it (INV-2646): the card the chat waits on, or who paused the agent. */
+  card?: { id: string; title?: string };
+  by?: string;
+  /** On a skip that stands for several windows (the host was not running): how many, and the first of them. Without `windows`, `since` is when the cause began, where the host knows (event-undelivered.ts). */
+  windows?: number;
+  since?: string;
 }
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
   slug: string;
   at: string;
-  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after";
+  event: "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** Which agent ran it. On `started` and `finished`. */
@@ -53,13 +60,29 @@ export interface RunRecord {
   ms?: number;
   /** How the run came out, on `finished` (INV-1404): done, partial or failed. */
   result?: RunResult;
-  /** On `skipped` and `held`, and on a failed `finished`: why, in a machine word and a sentence. */
+  /** On `skipped`, `held` and `ended` (routine-end.ts), and on a failed `finished`: why, in a machine word and a sentence. */
   code?: string;
   reason?: string;
-  /** On `held` / `resumed`: who did it — "host" for an automatic hold, else the person. */
+  /** On `held` / `resumed`: who did it — "host" for an automatic hold, else the person. On a `skipped` for a paused agent: who paused it. */
   by?: string;
   /** On `pause-after`: the new K. */
   pauseAfter?: number;
+  /** On `skipped` (INV-2646): the card in the way and its title then; the windows one line stands for and the first of them. */
+  card?: string;
+  cardTitle?: string;
+  windows?: number;
+  since?: string;
+  /** On `started`: the routine's own conversation, where the run happens (routine-session.ts, INV-2641). Absent on a run from before it had one. */
+  conversation?: string;
+  /** On `finished`: what the run reported, in one line — what its next run is told (INV-2641). */
+  said?: string;
+  /**
+   * The routine's own check (routine-check.ts, INV-2653). On `started`: what it answered before this run — `changed`, `failed`
+   * (the run was started anyway), or `owed` (nothing new now, but an earlier change was never handled). On `tried`: what a
+   * trial answered. `checkSaid` is its line. A window whose check found nothing new is its own event, `unchanged`, with the note in `reason`.
+   */
+  check?: "changed" | "unchanged" | "failed" | "owed";
+  checkSaid?: string;
 }
 
 /**
@@ -82,7 +105,7 @@ export function readRunLedger(path: string): RunRecord[] {
 /** One run as a person reads it. */
 export interface RoutineRun {
   at: string;
-  outcome: RunResult | "skipped" | "observed" | "running" | "interrupted";
+  outcome: RunResult | "skipped" | "observed" | "running" | "interrupted" | "ended" | "unchanged";
   reason?: string;
   code?: string;
   agent?: string;
@@ -92,6 +115,10 @@ export interface RoutineRun {
   retrying?: number;
   ms?: number;
   tokens?: number;
+  conversation?: string;
+  said?: string;
+  check?: RunRecord["check"];
+  checkSaid?: string;
 }
 
 export interface RoutineHold {
@@ -116,18 +143,23 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.slug !== slug) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry"]) };
+      open = { at: record.at, outcome: "running", ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said"]));
       open = undefined;
     } else if (record.event === "skipped") {
       runs.push({ at: record.at, outcome: "skipped", ...pick(record, ["agent"]), code: record.code ?? "overlap_in_flight", reason: record.reason ?? "the previous run had not finished" });
     } else if (record.event === "observed") {
       runs.push({ at: record.at, outcome: "observed", ...(record.would !== undefined ? { reason: `would have: ${record.would}` } : {}) });
+    } else if (record.event === "unchanged") {
+      // Its check found nothing new (INV-2653): the window was taken and no turn started. Not a skip, and not a run.
+      runs.push({ at: record.at, outcome: "unchanged", ...pick(record, ["agent", "reason"]) });
+    } else if (record.event === "ended") {
+      runs.push({ at: record.at, outcome: "ended", ...pick(record, ["code", "reason"]) });
     }
   }
   if (open !== undefined && options.running !== true) open.outcome = "interrupted";
@@ -168,7 +200,7 @@ export class RoutineHolds {
    * routine is not already held — the caller writes it down and says it.
    */
   noteFinished(slug: string, result: RunResult | undefined, reason: string | undefined, at: string, live = true, code?: string): RoutineHold | undefined {
-    if (code === NOT_STARTED) return undefined;
+    if (code === NOT_STARTED || code === SUPERSEDED) return undefined;
     if (result !== "failed") {
       this.streaks.delete(slug);
       return undefined;
@@ -215,12 +247,20 @@ export class RoutineHolds {
 /** The boundary sentence that goes wherever a "done" is shown. */
 export const DONE_MEANS = "Done means the run ended, not that its work was accepted.";
 
+/** What a run's check answered before it, as a few words; undefined for a run with none. */
+export function checkWords(run: Pick<RoutineRun, "check" | "checkSaid">): string | undefined {
+  if (run.check === undefined) return undefined;
+  const said = run.checkSaid !== undefined ? `: ${run.checkSaid}` : "";
+  return run.check === "failed" ? `check failed${said}` : run.check === "owed" ? `for an earlier change${said}` : `check found${said === "" ? " something new" : said}`;
+}
+
 /** The runs as lines, for the CLI: the same list the page shows. */
 export function formatRuns(slug: string, runs: readonly RoutineRun[], hold: RoutineHold | undefined): string[] {
   const lines = [`${slug}${hold !== undefined ? ` — paused by ${hold.by} ${hold.at.slice(0, 16).replace("T", " ")}: ${hold.reason}` : ""}`];
   if (runs.length === 0) lines.push("  no runs recorded");
   for (const run of runs) {
-    const extra = [run.manual === true ? "by hand" : undefined, run.retry !== undefined ? `retry ${run.retry}` : undefined, run.retrying !== undefined ? "retrying" : undefined, run.agent, run.ms !== undefined ? `${Math.round(run.ms / 1000)}s` : undefined].filter(Boolean).join(", ");
+    const how = [run.manual === true ? "by hand" : undefined, run.retry !== undefined ? `retry ${run.retry}` : undefined, run.retrying !== undefined ? "retrying" : undefined, checkWords(run)];
+    const extra = [...how, run.agent, run.ms !== undefined ? `${Math.round(run.ms / 1000)}s` : undefined].filter(Boolean).join(", ");
     lines.push(`  ${run.at.slice(0, 19).replace("T", " ")}Z  ${run.outcome.padEnd(11)}${run.reason !== undefined ? ` ${run.reason}` : ""}${extra !== "" ? `  (${extra})` : ""}`);
   }
   lines.push(`  ${DONE_MEANS}`);

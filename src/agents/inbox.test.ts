@@ -8,15 +8,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { AgentBus, type InboundMessage } from "./bus.ts";
 import { Inbox } from "./inbox.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempPath(name = "inbox.jsonl"): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-inbox-"));
+  const dir = tempDir("agentbox-inbox-");
   return { path: join(dir, name), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -148,7 +151,7 @@ test("no inbox configured means no file and no handles", () => {
 // ── through the bus ───────────────────────────────────────────────────────────────────
 
 test("a message accepted before a restart is run after it, once", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-inbox-bus-"));
+  const root = tempDir("agentbox-inbox-bus-");
   const { path, cleanup } = tempPath();
   try {
     const registry = new AgentRegistry(root);
@@ -195,7 +198,7 @@ test("a message accepted before a restart is run after it, once", async () => {
 });
 
 test("work for an agent that no longer exists is not resurrected", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-inbox-gone-"));
+  const root = tempDir("agentbox-inbox-gone-");
   const { path, cleanup } = tempPath();
   try {
     const registry = new AgentRegistry(root);

@@ -2,10 +2,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { activityOfInbound, COMPACT_AT, ConversationState, rowMarker } from "./conversation-state.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const T = (s: number) => new Date(Date.UTC(2026, 10, 5, 12, 0, s)).toISOString();
 
@@ -41,7 +44,7 @@ test("viewed clears the count; a message that lands while the person is looking 
 });
 
 test("awaiting is set by whoever knows, wins over unread on the row, is cleared explicitly or by the person speaking, and the same awaiting twice is written once", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-convstate-"));
+  const dir = tempDir("agentbox-convstate-");
   try {
     const path = join(dir, "conversation-state.jsonl");
     const state = new ConversationState(path, () => new Date(T(0)));
@@ -69,7 +72,7 @@ test("awaiting is set by whoever knows, wins over unread on the row, is cleared 
 });
 
 test("a restart keeps every fact; past the line the ledger is rewritten as one state line per conversation and still reads back", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-convstate-"));
+  const dir = tempDir("agentbox-convstate-");
   try {
     const path = join(dir, "conversation-state.jsonl");
     const first = new ConversationState(path, () => new Date(T(0)));

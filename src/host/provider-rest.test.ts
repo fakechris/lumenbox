@@ -10,6 +10,10 @@ import { classifyFailure, decideRetry } from "./transient.ts";
 import { accountOf, gateClient, ProviderRests, ProviderRestingError, setRejectionNote, type RejectionEntry, type RestEvent } from "./provider-rest.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 /** What MiniMax answered all evening on 2026-11-04, verbatim. */
 const TOKEN_PLAN_2056 = Object.assign(
   new Error('429 {"type":"error","error":{"type":"rate_limit_error","message":"已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)"},"request_id":"073a3dff63b1fe1e3e082921"}'),
@@ -121,7 +125,7 @@ test("scenario: five agents' turns on an exhausted plan — one call reaches the
   const { join } = await import("node:path");
   const { AgentRegistry } = await import("../agents/registry.ts");
   const { Orchestrator } = await import("./orchestrator.ts");
-  const root = mkdtempSync(join(tmpdir(), "provider-rest-"));
+  const root = tempDir("provider-rest-");
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {

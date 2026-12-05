@@ -10,6 +10,7 @@ export class SharedBoxStart {
     kubernetes: boolean;
     current: () => Connection;
     up: (output: (line: string) => void) => Promise<Connection>;
+    afterConnected?: () => Promise<void>;
     broadcast: (event: Progress) => void;
   }) {}
 
@@ -30,6 +31,13 @@ export class SharedBoxStart {
       result = await this.options.up(line => this.options.broadcast({ type: "box_setup", line }));
     } catch (error) {
       result = { connected: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+    if (result.connected && this.options.afterConnected !== undefined) {
+      try {
+        await this.options.afterConnected();
+      } catch (error) {
+        this.options.broadcast({ type: "box_setup", line: "Post-start setup failed; see the server log." });
+      }
     }
     this.starting = false;
     this.options.broadcast({ type: "box_setup", line: `${result.connected ? "ready" : "failed"} — ${result.detail}`, done: true, ok: result.connected });

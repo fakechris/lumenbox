@@ -2,10 +2,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SPEND_LIMITS, dayOf, OPEN_WAKES, SpendLimits, type SpendLimitDeps, type SpendRow, todaysRows } from "./spend-limits.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const RATES = { m: { inputPerM: 1_000, outputPerM: 2_000, cacheReadPerM: 100, cacheWritePerM: 100 } };
 const row = (agentId: string, turnId: string, input: number, output = 0, model = "m", extra: Partial<SpendRow> = {}): SpendRow => ({ agentId, agentName: agentId, turnId, model, inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0, ...extra });
@@ -91,7 +94,7 @@ test("the wake totals are bounded: a turn charged recently is kept, the least re
 });
 
 test("at the daily line the verdict carries the pause: the record first, then the durable pause with the reason, one admin notice; the next local day resumes it", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "agentbox-spend-")), "spend-limits.jsonl");
+  const path = join(tempDir("agentbox-spend-"), "spend-limits.jsonl");
   try {
     const { limits, calls, paused, clock } = harness({ path });
     limits.setLimits("vic", { perDay: 2, perWake: 100 });
@@ -161,7 +164,7 @@ test("a model without a rate counts in tokens toward its own line and is named i
 });
 
 test("limits are validated and persisted; null returns to the defaults; today's rows are the local day's successful ones", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "agentbox-spend-")), "spend-limits.jsonl");
+  const path = join(tempDir("agentbox-spend-"), "spend-limits.jsonl");
   try {
     const { limits, clock } = harness({ path });
     assert.throws(() => limits.setLimits("vic", { perDay: 0 }), /perDay must be a positive number/);
@@ -200,7 +203,7 @@ test("an unpriced cache read weighs a tenth: Ada's six rounds on 2026-11-05 no l
 
 
 test("unreported failed calls hold a conservative allowance across restart without becoming measured spend", () => {
-  const dir = mkdtempSync(join(tmpdir(), "spend-reservation-")), path = join(dir, "limits.jsonl");
+  const dir = tempDir("spend-reservation-"), path = join(dir, "limits.jsonl");
   try {
     const { limits, clock } = harness({ path });
     limits.setLimits("vic", { perWake: 1, perDay: 2 });

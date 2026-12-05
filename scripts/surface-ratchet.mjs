@@ -65,10 +65,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 
 /** The S4 list of docs/106 §3, as `agentbox <command> [sub]`. The list is the promise; what each takes is read from the code. */
 export const STABLE_COMMANDS = [
-  "box up", "box down", "box status", "box upgrade", "box rollback", "box logs", "box attach", "box detach", "box list",
+  "box up", "box down", "box status", "box upgrade", "box rollback", "box rebuild", "box logs", "box attach", "box detach", "box list",
   "backup", "web", "chat", "agents", "agent new",
   "template import", "template share", "template download",
-  "mcp", "usage", "audit export", "control up", "control status",
+  "mcp", "usage", "audit export", "control up", "control status", "events",
 ];
 
 // --- reading the code ------------------------------------------------------
@@ -96,21 +96,32 @@ function caseBlock(source, name, indent) {
   return start[0] + (end === null ? rest : rest.slice(0, end.index));
 }
 
-/** Where a routed piece of code goes: the function it returns at once, or itself when it does the work inline. */
-function routed(source, block) {
+/** A module `src/cli.ts` imports a command from, as source without comments; undefined when it cannot be read. */
+function srcModule(path) {
+  try { return code(readFileSync(join(root, "src", path), "utf8")); } catch { return undefined; }
+}
+
+/**
+ * Where a routed piece of code goes: the function it returns at once — in `src/cli.ts`, or in the module it imports the
+ * command from (`return (await import("./host/x-cli.ts")).cmdX(`) — or itself when it does the work inline.
+ */
+function routed(source, block, readModule = srcModule) {
   const handler = /^\s*(?:case "[^"]+":|if \(sub === "[^"]+"\))\s*return (cmd\w+)\(/.exec(block);
-  return handler === null ? block : (functionBody(source, handler[1]) ?? block);
+  if (handler !== null) return functionBody(source, handler[1]) ?? block;
+  const imported = /^\s*case "[^"]+":\s*return \(await import\("\.\/([^"]+)"\)\)\.(cmd\w+)\(/.exec(block);
+  const module = imported === null ? undefined : readModule(imported[1]);
+  return (module === undefined ? undefined : functionBody(module, imported[2])) ?? block;
 }
 
 /** A subcommand inside a region: a nested `case "sub":`, or an `if (sub === "sub")` up to the next one. */
-function subcommand(source, region, sub) {
+function subcommand(source, region, sub, readModule = srcModule) {
   const nested = /^(\s+)case "/m.exec(region.slice(region.indexOf("\n")));
   const asCase = nested === null ? undefined : caseBlock(region, sub, nested[1].length);
-  if (asCase !== undefined) return routed(source, asCase);
+  if (asCase !== undefined) return routed(source, asCase, readModule);
   const start = region.indexOf(`if (sub === "${sub}")`);
   if (start !== -1) {
     const next = region.indexOf('if (sub === "', start + 1);
-    return routed(source, region.slice(start, next === -1 ? undefined : next));
+    return routed(source, region.slice(start, next === -1 ? undefined : next), readModule);
   }
   // An inline block that takes one subcommand and refuses the rest: `if (rest[0] !== "export")`.
   if (region.includes(`rest[0] !== "${sub}"`)) return region;
@@ -127,8 +138,11 @@ function flagsIn(region) {
   return [...flags].sort();
 }
 
-/** `{ "box up": ["--recreate", …], … }` for the stable commands the dispatch still routes; one it does not route is absent. */
-export function cliSurface(cliSource, commands = STABLE_COMMANDS) {
+/**
+ * `{ "box up": ["--recreate", …], … }` for the stable commands the dispatch still routes; one it does not route is absent.
+ * `readModule`: a module the dispatch imports a command from, by its path under `src/` (a test hands its own copy).
+ */
+export function cliSurface(cliSource, commands = STABLE_COMMANDS, readModule = srcModule) {
   const source = code(cliSource);
   const main = functionBody(source, "main") ?? "";
   const surface = {};
@@ -136,8 +150,8 @@ export function cliSurface(cliSource, commands = STABLE_COMMANDS) {
     const [top, sub] = command.split(" ");
     const block = caseBlock(main, top, 4);
     if (block === undefined) continue;
-    const region = routed(source, block);
-    const found = sub === undefined ? region : subcommand(source, region, sub);
+    const region = routed(source, block, readModule);
+    const found = sub === undefined ? region : subcommand(source, region, sub, readModule);
     if (found !== undefined) surface[command] = flagsIn(found);
   }
   return surface;

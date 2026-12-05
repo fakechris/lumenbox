@@ -13,7 +13,8 @@ function taskBoardMarkup(task) {
   if (task.reading && typeof workReadingPhase === "function") state = workReadingPhase(task.reading);
   var meta = taskBoardState.mode === "team" ? esc(task.assigneeId ? nameOf(task.assigneeId) : t("ui.app.unassigned")) + ' · ' : '';
   var live = task.status !== "done" && task.status !== "dropped";
-  var decision = live && (window.lastAttention && window.lastAttention.mine || []).find(function (item) { return item.ref === task.id && (item.kind !== "review" || task.status === "review") && (item.kind !== "close-proposal" || task.closeProposal); });
+  var listed = window.lastAttention ? (window.lastAttention.mine || []).concat(window.lastAttention.unread || []) : []; // a close proposal is to read (INV-2738)
+  var decision = live && listed.find(function (item) { return item.ref === task.id && (item.kind !== "review" || task.status === "review") && (item.kind !== "close-proposal" || task.closeProposal); });
   var owed = decision ? decision.detail + (decision.deadline ? ' · ' + new Date(decision.deadline).toLocaleString() : '') : "";
   var hint = task.proposedBy ? t("ui.tc.proposal") : task.waitingOn || (task.status === "review" && !owed ? t("ui.tc.awaitReview") : "");
   if (task.reading && typeof workReadingReason === "function") hint = workReadingReason(task.reading);

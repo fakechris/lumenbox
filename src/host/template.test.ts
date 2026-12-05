@@ -4,8 +4,7 @@
  */
 
 import { test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readLearnings } from "./learnings.ts";
 import assert from "node:assert/strict";
@@ -37,7 +36,11 @@ import {
   templatesEnabled,
   TEMPLATE_SETUP_TOOLS,
 } from "./template.ts";
-import { CATALOG_EXPERTS } from "./catalog.ts";
+import { CATALOG_EXPERTS, DESK_TOOLS } from "./catalog.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SKILL = `---
 name: 音视频转写
@@ -254,7 +257,7 @@ test("packing reads the live files: a slug that is not there is dropped and name
     },
   };
   const context = {
-    self: { name: "Ada", title: "转写", avatarColor: "brown", tools: ["bash", "Jobs", "read_file", "write_file", "edit_file", "list_dir", "SetPlan", "SetTodos", "ReadHistory", "SearchHistory", "RememberFact", "Recall", "SendToAgent", "Teammates", "AskUser", "AskSecret", "HandOverDesktop", "ShowUI", "OtherThreads", "Tasks", "ClaimWork", "mcp:*"] },
+    self: { name: "Ada", title: "转写", avatarColor: "brown", tools: [...DESK_TOOLS] },
     teammates: ["Bob"],
     memoryRecords: [
       { at: "2026-09-01T00:00:00Z", kind: "fact" as const, text: "Chris prefers replies in Chinese and works from Shanghai.", about: "chris" },
@@ -394,7 +397,7 @@ test("site learnings travel by host as dated lines, are scanned for secrets, and
   const traversal = parseTemplate({ ...fixture(), skills: [{ slug: "x", name: "x", description: "d", files: { "SKILL.md": "---\nname: x\n---\n", "../../etc/passwd": "x" } }] });
   assert.ok("problem" in traversal && /unsafe path/.test(traversal.problem));
 
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-tpl-learn-"));
+  const dir = tempDir("agentbox-tpl-learn-");
   try {
     const first = installLearnings(good.template, "tpl_1", dir);
     assert.deepEqual(first, { installed: 2, skipped: 0 });

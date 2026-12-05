@@ -135,6 +135,9 @@ test("every error the document lists for an operation is provoked on it, and an 
     // Only a device is woken: a personal token is refused, before its body is looked at.
     setDevicePush: { "device-credential-needed": () => box.call(box.op("setDevicePush"), { token: dee, body: WELL_FORMED.setDevicePush }) },
     clearDevicePush: { "device-credential-needed": () => box.call(box.op("clearDevicePush"), { token: dee }) },
+    // Diagnostics and a test wake are a device's own: a personal token has no device to speak of.
+    getPushDiagnostics: { "device-credential-needed": () => box.call(box.op("getPushDiagnostics"), { token: dee }) },
+    testDevicePush: { "device-credential-needed": () => box.call(box.op("testDevicePush"), { token: dee }) },
     pairDevice: {
       "access-removed": async () => {
         const { code } = await box.pairingCode("ding:ivy-staff");

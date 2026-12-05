@@ -1,6 +1,6 @@
 /**
  * Every Admin act on the real server is written before it takes effect, and refused when it cannot be (docs/111 §3,
- * §7; INV-2313). For each route: with `administration.jsonl` unwritable the route answers `503 admin-ledger-failed`
+ * §7; INV-2313). For valid changes: with `administration.jsonl` unwritable the route answers `503 admin-ledger-failed`
  * and no file in the installation's home changed; with it writable the act has its line, saying who, at which role,
  * from where — and no line holds a key, a secret's value, a token or a knowledge entry's text.
  *
@@ -10,13 +10,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { startWebServer } from "./server.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const TOKEN = "admin-acts-t0k";
 /** Values the test sends that no line may hold. */
@@ -38,8 +41,8 @@ function snapshot(home: string, skip: (path: string) => boolean): Map<string, st
   return out;
 }
 
-test("every Admin route writes its act first, and is refused with nothing changed when it cannot (INV-2313)", async t => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-admin-acts-"));
+test("Admin acts precede valid effects; a missing AskSecret is refused before an act (INV-2313)", async t => {
+  const home = tempDir("agentbox-admin-acts-");
   const previous = { home: process.env.AGENTBOX_HOME, url: process.env.AGENTBOX_PUBLIC_URL };
   process.env.AGENTBOX_HOME = home;
   delete process.env.AGENTBOX_PUBLIC_URL; // set by the public-url case below, which the pairing code then needs
@@ -63,6 +66,7 @@ test("every Admin route writes its act first, and is refused with nothing change
 
   const operator = { "content-type": "application/json", authorization: `Bearer ${TOKEN}` };
   const ana = { "content-type": "application/json", cookie: sessionCookie("web:ana", sessionKey(TOKEN)).split(";")[0]! };
+  const bo = { "content-type": "application/json", cookie: sessionCookie("web:bo", sessionKey(TOKEN)).split(";")[0]! };
   const post = async (path: string, body: unknown, headers: Record<string, string> = operator) => {
     const reply = await fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
     return { status: reply.status, body: (await reply.json().catch(() => ({}))) as Record<string, unknown> };
@@ -71,10 +75,18 @@ test("every Admin route writes its act first, and is refused with nothing change
   const lines = () => existsSync(ledger) ? readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, string>) : [];
   const promptKey = ((await (await fetch(`${base}/api/prompt-parts`, { headers: operator })).json()) as { parts: { key: string }[] }).parts[0]!.key;
 
+  assert.equal((await post("/api/channels/public-url", { publicUrl: "https://org.example.test" }, ana)).status, 200);
+  const organisationSettingsResponse = await fetch(`${base}/api/channels`, { headers: ana });
+  const organisationSettings = await organisationSettingsResponse.json() as { organisationDiscoveryQr?: { link?: string; qrSvg?: string } };
+  assert.equal(organisationSettingsResponse.status, 200);
+  assert.equal(organisationSettings.organisationDiscoveryQr?.link, "lumenbox://org#server=https%3A%2F%2Forg.example.test");
+  assert.match(organisationSettings.organisationDiscoveryQr?.qrSvg ?? "", /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+  assert.equal((await fetch(`${base}/api/channels`, { headers: bo })).status, 403, "only an Admin can read the organization distribution QR");
+
   // Files the server writes on its own while a request is in flight (the client API's change feed, logs): not an act's effect.
   const background = (rel: string) => rel === "administration.jsonl" || rel === "tokens.jsonl" || /\.unwritten$|changes\.jsonl|\.log$|activity/.test(rel);
   // A revoking act (admin-ledger.ts `revokes`) takes effect with its line unwritten, and the line follows when it can (INV-2337).
-  const cases: { route: string; body: unknown; act: string; headers?: Record<string, string>; revoking?: true }[] = [
+  const cases: { route: string; body: unknown; act: string; headers?: Record<string, string>; revoking?: true; preflight?: { status: number; code: string } }[] = [
     { route: "/api/channels/records", body: { id: "door1", type: "feishu", appId: "cli_admin_acts", appSecret: CHANNEL_SECRET }, act: "channel.save" },
     { route: "/api/channels/public-url", body: { publicUrl: "https://elsewhere.example" }, act: "channel.public-url" },
     { route: "/api/connectors/connect", body: { provider: "github", clientId: "id", clientSecret: CHANNEL_SECRET, grant: agent }, act: "connector.connect" },
@@ -93,7 +105,7 @@ test("every Admin route writes its act first, and is refused with nothing change
     { route: "/api/bundles/attach", body: { box: registry.box.id, bundle: "none" }, act: "policy.bundle-attach" },
     { route: "/api/rules/reload", body: {}, act: "policy.rules-reload" },
     { route: "/api/vault", body: { id: "PAYROLL", value: VAULT_VALUE, grants: [{ holder: agent }] }, act: "vault.save" },
-    { route: "/api/secrets/requests/answer", body: { id: "req-1", value: VAULT_VALUE }, act: "vault.answer" },
+    { route: "/api/secrets/requests/answer", body: { id: "req-1", value: VAULT_VALUE }, act: "vault.answer", preflight: { status: 404, code: "request-not-pending" } },
     { route: "/api/vault/remove", body: { id: "PAYROLL" }, act: "vault.remove" },
     { route: "/api/prompt-parts", body: { key: promptKey, decision: "keep" }, act: "prompt.part" },
     { route: "/api/memory/team-review/setting", body: { on: true }, act: "memory.team-review-setting" },
@@ -114,7 +126,7 @@ test("every Admin route writes its act first, and is refused with nothing change
     { route: "/api/channels/records/remove", body: { id: "door1" }, act: "channel.remove" },
   ];
   const notice = async () => ((await (await fetch(`${base}/api/people`, { headers: operator })).json()) as { ledger: { failing?: unknown; pending: number } }).ledger;
-  for (const { route, body, act, headers, revoking } of cases) {
+  for (const { route, body, act, headers, revoking, preflight } of cases) {
     rmSync(ledger, { force: true }); mkdirSync(ledger); // appending to a directory fails, as a full or read-only disk does
     if (revoking) {
       const taken = await post(route, body, headers);
@@ -129,6 +141,12 @@ test("every Admin route writes its act first, and is refused with nothing change
     }
     const before = snapshot(home, background);
     const refused = await post(route, body, headers);
+    if (preflight !== undefined) {
+      assert.deepEqual([refused.status, refused.body.code], [preflight.status, preflight.code], `${route} is rejected before an act`);
+      assert.deepEqual(snapshot(home, background), before, `${route}: nothing changed`);
+      rmSync(ledger, { recursive: true });
+      continue;
+    }
     assert.deepEqual([refused.status, refused.body.code], [503, "admin-ledger-failed"], `${route} is refused when its line cannot be written`);
     assert.deepEqual(snapshot(home, background), before, `${route}: nothing changed`);
     rmSync(ledger, { recursive: true });

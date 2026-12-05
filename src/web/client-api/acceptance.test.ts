@@ -18,9 +18,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ConnectedPhoneSession, connectPhoneIk, generateX25519Keypair, pairPhoneWithOffer, parsePairingOfferUri } from "../../mobile-relay/index.ts";
@@ -28,6 +27,10 @@ import { AttachedBoxProvisioner } from "../../box/provisioner.ts";
 import { fakeBox, scriptedModel } from "./testing/fakes.ts";
 import { server } from "./testing/contract-world.test.ts";
 import { overHttp, overRelay, pairingOfferFromLink, ReferenceClient } from "./testing/reference-client.test.ts";
+
+import { tempDir, useTempDirCleanup } from "../../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** The relay, in a process of its own (scripts/local-relay.mjs): its address, and how to stop it. */
 async function relayProcess(t: TestContext): Promise<string> {
@@ -48,7 +51,7 @@ const KEYS = ["AGENTBOX_HOME", "AGENTBOX_UI_TOKEN", "AGENTBOX_NO_TOKEN", "AGENTB
 
 /** A personal installation on this Mac: the Owner alone, one agent, its model and sandbox standing in, the relay's address. */
 async function personal(t: TestContext, relayUrl: string) {
-  const home = mkdtempSync(join(tmpdir(), "inv2217-accept-"));
+  const home = tempDir("inv2217-accept-");
   const previous = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
   for (const key of KEYS) delete process.env[key];
   const model = await scriptedModel(t), sandbox = await fakeBox(t);

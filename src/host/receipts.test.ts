@@ -6,13 +6,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Receipts, describeReceipts } from "./receipts.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("receipts are kept by subject, survive a restart, and say when no reason was recorded", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-receipts-"));
+  const dir = tempDir("agentbox-receipts-");
   try {
     const path = join(dir, "receipts.jsonl");
     const receipts = new Receipts(path);
@@ -37,7 +40,7 @@ test("receipts are kept by subject, survive a restart, and say when no reason wa
 });
 
 test("a receipt is bounded, and a torn line does not hide the rest", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-receipts-long-"));
+  const dir = tempDir("agentbox-receipts-long-");
   try {
     const path = join(dir, "receipts.jsonl");
     const receipts = new Receipts(path);

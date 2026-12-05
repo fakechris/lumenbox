@@ -10,7 +10,7 @@
 # point: .github/dependabot.yml watches this file weekly and opens the PR that moves the
 # digest, and scripts/release-check.mjs refuses a build whose base is not pinned.
 # debian:12-slim as of 2026-09-01
-FROM debian@sha256:2dc419c6d7fe3dad0a2f9fd469c34cc90b0f9ba642d8fde837fe3d7d34a0e7f1
+FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -337,6 +337,21 @@ RUN python3 -m venv /tmp/document-deps \
       --target="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
       -r /opt/box-checks/requirements.txt \
     && rm -rf /tmp/document-deps
+# uv (Python package & virtual-env manager) for fast, isolated Python installs.
+# Placed after the heavy apt/Chromium layers so bumping UV_VERSION does not bust their cache.
+# Debian's system Python is PEP 668 externally-managed without global pip; uv lets agents
+# create /home/box/work/.venv or run `uv run --with ...` cleanly on both amd64 and arm64.
+ARG UV_VERSION=0.7.12
+RUN dpkgArch="$(dpkg --print-architecture)" \
+    && case "${dpkgArch}" in \
+        arm64) uvArch="aarch64" ;; \
+        amd64) uvArch="x86_64" ;; \
+        *) echo "unsupported arch: ${dpkgArch}"; exit 1 ;; \
+    esac \
+    && curl -fsSL --connect-timeout 15 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uvArch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz \
+    && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
+    && rm -f /tmp/uv.tar.gz \
+    && uv --version | grep -q "^uv ${UV_VERSION}"
 
 RUN printf '\n%s\n' \
       'shopt -s histappend' \
@@ -346,7 +361,30 @@ RUN printf '\n%s\n' \
       'HISTCONTROL=ignoreboth' \
       'PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" "history -a; history -n")' \
       >> /etc/bash.bashrc \
-    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc
+    && sed -i '/^HIST\(SIZE\|FILESIZE\)=/d' /home/box/.bashrc \
+    # A search of the workspace does not walk the installed packages below either (INV-1558).
+    && printf '%s\n' '**/.lumenbox/tools/' >> /etc/ripgrep-ignore
+
+# What an agent installs, on the work volume (INV-2732): the box is a container, and everything
+# outside /home/box/work and /home/box/.config is the image layer, gone at the next rebuild. So
+# npm's global prefix and cache, and uv's cache, tools and Pythons, live in one directory there;
+# a project's virtual environment goes in the work directory by hand (`uv venv /home/box/work/.venv`).
+# pip never installs outside a virtual environment, and Python ignores ~/.local.
+#
+# Set here, once, and after every engine install above: those belong to the image's
+# /usr/local, which stays first on PATH, so a package of the same name on the volume never
+# shadows a pinned engine. ENV reaches boxd and so every shell, job and delegated engine it starts;
+# a login shell's PATH (Debian's /etc/profile resets it) is put back by /etc/profile.d below.
+ENV LUMENBOX_TOOLS=/home/box/work/.lumenbox/tools
+ENV PIP_REQUIRE_VIRTUALENV=1 \
+    PYTHONNOUSERSITE=1 \
+    npm_config_prefix=${LUMENBOX_TOOLS}/npm \
+    npm_config_cache=${LUMENBOX_TOOLS}/npm-cache \
+    UV_CACHE_DIR=${LUMENBOX_TOOLS}/uv/cache \
+    UV_TOOL_DIR=${LUMENBOX_TOOLS}/uv/tools \
+    UV_TOOL_BIN_DIR=${LUMENBOX_TOOLS}/bin \
+    UV_PYTHON_INSTALL_DIR=${LUMENBOX_TOOLS}/uv/python \
+    PATH=${PATH}:${LUMENBOX_TOOLS}/npm/bin:${LUMENBOX_TOOLS}/bin
 
 # ── build-context payloads ───────────────────────────────────────────────────────────
 #
@@ -387,6 +425,8 @@ COPY box-healthcheck /usr/local/bin/box-healthcheck
 COPY wait-compositor /usr/local/bin/wait-compositor
 COPY vnc-probe /usr/local/bin/vnc-probe
 COPY box-keepalive /usr/local/bin/box-keepalive
+COPY no-system-pip /usr/local/bin/pip
+COPY tools-path.sh /etc/profile.d/lumenbox-tools.sh
 ARG TARGETARCH
 COPY xwatchdog-${TARGETARCH} /usr/local/bin/xwatchdog
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/local/bin/desktop-processes \
@@ -396,7 +436,9 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-display /usr/loca
       /usr/local/bin/wait-compositor \
       /usr/local/bin/vnc-probe \
       /usr/local/bin/box-keepalive \
-      /usr/local/bin/xwatchdog
+      /usr/local/bin/xwatchdog \
+      /usr/local/bin/pip \
+    && ln -sf pip /usr/local/bin/pip3
 
 # The image is sealed here, last: every file the image ships is older than this stamp, so what an
 # update's pre-check reports as "would be lost" is only what the box wrote after it started (INV-1538).

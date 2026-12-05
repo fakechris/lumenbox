@@ -5,9 +5,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { ensureOwner, OWNER_ID, PersonalInstallationOnly } from "./installation.ts";
 import { Principals } from "./principals.ts";
 import { redeemInvite } from "./invite-redeem.ts";
@@ -15,8 +14,12 @@ import { adoptOperatorNotes, applyPendingMerge, confirmMerge, MERGE_JOURNAL, Mer
 import { operatorKey, OPERATOR, PersonRecords } from "./person.ts";
 import { SIX, SIX_IDS, sixPaths, writeSixIdentities } from "./testing/six-identities.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function withHome(run: (home: string) => void): void {
-  const home = mkdtempSync(join(tmpdir(), "self-merge-"));
+  const home = tempDir("self-merge-");
   try { run(home); } finally { rmSync(home, { recursive: true, force: true }); }
 }
 

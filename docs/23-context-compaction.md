@@ -2,7 +2,7 @@
      title: Why the agent kept compacting, and what long-horizon systems do instead
      family: decision
      status: current
-     updated: 2026-09-27
+     updated: 2026-12-02
 -->
 # Why the agent kept compacting, and what long-horizon systems do instead
 
@@ -183,6 +183,17 @@ scripted summariser, so what is tested is the machinery, not the model's prose:
   summariser is asked at most three times per pass (draft, shape retry, fresh cut).
 - **A5** the `compacted` event carries `tokensBefore`, `tokensAfter`, `ms` and
   `prepared`, so the activity ledger records what each pass cost and bought.
+- **INV-2637 (2026-12-02)** a routine's opening prompt is the host's too. A timer's, a
+  heartbeat's, a listener's and a webhook's run each open with a prompt the host writes
+  (`[scheduled] …`, `[listener] …`, `[webhook] …`) and none of them carried the stamp, so in
+  a conversation whose routine fires every ten minutes the tail always held "the newest
+  ask": the person's request was never pinned and the summariser was shown
+  `user: [scheduled] …`, round after round. They are recognised by their exact opening
+  words (`ROUTINE_TRIGGERS`, beside the legacy list), in old records and new, and not
+  stamped `host: true`: the stamp also puts a text on the side that gives no task, and a
+  routine's prompt is what authorises its own run for the risky-call classifier, so its
+  channel stays what it was (`entryChannel`). Scenario: a request, 110 routine rounds, one
+  more round — the summariser reads `host:` for every round's prompt.
 
 Not done, on purpose: no checkpoint rewrite, no provider-specific compaction format,
 no real-model comparison in `npm test` (that is opt-in and reported separately).

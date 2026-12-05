@@ -102,7 +102,7 @@ export function answerFromChat(deps: ChatAnswerDeps, input: { approvalId: string
   return consentAnswered(input.reply, waiting.agentName);
 }
 
-/** The host refusing an approval nothing waits on any more, or one that waited a day (approval-wait.ts `staleApprovals`, INV-1622). */
+/** The host refusing an approval that waited a day for an answer (approval-wait.ts `staleApprovals`, INV-1622). */
 export function expireApproval(policy: Pick<PolicyGate, "deny">, id: string, reason: string): boolean {
   return policy.deny(id, "host", reason, "approval-expired");
 }

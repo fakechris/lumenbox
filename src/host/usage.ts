@@ -115,6 +115,9 @@ export interface UsageRecord {
   workId?: string;
   /** Which thread it ran in. A fork child has its own, which is what makes one costable. */
   conversation?: string;
+  /** The fork ledger id (`pw-…`) and execution mode when this turn ran inside a fork child (INV-2605). */
+  forkId?: string;
+  forkMode?: "explore" | "execute";
   /**
    * The box the agent lives in, by name, and the door the conversation came through
    * (INV-431, docs/50 J2). The two cuts Claude Tag's dashboard leads with — "which
@@ -378,6 +381,18 @@ export class UsageLog {
     let total = 0;
     for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
       if (record.turnId === undefined || !turnIds.has(record.turnId)) continue;
+      total += record.inputTokens + record.outputTokens + record.cacheReadTokens + record.cacheWriteTokens;
+    }
+    return total;
+  }
+
+  /** What an agent was billed in these conversations since a moment (INV-2641): the forks a routine's run sent, each a conversation of its own. */
+  spentInConversations(agentId: string, conversations: ReadonlySet<string>, sinceMs: number): number {
+    let total = 0;
+    for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
+      if (record.agentId !== agentId || record.conversation === undefined || !conversations.has(record.conversation)) continue;
+      const at = Date.parse(record.at ?? "");
+      if (!Number.isNaN(at) && at < sinceMs) continue;
       total += record.inputTokens + record.outputTokens + record.cacheReadTokens + record.cacheWriteTokens;
     }
     return total;

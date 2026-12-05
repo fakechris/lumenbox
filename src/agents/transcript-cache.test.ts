@@ -2,10 +2,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TranscriptCache } from "./transcript-cache.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 /** The read the cache replaces, verbatim: what every answer must equal. */
 function uncached(path: string): unknown[] {
@@ -13,7 +16,7 @@ function uncached(path: string): unknown[] {
 }
 
 function scratch() {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-transcript-cache-"));
+  const dir = tempDir("agentbox-transcript-cache-");
   return { dir, path: join(dir, "conversation.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 // Multi-byte text throughout: lines are split from bytes, so a newline must never be found inside a character.

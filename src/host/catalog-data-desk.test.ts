@@ -12,10 +12,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { memberTemplatePath } from "./catalog.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function guardOf(member: string, skill: string): string {
   const dir = memberTemplatePath(member);
@@ -102,7 +105,7 @@ test("the shipped guard refuses every form of write with a one-line reason, the 
 });
 
 test("the guard reads a file named on the command line, and says so when there is no SQL to read", () => {
-  const dir = mkdtempSync(join(tmpdir(), "readonly-guard-"));
+  const dir = tempDir("readonly-guard-");
   try {
     const file = join(dir, "q.sql");
     writeFileSync(file, "SELECT count(*) FROM orders;\n");

@@ -77,15 +77,8 @@ function needBlock(task) {
 /** Who writes a note to keep the books rather than to say what was done (task-board-record.ts lastReport). */
 var HOST_NOTES = { aging: 1, "audit-guard": 1, "review-guard": 1, restart: 1, host: 1, channel: 1 };
 function resultBlock(task) {
-  var box = section(t("ui.next.panel.result")), files = task.deliverables || [], evidence = (task.reading && task.reading.evidence) || [];
-  files.forEach(function (file) {
-    var link = el("a", "file");
-    link.href = "/api/tasks/deliverable?task=" + encodeURIComponent(task.id) + "&id=" + encodeURIComponent(file.id);
-    var name = el("span", "", file.name + (file.note ? " — " + file.note : ""));
-    link.appendChild(name); link.appendChild(el("span", "", bytes(file.size)));
-    box.appendChild(link);
-  });
-  evidence.forEach(function (line) { box.appendChild(el("div", "file", line)); });
+  // One entry per file, opened in place; an evidence line about one of them is under it, any other is text (INV-2740).
+  var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence), files = shown.files, evidence = shown.evidence;
   // What the agents said about the work, in the order they said it: for work with no file this is the result (INV-2379). A
   // person's words are theirs, in the conversation and on the answered line above, not "asked" here; the request on show
   // above is not said again under it as the note it was written in.
@@ -158,7 +151,7 @@ function processBlock(task) {
     var updateFailed = step.metadataUpdate && (step.outcome === "failed" || step.outcome === "refused");
     var label = updateFailed
       ? t("ui.next.step.metadataFailed") + " " + t(hasFiles || submitted ? "ui.next.step.metadataDeliveryIntact" : "ui.next.step.metadataRetry")
-      : [processText(step.name), processText(step.detail)].filter(Boolean).join(" ");
+      : [processText(step.name), processText(step.detail)].filter(Boolean).join(" ").split(DELIVERED_WORK + "/").join(""); // paths as the files are shown: in the work directory
     line.appendChild(el("b", "", agentName(step.agentId)));
     line.appendChild(el("span", "what", label));
     if (flagged && !updateFailed) line.appendChild(el("span", "flag" + (step.outcome === "failed" || step.outcome === "refused" ? " bad" : ""), t("ui.next.step." + step.outcome)));
@@ -172,7 +165,7 @@ function processBlock(task) {
 
 /**
  * The panel's foot: what a person can decide about the work, as buttons that say what they lead to, and a line saying it;
- * then the links. Stopping is two steps on purpose: the first shows what stops, the second does it. Counting it as done
+ * then the links. Stopping is in the "…" menu and says first what it cuts off. Counting it as done
  * is the person's word that it is finished (INV-2189): it replaced a status picker nobody knew why they would use.
  */
 function stopBlock(task) {
@@ -207,24 +200,17 @@ function stopBlock(task) {
     snooze.replaceWith(pick);
   });
   if (!asked) acts.appendChild(snooze);
-  var stop = el("button", "act-danger", t("ui.next.act.stop"));
-  stop.addEventListener("click", function () {
-    getJson("/api/work-control/preview?taskId=" + encodeURIComponent(task.id)).then(function (preview) {
-      var confirm = el("button", "act-danger", t("ui.next.act.stopConfirm")), note = el("span", "why", t("ui.next.panel.stopNote"));
-      confirm.addEventListener("click", function () {
-        var stopped = function () { toast(t("ui.next.done.stopped")); loadPanel(); refreshSoon(); };
-        if (preview.token) postJson("/api/work-control/cancel", { taskId: task.id, token: preview.token }).then(stopped, failed);
-        else updateTask({ status: "dropped" }, t("ui.next.done.stopped"));
-      });
-      acts.replaceChildren(note, confirm);
-    }, function () {
-      // Without the admin's preview the board's own rule still applies: the requester may drop their task.
-      updateTask({ status: "dropped" }, t("ui.next.done.stopped"));
-    });
-  });
-  acts.appendChild(stop);
+  // The host's own record is stopped by an admin and nobody else (the server refuses the rest): say who, not a dead button.
+  if (task.requester === "host" && !canOperateInstallation()) {
+    [acts, el("div", "why", t("ui.next.panel.stopAdminOnly")), links].forEach(function (part) { foot.appendChild(part); });
+    return foot;
+  }
+  // Stop is in the "…" menu, and says what it cuts off before it does (next-stop-work-ui.ts, INV-2741).
+  var mayStop = mayStopWork(task);
+  if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
   foot.appendChild(acts);
   foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
+  if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
   return foot;
 }
@@ -253,7 +239,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), processBlock(task),
+  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
 }
 

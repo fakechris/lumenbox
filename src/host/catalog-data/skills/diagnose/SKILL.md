@@ -14,6 +14,12 @@ A discipline for hard bugs. Skip phases only when explicitly justified.
 
 When exploring the codebase, use the project's domain glossary to get a clear mental model of the relevant modules, and check ADRs in the area you're touching.
 
+For a customer-facing failure, start from the affected person's workflow and define
+what recovery would look like to them. Follow one affected record across handoffs,
+comparing with a working record where possible. After an authorized fix, repeat that
+workflow on the relevant version and data. Report the impact, observed recovery and
+any customer-side check still outstanding. Give the operator the evidence to continue.
+
 ## Phase 1 — Build a feedback loop
 
 **This is the skill.** Everything else is mechanical. If you have a fast, deterministic, agent-runnable pass/fail signal for the bug, you will find the cause — bisection, hypothesis-testing, and instrumentation all just consume that signal. If you don't have one, no amount of staring at code will save you.
@@ -77,7 +83,8 @@ Each hypothesis must be **falsifiable**: state the prediction it makes.
 
 If you cannot state the prediction, the hypothesis is a vibe — discard or sharpen it.
 
-**Show the ranked list to the user before testing.** They often have domain knowledge that re-ranks instantly ("we just deployed a change to #3"), or know hypotheses they've already ruled out. Cheap checkpoint, big time saver. Don't block on it — proceed with your ranking if the user is AFK.
+If the customer holds information that would distinguish the hypotheses, ask a focused
+question. Run available checks yourself and share the findings that affect the decision.
 
 ## Phase 4 — Instrument
 

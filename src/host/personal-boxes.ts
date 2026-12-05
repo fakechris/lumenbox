@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { BoxEntry } from "../box/boxes.ts";
+import { DOCKER_WORK } from "./box-paths.ts";
 import { personalBoxesOf } from "./box-quota.ts";
 
 type Status = "provisioning" | "ready" | "failed" | "deleting" | "detached" | "deleted";
@@ -177,7 +178,7 @@ export class PersonalBoxes {
       kind: "attached",
       members: [record.owner],
       displayFloor: 1,
-      workDir: "/home/box/work",
+      workDir: DOCKER_WORK,
       createdAt: record.createdAt,
       ...(baseUrl ? { endpoint: { baseUrl, tokenFile: record.tokenFile } } : {}),
     };

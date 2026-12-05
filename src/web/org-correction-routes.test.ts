@@ -7,11 +7,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { OrgKnowledge, orgItemId, type OrgKnowledgeItem } from "../host/org-knowledge.ts";
 import { orgCorrectionRoute } from "./org-correction-routes.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const NOW = new Date("2026-11-07T12:00:00.000Z");
 const boxes = [{ id: "box-main", members: "everyone" as const }, { id: "box-sales", members: ["p-ann"] }];
@@ -21,7 +24,7 @@ const item = (text: string, extra: Partial<OrgKnowledgeItem> = {}): OrgKnowledge
 });
 
 test("a member reads what their boxes admit and may unverify it; only the owner or an Admin retracts or supersedes", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-org-routes-"));
+  const root = tempDir("agentbox-org-routes-");
   try {
     const ledger = new OrgKnowledge(join(root, "org-knowledge.jsonl"), { mode: () => "organisation", boxes: () => ({ boxOf: () => boxes[0]!, boxById: id => boxes.find(box => box.id === id) }), now: () => NOW });
     ledger.isAdmin = principalId => principalId === undefined || principalId === "p-admin";

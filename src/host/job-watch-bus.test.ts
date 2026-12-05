@@ -6,16 +6,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { recordedEndsNote } from "./job-end.ts";
 import { JobWatch, type JobWatchBox } from "./job-watch.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("twenty jobs, two failures: the agent is woken at most three times, and the next turn sees the rest as one note", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-jobwatch-"));
+  const root = tempDir("agentbox-jobwatch-");
   try {
     const registry = new AgentRegistry(root);
     const vic = registry.create({ name: "Vic" });
@@ -67,4 +70,48 @@ test("twenty jobs, two failures: the agent is woken at most three times, and the
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a mixed receipt loses only a result read by its owning work, including on inbox replay", async () => {
+  const { Inbox } = await import("../agents/inbox.ts");
+  const root = tempDir("job-receipt-");
+  const inboxPath = join(root, "inbox.jsonl");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Tester" });
+  const other = registry.create({ name: "Observer" });
+  const bus = new AgentBus(registry, async () => {}, undefined, new Inbox<InboundMessage>(inboxPath));
+  const work = { id: "fixture-work", owner: agent.id, conversation: "export", generation: 1, epoch: 0 };
+  const receipts = [{ jobId: "export", note: "Export finished" }, { jobId: "verify", note: "Verification failed" }];
+  bus.sendFromUser(agent.id, "Both steps ended", { conversation: "export", work, origin: "host:jobs", jobBatch: { receipts, work } });
+  bus.withdrawJobReceipt(other.id, "export", "export", work);
+  bus.withdrawJobReceipt(agent.id, "another-chat", "export", work);
+  bus.withdrawJobReceipt(agent.id, "export", "export", { ...work, generation: 2 });
+  assert.equal(bus.snapshot().queued[0]?.message.jobBatch?.receipts.length, 2);
+
+  bus.withdrawJobReceipt(agent.id, "export", "export", work);
+  const replayed = new Inbox<InboundMessage>(inboxPath).pending();
+  assert.deepEqual(replayed.map(item => item.message.text), ["Verification failed"]);
+  assert.deepEqual(bus.snapshot().queued.map(item => item.message.text), ["Verification failed"]);
+  bus.withdrawJobReceipt(agent.id, "export", "verify", work);
+  assert.deepEqual(bus.drain(agent.id, "export"), []);
+  assert.deepEqual(new Inbox<InboundMessage>(inboxPath).pending(), []);
+});
+
+test("an early recovery turn withdraws a result from the default conversation before inbox replay", async () => {
+  const { Inbox } = await import("../agents/inbox.ts");
+  const root = tempDir("early-receipt-");
+  const path = join(root, "inbox.jsonl");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Tester" });
+  const previous = new AgentBus(registry, async () => {}, undefined, new Inbox<InboundMessage>(path));
+  const receipts = [{ jobId: "export", note: "Export finished" }, { jobId: "verify", note: "Verification failed" }];
+  previous.sendFromUser(agent.id, "Both steps ended", { origin: "host:jobs", jobBatch: { receipts } });
+  previous.sendFromUser(agent.id, "Another request");
+  const restored: string[] = [];
+  const bus = new AgentBus(registry, async (_agent, messages) => { restored.push(...messages.map(m => m.text)); }, undefined, new Inbox<InboundMessage>(path));
+  bus.withdrawJobReceipt(agent.id, "main", "export");
+  assert.deepEqual(new Inbox<InboundMessage>(path).pending().map(row => row.message.text), ["Verification failed", "Another request"]);
+  assert.equal(bus.recover(), 2);
+  await bus.idle();
+  assert.deepEqual(restored.sort(), ["Another request", "Verification failed"]);
 });

@@ -14,14 +14,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startWebServer } from "./server.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { defaultLimits, PolicyGate } from "../host/policy.ts";
 import { Principals } from "../host/principals.ts";
 import { heartbeatSlug, seedStanding, standingDir } from "../host/standing.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // These requests carry identity the way the hosted gateway sends it, so this file runs as a box behind one (INV-1543).
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
@@ -30,7 +33,7 @@ const PORT = 7922;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("installation and organisation are an admin's; a person's own access is theirs", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-roles-"));
+  const home = tempDir("agentbox-roles-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -188,7 +191,7 @@ test("installation and organisation are an admin's; a person's own access is the
 // account can watch but not drive").
 
 test("a role asserted by the gateway is honoured over the pod's empty roster", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-roles-gw-"));
+  const home = tempDir("agentbox-roles-gw-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -222,7 +225,7 @@ test("a role asserted by the gateway is honoured over the pod's empty roster", a
 // (INV-2083): a driver or viewer read every box's approvals and grants, a driver revoked any agent's
 // grant and restarted the installation, and a viewer read everyone's token metadata.
 test("approvals, grants, tokens and the restart answer to the boxes a person may enter", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-roles-boxes-"));
+  const home = tempDir("agentbox-roles-boxes-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

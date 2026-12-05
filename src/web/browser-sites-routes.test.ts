@@ -4,8 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AdminAct } from "../host/admin-ledger.ts";
 import { BrowserSitesStore, privateRule } from "../host/browser-sites-store.ts";
@@ -13,8 +12,12 @@ import { installationOf, type InstallationMode } from "../host/installation.ts";
 import { feedBrowserSites, withBrowserSites } from "../box/browser-sites-feed.ts";
 import { browserSitesRoute, type BrowserSitesDeps } from "./browser-sites-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(admin = true, ledgerFails = false, mode: InstallationMode = "organisation") {
-  const home = mkdtempSync(join(tmpdir(), "browser-sites-"));
+  const home = tempDir("browser-sites-");
   const acts: AdminAct[] = [];
   const carried: (readonly string[])[] = [];
   let body: Record<string, unknown> = {};

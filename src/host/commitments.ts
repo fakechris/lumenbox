@@ -8,7 +8,7 @@
  * `## Next week` (or the same as a bold line), one item per bullet, a date on each — and
  * when the report is delivered the host reconciles every item against the board and the
  * scheduler: a commitment needs a task card (with a due date) and a reminder (a task
- * due by then, or an `@at` routine). What is missing is said in the same chat, the agent
+ * due by then, an `@at` routine, or a reminder the agent set for itself). What is missing is said in the same chat, the agent
  * is cued to create it now, and the next run of the same routine is told how last
  * week's commitments stand — so a retro that lists the same item twice is a fact the
  * person reads, not a coincidence.
@@ -71,8 +71,8 @@ export interface CommitmentCheck {
   boundTaskId?: string;
   /** The task that carries it, by id, when one does. */
   task?: { id: string; title: string; status: string; due?: string };
-  /** The reminder that will fire for it: the task's own due date, or an @at routine. */
-  reminder?: { kind: "task-due" | "routine"; ref: string };
+  /** What will fire for it: the task's own due date, an @at routine, or a reminder the agent set (INV-2652). */
+  reminder?: { kind: "task-due" | "routine" | "reminder"; ref: string };
   missing: ("card" | "due" | "reminder")[];
 }
 
@@ -125,7 +125,8 @@ export function reconcileCommitments(
   tasks: readonly CarrierTask[],
   routines: readonly { slug: string; name: string; at?: number; paused?: boolean }[],
   madeAt: number = Date.now(),
-  bound: ReadonlyMap<string, string> = new Map()
+  bound: ReadonlyMap<string, string> = new Map(),
+  reminders: readonly { id: string; text: string; due: string }[] = []
 ): CommitmentCheck[] {
   const usable = tasks.filter(task => canCarry(task, madeAt));
   return commitments.map(commitment => {
@@ -145,6 +146,12 @@ export function reconcileCommitments(
     else {
       const routine = routines.find(r => r.at !== undefined && r.paused !== true && (dueMs === undefined || r.at <= dueMs) && matches(commitment.text, r.name, undefined));
       if (routine !== undefined) reminder = { kind: "routine", ref: routine.slug };
+      else {
+        // A reminder the agent set for itself holds it as well (INV-2652): the same record a routine's
+        // `@at` was the long way round to, due by the day the item names and about the same thing.
+        const set = reminders.find(r => (dueMs === undefined || Date.parse(r.due) <= dueMs) && matches(commitment.text, r.text, undefined));
+        if (set !== undefined) reminder = { kind: "reminder", ref: set.id };
+      }
     }
     if (reminder === undefined) missing.push("reminder");
     return {
@@ -178,7 +185,7 @@ export function describeGaps(checks: readonly CommitmentCheck[]): { toChat?: str
     toChat: `Commitments in this report that nothing is holding:\n${lines.join("\n")}`,
     cue:
       `[commitments] The report you just delivered lists ${checks.length} commitment(s); ${gaps.length} of them ${gaps.length === 1 ? "is" : "are"} not held by anything:\n${lines.join("\n")}\n` +
-      "Right now, in this turn: create a task card for each with Tasks (title in the item's words, due on its date), and for any without a date, an @at routine on the day you mean. " +
+      "Right now, in this turn: create a task card for each with Tasks (title in the item's words, due on its date), and for any without a date, a Reminder for the day you mean. " +
       "Then one line naming what you created. Do not restate the report.",
   };
 }

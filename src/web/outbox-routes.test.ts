@@ -2,15 +2,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { OutboxDrafts } from "../host/outbox-drafts.ts";
 import { PolicyGate } from "../host/policy.ts";
 import { outboxRoute } from "./outbox-routes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("approve, edit and reject from the page settle the draft's consent; a second answer, an unknown id and a missing reason are refused", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-outbox-routes-"));
+  const root = tempDir("agentbox-outbox-routes-");
   try {
     const drafts = new OutboxDrafts(join(root, "outbox-drafts.jsonl"));
     const policy = new PolicyGate({ path: join(root, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, spentSince: () => 0 });

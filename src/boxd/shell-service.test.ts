@@ -13,7 +13,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   existsSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -22,10 +21,13 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BoundedOutput, MAX_OUTPUT_BYTES, MAX_TIMEOUT_MS, runShell } from "./shell-service.ts";
 import { JobService } from "./job-service.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function cleanup(key: string): void {
   for (const suffix of ["cwd", "vars"]) {
@@ -192,7 +194,7 @@ test("a descendant that escapes the kill does not wedge the request", async () =
   // developer's machine it sources their profile, and this test then asserts against a
   // stderr full of somebody's unrelated shell errors. Cost three runs on 2026-09-15
   // before it was worth fixing.
-  const quietHome = mkdtempSync(join(tmpdir(), "agentbox-shell-home-"));
+  const quietHome = tempDir("agentbox-shell-home-");
   const result = await runShell({
     // A detached child inheriting stdout: `detached` is setsid, so it leaves the process group and
     // keeps the pipe open after the group is killed. Written through node because `setsid` as a
@@ -218,7 +220,7 @@ test("a descendant that escapes the kill does not wedge the request", async () =
 });
 
 test("output too big to show is kept on disk, and the notice says where", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-spool-"));
+  const dir = tempDir("agentbox-spool-");
   try {
     const out = new BoundedOutput(dir, "big.out.log");
     // Well past what a tool result shows, nowhere near the daemon's own memory cap —
@@ -242,7 +244,7 @@ test("output too big to show is kept on disk, and the notice says where", async 
 });
 
 test("a command small enough to show writes no spool file at all", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-spool-"));
+  const dir = tempDir("agentbox-spool-");
   try {
     const out = new BoundedOutput(dir, "small.out.log");
     out.push(Buffer.from("two lines\nof output\n"));
@@ -257,7 +259,7 @@ test("a command small enough to show writes no spool file at all", () => {
 
 test("yesterday's spool is reaped; today's is left alone", async () => {
   const { reapSpool } = await import("./shell-service.ts");
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-spool-"));
+  const dir = tempDir("agentbox-spool-");
   try {
     writeFileSync(join(dir, "old.log"), "x");
     writeFileSync(join(dir, "new.log"), "x");
@@ -311,7 +313,7 @@ test("a secret given to one command reaches it, on stdin too, and neither the se
     // Without `stdin_env`, stdin ends at once: a reader sees what /dev/null would give it.
     assert.equal((await runShell({ command: "cat; echo end", env: { AIMDR_KEY: FAKE } })).stdout.trim(), "end");
     // A job: the value is in its environment while it runs, and in none of the files the job service writes.
-    const dir = mkdtempSync(join(tmpdir(), "boxd-jobs-secret-"));
+    const dir = tempDir("boxd-jobs-secret-");
     try {
       const jobs = new JobService(dir);
       const started = jobs.start({ command: "test -n \"$AIMDR_KEY\" && echo has-it", env: { AIMDR_KEY: FAKE }, nice: 0, scrubbedEnv: {} });

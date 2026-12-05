@@ -19,11 +19,14 @@ import { BACKUP_EXCLUDES, BOX_IMAGE_REPO, BoxManager, boxImageRef, boxTokenPath,
 import { SPILL_AT_BYTES, SPOOL_DIR } from "../boxd/shell-service.ts";
 import { DEFAULT_RECORDINGS_DIR } from "../boxd/record-service.ts";
 import { DURABLE_RESULT_CHARS } from "../protocol/index.ts";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspectImagePlatformProblem, imagePlatformProblem } from "./image-platform.ts";
 import { saveConfig } from "../config.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("platform diagnostics name both platforms and a native install path", () => {
   const problem = imagePlatformProblem("image:1", "linux/arm64\n", "linux/amd64\n")!;
@@ -36,7 +39,7 @@ test("platform diagnostics name both platforms and a native install path", () =>
 });
 
 test("box up checks the local image before creating any container", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-platform-"));
+  const home = tempDir("agentbox-platform-");
   const previousPath = process.env.PATH;
   const log = join(home, "calls");
   const imageAnswer = join(home, "platform");
@@ -114,7 +117,7 @@ test("the published image is fakechris/lumenbox at this package's version", () =
   assert.equal(packageVersion(), version);
   assert.equal(boxImageRef(), `${BOX_IMAGE_REPO}:${version}`);
   assert.equal(BOX_IMAGE_REPO, "fakechris/lumenbox");
-  const home = mkdtempSync(join(tmpdir(), "agentbox-image-"));
+  const home = tempDir("agentbox-image-");
   const previousImage = process.env.AGENTBOX_IMAGE;
   const previousHome = process.env.AGENTBOX_HOME;
   delete process.env.AGENTBOX_IMAGE;
@@ -208,7 +211,7 @@ test("a pull failure says whether the registry answered or never answered (INV-8
 test("the image comes from the config file when the environment does not name one (INV-856)", () => {
   // A Finder-launched app has no shell to export AGENTBOX_IMAGE into, so config.json is
   // the entrance a mirror has to use — and the environment still wins when it is set.
-  const home = mkdtempSync(join(tmpdir(), "agentbox-boximage-"));
+  const home = tempDir("agentbox-boximage-");
   const previousHome = process.env.AGENTBOX_HOME;
   const previousImage = process.env.AGENTBOX_IMAGE;
   process.env.AGENTBOX_HOME = home;
@@ -288,7 +291,7 @@ test("a box runs on its own network rather than the shared default bridge", () =
 });
 
 test("a new Docker sandbox gets the region and effective timezone", t => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-box-region-"));
+  const home = tempDir("agentbox-box-region-");
   const env = ["AGENTBOX_HOME", "AGENTBOX_BOX_REGION", "AGENTBOX_BOX_TIMEZONE"] as const;
   const previous = env.map(key => process.env[key]);
   t.after(() => {
@@ -398,7 +401,7 @@ test("each box gets its own token, and a new one inherits nothing", () => {
   // warns about: "one token across the fleet would mean anyone who reached one tenant's
   // box could reach another". A box that belongs to one person is the whole of the
   // identity design, and a shared key would make that boundary a wish.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-token-"));
+  const dir = tempDir("agentbox-token-");
   const home = process.env.AGENTBOX_HOME;
   const explicit = process.env.AGENTBOX_TOKEN;
   try {
@@ -422,7 +425,7 @@ test("the box running right now keeps working, and only it may read the old shar
   // Its environment has the old token baked in and cannot be edited in place, so the
   // default container still reads the legacy file. Any other box must not: inheriting is
   // how one key came to open every door.
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-token-"));
+  const dir = tempDir("agentbox-token-");
   const home = process.env.AGENTBOX_HOME;
   const explicit = process.env.AGENTBOX_TOKEN;
   try {
@@ -441,7 +444,7 @@ test("the box running right now keeps working, and only it may read the old shar
 });
 
 test("the machine's web and the box's web hold different secrets (INV-572)", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-tokens-"));
+  const home = tempDir("agentbox-tokens-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   try {

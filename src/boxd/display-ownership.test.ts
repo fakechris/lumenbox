@@ -12,8 +12,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DisplayManager, DisplayOwnershipError } from "./displays.ts";
 
@@ -219,6 +218,10 @@ test("while a person holds the desktop, an agent's write is refused; handing bac
 
 import { DisplayGuardError } from "./displays.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const GUARD_INDEX = 30;
 
 /** Guard tests persist to temp dirs; swept on process exit. */
@@ -229,7 +232,7 @@ process.on("exit", () => {
 
 /** A manager whose guard state persists to a temp dir, like production's data dir. */
 function managedManager(): { manager: DisplayManager; dir: string } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-guard-"));
+  const dir = tempDir("agentbox-guard-");
   guardDirs.push(dir);
   return { manager: new DisplayManager(() => {}, dir), dir };
 }
@@ -348,7 +351,7 @@ test("a revocation arriving first after a restart reconciles from controller's o
 });
 
 test("guard persistence failure does not publish the new generation", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-guard-"));
+  const dir = tempDir("agentbox-guard-");
   guardDirs.push(dir);
   const blockedPath = join(dir, "guard.json");
   writeFileSync(blockedPath, "a regular file, so the dir path is taken");
@@ -486,7 +489,7 @@ test("generation regression: structurally corrupt state fails closed instead of 
     { displays: "nope" },
     [1, 2, 3],
   ]) {
-    const dir = mkdtempSync(join(tmpdir(), "agentbox-guard-"));
+    const dir = tempDir("agentbox-guard-");
     guardDirs.push(dir);
     writeFileSync(join(dir, "guard.json"), JSON.stringify(state), "utf8");
     const manager = new DisplayManager(() => {}, dir);

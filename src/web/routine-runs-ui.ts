@@ -12,7 +12,9 @@ export const ROUTINE_RUNS_JS = `(function () {
     return fetch(path, method === "GET" ? {} : { method: method, headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) })
       .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ("HTTP " + r.status)); return d; }); });
   }
-  var WORD = { done: "{{ui.routine-runs.done}}", partial: "{{ui.routine-runs.partial}}", failed: "{{ui.routine-runs.failed}}", skipped: "{{ui.routine-runs.skipped}}", observed: "{{ui.routine-runs.observed}}", running: "{{ui.routine-runs.running}}", interrupted: "{{ui.routine-runs.interrupted}}" };
+  var WORD = {
+    done: "{{ui.routine-runs.done}}", partial: "{{ui.routine-runs.partial}}", failed: "{{ui.routine-runs.failed}}", skipped: "{{ui.routine-runs.skipped}}",
+    observed: "{{ui.routine-runs.observed}}", ended: "{{ui.routine-runs.ended}}", unchanged: "{{ui.routine-runs.unchanged}}", running: "{{ui.routine-runs.running}}", interrupted: "{{ui.routine-runs.interrupted}}" };
   var TONE = { failed: "danger", partial: "warn", skipped: "warn", interrupted: "warn" };
   var open = {};
   function when(iso) { return new Date(iso).toLocaleString(); }

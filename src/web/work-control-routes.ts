@@ -1,9 +1,17 @@
-/** Operator-only work cancellation and explicit legacy member containment. */
+/**
+ * Stopping a piece of work, and explicit legacy member containment (admins only).
+ *
+ * Who may stop work (INV-2741, docs/121 §6) is who the board lets drop it — its requester or its reviewer, driving in a
+ * box they reach — or an admin. Each of them is shown the same preview and stops through the same cancellation, so a
+ * running turn is interrupted whoever presses. The host's own record is an admin's to stop (INV-2679).
+ */
 import { WorkControl, type WorkTarget } from "../host/work-control.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
 import type { AgentPauses } from "../host/agent-pause.ts";
 import type { QuestionWatch } from "../host/question-expiry.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
+import { holdsConversation } from "../host/task-attention.ts";
+import { routineConversation } from "../host/routine-session.ts";
 
 type NativeEntries = Pick<Map<string,{agentId:string;work?:WorkStamp}>,"entries"|"delete">;
 export function workControlFor(host: Orchestrator, pauses: AgentPauses, questions: QuestionWatch, secrets: NativeEntries, desktops: NativeEntries, runner?: import("../host/host-runner.ts").HostRunner): WorkControl {
@@ -25,13 +33,15 @@ export async function pauseManagedMembers(host: Orchestrator, pauses: AgentPause
       return {...result,nativeStops:await Promise.all(nativeStops),warning:"Old messages remain queued. Review them before resuming; unlinked external sessions require verification."};
 }
 export async function workControlRoute(route: string, url: URL, control: WorkControl, deps: {
-  host: Orchestrator; pauses: AgentPauses; refusedAdmin:()=>boolean; mayReadAgent:(id:string)=>boolean; mayReadTask:(id:string)=>boolean; by:()=>string;
-  readJson:()=>Promise<Record<string,unknown>>;
+  host: Orchestrator; pauses: AgentPauses; mayReadAgent:(id:string)=>boolean; mayReadTask:(id:string)=>boolean; by:()=>string; readJson:()=>Promise<unknown>;
+  /** Refuses (and answers) who may not drive; with an agent, also who may not enter its box. */ refused:(agentId?:string)=>boolean;
+  /** Refuses (and answers) who is not an admin. */ refusedRole:(need:"admin")=>boolean;
 }): Promise<{status:number;body:unknown}|undefined> {
   if (!['GET /api/work-control/preview','POST /api/work-control/cancel','POST /api/work-control/pause-members'].includes(route)) return undefined;
-  if (deps.refusedAdmin()) return {status:0,body:null};
+  if (deps.refused()) return {status:0,body:null};
   try {
-    const input = route.startsWith('GET ') ? Object.fromEntries(url.searchParams) : await deps.readJson();
+    if (route==='POST /api/work-control/pause-members' && deps.refusedRole("admin")) return {status:0,body:null};
+    const input = route.startsWith('GET ') ? Object.fromEntries(url.searchParams) : await deps.readJson() as Record<string,unknown>;
     if (route==='POST /api/work-control/pause-members') {
       if(!Array.isArray(input.agents) || !input.agents.length || input.agents.length>100 || input.agents.some(id=>typeof id!=="string" || !deps.host.registry.has(id))) return {status:400,body:{error:"Choose the members to pause explicitly"}};
       if((input.agents as string[]).some(id=>!deps.mayReadAgent(id)))return {status:403,body:{error:"Box access required for every selected member"}};
@@ -41,13 +51,26 @@ export async function workControlRoute(route: string, url: URL, control: WorkCon
     const task=taskId?deps.host.tasks?.get(taskId):undefined;
     if(taskId && !deps.mayReadTask(taskId))return {status:403,body:{error:"Task access required"}};
     if(taskId&&!task) return {status:404,body:{error:"Task not found"}};
+    const theirs=task!==undefined && task.requester!=="host" && [task.requester,task.reviewerId].includes(deps.by());
+    if(theirs ? deps.refused(task.assigneeId) : deps.refusedRole("admin")) return {status:0,body:null};
     const target: WorkTarget={agentId:task?(task.assigneeId??""):String(input.agentId??""),conversation:task?.conversation??String(input.conversation??"main"),...(taskId?{taskId}: {})};
     if(target.agentId && !deps.mayReadAgent(target.agentId))return {status:403,body:{error:"Box access required"}};
     const preview=control.preview(target);
     if([...preview.participants.map(row=>row.id),...preview.resources.flatMap(row=>row.agentId?[row.agentId]:[])].some(id=>!deps.mayReadAgent(id)))return {status:403,body:{error:"Box access required for every participant"}};
     if(preview.resources.some(row=>row.kind==="task" && !deps.mayReadTask(row.id)))return {status:403,body:{error:"Task access required for every linked task"}};
-    if(route.startsWith('GET ')) return {status:200,body:preview};
+    if(route.startsWith('GET ')) return {status:200,body:task && holdsConversation(task) ? {...preview,resumes:await routinesIn(deps.host,task.conversation ?? "main")} : preview};
+    // A record the host opened has no person who may drop it, so with no root to cancel nobody could end it (INV-2679).
+    // Here the person is an admin, the only one who may stop it: the host drops it on their word, and its hold goes with it.
+    if(task?.requester==="host" && !preview.token && !preview.cancelled) {
+      const dropped=deps.host.tasks!.withdraw(task.id,deps.by(),String(input.reason??"Stopped by the user").slice(0,500));
+      return {status:200,body:{dropped:dropped?.status==="dropped",externalEffectsNeedVerification:true}};
+    }
     const cancelled=await control.cancel(target,String(input.token??""),deps.by(),String(input.reason??"Cancelled by the user").slice(0,500));
     return {status:200,body:{cancelled,externalEffectsNeedVerification:true}};
   } catch(error) { return {status:409,body:{error:error instanceof Error?error.message:String(error)}}; }
+}
+
+/** The routines whose own conversation this is: held behind the work, they run there again once it stops (INV-2641). */
+async function routinesIn(host: Orchestrator, conversation: string): Promise<string[]> {
+  return (await host.scheduler.status({includeListeners:true})).filter(row=>routineConversation(row.slug)===conversation).map(row=>row.name);
 }

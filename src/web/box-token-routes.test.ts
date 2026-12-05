@@ -6,10 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { BoxdTokens } from "../boxd/token-store.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a rotation gives the box a new token while it runs: the old one works through the overlap and not after, the host uses the new one, and it is on the record", async t => {
   const { AgentRegistry } = await import("../agents/registry.ts");
@@ -17,7 +20,7 @@ test("a rotation gives the box a new token while it runs: the old one works thro
   const { AttachedBoxProvisioner } = await import("../box/provisioner.ts");
   const { BOXD_PROTOCOL } = await import("../protocol/index.ts");
   const { startWebServer } = await import("./server.ts");
-  const home = mkdtempSync(join(tmpdir(), "box-rotate-"));
+  const home = tempDir("box-rotate-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
 

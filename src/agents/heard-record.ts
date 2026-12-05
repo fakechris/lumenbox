@@ -70,17 +70,19 @@ export class HeardRecord {
    * from — so the conversation and the chat take the agent's words from one record rather than each from its own
    * reading of the transcript.
    */
-  said(agentId: string, conversation: string, turnId: string, text: string, kind: SaidRow["kind"], root?: string, files?: SaidRow["files"], callId?: string): void {
-    if (text.trim() === "") return;
+  said(agentId: string, conversation: string, turnId: string, text: string, kind: SaidRow["kind"], root?: string, files?: SaidRow["files"], callId?: string, at?: string): SaidRow | undefined {
+    if (text.trim() === "") return undefined;
     try {
       mkdirSync(this.dir, { recursive: true });
-      const row: SaidRow = { ...(callId !== undefined ? { callId } : {}), turnId, at: new Date().toISOString(), conversation, kind, text,
+      const row: SaidRow = { ...(callId !== undefined ? { callId } : {}), turnId, at: at ?? new Date().toISOString(), conversation, kind, text,
         ...(root !== undefined ? { root } : {}), ...(files !== undefined && files.length > 0 ? { files } : {}) };
       appendLine(this.pathFor(agentId), JSON.stringify({ said: true, ...row }));
       const turns = this.saidRows(agentId);
       turns.set(turnId, [...(turns.get(turnId) ?? []), row]);
+      return row;
     } catch (error) {
       this.onError(`heard record: what ${agentId} said in ${turnId} was not recorded (${error instanceof Error ? error.message : String(error)})`);
+      return undefined;
     }
   }
 

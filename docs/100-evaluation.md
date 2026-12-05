@@ -2,7 +2,7 @@
      title: The evaluation report: one corpus, k attempts, four numbers
      family: guide
      status: current
-     updated: 2026-11-21
+     updated: 2026-12-04
 -->
 # 100 — The evaluation report: one corpus, k attempts, four numbers
 
@@ -36,6 +36,7 @@ change it could have seen. A number without those three reads as more than it is
 | compare | `src/evals/compare.ts` | two versions on the same tasks: what they share, the difference, the gate |
 | golden trend | `src/evals/golden-trend.ts` | `agentbox golden` runs kept and read back |
 | command | `scripts/eval-report.mjs` (`npm run eval`) | the provider, the clock and the disk |
+| fidelity | `src/evals/fidelity.ts`, `fidelity-material.ts`, `fidelity-report.ts`, `fidelity-stack.ts` | what a conversation still holds after N compactions and handoffs (below) |
 | candidates | `src/host/eval-candidates.ts` (`agentbox eval candidates`) | replies the answer review judged not PASS, as cases a person may confirm into the corpus |
 | product judges | `src/host/judge-record.ts` | who judged a live verdict and what it read: the provenance every product judge writes |
 | product calibration | `src/host/judge-calibration.ts` | the product's labels, each judge's standing, and what that standing lets it decide |
@@ -405,6 +406,71 @@ prompt, as a model would. Its page is marked as no measurement and is refused in
 
 The pull request template asks a change to the prompt or to a tool's description for this page.
 That is a request to the author; no check enforces it.
+
+## Compaction fidelity (INV-2657)
+
+What a conversation still holds after it has been compacted N times and handed over to a new
+stretch. Until this, whether compaction kept what mattered was learnt from incidents: a main
+conversation compacted 71 times could no longer say what the person had asked for on the first
+day, and nothing had gone red before that.
+
+**The material** (`src/evals/fidelity-material.ts`) is one conversation, invented for the purpose.
+Its first day plants eight facts of five kinds — `person` (what the person asked for, what they
+said never to do), `correction` (a limit they later changed), `decision` (with its reason),
+`open-thread` (what is still not done, beside what is), `identifier` (a figure, a path, a name said
+once) — and every day after is routine work, enough that each day compacts once. Each fact has a
+probe question and the exact forms an answer must hold. Scoring is by text, never a judge: a
+**hit** holds every expected part, a **wrong** holds a superseded or false value instead (the old
+page limit, last year's figure), a **miss** holds neither. Wrong is its own column and costs more:
+score = (hits − wrongs) / n. A second material, `ferncliff-long-days`, has the same first day and
+a 600-character message from the person every later day: short daily words leave room for every
+earlier one in the host's verbatim carry, long ones fill it, so it tests what the host keeps when
+the carry is full — the first request, the rules and corrections, then the newest (INV-2734).
+
+**The drive** (`src/evals/fidelity.ts`) writes the material into a real agent record and runs the
+real `compactHistory` and the real handoff (`ConversationRollover`, docs/117 §3.2) once a day,
+in the order a turn does, until 32 compactions. After 1, 4, 8, 16 and 32 it builds the request a
+turn would send (`historyToMessages`) and asks all the probes after it in one call; the questions
+never enter the record. It runs in a 12,000-token window so that 32 compactions are cheap, and the
+host's verbatim carry and the generation bound are the same as at any size.
+
+**Two ways to run it.**
+
+- *Scripted, in `npm test`* (`src/evals/fidelity.test.ts`): stand-ins for the summariser, the
+  handoff writer and the reader. The summariser and writer keep every fact the agent said that
+  they were shown and never the person's words; the reader answers from the request it was sent.
+  So a fact the agent said is lost only if the machinery stopped showing it to the next writer or
+  stopped sending what was written, and a fact the person said only if the host stopped carrying
+  it. The test requires every fact at every checkpoint, both with handoffs and with the handoff
+  writer down (the summary at the bound is then carried), and docs/117 §5's two memory checks on
+  this material: after 32 compactions the first day's request is still sent word for word, and
+  the record grew only by what was said plus one entry per compaction and handoff. It is
+  deterministic and takes about a second. It is the gate for a change to compaction, the carried
+  summary, the person's words or the handoff: such a change that drops a planted fact from what
+  the model is sent fails CI, naming the fact and the compaction it was lost after. It measures
+  nothing about a model, and a stand-in that keeps everything cannot see a model's paraphrase
+  wearing a fact away.
+- *Live, under `npm run eval`* (never in CI): the same drive with the configured models — the
+  agent's model and the summary model compaction picks from it, the summary model writing the
+  handoff as the orchestrator does, the agent's model answering. `k` attempts (default 3); the page
+  gives, after each N, recall per kind with its 95% Wilson interval and n, the wrong count and the
+  score, the first day's request on its own, and every answer that was not a hit. It goes to
+  `docs/evals/FIDELITY-<date>-<model>.md`.
+
+```
+npm run eval -- fidelity plan                       # what it costs; makes no call
+npm run eval -- fidelity                            # 3 attempts on the configured provider
+npm run eval -- fidelity --compare <base> <candidate>   # both versions' compaction, same material
+npm run eval -- fidelity --fake [--compare a b]     # the scripted stand-ins; calls nothing
+```
+
+`plan` reads the cost off a scripted run of the same material, which makes the same calls: at k = 3,
+96 summary calls (~790k input tokens), 30 handoff calls (~53k) and 15 probe calls (~48k) — about 141
+calls and 0.9M input tokens; a comparison is twice that. A summary returned without its headings is
+asked once more, so the summary calls may be up to double. `--compare` freezes each ref as
+"Comparing two versions" does and loads that commit's compaction through `fidelity-stack.ts`; a commit
+from before the handoff (INV-2642) runs without one. A change to compaction or rollover should carry
+a live comparison against `origin/main` in its pull request; the template asks for it.
 
 ## Not a gate
 

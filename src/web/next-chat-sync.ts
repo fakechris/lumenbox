@@ -4,19 +4,22 @@
  * live projection as well as its transcript; its cursor covers both, including discarded text.
  */
 export const CHAT_SYNC_JS = String.raw`
-var chatSync = { key: "", generation: 0, phase: "ready", pending: [], cursor: null, live: null };
+var chatSync = { key: "", generation: 0, phase: "ready", pending: [], cursor: null, live: null, retryTimer: null };
 function chatCursor(value) {
   var match = /^(.*):(\d+)$/.exec(value || "");
   return match ? { epoch: match[1], seq: Number(match[2]) } : null;
 }
 function chatSyncReset() {
   if (chatSync.timer) clearTimeout(chatSync.timer);
-  chatSync = { key: chatTarget(), generation: chatSync.generation + 1, phase: "ready", pending: [], cursor: null, live: null };
+  if (chatSync.retryTimer) clearTimeout(chatSync.retryTimer);
+  chatSync = { key: chatTarget(), generation: chatSync.generation + 1, phase: "ready", pending: [], cursor: null, live: null, retryTimer: null };
 }
 function chatReadBegin() {
   if (chatSync.key !== chatTarget()) chatSyncReset();
   if (chatSync.replaying) { chatSync.readAgain = true; return null; }
   if (chatSync.phase === "reading") { chatSync.readAgain = true; return null; }
+  if (chatSync.retryTimer) clearTimeout(chatSync.retryTimer);
+  chatSync.retryTimer = null;
   chatSync.phase = "reading"; chatSync.pending = [];
   chatSync.live = chat.live ? Object.assign({}, chat.live) : null;
   var read = { key: chatSync.key, generation: ++chatSync.generation };
@@ -32,6 +35,23 @@ function chatApplyEvent(event, cursor) {
   applyChatEvent(event);
   if (chat.live && event.executionId) chat.live.executionId = event.executionId;
 }
+function chatSyncNeedsRead() {
+  if (next.view !== "chat" || chatSync.key !== chatTarget()) return false;
+  if (chat.unread.some(function (entry) { return entry.unread; })) return true;
+  return chat.sent.some(function (row) {
+    return row.agentId === chat.agentId && row.conversation === chat.conversation && (!row.queued || !!chat.live);
+  });
+}
+function chatSyncSchedule() {
+  if (chatSync.retryTimer) clearTimeout(chatSync.retryTimer);
+  chatSync.retryTimer = null;
+  if (!chatSyncNeedsRead()) return;
+  var key = chatSync.key;
+  chatSync.retryTimer = setTimeout(function () {
+    chatSync.retryTimer = null;
+    if (key === chatTarget() && chatSync.key === key && chatSyncNeedsRead()) loadThread();
+  }, 2000);
+}
 function chatReadFinish(read, snapshot, install) {
   if (!chatReadCurrent(read)) return false;
   if (chatSync.timer) clearTimeout(chatSync.timer);
@@ -44,6 +64,7 @@ function chatReadFinish(read, snapshot, install) {
   install(entries);
   if (!Array.isArray(snapshot)) {
     chat.live = snapshot.live ? Object.assign({}, snapshot.live) : null;
+    if (Array.isArray(snapshot.forks)) chat.forks = snapshot.forks;
     if (chat.live && typeof chat.live.doing === "object") chat.live.doing = chat.live.doing["{{@locale}}"] || chat.live.doing.en || "";
     if (chat.live && live && chat.live.executionId && chat.live.executionId === live.executionId && live.stopping) chat.live.stopping = true;
     var sendNow = chat.pendingSendNow.get(chatSync.key);
@@ -55,6 +76,7 @@ function chatReadFinish(read, snapshot, install) {
   pending.forEach(function (row) { chatApplyEvent(row.event, row.cursor); });
   chatSync.replaying = false;
   if (chatSync.readAgain) { chatSync.readAgain = false; loadThread(); }
+  else chatSyncSchedule();
   return true;
 }
 function chatReadFailed(read) {
@@ -66,19 +88,22 @@ function chatReadFailed(read) {
   pending.forEach(function (row) { chatApplyEvent(row.event, row.cursor); });
   chatSync.replaying = false;
   if (chatSync.readAgain) { chatSync.readAgain = false; loadThread(); }
+  else chatSyncSchedule();
 }
 function chatEvent(event, cursor) {
   if (!event) return;
   if (event.type === "reset") {
-    chatSyncReset(); chat.live = null; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
+    chatSyncReset(); chat.live = null; chat.forks = []; chat.liveSurfaces = {}; chat.pendingSendNow.clear();
     if (chat.agentId && next.view === "chat") loadThread();
     return;
   }
   chatSendNowEvent(event);
   // Agent-wide failure/interruption notices have no conversation; the bus always follows with scoped turn_finished.
   if ((event.type === "turn_failed" || event.type === "turn_interrupted") && event.conversation === undefined) return;
-  if (event.agentId !== chat.agentId || next.view !== "chat") return;
+  if (event.agentId !== chat.agentId) return;
+  if (next.view === "chat" && typeof handleForkEvent === "function" && handleForkEvent(event)) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
+  if (next.view !== "chat") return;
   if (chatSync.key !== chatTarget()) chatSyncReset();
   var position = chatCursor(cursor);
   if (position && chatSync.seen && position.epoch === chatSync.seen.epoch && position.seq <= chatSync.seen.seq) return;

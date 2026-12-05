@@ -22,7 +22,8 @@ export function asRequests(display: readonly DisplayEntry[]): DisplayEntry[] {
   /** How the request now open has already been said to have ended: a stopped turn refuses every call after the stop, in the same words each time. */
   let ended: string | undefined;
   display.forEach((entry, index) => {
-    if (entry.background !== true) {
+    const pendingQuestion = entry.kind === "tools" && entry.tools.some(tool => tool.question?.questionId !== undefined);
+    if (entry.background !== true || pendingQuestion) {
       if (entry.kind === "text" && entry.role === "user") ended = undefined;
       if (entry.kind === "status") { if (ended === entry.what) return; ended = entry.what; }
       run = undefined; out.push(entry); return;
@@ -60,10 +61,38 @@ export function threadAnswer(shown: readonly DisplayEntry[], params: URLSearchPa
   const span = /^(\d+)-(\d+)$/.exec(params.get("span") ?? "");
   if (span) return spanOf(shown, Number(span[1]), Number(span[2]));
   const asked = params.get("requests") === "1" ? asRequests(shown) : [...shown], drawn = params.get("sent") === "1" ? beside(asked) : asked;
-  const newest: (DisplayEntry | UnreadEntry)[] = params.get("all") === "1" ? drawn : latestForDisplay(drawn, Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000));
+  const anchor = anchorAt(drawn, params);
+  const limit = Math.min(Math.max(Number(params.get("tail")) || DISPLAY_TAIL, 1), 5000);
+  let selected = params.get("all") === "1" ? drawn : latestForDisplay(drawn, limit);
+  if (anchor >= 0 && params.get("all") !== "1") {
+    const start = Math.max(0, Math.min(anchor - Math.floor(limit / 3), drawn.length - limit));
+    selected = drawn.slice(start, start + limit);
+  }
+  // The message a press on "Needs you" is about is marked for the page to scroll to and highlight (INV-2739).
+  const marked = drawn[anchor]?.kind === "text" ? drawn[anchor] : undefined;
+  const newest: (DisplayEntry | UnreadEntry)[] = marked === undefined ? selected : selected.map(entry => (entry === marked ? { ...entry, anchored: true as const } : entry));
   const all = params.get("unread") !== "1" ? newest : newest.concat(unread().map(({ messageId, ...row }) =>
     ({ ...row, kind: "text", role: "user", causedBy: [messageId], unread: true })));
   return all.map(entry => (entry.kind === "text" && entry.role === "user" ? withHandedFiles(entry) : entry));
+}
+
+/**
+ * Where a read is centred (INV-2739, host/attention.ts `ItemAnchor`): an AskUser question's call by its id (`questionId`);
+ * a turn's last words to the person (`turn`), else anything it drew; the person's message that opened the work (`message`).
+ * -1 when the conversation does not hold it, and the read is its newest part as usual.
+ */
+export function anchorAt(drawn: readonly DisplayEntry[], params: URLSearchParams): number {
+  const questionId = params.get("questionId"), turn = params.get("turn"), message = params.get("message");
+  if (questionId) return drawn.findIndex(entry => entry.kind === "tools" && entry.tools.some(tool => tool.question?.questionId === questionId));
+  const said = (entry: DisplayEntry) => entry.kind === "text" && entry.role === "assistant" && (entry.aside !== true || entry.live === true);
+  if (turn) {
+    const ofTurn = (entry: DisplayEntry) => entry.kind === "text" && entry.turnId === turn;
+    const last = drawn.findLastIndex(entry => ofTurn(entry) && said(entry));
+    if (last >= 0) return last;
+    const any = drawn.findIndex(ofTurn);
+    if (any >= 0) return any;
+  }
+  return message ? drawn.findIndex(entry => entry.kind === "text" && entry.role === "user" && entry.causedBy?.includes(message) === true) : -1;
 }
 
 /**
@@ -76,6 +105,12 @@ export function withHandedFiles<T extends { text: string }>(said: T): T & { hand
 }
 
 /** Captured synchronously with the transcript and the SSE publication boundary. */
-export function threadSnapshot(params: URLSearchParams, entries: unknown, cursor: string, live: import("./conversation-live.ts").ConversationLiveState | null) {
-  return params.get("sync") === "1" ? { entries, cursor, live } : entries;
+export function threadSnapshot(
+  params: URLSearchParams,
+  entries: unknown,
+  cursor: string,
+  live: import("./conversation-live.ts").ConversationLiveState | null,
+  forks?: readonly import("./fork-routes.ts").ForkSummaryView[]
+) {
+  return params.get("sync") === "1" ? { entries, cursor, live, ...(forks !== undefined ? { forks } : {}) } : entries;
 }

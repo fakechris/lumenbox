@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { Vault } from "./vault.ts";
 
 function tempVault(): { vault: Vault; path: string; audit: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-vault-"));
+  const dir = tempDir("agentbox-vault-");
   const path = join(dir, "vault.json");
   const audit = join(dir, "audit.jsonl");
   return { vault: new Vault(path, audit), path, audit, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -148,6 +148,10 @@ test("a reload sees another writer's secret; a broken file is an empty vault", (
 import { mkdtempSync as mkTmp, rmSync as rmTmp } from "node:fs";
 import { tmpdir as osTmp } from "node:os";
 import { join as joinPath } from "node:path";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a secret remembers the hosts it may be typed into, across a reload", () => {
   const dir = mkTmp(joinPath(osTmp(), "agentbox-vault-domains-"));

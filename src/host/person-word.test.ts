@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "./orchestrator.ts";
@@ -10,12 +9,16 @@ import { handedFilesNote } from "../channels/drop-files.ts";
 import { TaskStore } from "./tasks.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const settled = async (done: () => boolean): Promise<void> => { for (let i = 0; i < 300 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 10)); };
 
 test("a result sent back with a reason starts the member's turn, and the reason is in what it reads", async () => {
   // 2026-11-19: "send back" on the page wrote the reason to the task and moved it to doing. Nothing told the member:
   // measured here, against the orchestrator the server runs, the send-back was followed by zero model calls.
-  const root = mkdtempSync(join(tmpdir(), "person-word-"));
+  const root = tempDir("person-word-");
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {

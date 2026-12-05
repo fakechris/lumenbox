@@ -4,14 +4,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { OPERATOR_KEY, PreferenceStore } from "./preferences.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a preference follows the person across browsers, and the operator has a seat of their own", () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-prefs-"));
+  const home = tempDir("agentbox-prefs-");
   const path = join(home, "preferences.json");
   try {
     const store = new PreferenceStore(path);
@@ -34,7 +37,7 @@ test("a preference follows the person across browsers, and the operator has a se
 });
 
 test("the routes: /api/me carries the preferences, a post changes them, and a rename reaches the registry", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-prefs-http-"));
+  const home = tempDir("agentbox-prefs-http-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   // A port the OS hands out: a fixed one collided with another file under the parallel suite.

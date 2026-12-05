@@ -33,6 +33,7 @@ import { loadSkills } from "./skills.ts";
 import { rewriteFrontmatter } from "./template.ts";
 import { renderMemoryFiles } from "./memory.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
+import { routineConversations } from "./routine-session.ts";
 
 export interface ForgetStores {
   registry: AgentRegistry;
@@ -83,7 +84,7 @@ export async function inventory(phrase: string, stores: ForgetStores): Promise<F
   for (const agent of agents) {
     memory += linesMentioning(stores.registry.memoryRecordsPathFor(agent.id), needle);
     sharedMemory += linesMentioning(stores.registry.sharedMemoryPathFor(agent.id), needle);
-    for (const conversation of new Set(["main", ...stores.registry.listConversations(agent.id).map(item => item.id)])) {
+    for (const conversation of new Set(["main", ...stores.registry.listConversations(agent.id).map(item => item.id), ...routineConversations(stores.registry, agent.id)])) {
       transcripts += stores.registry.readAllContextTranscripts(agent.id, conversation).filter(entry => holds(JSON.stringify(entry))).length;
     }
   }

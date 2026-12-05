@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
@@ -17,6 +16,10 @@ import { dispatchTool, type ToolContext } from "./tools.ts";
 import { parseReadOutcome } from "./read-outcome.ts";
 import { parseKeptPointer, readFrontmatter } from "./fetched.ts";
 import { fetchXPost, XResolversUnavailable } from "./x-post.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const STATUS = "https://x.com/example_author/status/1000000000000000001";
 const ARTICLE = "先做错误分析，再决定评估什么。".repeat(40);
@@ -31,7 +34,7 @@ const resolversDown = async (url: string) => {
 };
 
 function fixture(webFetch?: ToolContext["webFetch"], xFetch: ToolContext["xFetch"] = resolversDown as never) {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-x-fallback-"));
+  const root = tempDir("agentbox-x-fallback-");
   const registry = new AgentRegistry(join(root, "agents"));
   const agent = registry.create({ name: "Nova" });
   const context = {

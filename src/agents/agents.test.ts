@@ -8,8 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "./registry.ts";
 import { STARTER_TEAM } from "../host/orchestrator.ts";
@@ -17,8 +16,12 @@ import { toolAllowed } from "../host/scopes.ts";
 import { buildTools, dispatchTool } from "../host/tools.ts";
 import { AGENT_MESSAGE_MAX_LENGTH, AgentBus, type BusEvent, type InboundMessage } from "./bus.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function tempRegistry(): { registry: AgentRegistry; cleanup: () => void } {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-test-"));
+  const root = tempDir("agentbox-test-");
   return {
     registry: new AgentRegistry(root),
     cleanup: () => rmSync(root, { recursive: true, force: true }),
@@ -132,7 +135,7 @@ test("registry resolves by id or by unique name", () => {
 });
 
 test("registry memory and transcript persist across instances", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-test-"));
+  const root = tempDir("agentbox-test-");
   try {
     const first = new AgentRegistry(root);
     const agent = first.create({ name: "Ada" });
@@ -468,7 +471,7 @@ test("the starter team differs in what it touches, not in adjectives", () => {
 });
 
 test("shared memory is sharded by writer, and a shard cannot claim to be another", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-shared-"));
+  const dir = tempDir("agentbox-shared-");
   try {
     const registry = new AgentRegistry(dir);
     const ada = registry.create({ name: "Ada" });
@@ -504,7 +507,7 @@ test("shared memory is sharded by writer, and a shard cannot claim to be another
 });
 
 test("what an agent taught the team survives that agent's directory going away", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-shared-"));
+  const dir = tempDir("agentbox-shared-");
   try {
     const registry = new AgentRegistry(dir);
     const rex = registry.create({ name: "Rex" });
@@ -525,7 +528,7 @@ test("what an agent taught the team survives that agent's directory going away",
 });
 
 test("the shared-memory directory is not mistaken for an agent", () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-shared-"));
+  const dir = tempDir("agentbox-shared-");
   try {
     const registry = new AgentRegistry(dir);
     const ada = registry.create({ name: "Ada" });
@@ -812,6 +815,48 @@ test("two conversations of one agent run concurrently, not one after the other",
     // Each conversation's start precedes its own end (single writer within a thread).
     assert.ok(order.indexOf("main:start") < order.indexOf("main:end"));
     assert.ok(order.indexOf("telegram-1:start") < order.indexOf("telegram-1:end"));
+
+    const failureEvents: BusEvent[] = [];
+    let releasePeer!: () => void;
+    let observeFailure!: () => void;
+    let observePeerStart!: () => void;
+    const peerGate = new Promise<void>(resolve => { releasePeer = resolve; });
+    const failureObserved = new Promise<void>(resolve => { observeFailure = resolve; });
+    const peerStarted = new Promise<void>(resolve => { observePeerStart = resolve; });
+    const failingBus = new AgentBus(registry, async (_agent, _inbound, _signal, conversation) => {
+      if (conversation === "main") throw new Error("main turn failed");
+      await peerGate;
+    }, event => {
+      failureEvents.push(event);
+      if (event.type === "turn_failed" && event.conversation === "main") observeFailure();
+      if (event.type === "turn_started" && event.conversation === "telegram-1") observePeerStart();
+    });
+    failingBus.sendFromUser(ada.id, "room failure", { conversation: "main" });
+    failingBus.sendFromUser(ada.id, "telegram failure", { conversation: "telegram-1" });
+    const failedRun = failingBus.wake(ada.id);
+    await Promise.all([failureObserved, peerStarted]);
+    const failure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_failed" }> => event.type === "turn_failed");
+    assert.ok(failure?.turnId, "the failed turn carries its owner ID");
+    assert.equal(failure.conversation, "main", "the failure names its actual conversation");
+    const finishedFailure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
+    assert.equal(finishedFailure?.turnId, failure.turnId);
+    assert.equal(finishedFailure?.outcome, "failed", "finish still frees the worker while identifying its terminal outcome");
+    assert.equal(failingBus.currentTurn(ada.id, "main"), null);
+    const stillRunning = failingBus.currentTurn(ada.id, "telegram-1");
+    assert.ok(stillRunning?.turnId);
+    assert.equal(stillRunning.state, "running");
+    assert.notEqual(stillRunning.turnId, failure.turnId);
+    assert.ok(failureEvents.some(event => event.type === "turn_started" && event.conversation === "main" && event.turnId === failure.turnId));
+    releasePeer();
+    await failedRun;
+
+    const diagnosticsBeforeDirectFailure = failureEvents.filter(event => event.type === "turn_failed").length;
+    failingBus.sendFromUser(ada.id, "direct failure", { conversation: "main" });
+    await assert.rejects(failingBus.runExclusive(ada.id, { conversation: "main" }), /main turn failed/);
+    const directFinishedFailure = [...failureEvents].reverse().find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
+    assert.ok(directFinishedFailure?.turnId);
+    assert.equal(directFinishedFailure?.outcome, "failed", "a direct caller receives a terminal failure without wake");
+    assert.equal(failureEvents.filter(event => event.type === "turn_failed").length, diagnosticsBeforeDirectFailure);
   } finally {
     cleanup();
   }
@@ -855,7 +900,7 @@ test("the desktop tool is offered only in the main conversation", () => {
 test("a conversation is labelled by what the person first said", () => {
   // The picker showed raw flattened chatKeys, and finding "the thread about the report"
   // meant clicking through them one by one.
-  const root = mkdtempSync(join(tmpdir(), "agentbox-firstline-"));
+  const root = tempDir("agentbox-firstline-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });
@@ -887,7 +932,7 @@ test("a conversation is labelled by what the person first said", () => {
 });
 
 test("AGENTBOX_DISPLAY_FLOOR controls the starting display slot for agents", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-floor-"));
+  const root = tempDir("agentbox-floor-");
   const prevEnv = process.env.AGENTBOX_DISPLAY_FLOOR;
   try {
     process.env.AGENTBOX_DISPLAY_FLOOR = "2";
@@ -907,7 +952,7 @@ test("AGENTBOX_DISPLAY_FLOOR controls the starting display slot for agents", () 
 });
 
 test("what a room said is kept beside the conversation, bounded, and read back oldest first", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-heard-"));
+  const root = tempDir("agentbox-heard-");
   try {
     const registry = new AgentRegistry(root);
     const agent = registry.create({ name: "Ada" });
@@ -924,7 +969,7 @@ test("what a room said is kept beside the conversation, bounded, and read back o
 });
 
 test("the same message to the same teammate within minutes is refused as a repeat", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-dupe-"));
+  const root = tempDir("agentbox-dupe-");
   try {
     const registry = new AgentRegistry(root);
     const ada = registry.create({ name: "Ada" });

@@ -6,8 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -19,12 +18,16 @@ import { runTurn } from "./turn.ts";
 import { AgentPauses } from "./agent-pause.ts";
 import { ProbeKeeper, type ProbeKind } from "./boundary-probe.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const reply = (content: unknown[], stop: string) =>
   ({ id: "m", type: "message", role: "assistant", model: "x", content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as unknown as Anthropic.Message;
 const bash = (id: string, command: string) => reply([{ type: "tool_use", id, name: "bash", input: { command } }], "tool_use");
 
 test("three probes in a turn: each refused before the box, each said to admins, and the agent paused after the third", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-probe-scenario-"));
+  const root = tempDir("agentbox-probe-scenario-");
   process.env.AGENTBOX_HOME = root;
   try {
     const registry = new AgentRegistry(join(root, "agents"));

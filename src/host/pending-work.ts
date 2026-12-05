@@ -12,6 +12,12 @@
  * Append-only, replayed, compacted when nothing is open — the TurnLedger shape — with one
  * deliberate difference: `prepared` is fsync'd and a failed write *throws*, and the Fork tool
  * turns that into "not started". This is the one file where bookkeeping is allowed to stop work.
+ *
+ * A fork whose findings arrive as a message — started in the background, left behind by a join
+ * that was cut short, or started again by a steer — says so here (`background`, `detached`, a
+ * second `prepared` under the same id), because that is what a restart needs to know: such a fork
+ * has nobody waiting inside a turn, so it is picked up and goes on (INV-2644, fork-recovery.ts),
+ * and each pick-up is counted (`resumed`) so it is not picked up forever.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -51,8 +57,10 @@ export type DropWhy = "restart" | "unrecorded" | "refused" | "cancelled";
  * are effects a tool result asked for (INV-861, effects.ts): recorded here for the same reason —
  * written before they are acknowledged, settled when delivered — and recovered by effects.ts,
  * not by the fork sweep. `orchestrate` is a fan-out plan (INV-862), recovered by orchestrate.ts.
+ * `job-wake` is the wake owed when a command a turn let go of ends (INV-2652), written by
+ * job-watch.ts as the watch begins and watched again by it after a restart.
  */
-export type WorkKind = "fork" | "delegate" | "pause" | "ext-job" | "reminder" | "orchestrate" | "command";
+export type WorkKind = "fork" | "delegate" | "pause" | "ext-job" | "reminder" | "orchestrate" | "command" | "job-wake";
 
 /** Whether a kind belongs to the fork ledger proper, which the startup sweep settles. */
 export function isForkLedgerKind(kind: WorkKind): boolean {
@@ -78,7 +86,9 @@ interface PreparedRecord {
 interface AdmittedRecord { event: "admitted"; id: string; inboxSeq?: number; at: string }
 interface CommittedRecord extends CommitNote { event: "committed"; id: string; how: CommitHow; at: string }
 interface DroppedRecord { event: "dropped"; id: string; why: DropWhy; at: string }
-type Record_ = PreparedRecord | AdmittedRecord | CommittedRecord | DroppedRecord;
+/** `detached`: its join ended without it, so it reports by message from here. `resumed`: a restart picked it up. */
+interface MarkRecord { event: "detached" | "resumed"; id: string; at: string }
+type Record_ = PreparedRecord | AdmittedRecord | CommittedRecord | DroppedRecord | MarkRecord;
 
 /** A fork or a delegated job that was prepared and neither committed nor dropped. */
 export interface OpenFork {
@@ -93,16 +103,27 @@ export interface OpenFork {
   /** Present once the child's message reached the durable inbox. */
   inboxSeq?: number;
   admitted: boolean;
+  /** Its findings arrive as a message, not inside the turn that started it: a restart picks it up instead of dropping it. */
+  background: boolean;
+  /** How many restarts have picked it up since it was started. */
+  resumes: number;
   /** What an effect record carries (INV-861). */
   data?: Record<string, unknown>;
 }
 
 /** What the startup sweep needs from the rest of the host, narrowed so it can be faked. */
 export interface SweepDeps {
-  /** Cancels every unstarted admission in fork conversations; returns how many. */
-  dropForkAdmissions: () => number;
-  /** Ends every interrupted turn record in fork conversations; returns how many. */
-  endForkTurns: (how: string) => number;
+  /** Cancels every unstarted admission in fork conversations but the ones `keep` selects; returns how many. */
+  dropForkAdmissions: (keep: (conversation: string) => boolean) => number;
+  /** Ends every interrupted turn record in fork conversations but the ones `keep` selects; returns how many. */
+  endForkTurns: (how: string, keep: (conversation: string) => boolean) => number;
+  /**
+   * Why a background fork cannot go on after this restart, or undefined when it can
+   * (fork-recovery.ts). Absent, none goes on: every fork is dropped, as before INV-2644.
+   */
+  refusal?: (fork: OpenFork) => string | undefined;
+  /** Ends a background fork that cannot go on, handing its parent what it had; returns whether the parent was told. */
+  fail?: (fork: OpenFork, why: string) => boolean;
   lastWordsOf: (agentId: string, conversation: string) => string | undefined;
   /** Queues a system note durably; returns whether it was admitted. */
   deliver: (agentId: string, text: string, conversation: string, workId?: string) => boolean;
@@ -164,8 +185,10 @@ export class PendingWork {
     build?: { version: string; commit: string };
     data?: Record<string, unknown>;
     now?: Date;
+    /** A settled fork started again keeps the id its parent knows it by (`reopen`). */
+    id?: string;
   }): string {
-    const id = `pw-${randomUUID().slice(0, 12)}`;
+    const id = input.id ?? `pw-${randomUUID().slice(0, 12)}`;
     if (this.path === undefined) return id;
     const record: PreparedRecord = {
       event: "prepared",
@@ -190,6 +213,23 @@ export class PendingWork {
   /** The child's message reached the durable inbox under this sequence. */
   admitted(id: string, inboxSeq: number | undefined, now = new Date()): void {
     this.append({ event: "admitted", id, ...(inboxSeq !== undefined ? { inboxSeq } : {}), at: now.toISOString() });
+  }
+
+  /** The join that started this fork ended without it: its findings arrive as a message from here on. */
+  detached(id: string, now = new Date()): void {
+    this.append({ event: "detached", id, at: now.toISOString() });
+  }
+
+  /**
+   * A fork its parent is starting again (a steer into one that had reported): open in the ledger
+   * once more, under the same id, as work that reports by message. Durable before returning, or it
+   * throws and the caller must not start it — a fork running with no record is the one a restart
+   * loses without a word (INV-2644).
+   */
+  reopen(fork: { id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
+    const open = this.open().find(item => item.id === fork.id);
+    if (open === undefined) this.prepare({ ...fork, data: { background: true }, now });
+    else if (!open.background) this.detached(fork.id, now);
   }
 
   /** The findings are durably with the parent: in its transcript, or admitted to its inbox. */
@@ -255,6 +295,8 @@ export class PendingWork {
           brief: record.brief,
           at: record.at,
           admitted: false,
+          background: record.data?.background === true,
+          resumes: 0,
           ...(record.workId !== undefined ? {workId: record.workId} : {}),
           ...(record.data !== undefined ? { data: record.data } : {}),
         });
@@ -264,6 +306,10 @@ export class PendingWork {
           fork.admitted = true;
           if (record.inboxSeq !== undefined) fork.inboxSeq = record.inboxSeq;
         }
+      } else if (record.event === "detached" || record.event === "resumed") {
+        const fork = open.get(record.id);
+        if (fork !== undefined && record.event === "detached") fork.background = true;
+        else if (fork !== undefined) fork.resumes += 1;
       } else {
         open.delete(record.id);
       }
@@ -271,19 +317,39 @@ export class PendingWork {
     return [...open.values()].filter(row => this.resourceAllowed(row.id));
   }
 
+  /** The background forks the last sweep left running, for the host to continue once the inbox has replayed. */
+  resumable: OpenFork[] = [];
+
   /**
    * Settles every open fork after a restart (docs/32 §1).
    *
    * Runs before the inbox replays and before interrupted turns are resumed. Two rules from the
    * implementation review, both fail-closed: what is cancelled does not depend on this file —
    * *every* unstarted admission in a `fork/*` conversation is dropped and *every* interrupted
-   * `fork/*` turn is ended, ledger or no ledger, because a fork never resumes across a
-   * restart; and the parent is told *before* the record is settled, so a crash in between
-   * costs a repeated note (deduplicated by tag) rather than a lost one.
+   * `fork/*` turn is ended, ledger or no ledger, unless a record here says that fork goes on;
+   * and the parent is told *before* the record is settled, so a crash in between costs a
+   * repeated note (deduplicated by tag) rather than a lost one.
+   *
+   * A fork joined inside its parent's turn is dropped: the turn that was waiting for it was
+   * interrupted too, is resumed with this note in front of it, and decides whether to fork again.
+   * A background fork has nobody waiting, so it goes on — its queued brief and its interrupted
+   * turn are left for the replay and for `resumable` — or, when it cannot, it ends as `partial`
+   * with what it had (INV-2644).
    */
   async sweep(deps: SweepDeps, now = new Date()): Promise<OpenFork[]> {
-    deps.dropForkAdmissions();
-    deps.endForkTurns("dropped-fork");
+    const kept = new Map<string, OpenFork>();
+    const refused = new Map<string, string>();
+    for (const fork of this.open()) {
+      if (fork.kind !== "fork" || !fork.background || deps.refusal === undefined) continue;
+      if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, forkTag(fork.id))) continue;
+      const why = deps.refusal(fork);
+      if (why === undefined) kept.set(fork.child, fork);
+      else refused.set(fork.id, why);
+    }
+    const keep = (conversation: string): boolean => kept.has(conversation);
+    deps.dropForkAdmissions(keep);
+    deps.endForkTurns("dropped-fork", keep);
+    this.resumable = [];
     const dropped: OpenFork[] = [];
     for (const fork of this.open()) {
       // Effect records outlive a restart on purpose; effects.ts recovers them.
@@ -335,6 +401,17 @@ export class PendingWork {
         this.commit([{ id: fork.id, how: "late" }], now);
         continue;
       }
+      if (kept.get(fork.child)?.id === fork.id) {
+        this.append({ event: "resumed", id: fork.id, at: now.toISOString() });
+        this.resumable.push({ ...fork, resumes: fork.resumes + 1 });
+        continue;
+      }
+      const why = refused.get(fork.id);
+      if (why !== undefined) {
+        // Told first, settled after, like every other end: a note that was not admitted leaves it open.
+        if (deps.fail?.(fork, why) === true) this.commit([{ id: fork.id, how: "partial", why }], now);
+        continue;
+      }
       if (exists) {
         const last = fork.admitted ? deps.lastWordsOf(fork.agentId, fork.child) : undefined;
         const admitted = deps.deliver(
@@ -373,7 +450,7 @@ export class PendingWork {
     }
   }
 
-  private append(record: AdmittedRecord | CommittedRecord | DroppedRecord): void {
+  private append(record: AdmittedRecord | CommittedRecord | DroppedRecord | MarkRecord): void {
     if (this.path === undefined) return;
     try {
       mkdirSync(dirname(this.path), { recursive: true });

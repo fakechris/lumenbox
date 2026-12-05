@@ -1,14 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TeachDrafts, parseTeachingResponse } from "./teach-drafts.ts";
 
 const skill = "---\nname: Search shop\ndescription: Find an item by search term\nscope: global\n---\nOpen https://shop.test and search for {term}. Offer a dry run first.\n";
 
 test("a teaching draft survives restart but enters the skill directory only after approval of its exact content", async () => {
-  const root = mkdtempSync(join(tmpdir(), "teach-drafts-"));
+  const root = tempDir("teach-drafts-");
   try {
     const original = new TeachDrafts(root).create({ boxId: "box-a", agentId: "ada", sessionId: "teach-1", eventsPath: "/trace/events.jsonl", skill, question: null });
     const drafts = new TeachDrafts(root);
@@ -27,7 +26,7 @@ test("a teaching draft survives restart but enters the skill directory only afte
 });
 
 test("publication retries after a lost response use the approved text, while rejection cannot race a pending publication", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-publish-"));
+  const root = tempDir("teach-publish-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const drafts = new TeachDrafts(root);
   const draft = drafts.create({ boxId: "box-a", agentId: "ada", sessionId: "teach-1", eventsPath: "/trace", skill, question: null });
@@ -49,7 +48,7 @@ test("publication retries after a lost response use the approved text, while rej
 });
 
 test("corrupt drafts, questions and rejected skills cannot be published", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-corrupt-"));
+  const root = tempDir("teach-corrupt-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const drafts = new TeachDrafts(root);
   const input = { boxId: "box-a", agentId: "ada", sessionId: "teach-1", eventsPath: "/trace", skill, question: null };
@@ -70,7 +69,7 @@ test("corrupt drafts, questions and rejected skills cannot be published", async 
 });
 
 test("answering a teaching question preserves its history and requires review of the new draft", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-clarify-"));
+  const root = tempDir("teach-clarify-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const drafts = new TeachDrafts(root);
   const input = { boxId: "box-a", agentId: "ada", sessionId: "teach-question", eventsPath: "/trace", skill: null, question: "What should happen after download?" };
@@ -98,7 +97,7 @@ test("answering a teaching question preserves its history and requires review of
 });
 
 test("a late clarification cannot reopen a rejected draft or replace a newer answer", async t => {
-  const root = mkdtempSync(join(tmpdir(), "teach-clarify-race-"));
+  const root = tempDir("teach-clarify-race-");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const drafts = new TeachDrafts(root);
   const question = drafts.create({ boxId: "box-a", agentId: "ada", sessionId: "teach-race", eventsPath: "/trace", skill: null, question: "Where should it go?" });
@@ -129,7 +128,7 @@ test("teaching responses accept a single JSON fence without accepting prose or w
   for (const response of ["Here is the proposal:\n" + JSON.stringify(value), "```json\n{}\n```\nRun it now", "null", "[]", '{"skill":7,"question":null}']) {
     assert.throws(() => parseTeachingResponse(response), /Teaching response/);
   }
-  const root = mkdtempSync(join(tmpdir(), "teach-response-"));
+  const root = tempDir("teach-response-");
   try {
     const drafts = new TeachDrafts(root);
     const invalid = parseTeachingResponse(JSON.stringify({ skill: skill.replace("scope: global", "scope: agent"), question: null }));
@@ -139,7 +138,7 @@ test("teaching responses accept a single JSON fence without accepting prose or w
 });
 
 test("a draft carries which credential kinds were removed from its trace, and only kinds (INV-1368)", () => {
-  const root = mkdtempSync(join(tmpdir(), "teach-redacted-"));
+  const root = tempDir("teach-redacted-");
   try {
     const drafts = new TeachDrafts(root);
     const draft = drafts.create({ boxId: "b", agentId: "a", sessionId: "s-red", eventsPath: "/e", skill: "---\nname: x\ndescription: y\nscope: global\n---\nbody", question: null, redactedCredentials: ["github-pat"] });
@@ -152,8 +151,12 @@ test("a draft carries which credential kinds were removed from its trace, and on
 
 import { operationOf } from "./teach-drafts.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("an operation draft is published only after a dry run passes 70% of its cases (INV-1378)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "teach-operation-"));
+  const root = tempDir("teach-operation-");
   try {
     const operation = { name: "Signups", input: { week: { type: "string" } }, output: { signups: { type: "number" } }, steps: [{ open: "https://a.example.com/{week}" }, { read: { as: "signups", pattern: "Signups (\\d+)" } }] };
     const cases = [{ purpose: "w43", input: { week: "w43" }, expect: { signups: "^\\d+$" } }, { purpose: "w44", input: { week: "w44" } }];

@@ -3,7 +3,8 @@
  * box when that box comes up, and written on the roster as their **home agent**.
  *
  * From the organisation's member template when an Admin set one (`memberTemplate` in `config.json`:
- * a `lumenbox-template/1` file on the server), else the built-in assistant. The built-in one is the
+ * a `lumenbox-template/1` file on the server), else the built-in assistant. A template import that
+ * cannot pass preflight fails without registering a blank fallback. The built-in one is the
  * starter team's first agent — the one that talks to people, with every tool — under the name the
  * word tables give it; not the four of them, which are a personal installation's.
  *
@@ -29,7 +30,7 @@ export interface MemberAgentDeps {
   /** The path of the organisation's member template, when an Admin set one. */
   templatePath(): string | undefined;
   /** The template import the page uses, into this box, on this person's behalf. */
-  importTemplate(template: BotTemplate, boxId: string, owner: string): AgentRecord;
+  importTemplate(template: BotTemplate, boxId: string, owner: string): Promise<AgentRecord>;
   log(line: string): void;
 }
 
@@ -39,7 +40,7 @@ function soleMember(box: BoxEntry): string | undefined {
 }
 
 /** Called when a personal box has come up. Returns the agent it made, or undefined when none was owed. */
-export function ensureHomeAgent(boxId: string, deps: MemberAgentDeps): AgentRecord | undefined {
+export async function ensureHomeAgent(boxId: string, deps: MemberAgentDeps): Promise<AgentRecord | undefined> {
   const { registry, principals } = deps;
   const box = registry.boxById(boxId), owner = box === undefined ? undefined : soleMember(box);
   if (owner === undefined) return undefined;
@@ -47,22 +48,25 @@ export function ensureHomeAgent(boxId: string, deps: MemberAgentDeps): AgentReco
   const person = principals.byId(owner);
   if (principals.installation().mode !== "organisation" || person === undefined || person.id !== owner || person.homeAgentId !== undefined) return undefined;
   if (registry.agentsIn(boxId).length > 0) return undefined;
-  const agent = fromTemplate(boxId, owner, deps) ?? registry.create({ ...deps.assistant(owner), boxId, ownerUserId: owner });
+  const templateAgent = await fromTemplate(boxId, owner, deps);
+  const agent = templateAgent ?? registry.create({ ...deps.assistant(owner), boxId, ownerUserId: owner });
   principals.setHomeAgent(owner, agent.id);
   deps.log(`home agent for ${owner}: ${agent.profile.name} (${agent.id}) in ${boxId}${agent.profile.importedFrom !== undefined ? ", from the organisation's member template" : ""}`);
   return agent;
 }
 
-/** The member template's agent; undefined when none is set or it cannot be used, which is said and falls back to the assistant. */
-function fromTemplate(boxId: string, owner: string, deps: MemberAgentDeps): AgentRecord | undefined {
+/** The member template's agent; absent or unreadable templates fall back, while import failures propagate. */
+async function fromTemplate(boxId: string, owner: string, deps: MemberAgentDeps): Promise<AgentRecord | undefined> {
   const path = deps.templatePath();
   if (path === undefined || path.trim() === "") return undefined;
+  let template: BotTemplate;
   try {
     const parsed = parseTemplate(readFileSync(path, "utf8"));
     if ("problem" in parsed) throw new Error(parsed.problem);
-    return deps.importTemplate(parsed.template, boxId, owner);
+    template = parsed.template;
   } catch (error) {
     deps.log(`member template ${path} was not used for ${owner}: ${error instanceof Error ? error.message : String(error)}; the built-in assistant was made instead`);
     return undefined;
   }
+  return deps.importTemplate(template, boxId, owner);
 }

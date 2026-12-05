@@ -6,17 +6,20 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { startWebServer } from "./server.ts";
 import { OWNER_ID } from "../host/installation.ts";
 import { MERGE_JOURNAL } from "../host/self-merge.ts";
 import { INSTALLATION_JS } from "./installation-ui.ts";
 import { SIX, SIX_IDS, writeSixIdentities } from "../host/testing/six-identities.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("six identities of one person: previewed, confirmed, merged at the restart into one Owner who links the next door with their own code", async () => {
-  const home = mkdtempSync(join(tmpdir(), "owner-merge-"));
+  const home = tempDir("owner-merge-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -89,7 +92,7 @@ test("six identities of one person: previewed, confirmed, merged at the restart 
 });
 
 test("\"these are not all me\" keeps six people as an organisation, unchanged, and People says to use an organisation (INV-1706)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "owner-decline-"));
+  const home = tempDir("owner-decline-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

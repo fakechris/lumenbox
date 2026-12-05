@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { TaskStore } from "./tasks.ts";
@@ -11,6 +10,10 @@ import { fetchedDir } from "./fetched.ts";
 import { resultsDir } from "./results.ts";
 import { loadSkills } from "./skills.ts";
 import { Scheduler } from "./schedule.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const SECRET = "HbA1c 7.9";
 
@@ -43,7 +46,7 @@ function fakeBox(files: Map<string, string>) {
 }
 
 function world() {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-forget-"));
+  const home = tempDir("agentbox-forget-");
   const registry = new AgentRegistry(join(home, "agents"));
   const ada = registry.create({ name: "Ada", boxId: registry.box.id });
   const tasks = new TaskStore(join(home, "tasks.jsonl"));

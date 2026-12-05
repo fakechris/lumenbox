@@ -1,16 +1,19 @@
 /** Admission receipts are tested through the real HTTP door, with every member paused. */
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mkdtempSync,mkdirSync,rmSync} from "node:fs";
-import {tmpdir} from "node:os";
+import {mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {createServer} from "node:net";
 import {AgentRegistry} from "../agents/registry.ts";
 import {TaskStore} from "../host/tasks.ts";
 import {startWebServer} from "./server.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("202 means the user request is durably visible; an unwritable root is refused before acknowledgement",async()=>{
- const home=mkdtempSync(join(tmpdir(),"work-http-")),previous=process.env.AGENTBOX_HOME,previousKey=process.env.ANTHROPIC_API_KEY;
+ const home=tempDir("work-http-"),previous=process.env.AGENTBOX_HOME,previousKey=process.env.ANTHROPIC_API_KEY;
  process.env.ANTHROPIC_API_KEY="fixture-not-real";
  process.env.AGENTBOX_HOME=home;let stop:(()=>void)|undefined;
  try {

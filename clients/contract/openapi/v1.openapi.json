@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.10",
+    "version": "1.15",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -3304,7 +3304,7 @@
       "put": {
         "operationId": "setDevicePush",
         "summary": "Wake this device",
-        "description": "The calling device is woken by the push gateway when something waits on the person, and with `needs-you-and-completions` when work they asked for ends: the gateway is sent `{ to, connId, seq }` and nothing else, and the app asks `GET /notifications/{seq}` for the words. Not during quiet hours. A device credential only. Forgotten when the device ends, and when the gateway says the app is no longer on the phone.\n\nScope `devices:manage`.",
+        "description": "The calling device is woken by the push gateway when something waits on the person, and with `needs-you-and-completions` when work they asked for ends: the gateway is sent `{ to, connId, seq }` and nothing else, and the app asks `GET /notifications/{seq}` for the words. Quiet hours hold back completions only: what needs the person still wakes the phone, and `GET /notifications/{seq}` says `silent` so it is shown without sound. A completion held back is not sent again when they end (`quietCatchUp` `none`). A device credential only. Forgotten when the device ends, and when the gateway says the app is no longer on the phone.\n\nScope `devices:manage`.",
         "tags": [
           "stable"
         ],
@@ -3615,11 +3615,358 @@
         }
       }
     },
+    "/api/v1/devices/self/push/diagnostics": {
+      "get": {
+        "operationId": "getPushDiagnostics",
+        "summary": "Why this device was or was not woken",
+        "description": "The calling device's push settings as the server reads them, and what became of its recent wakes, each with a reason. Only this device's own. A device credential only.\n\nScope `devices:manage`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "devices:manage",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Why this device was or was not woken lately: how it asked to be, and its recent wakes. Never a token, never what a wake was about.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDiagnostics"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`device-credential-needed`: Only a device credential signs itself out or asks to be woken; a personal or service token is revoked on the page, and is never woken.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "device-credential-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/self/push/test": {
+      "post": {
+        "operationId": "testDevicePush",
+        "summary": "Wake this device as a test",
+        "description": "Wakes the calling device now through the same path as any wake — `{ to, connId, seq }` to the gateway — and answers what became of it. `GET /notifications/{seq}` then answers a notification of kind `test`. Never held back; shown silently in quiet hours. Recorded in the diagnostics.\n\nScope `devices:manage`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "devices:manage",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What became of one wake for this device.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushDispatch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`device-credential-needed`: Only a device credential signs itself out or asks to be woken; a personal or service token is revoked on the page, and is never woken.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "device-credential-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/inbox": {
       "get": {
         "operationId": "listInbox",
-        "summary": "What waits on the person",
-        "description": "Every decision and notice waiting on the person — approvals, Outbox drafts, questions, secrets agents asked for, close proposals, reviews, paused chains and routines, failures handed to them — as the page lists them, only from agents and work the person may reach. Changes to it arrive in `/changes` and `/events` as type `inbox`.\n\nScope `work:decide`.",
+        "summary": "What needs the person",
+        "description": "What needs the person, as the page counts it under \"Needs you\" — approvals, Outbox drafts, secrets agents asked for, questions, results set up to be accepted, stale authority, paused routines, failures handed to them, messages no door could carry — only from agents and work they may reach, each with `ifIgnored` and its `deadline` where it has one. A close proposal, a nudge, a paused chain, a spend line or an event is information: listed with `include=information`. Changes to what needs the person, and urgent events, arrive in `/changes` and `/events` as type `inbox`.\n\nScope `work:decide`.",
         "tags": [
           "stable"
         ],
@@ -3631,6 +3978,18 @@
         "x-scope": "work:decide",
         "x-tier": "stable",
         "parameters": [
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "description": "`information`: also what is only to read (`decision` false), each with its default.",
+            "schema": {
+              "type": "string",
+              "x-extensible-enum": [
+                "information"
+              ]
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -3749,6 +4108,678 @@
             "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
             "x-error-codes": [
               "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/event-ledger": {
+      "get": {
+        "operationId": "listEventLedger",
+        "summary": "What happened, and how each was handled",
+        "description": "The event ledger (docs/118), newest first: every event of an agent the caller may read — a chat's message, a routine's URL called, a listener's match, a routine's finding or stall — with its source, urgency, words, where an answer goes and each step. A feed: every open event and the newest closed ones. An urgent one is also in `/inbox`, as its item's `event`.\n\nScope `work:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "query",
+            "required": false,
+            "description": "Only events that came to this agent.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "description": "Only events from this kind of source.",
+            "schema": {
+              "type": "string",
+              "x-extensible-enum": [
+                "channel",
+                "webhook",
+                "listener",
+                "routine"
+              ]
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "required": false,
+            "description": "`true`: only events something is still owed for; `false`: only closed ones.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many events. 1 to 100; 50 when absent.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "`nextCursor` from the page before.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-cursor-invalid`: The cursor is not one this list gave, or was given for other filters. Start the list again without it.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-cursor-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/event-ledger/{id}": {
+      "get": {
+        "operationId": "getLedgerEvent",
+        "summary": "One event",
+        "description": "An event of an agent the caller may not read answers 404, as one that does not exist, and so does one the feed no longer keeps.\n\nScope `work:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The event's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Something that happened, as the event ledger keeps it (docs/118): a chat message, a call to a routine's URL, a message a listener matched, what a routine found or that it stopped. Where it came from, how urgent, the words it arrived with, where an answer goes, and every step of how it was handled. The page's Events view and `agentbox events` read the same ledger the same way.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerEvent"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/routines/{id}/runs": {
+      "get": {
+        "operationId": "listRoutineRuns",
+        "summary": "What a routine did, window by window",
+        "description": "The Automations page's run list: each window, newest first — a run's start, end, outcome, why it failed, the conversation it ran in and what it reported, or the window that started no model turn and why — with its skipped windows as one stall (how many, since when, what is in the way, what ends it) and the host's pause. A routine in a box the person may not enter, or run by an agent they may not read, answers 404; so does a run by such an agent, left out.\n\nScope `work:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "work:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The routine's id: its slug, as `routineId` names it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many windows. 1 to 100; 20 when absent.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A routine's latest windows, newest first, as the Automations page lists them, with what stops it now.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineRunPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
             ],
             "headers": {
               "X-Request-Id": {
@@ -4522,7 +5553,7 @@
       "get": {
         "operationId": "getNotification",
         "summary": "The words for a wake-only push",
-        "description": "For a phone's notification handler: what the change at `seq` is about, while it still concerns the person — an item still waiting on them, or work they asked for still ended. Gone, answered, reopened or not theirs: 404, and the generic banner stays.\n\nScope `work:decide`.",
+        "description": "For a phone's notification handler: what the change at `seq` is about, while it still concerns the person — an item still waiting on them, work they asked for still ended, or this device's own test. Gone, answered, reopened or not theirs: 404, and the generic banner stays. For an item, its `actions`, `stepUpRequired` and the ids to open are what `GET /inbox` says of the same item.\n\nScope `work:decide`.",
         "tags": [
           "stable"
         ],
@@ -4557,7 +5588,7 @@
         ],
         "responses": {
           "200": {
-            "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them. Discriminated by `kind`: an inbox item's kind, or `work` (work the person asked for reached its end), whose `work` says which and how.",
+            "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them. Discriminated by `kind`: an inbox item's kind, `work` (work the person asked for reached its end), whose `work` says which and how, or `test` (`POST /devices/self/push/test`). For an inbox item it carries what the inbox item does to act on it, so a handler needs no second request.",
             "headers": {
               "X-Request-Id": {
                 "description": "Names this request in the server's log.",
@@ -6076,7 +7107,7 @@
       "get": {
         "operationId": "streamConversation",
         "summary": "A conversation as it happens (server-sent events)",
-        "description": "`text/event-stream` while a conversation is on screen: each event's name is its `kind` and its data a `ConversationEvent`. Nothing is replayed — what is kept is read from `/messages` — and `Last-Event-ID` is not read. A `: ping` comment comes every 20 seconds. The stream ends when the credential stops being valid or the person can no longer reach the agent.\n\nScope `chat:read`.",
+        "description": "`text/event-stream` while a conversation is on screen: its first event is `turn_snapshot`, carrying the active turn id or no id when idle; each event's name is its `kind` and its data a `ConversationEvent`. Turn ids remain stable through intermediate messages. Nothing else is replayed — what is kept is read from `/messages` — and `Last-Event-ID` is not read. A `: ping` comment comes every 20 seconds. The stream ends when the credential stops being valid or the person can no longer reach the agent.\n\nScope `chat:read`.",
         "tags": [
           "stable"
         ],
@@ -8664,7 +9695,7 @@
       },
       "InboxItem": {
         "type": "object",
-        "description": "One thing waiting on the person, as the page lists it under \"waiting on you\". Discriminated by `kind`: the field named like the kind (`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation: `allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`; `done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here. A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
+        "description": "One thing waiting on the person, as the page lists it under \"Needs you\" — or, with `decision` false, something only to read. Discriminated by `kind`: the field named like the kind (`approval`, `draft`, `question`, `secret`, `closeProposal`) carries what that kind needs, and `actions` says what may be done here, each at its own operation: `allow`/`deny` at `POST /approvals/{approval.id}`; `answer`, `approve`, `edit`, `reject`, `save`, `dismiss` at `POST /inbox/{id}/answer`; `done`, `keep-open`, `put-off`, `stop` at `POST /work/{workId}/decisions`; `open-on-page`: nothing here. A kind a client does not know is shown by `title` and `detail`, and opened on the page.",
         "properties": {
           "id": {
             "type": "string",
@@ -8689,12 +9720,17 @@
               "undeliverable",
               "unanswered",
               "verification",
-              "org-knowledge"
+              "org-knowledge",
+              "team-memory",
+              "boundary-probe",
+              "box-update",
+              "spend-limit",
+              "provider-resting"
             ]
           },
           "title": {
             "type": "string",
-            "description": "What it is about, in a line."
+            "description": "What it asks of the person, in a line: the action, not the category."
           },
           "detail": {
             "type": "string",
@@ -8702,7 +9738,11 @@
           },
           "decision": {
             "type": "boolean",
-            "description": "Whether the person's answer changes what happens next (a decision), rather than something to know (a notice)."
+            "description": "Whether it needs the person: silence is not safe — the work cannot go on without them, or the next step leaves the box, cannot be undone, costs money or changes a permission. False: information with a safe default (`ifIgnored`), listed only with `include=information` and counted nowhere."
+          },
+          "ifIgnored": {
+            "type": "string",
+            "description": "What happens if the person does nothing: for an item that needs them, the consequence and when; for information, its default."
           },
           "actions": {
             "type": "array",
@@ -8766,6 +9806,13 @@
           },
           "closeProposal": {
             "$ref": "#/components/schemas/InboxCloseProposal"
+          },
+          "urgent": {
+            "type": "boolean",
+            "description": "An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours and past the daily allowance."
+          },
+          "event": {
+            "$ref": "#/components/schemas/LedgerEvent"
           }
         },
         "required": [
@@ -9136,7 +10183,7 @@
       },
       "Notification": {
         "type": "object",
-        "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them. Discriminated by `kind`: an inbox item's kind, or `work` (work the person asked for reached its end), whose `work` says which and how.",
+        "description": "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them. Discriminated by `kind`: an inbox item's kind, `work` (work the person asked for reached its end), whose `work` says which and how, or `test` (`POST /devices/self/push/test`). For an inbox item it carries what the inbox item does to act on it, so a handler needs no second request.",
         "properties": {
           "seq": {
             "type": "integer",
@@ -9145,7 +10192,7 @@
           },
           "itemId": {
             "type": "string",
-            "description": "The inbox item; for `work`, the work's id."
+            "description": "The inbox item; for `work`, the work's id; for `test`, `test:<seq>`."
           },
           "kind": {
             "type": "string",
@@ -9167,7 +10214,13 @@
               "unanswered",
               "verification",
               "org-knowledge",
-              "work"
+              "team-memory",
+              "boundary-probe",
+              "box-update",
+              "spend-limit",
+              "provider-resting",
+              "work",
+              "test"
             ]
           },
           "title": {
@@ -9185,6 +10238,61 @@
           },
           "work": {
             "$ref": "#/components/schemas/NotificationWork"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "An action.",
+              "x-extensible-enum": [
+                "allow",
+                "deny",
+                "approve",
+                "edit",
+                "reject",
+                "answer",
+                "save",
+                "dismiss",
+                "done",
+                "keep-open",
+                "put-off",
+                "stop",
+                "open-on-page"
+              ]
+            },
+            "description": "As the inbox item's `actions` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "stepUpRequired": {
+            "type": "boolean",
+            "description": "As the inbox item's `stepUpRequired` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "agentId": {
+            "type": "string",
+            "description": "As the inbox item's `agentId` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "As the inbox item's `agentName` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "As the inbox item's `conversationId` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "workId": {
+            "type": "string",
+            "description": "As the inbox item's `workId` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "ifIgnored": {
+            "type": "string",
+            "description": "As the inbox item's `ifIgnored` (`GET /inbox`), from the same reckoning; absent for `work` and `test`."
+          },
+          "silent": {
+            "type": "boolean",
+            "description": "For a device that asked to be woken: whether this arrives in its quiet hours, to be shown without sound or vibration."
+          },
+          "urgent": {
+            "type": "boolean",
+            "description": "Raised as urgent: woken past quiet hours and the daily allowance, never silent, and worth showing as such (a time-sensitive alert)."
           }
         },
         "required": [
@@ -9267,6 +10375,10 @@
           "canWrite": {
             "type": "boolean",
             "description": "Whether the caller may send in it: a driver's credential with `chat:write`."
+          },
+          "routineId": {
+            "type": "string",
+            "description": "The routine whose own conversation this is, where its runs happen: what `GET /routines/{id}/runs` names. Absent on any other."
           }
         },
         "required": [
@@ -9375,6 +10487,10 @@
               "description": "A step, in the request's language."
             },
             "description": "For `steps`: what the agent did, one line each."
+          },
+          "routineId": {
+            "type": "string",
+            "description": "The routine this came from, in that routine's own conversation: its brief (`person` with `from` `routine`) and what the agent said in its runs. Absent on what a person wrote. A routine's brief in another conversation says `from` `routine` alone."
           }
         },
         "required": [
@@ -9642,11 +10758,12 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`text`: the agent's words as they come. `step`: a step starting or ending. `turn`: a turn starting or ending. `sent`: a person's message taken. `message`: a message kept.",
+            "description": "`text`: the agent's words as they come. `step`: a step starting or ending. `turn`: a turn starting or ending. `turn_snapshot`: the active turn when the stream opens. `sent`: a person's message taken. `message`: a message kept.",
             "x-extensible-enum": [
               "text",
               "step",
               "turn",
+              "turn_snapshot",
               "sent",
               "message"
             ]
@@ -9659,6 +10776,9 @@
           },
           "turn": {
             "$ref": "#/components/schemas/StreamTurn"
+          },
+          "turnSnapshot": {
+            "$ref": "#/components/schemas/StreamTurnSnapshot"
           },
           "sent": {
             "$ref": "#/components/schemas/StreamMessage"
@@ -9678,6 +10798,10 @@
           "delta": {
             "type": "string",
             "description": "The next words."
+          },
+          "turnId": {
+            "type": "string",
+            "description": "The stable id of the turn writing these words."
           }
         },
         "required": [
@@ -9699,6 +10823,10 @@
               "started",
               "ended"
             ]
+          },
+          "turnId": {
+            "type": "string",
+            "description": "The stable id of the turn taking this step."
           },
           "ok": {
             "type": "boolean",
@@ -9723,11 +10851,26 @@
               "failed",
               "stopped"
             ]
+          },
+          "turnId": {
+            "type": "string",
+            "description": "The stable id of this turn."
           }
         },
         "required": [
           "state"
         ]
+      },
+      "StreamTurnSnapshot": {
+        "type": "object",
+        "description": "The active turn when a conversation stream opens. An absent `activeTurnId` means no turn is running.",
+        "properties": {
+          "activeTurnId": {
+            "type": "string",
+            "description": "The stable id of the currently active turn, absent when idle."
+          }
+        },
+        "required": []
       },
       "StreamMessage": {
         "type": "object",
@@ -9753,6 +10896,10 @@
           "name": {
             "type": "string",
             "description": "Its file name."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where the file is, relative to the agent's work directory. Deliveries with the same path are versions of one file; the newest is the file as it stands."
           },
           "sizeBytes": {
             "type": "integer",
@@ -9971,7 +11118,7 @@
           },
           "quietFrom": {
             "type": "string",
-            "description": "Quiet hours start, local time `HH:MM`: nothing wakes it from then until `quietUntil`. With `quietUntil` and `timeZone`.",
+            "description": "Quiet hours start, local time `HH:MM`, until `quietUntil`. With `quietUntil` and `timeZone`. Quiet hours hold back completions only: what needs the person still wakes the phone, and `GET /notifications/{seq}` says `silent` so it is shown without sound. A completion held back is not sent again when they end (`quietCatchUp` `none`).",
             "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
           },
           "quietUntil": {
@@ -10023,6 +11170,13 @@
             "type": "string",
             "description": "Their time zone."
           },
+          "quietCatchUp": {
+            "type": "string",
+            "description": "What happens to completions quiet hours held back once they end: `none`, they are not sent again. Present with quiet hours.",
+            "x-extensible-enum": [
+              "none"
+            ]
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time",
@@ -10052,6 +11206,592 @@
         "required": [
           "deviceId",
           "removed"
+        ]
+      },
+      "PushDiagnostics": {
+        "type": "object",
+        "description": "Why this device was or was not woken lately: how it asked to be, and its recent wakes. Never a token, never what a wake was about.",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "The device."
+          },
+          "pushOn": {
+            "type": "boolean",
+            "description": "Whether this server wakes phones at all: false when it has no push gateway."
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "Whether this device holds a push token here: false before `PUT /devices/self/push`, after `DELETE`, or once the gateway said the app is gone."
+          },
+          "level": {
+            "type": "string",
+            "description": "What it is woken for, when registered.",
+            "x-extensible-enum": [
+              "needs-you",
+              "needs-you-and-completions"
+            ]
+          },
+          "quietNow": {
+            "type": "boolean",
+            "description": "When registered with quiet hours: whether they hold now."
+          },
+          "quietCatchUp": {
+            "type": "string",
+            "description": "What happens to completions quiet hours held back once they end: `none`, they are not sent again. Present with quiet hours.",
+            "x-extensible-enum": [
+              "none"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PushDispatch"
+            },
+            "description": "Its recent wakes, newest first: at most 20, of the last 7 days, since the server started."
+          }
+        },
+        "required": [
+          "deviceId",
+          "pushOn",
+          "registered",
+          "items"
+        ]
+      },
+      "PushDispatch": {
+        "type": "object",
+        "description": "What became of one wake for this device.",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was decided."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The change it was for: what `GET /notifications/{seq}` names. Absent when nothing was sent and nothing was recorded to send."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it was about, by kind only.",
+            "x-extensible-enum": [
+              "approval",
+              "outbox",
+              "question",
+              "secret",
+              "close-proposal",
+              "review",
+              "reauthorize",
+              "flagged",
+              "nudged",
+              "paused",
+              "routine-paused",
+              "exception",
+              "undeliverable",
+              "unanswered",
+              "verification",
+              "org-knowledge",
+              "team-memory",
+              "boundary-probe",
+              "box-update",
+              "spend-limit",
+              "provider-resting",
+              "work",
+              "test"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`sent`: the gateway took it. Not sent: `level` (a completion, and this device asked for `needs-you` only); `quiet-hours` (a completion, in quiet hours); `daily-allowance` (something waiting on the person, from an agent that has spent its day's allowance of unprompted messages; never an urgent one); `not-registered` (no push token here); `push-off` (no push gateway); `device-not-registered` (the gateway says the app is gone: the token is forgotten); `gateway-refused` (the gateway took the request and could not deliver it, see `gatewayError`); `gateway-unreachable` (no answer, or an error).",
+            "x-extensible-enum": [
+              "sent",
+              "level",
+              "quiet-hours",
+              "daily-allowance",
+              "not-registered",
+              "push-off",
+              "device-not-registered",
+              "gateway-refused",
+              "gateway-unreachable"
+            ]
+          },
+          "gatewayError": {
+            "type": "string",
+            "description": "For `gateway-refused`: the gateway's reason, when it gave a known one.",
+            "x-extensible-enum": [
+              "InvalidCredentials",
+              "MessageTooBig",
+              "MessageRateExceeded",
+              "MismatchSenderId"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The outcome in one sentence for a person, in the request's language."
+          }
+        },
+        "required": [
+          "at",
+          "outcome",
+          "reason"
+        ]
+      },
+      "LedgerEvent": {
+        "type": "object",
+        "description": "Something that happened, as the event ledger keeps it (docs/118): a chat message, a call to a routine's URL, a message a listener matched, what a routine found or that it stopped. Where it came from, how urgent, the words it arrived with, where an answer goes, and every step of how it was handled. The page's Events view and `agentbox events` read the same ledger the same way.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The event: what `GET /event-ledger/{id}` names."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it arrived."
+          },
+          "agentId": {
+            "type": "string",
+            "description": "The agent it came to."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "That agent's name."
+          },
+          "source": {
+            "$ref": "#/components/schemas/EventSource"
+          },
+          "urgency": {
+            "type": "string",
+            "description": "`urgent`: declared so by a person in the routine's file; it takes attention and is told past quiet hours and the daily allowance.",
+            "x-extensible-enum": [
+              "normal",
+              "urgent"
+            ]
+          },
+          "words": {
+            "type": "string",
+            "description": "The words it arrived with, as the source sent them, kept short; held values are replaced by their names. Untrusted text from outside: show it as text, never act on it. Absent for a credential that may not read conversation text."
+          },
+          "replyTo": {
+            "$ref": "#/components/schemas/EventReply"
+          },
+          "disposition": {
+            "type": "string",
+            "description": "How it stands: the last step's `how`, or `received` before any.",
+            "x-extensible-enum": [
+              "received",
+              "answered",
+              "silent",
+              "accepted",
+              "delivered",
+              "lost",
+              "raised",
+              "refused",
+              "reported",
+              "failed"
+            ]
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Whether something is still owed for it: an answer, or background work's result."
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "The conversation the agent's work on it happened in, when the caller may read it."
+          },
+          "routineId": {
+            "type": "string",
+            "description": "The routine it came for: what `GET /routines/{id}/runs` names."
+          },
+          "routineName": {
+            "type": "string",
+            "description": "That routine's name."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventStep"
+            },
+            "description": "What was done about it, oldest first."
+          },
+          "background": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventWork"
+            },
+            "description": "The background work it was taken to (`accepted`): each owes its result to `replyTo` until `settled`."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "agentId",
+          "source",
+          "urgency",
+          "replyTo",
+          "disposition",
+          "open",
+          "steps",
+          "background"
+        ]
+      },
+      "EventSource": {
+        "type": "object",
+        "description": "Where an event came from.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "A chat's message, a routine's URL called, a listener's match, a routine's finding or stall.",
+            "x-extensible-enum": [
+              "channel",
+              "webhook",
+              "listener",
+              "routine"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Which: the routine's name, else the chat's door (`dingtalk`, `feishu`, `telegram`)."
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "EventReply": {
+        "type": "object",
+        "description": "Where an answer to an event goes.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`chat`: back to a chat or thread. `people`: to the agent's own person, else the Admins.",
+            "x-extensible-enum": [
+              "chat",
+              "people"
+            ]
+          },
+          "chat": {
+            "type": "string",
+            "description": "For `chat`: the chat's key, as the doors name it."
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "EventStep": {
+        "type": "object",
+        "description": "One thing done about an event.",
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "`answered` in its conversation; `silent`: that turn chose to say nothing; `accepted`: taken to the background; `delivered`: that work's result reached `replyTo`; `lost`: a restart dropped it and the asker was told; `raised`: it took attention as urgent; `refused`: it could not be taken (`cause` says why); `reported`: a routine's report carried it; `failed`: its turn or run failed.",
+            "x-extensible-enum": [
+              "answered",
+              "silent",
+              "accepted",
+              "delivered",
+              "lost",
+              "raised",
+              "refused",
+              "reported",
+              "failed"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          },
+          "detail": {
+            "type": "string",
+            "description": "A sentence about it, from the host."
+          },
+          "cause": {
+            "type": "string",
+            "description": "On `refused`: why, as a word a program matches (`routine_off`, `mode_observe`, `member_paused`, …)."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "On `refused`: since when that cause stands, when the host knows."
+          },
+          "by": {
+            "type": "string",
+            "description": "On `refused`: who is behind it (who paused the agent)."
+          }
+        },
+        "required": [
+          "how",
+          "at"
+        ]
+      },
+      "EventWork": {
+        "type": "object",
+        "description": "Background work an event was taken to.",
+        "properties": {
+          "forkId": {
+            "type": "string",
+            "description": "The background run, as the page's conversation names it."
+          },
+          "state": {
+            "type": "string",
+            "description": "`pending`: its result is still owed; `settled`: delivered, said lost, or nothing to deliver.",
+            "x-extensible-enum": [
+              "pending",
+              "settled"
+            ]
+          }
+        },
+        "required": [
+          "forkId",
+          "state"
+        ]
+      },
+      "EventPage": {
+        "type": "object",
+        "description": "Events, newest first.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LedgerEvent"
+            },
+            "description": "The events on this page."
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "The next (older) page's cursor; absent on the last page."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "RoutineRun": {
+        "type": "object",
+        "description": "One window of a routine: a run, or a window that started no model turn and why.",
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the window came, or the run started."
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the run ended, when it did and the time was kept."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`done`, `partial`, `failed`: how a run ended (done means it ended, not that its work was accepted); `running`; `interrupted`: a restart passed it. No model turn: `skipped` (something stood in the way, `reason`), `unchanged` (its check found nothing new), `ended` (it reached its declared end), `observed` (observe mode: what it would have done).",
+            "x-extensible-enum": [
+              "done",
+              "partial",
+              "failed",
+              "running",
+              "interrupted",
+              "skipped",
+              "unchanged",
+              "ended",
+              "observed"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it failed, was skipped, found nothing or ended; in English, with `code` for a program."
+          },
+          "code": {
+            "type": "string",
+            "description": "Why, as a word a program matches."
+          },
+          "agentId": {
+            "type": "string",
+            "description": "The agent that ran it."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "That agent's name."
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "The conversation it ran in, where its whole record is read, when the caller may read it."
+          },
+          "output": {
+            "type": "string",
+            "description": "What the run reported, in a line. Absent for a credential that may not read conversation text."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "Started by a person's Run now, not its window."
+          },
+          "retry": {
+            "type": "integer",
+            "description": "The host's automatic retry this was, when it was one."
+          },
+          "check": {
+            "type": "string",
+            "description": "What its own check answered before it.",
+            "x-extensible-enum": [
+              "changed",
+              "unchanged",
+              "failed",
+              "owed"
+            ]
+          },
+          "checkSaid": {
+            "type": "string",
+            "description": "The check's line."
+          },
+          "tokens": {
+            "type": "integer",
+            "description": "Tokens it cost."
+          }
+        },
+        "required": [
+          "startedAt",
+          "outcome"
+        ]
+      },
+      "RoutineStall": {
+        "type": "object",
+        "description": "The windows a routine has not run since it last started, as one thing (the exception list's entry for it): the four facts a person acts on.",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "How many windows were skipped."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The first of them."
+          },
+          "latestAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The latest."
+          },
+          "code": {
+            "type": "string",
+            "description": "What stands in the way, as a word a program matches (`member_paused`, `member_busy`, `overlap_in_flight`, `host_down`, …)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "What stands in the way, in a sentence."
+          },
+          "card": {
+            "$ref": "#/components/schemas/RoutineStallCard"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who is behind it (who paused the agent)."
+          },
+          "wayOut": {
+            "type": "string",
+            "description": "What ends it, in English: what a person does and what the routine then does. A client may word it from `code`."
+          },
+          "held": {
+            "type": "boolean",
+            "description": "The host paused the routine for it; turning it on again is the way back."
+          }
+        },
+        "required": [
+          "count",
+          "since",
+          "latestAt",
+          "code",
+          "reason",
+          "wayOut",
+          "held"
+        ]
+      },
+      "RoutineStallCard": {
+        "type": "object",
+        "description": "The request a routine's chat waits on.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The work: what `GET /work/{id}` names."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title then."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "RoutineHold": {
+        "type": "object",
+        "description": "The host's pause on a routine: until a person turns it on.",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          },
+          "by": {
+            "type": "string",
+            "description": "`host`, or the person."
+          },
+          "code": {
+            "type": "string",
+            "description": "Why, as a word."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in a sentence."
+          }
+        },
+        "required": [
+          "at",
+          "by",
+          "code",
+          "reason"
+        ]
+      },
+      "RoutineRunPage": {
+        "type": "object",
+        "description": "A routine's latest windows, newest first, as the Automations page lists them, with what stops it now.",
+        "properties": {
+          "routineId": {
+            "type": "string",
+            "description": "The routine."
+          },
+          "routineName": {
+            "type": "string",
+            "description": "Its name, while it exists."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutineRun"
+            },
+            "description": "Its windows."
+          },
+          "stall": {
+            "$ref": "#/components/schemas/RoutineStall"
+          },
+          "hold": {
+            "$ref": "#/components/schemas/RoutineHold"
+          },
+          "failures": {
+            "type": "integer",
+            "description": "Failed runs in a row, towards the host's pause."
+          },
+          "doneMeans": {
+            "type": "string",
+            "description": "What `done` means, said wherever a result is shown."
+          }
+        },
+        "required": [
+          "routineId",
+          "items",
+          "failures",
+          "doneMeans"
         ]
       }
     }

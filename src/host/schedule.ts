@@ -18,8 +18,8 @@
  * **A missed window is not caught up.** If the box was down for two days, "generate the daily report"
  * arguably wants two runs and "check every hour" emphatically does not want forty-eight. There is no
  * way to tell which from a cron expression, so nothing is replayed: the next fire happens at the next
- * scheduled time, and the gap is logged. Stated here because the alternative — silently catching up —
- * is the one that produces a surprise bill.
+ * scheduled time, and the gap is one skipped line saying how many windows passed (routine-stall.ts,
+ * INV-2646). Stated here because the alternative — silently catching up — produces a surprise bill.
  *
  * **The agent has to know it was not a person.** A wake with no explanation reads as someone talking,
  * and an agent that thinks a person is waiting behaves differently from one doing background work. So
@@ -28,176 +28,43 @@
  * Scheduling lives in the orchestrator's own process rather than in a backend that delivers into
  * the box — that split earns its keep when boxes hibernate, and ours are running or they are not
  * running at all. An in-process timer is enough, at the cost that a window passing while the
- * orchestrator is restarting is simply missed, which is the same trade as the paragraph above and
- * is why it is acceptable.
+ * orchestrator is restarting is missed and counted, which is the same trade as the paragraph above
+ * and is why it is acceptable.
  */
 
 import { describeSchedule, isDue, nextFire, type Schedule } from "./schedule-time.ts";
 import { envNumber } from "../config.ts";
 import { webhookPrompt } from "./webhooks.ts";
 import { mkdirSync } from "node:fs";
-import { appendLine } from "./jsonl.ts"; import { DOCKER_WORK } from "./box-paths.ts";
+import { appendLine } from "./jsonl.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RunResult } from "./run-result.ts";
-/** How one run ended, as its runner tells it: the result, why, a code, and its own turns' tokens (INV-2153). */
-type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number };
+/** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
+type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
 import { NOT_STARTED, readRunLedger, RoutineHolds, runsOf, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
-import { classifyFailure } from "./failure-taxonomy.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine, type IdleOwner } from "./routine-idle.ts";
+import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
+import { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
+import { routineConversation, runRecord } from "./routine-session.ts";
+export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
+import { ranInMain } from "./routine-desktop.ts";
+import { type Ended, endWords, type NamedEnd, type RoutineEnd, RoutineEnds } from "./routine-end.ts";
+import { type CheckStatus, RoutineChecks, type RunCheck } from "./routine-check.ts";
+import type { Hooked, Listening, RoutineEvent, RoutineMode, Scheduled } from "./routine-kinds.ts";
+import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
+import { notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered.ts";
+import { listenerMatches } from "./routine-kinds.ts";
+export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
-/**
- * A routine run that failed on a passing cause — a rate limit, the network, a timeout — is tried
- * again by the host, at most this many times, 1, 2 then 4 minutes apart (INV-1741). Anything else
- * is not: a run the agent's own turn failed is the agent's to judge, and the next window comes.
- */
-export const ROUTINE_RETRIES = 3;
-export function routineRetryDelayMs(retry: number): number {
-  return 60_000 * 2 ** Math.max(0, retry - 1);
-}
-/** Whether a failed run's reason names a cause that waiting can fix. */
-export function passingFailure(reason: string | undefined): boolean {
-  if (reason === undefined) return false;
-  if (/\((rate_limit|network|timeout)\)/.test(reason)) return true;
-  const category = classifyFailure(reason);
-  return category === "rate_limit" || category === "network" || category === "timeout";
-}
+import { passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
+export { passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
 import { dirname, join } from "node:path";
+import { decideRunner } from "./routine-runner.ts";
 import { agentboxHome } from "../config.ts";
 export { ONCE_GRACE_MS, describeSchedule, isDue, knownTimezone, nextFire, parseSchedule, wallClock, type Schedule } from "./schedule-time.ts";
 
-/**
- * What a scheduled turn is told.
- *
- * The distinction it exists for: a wake with no explanation reads as a person talking, and an agent
- * that believes someone is waiting behaves differently from one doing background work — it asks
- * clarifying questions nobody will answer, and it hurries.
- */
-export function triggerPrompt(
-  skillName: string,
-  path: string,
-  described: string,
-  deliver?: string,
-  /** The work directory of the box it runs on (`workDir`, box-paths.ts; INV-1737). */
-  work: string = DOCKER_WORK
-): string {
-  return [
-    `[scheduled] This turn was started by a timer, not by a person. ${
-      deliver === undefined
-        ? "Nobody is waiting on a reply and no one will answer a question, so do the work and record the result where it can be found later."
-        : "Nobody will answer a question, so decide rather than ask — but your reply is delivered to a chat where people will read it, so write it for them."
-    } The rules for unattended work in your system prompt apply: the skill's text is your whole authorization, and a step it did not ask for is a recommendation in your result, not an action. If there is nothing to do this time, call NothingToSay with the reason.`,
-    "",
-    `You are running the **${skillName}** skill, scheduled ${described}. Read \`${path}\` and follow it.`,
-    "",
-    deliver === undefined
-      ? `If it produces something, write it under ${work} and say the path — that is how anyone sees it. If it cannot run, say why in one line rather than retrying: this will come round again.`
-      : `Your final message is what the chat receives, so make it the thing itself — the brief, the summary, the numbers — not a report that a brief was written. Keep it short enough to read on a phone; put the long version under ${work} and name the file. If it could not run, say so in one line: this comes round again.`,
-  ].join("\n");
-}
-
 // ── running them ──────────────────────────────────────────────────────────────────────
-
-/** Just enough of a skill for the runner. Keeps this module unaware of how skills are stored. */
-export interface Scheduled {
-  slug: string;
-  name: string;
-  path: string;
-  schedule: Schedule;
-  runAs?: string;
-  mode?: RoutineMode;
-  /** IANA zone the times are read in. Absent means the host's own clock. */
-  timezone?: string;
-  /**
-   * Where the run reports to, as a chatKey.
-   *
-   * Absent means the work happens and the chat hears nothing — right for a tidy-up,
-   * wrong for a morning brief, and the difference was invisible before this existed: a
-   * scheduled skill wrote into the main conversation, which no chat reads.
-   */
-  deliver?: string;
-  /** Whether every run reaches that chat, or only one that changed something (INV-776). */
-  deliverWhen?: DeliverWhen;
-  /** The agent that wrote it, when one did. Provenance, not permission — see skills.ts. */
-  authoredBy?: string;
-  /** Why it exists, in the author's words. */
-  because?: string;
-  /** Off until a person turns it on. Skipped by the tick, refused by runNow, shown in status. */
-  paused?: boolean;
-  /** Runs however long nobody has written to its box (INV-741); absent, it pauses with the rest. */
-  whenIdle?: "run";
-  /** Which box the file lives in (docs/30); the run goes to an agent of that box. */
-  boxId?: string;
-  /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
-  allowedTools?: readonly string[];
-}
-
-/** A skill that fires on a matching message. Same runner rules as a schedule. */
-/** A routine that fires when its own URL is called (webhooks.ts). */
-export interface Hooked {
-  slug: string;
-  mode?: RoutineMode;
-  name: string;
-  path: string;
-  runAs?: string;
-  deliver?: string;
-  deliverWhen?: DeliverWhen;
-  paused?: boolean;
-  boxId?: string;
-  authoredBy?: string;
-  because?: string;
-  /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
-  allowedTools?: readonly string[];
-}
-
-export interface Listening {
-  slug: string;
-  name: string;
-  path: string;
-  match: string;
-  chat?: string;
-  runAs?: string;
-  mode?: RoutineMode;
-  paused?: boolean;
-  boxId?: string;
-  /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
-  allowedTools?: readonly string[];
-}
-
-/** Whether a message matches a listener's `match:` — a /regex/flags, or a phrase, case-insensitively. */
-export function listenerMatches(match: string, text: string): boolean {
-  const regex = /^\/(.*)\/([a-z]*)$/s.exec(match);
-  if (regex !== null) {
-    try {
-      return new RegExp(regex[1]!, regex[2]).test(text);
-    } catch {
-      return false;
-    }
-  }
-  return match.trim() !== "" && text.toLowerCase().includes(match.trim().toLowerCase());
-}
-
-/** What the run is told when a message, not a timer, started it. */
-export function listenerPrompt(
-  skillName: string,
-  path: string,
-  said: { text: string; sender: string; chatKey: string }
-): string {
-  return [
-    `[listener] This turn was started because a message matched the **${skillName}** routine, not because ` +
-      "someone addressed you. Your reply is delivered to the chat it was said in, where people will read it; " +
-      "nobody will answer a question, so decide rather than ask. The rules for unattended work in your " +
-      "system prompt apply: the routine's text is your whole authorization, and a step it did not ask for " +
-      "is a recommendation in your result, not an action.",
-    "",
-    `Read \`${path}\` and follow it for this message from ${said.sender} in ${said.chatKey}:`,
-    "",
-    said.text.slice(0, 4_000),
-    "",
-    "Make your final message the thing itself, short enough to read on a phone. If the routine does not " +
-      "actually apply to this message, call NothingToSay with the reason.",
-  ].join("\n");
-}
 
 /**
  * Where a schedule's run history lives.
@@ -207,10 +74,6 @@ export function listenerPrompt(
 export function scheduleLogPath(): string {
   return process.env.AGENTBOX_SCHEDULE_LOG ?? join(agentboxHome(), "schedules.jsonl");
 }
-
-/** How a routine is allowed to act (INV-1458): off = never evaluated; observe = the trigger is recorded as "would run", nothing runs; auto = runs. */
-export type RoutineMode = "off" | "observe" | "auto";
-
 
 /**
  * What the ledger knows about a schedule, after reading it back.
@@ -240,7 +103,7 @@ export interface SchedulerDeps {
    * point of waiting is to hand back the answer. Everything else fires and forgets.
    */
   /** What the turn said, with its own result and tokens when known (INV-2153); a failed `code` when it never started. */
-  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[]) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
+  runAndSay?: (agent: string, prompt: string, toolScope?: readonly string[], slug?: string) => Promise<string | (RunEnd & { said: string }) | { result: "failed"; code: string; reason: string }>;
   /**
    * Starts a turn. Rejecting is fine: the next window is the retry.
    *
@@ -254,17 +117,25 @@ export interface SchedulerDeps {
    * a listener passes no slug, because a listener run is not reconciled, but its results
    * are its own — not one `ad-hoc` history every listener shares.
    */
-  run: (agent: string, prompt: string, deliver?: string, slug?: string, toolScope?: readonly string[], deliverWhen?: DeliverWhen, identity?: string, origin?: string) => Promise<void | RunEnd>;
+  run: (agent: string, prompt: string, deliver?: string, slug?: string, toolScope?: readonly string[], deliverWhen?: DeliverWhen, identity?: string, origin?: string, urgency?: Urgency) => Promise<void | RunEnd>;
   /**
    * Asked before every run (INV-1666): a reason means "not now" — the window is skipped with it and
    * the routine is held until a person resumes it, through the same `skip` / `hold` doors as the
    * overlap rule and the failure streak. Undefined, or no check at all, runs.
    */
   precheck?: (skill: { slug: string; name: string; boxId?: string }, agent: string) => Promise<RoutineReason | undefined>;
+  /** Runs a routine's own `check:` in its box before a timed window (routine-check.ts, INV-2653). Absent: a routine that names one runs every window and says the check failed. */
+  check?: RunCheck;
   /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
   idle?: IdleOwner;
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
   finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined) => void;
+  /** A due window did not run and the routine's stall stands at this (INV-2646): the exception list's one entry. `over`: a run started and ended it, or the routine was switched off or removed. */
+  stalled?: (stall: NamedStall, over?: "started" | "off") => void;
+  /** A routine reached the end its file declares (routine-end.ts, INV-2654): once, when the host first sees it. */
+  ended?: (ended: NamedEnd) => void;
+  /** How a task closed — done, dropped — for a routine that is `for:` it; undefined while it is live or unknown. */
+  taskOver?: (taskId: string) => string | undefined;
   /** A routine in observe mode was triggered and did not run (INV-1458); the audit row. */
   observed?: (slug: string, would: string) => void;
   /**
@@ -273,7 +144,9 @@ export interface SchedulerDeps {
    */
   priorCommitments?: (slug: string) => string | undefined;
   /** Why the agent cannot take a routine's turn in its chat now (INV-2036): skipped when due, refused by hand, never a 0-second Done. */
-  busy?: (skill: { slug: string; name: string; deliver?: string }, agent: string) => RoutineReason | undefined;
+  busy?: (skill: { slug: string; name: string; deliver?: string; allowedTools?: readonly string[] }, agent: string) => RoutineReason | undefined;
+  /** What a run is told, once, when its routine lost the desktop by moving out of the main conversation (routine-desktop.ts, INV-2684). */
+  lostDesktop?: (skill: Scheduled, agent: string, inMainBefore: boolean) => string;
   /** The work directory of an agent's box, which a run's prompt names (INV-1737); the image's when not given. */
   workDirOf?: (agent: string) => string;
   /** Who a schedule wakes when it names nobody. */
@@ -322,6 +195,27 @@ export class Scheduler {
   private readonly resumedAt = new Map<string, Date>();
   /** Tells the chats of routines paused for nobody writing, once per pause. Set by whoever owns the doors. */
   idleExplain: ((routines: readonly IdledRoutine[], days: number) => void) | undefined;
+  /** The windows each routine has not run since it last started, folded from the ledger (routine-stall.ts, INV-2646). */
+  readonly stalls = new RoutineStalls();
+  /** Tells a person a routine stopped running, once per cause. Set by whoever owns the doors, like `idleExplain`. */
+  stallExplain: ((stall: NamedStall) => void) | undefined;
+  /** Each routine's timed runs and whether its end was said, folded from the ledger like the stalls (routine-end.ts, INV-2654). */
+  readonly ends = new RoutineEnds();
+  /** Each routine's own check — what it owes, its failures, whether it was tried — folded from the ledger like the stalls (routine-check.ts, INV-2653). */
+  readonly checks = new RoutineChecks(() => ({ run: this.deps.check, due: this.deps.due, runner: skill => this.runnerDecision(skill), pauseAfter: this.holds.pauseAfter, log: this.log,
+    record: (slug, event, extra) => this.record(slug, event, extra), skip: (skill, reason, agent) => this.skip(skill, reason, agent), hold: (skill, reason) => void this.hold(skill, reason) }));
+  /** Tells a person a routine ended, once. Set by whoever owns the doors, like `stallExplain`. */
+  endExplain: ((ended: NamedEnd) => void) | undefined;
+  /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
+  intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
+  /** Stops the run a routine has in flight, for an urgent event of that routine; it stays cut off until `until` settles. Set with `intake`. */
+  makeWay: ((agent: string, slug: string, until: Promise<unknown>) => void) | undefined;
+  /** What a routine's run is told of the urgent events it could not take, as it starts and once (event-undelivered.ts, INV-2694). Set with `intake`. */
+  missed: ((slug: string) => string) | undefined;
+  /** Whether the windows the host was down for have been written down: once, at the first tick. */
+  private caughtUp = false;
+  /** Routines whose stall was closed because they were switched off or removed, so that is noted once. */
+  private readonly shelved = new Set<string>();
 
   constructor(
     private readonly deps: SchedulerDeps,
@@ -350,7 +244,7 @@ export class Scheduler {
         this.remember(record);
         this.holds.replay(record);
         if (record.event === "resumed") this.resumedAt.set(record.slug, at);
-        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after") continue;
+        if (record.event === "held" || record.event === "resumed" || record.event === "pause-after" || record.event === "ended" || record.event === "created" || record.event === "tried") continue;
         const state = states.get(record.slug) ?? { lastRun: undefined, interrupted: false };
         if (record.event === "started") {
           state.lastRun = at;
@@ -378,6 +272,8 @@ export class Scheduler {
   }
 
   private remember(record: RunRecord): void {
+    this.stalls.note(record);
+    this.ends.note(record); this.checks.note(record);
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -426,7 +322,58 @@ export class Scheduler {
   /** `agent`: whose chat the reason is about, so the run list shows it only to whoever may read that agent. */
   skip(skill: { slug: string; name: string }, reason: RoutineReason, agent?: string): void {
     this.log(`${skill.name}: skipped, ${reason.text}`);
-    this.record(skill.slug, "skipped", { ...(agent !== undefined ? { agent } : {}), code: reason.code, reason: reason.text });
+    const { card, by, windows, since } = reason;
+    this.record(skill.slug, "skipped", { ...(agent !== undefined ? { agent } : {}), code: reason.code, reason: reason.text, ...(by !== undefined ? { by } : {}), ...(windows !== undefined ? { windows, since } : {}),
+      ...(card !== undefined ? { card: card.id, ...(card.title !== undefined ? { cardTitle: card.title } : {}) } : {}) });
+  }
+
+  /**
+   * A due window that did not run (INV-2646): on the run list as itself, and the routine's stall — one entry on the
+   * exception list however many windows — given its new count. A person is told at the first window of a cause, not
+   * at each; nobody writing has its own message (routine-idle.ts). `over`: a run started and this is what it ended, or
+   * the routine was switched off or removed, which leaves nothing due and so nothing for anybody to do.
+   */
+  private stalled(skill: { slug: string; name: string; deliver?: string; boxId?: string; urgency?: Urgency }, agent: string | undefined, over?: "started" | "off", ended?: RoutineStall): void {
+    const stall = ended ?? this.stalls.of(skill.slug);
+    if (stall === undefined || !stallListed(stall) || (over === "off" && this.shelved.has(skill.slug))) return;
+    if (over === "off") this.shelved.add(skill.slug); else this.shelved.delete(skill.slug);
+    const named: NamedStall = { ...stall, ...(stall.agent === undefined && agent !== undefined ? { agent } : {}), name: skill.name, ...(this.holds.holdOf(skill.slug) !== undefined ? { held: true } : {}),
+      ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}),
+      ...(skill.urgency !== undefined ? { urgency: skill.urgency } : {}) };
+    try {
+      this.deps.stalled?.(named, ...(over !== undefined ? [over] : []));
+      if (over === undefined && tellNow(stall)) this.stallExplain?.(named);
+    } catch (error) { this.log(`${skill.name}: could not note its skipped windows (${error instanceof Error ? error.message : String(error)})`); }
+  }
+
+  /** Windows that passed while the host was not running: one line with how many, so a stall's count is true. Nothing is replayed. */
+  private catchUp(skill: Scheduled, alive: Date | undefined): void {
+    if (this.deps.allowed?.(skill) === false || skill.paused === true || (skill.mode ?? "auto") !== "auto" || this.holds.holdOf(skill.slug) !== undefined || this.ended(skill) !== undefined) return;
+    const gap = missedWindows(skill.schedule, this.stalls.lastWindow(skill.slug), alive, this.now(), skill.timezone);
+    if (gap === undefined) return;
+    this.skip(skill, hostDown(gap));
+    this.stalled(skill, this.runnerDecision(skill).agent);
+  }
+
+  /**
+   * Whether a routine is over (routine-end.ts, INV-2654). The first time the host sees it, the end goes on the run list,
+   * its stall — nothing is due any more — is closed, and a person is told; after that it is only not run.
+   */
+  private over(skill: Scheduled): boolean {
+    const ended = this.ends.settle(skill, { now: this.now(), ...(this.deps.taskOver !== undefined ? { taskOver: this.deps.taskOver } : {}) });
+    if (ended === undefined || !ended.first) return ended !== undefined;
+    const { first: _first, ...end } = ended, agent = this.runnerDecision(skill).agent;
+    const named: NamedEnd = { ...end, slug: skill.slug, name: skill.name, ...(agent !== undefined ? { agent } : {}), ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}) };
+    this.stalled(skill, undefined, "off");
+    this.record(skill.slug, "ended", { code: end.code, reason: end.reason });
+    this.log(endWords(named));
+    try { this.deps.ended?.(named); this.endExplain?.(named); } catch (error) { this.log(`${skill.name}: could not say it ended (${error instanceof Error ? error.message : String(error)})`); }
+    return true;
+  }
+
+  /** The host saw this routine made where there was none: its count of runs starts here (routine-end.ts, INV-2689). */
+  created(slug: string): void {
+    this.record(slug, "created");
   }
 
   /** Stops a routine until a person resumes it, with why; the attention list shows it. */
@@ -442,7 +389,7 @@ export class Scheduler {
    * here is held as well — a missing credential stays missing until a person acts, and a skip every
    * window until then would be the same line on the run list forty times.
    */
-  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string): Promise<RoutineReason | undefined> {
+  private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string): Promise<Refused | undefined> {
     if (this.deps.precheck === undefined) return undefined;
     let reason: RoutineReason | undefined;
     try {
@@ -456,7 +403,7 @@ export class Scheduler {
     if (reason === undefined) return undefined;
     this.skip(skill, reason);
     if (this.holds.holdOf(skill.slug) === undefined) this.hold(skill, reason);
-    return reason;
+    return standsDown({}, this.holds.holdOf(skill.slug)) ?? reason;
   }
 
   /** A person turned it back on: the hold and the failure streak are cleared. Whether it was held. */
@@ -479,6 +426,11 @@ export class Scheduler {
     return idleReason(last, this.now(), (idle.days ?? idleDays)());
   }
 
+  /** The end a routine has reached, as it stands now; asking changes nothing. */
+  private ended(skill: Scheduled) {
+    return this.ends.standing(skill, { now: this.now(), ...(this.deps.taskOver !== undefined ? { taskOver: this.deps.taskOver } : {}) });
+  }
+
   /** K: how many failures in a row pause a routine. 0 turns automatic pausing off. */
   setPauseAfter(pauseAfter: number): void {
     if (!Number.isInteger(pauseAfter) || pauseAfter < 0 || pauseAfter > 100) throw new Error("pauseAfter must be a whole number from 0 to 100");
@@ -496,16 +448,18 @@ export class Scheduler {
    * "run now" share, so the record and the failure streak cannot differ by what started it.
    */
   private launch(
-    skill: { slug: string; name: string; boxId?: string },
+    skill: { slug: string; name: string; boxId?: string; urgency?: Urgency },
     agent: string,
     start: () => Promise<void | RunEnd>,
-    started: { deliver?: string; manual?: boolean; retry?: number } = {}
-  ): Promise<void> {
-    if (this.deps.allowed?.(skill) === false) return Promise.resolve();
+    started: Pick<RunRecord, "deliver" | "manual" | "retry" | "check" | "checkSaid"> = {}
+  ): Promise<Partial<RunEnd>> {
+    if (this.deps.allowed?.(skill) === false) return Promise.resolve({});
     this.running.add(skill.slug);
     const startedAt = this.now();
     let outcome: Partial<RunEnd> = {};
-    this.record(skill.slug, "started", { agent, ...started });
+    const ended = this.stalls.of(skill.slug);
+    this.record(skill.slug, "started", { agent, conversation: routineConversation(skill.slug), ...started });
+    this.stalled({ ...skill, ...started }, agent, "started", ended);
     return start()
       .then(result => { if (result) outcome = result; })
       .catch(error => {
@@ -524,12 +478,13 @@ export class Scheduler {
           agent,
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
+          ...(outcome.said !== undefined ? { said: outcome.said } : {}),
           ms: this.now().getTime() - startedAt.getTime(),
           // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
         });
         // A turn that never started is not the routine failing: no issue and no Retry, as it is no pause either.
-        if (outcome.code !== NOT_STARTED) {
+        if (outcome.code !== NOT_STARTED && outcome.code !== SUPERSEDED) {
           try { this.deps.finished?.(skill, agent, outcome.result, outcome.reason); } catch (error) { this.log(`${skill.name}: could not note the end (${error instanceof Error ? error.message : String(error)})`); }
         }
         if (retrying) {
@@ -543,7 +498,37 @@ export class Scheduler {
           this.record(skill.slug, "held", { by: hold.by, code: hold.code, reason: hold.reason });
           this.log(`${skill.name}: paused — ${hold.reason}`);
         }
-      });
+      })
+      .then(() => outcome);
+  }
+
+  /** One intake for every routine event (INV-2643). A host with none loses the record and nothing else. */
+  private event(event: RoutineEvent, work?: Promise<unknown>): void {
+    try { this.intake?.(event, work); } catch (error) { this.log(`${event.skill.name}: its event was not taken (${error instanceof Error ? error.message : String(error)})`); }
+  }
+
+  /** An event its routine cannot take: on the one record with why, and what its caller is told (event-undelivered.ts, INV-2694). */
+  private undelivered(event: RoutineEvent, why: Refused) { this.event({ ...event, refused: why }); return notRun(event.skill.name, why); }
+  /** What a run is told of the time before it: the urgent events it could not take, then its own run record (INV-2641). */
+  private past(slug: string): string { return (this.missed?.(slug) ?? "") + runRecord(this.runs(slug)); }
+
+  /** What a scheduled run told a person is an event like any other: its own report carried it to its chat, when it has one. */
+  private found(skill: Scheduled, agent: string, end: Partial<RunEnd>): void {
+    if (end.found === undefined) return;
+    this.event({ source: "routine", agent, skill, subject: end.found, ...(skill.deliver !== undefined ? { replyTo: skill.deliver, carried: true as const } : {}) });
+  }
+
+  /**
+   * Whether a routine's run in flight made way for an urgent event of the same routine: it is stopped, and this waits
+   * for it to be written down as over. Anything not urgent is refused or skipped behind the run, as before.
+   */
+  private async yields(skill: { slug: string; urgency?: Urgency }, agent: string): Promise<boolean> {
+    if (skill.urgency !== "urgent" || this.makeWay === undefined) return false;
+    let over = (): void => {};
+    this.makeWay(agent, skill.slug, new Promise<void>(resolve => { over = resolve; }));
+    for (let waited = 0; this.running.has(skill.slug) && waited < 10_000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20));
+    over();
+    return !this.running.has(skill.slug);
   }
 
   /** Message ids already answered by a listener, so a redelivered message fires nothing twice. */
@@ -579,26 +564,30 @@ export class Scheduler {
     }
     const fired: string[] = [];
     for (const skill of listening) {
-      if (this.deps.allowed?.(skill) === false || skill.paused === true || this.holds.holdOf(skill.slug) !== undefined) continue;
+      if (this.deps.allowed?.(skill) === false) continue;
       if (skill.chat !== undefined && skill.chat !== message.chatKey && !message.chatKey.startsWith(`${skill.chat}/`)) continue;
-      if (skill.mode === "off" || !listenerMatches(skill.match, message.text)) continue;
-      if (this.running.has(skill.slug)) {
+      if (!listenerMatches(skill.match, message.text)) continue;
+      const agent = this.runnerFor(skill);
+      if (agent === undefined) continue;
+      const deliver = message.threadKey ?? message.chatKey, heard = { source: "listener" as const, agent, skill, subject: message.text, replyTo: deliver };
+      const down = standsDown(skill, this.holds.holdOf(skill.slug));
+      if (down !== undefined) { this.undelivered(heard, down); continue; }
+      if (this.running.has(skill.slug) && !(await this.yields(skill, agent))) {
         this.skip(skill, { code: "overlap_in_flight", text: "a matching message came while the previous run had not finished" });
         continue;
       }
-      const agent = this.runnerFor(skill);
-      if (agent === undefined) continue;
-      const deliver = message.threadKey ?? message.chatKey;
-      if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} for a message in ${deliver} matching ${skill.match}`); fired.push(skill.slug); continue; }
-      if (await this.refusal(skill, agent) !== undefined || this.deps.allowed?.(skill) === false) continue;
+      if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} for a message in ${deliver} matching ${skill.match}`); this.undelivered(heard, OBSERVING); fired.push(skill.slug); continue; }
+      const refused = await this.refusal(skill, agent);
+      if (refused !== undefined || this.deps.allowed?.(skill) === false) { if (refused !== undefined) this.undelivered(heard, refused); continue; }
       // Skipped like a due window, never a failure: a chat held by an earlier request must not pause the listener.
-      const busy = this.deps.busy?.({ slug: skill.slug, name: skill.name, deliver }, agent);
-      if (busy !== undefined) { this.skip(skill, busy, agent); continue; }
+      const busy = this.deps.busy?.({ ...skill, deliver }, agent);
+      if (busy !== undefined) { this.skip(skill, busy, agent); this.undelivered(heard, busy); continue; }
       this.log(`${skill.name}: fired by a message in ${deliver}`);
       fired.push(skill.slug);
-      void this.launch(skill, agent, () => this.deps.run(
+      const record = this.past(skill.slug);
+      this.event(heard, this.launch(skill, agent, () => this.deps.run(
         agent,
-        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }),
+        listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }) + record,
         deliver,
         // No slug, as before: a listener run is not reconciled against commitments.
         undefined,
@@ -607,8 +596,10 @@ export class Scheduler {
         // But its results are its own (INV-802): keyed by the listener, and by the room it answered
         // in, so a second listener saying the same words, or this one in another room, is not
         // silenced by a result that room never heard.
-        skill.slug
-      ), { deliver });
+        skill.slug,
+        undefined,
+        skill.urgency
+      ), { deliver }));
     }
     return fired;
   }
@@ -625,6 +616,7 @@ export class Scheduler {
     }
 
     const idled: IdledRoutine[] = [];
+    if (!this.caughtUp) { this.caughtUp = true; const alive = this.stalls.aliveAt; for (const skill of scheduled) this.catchUp(skill, alive); }
     for (const skill of scheduled) {
       // Held because nobody was writing, and somebody is again: the host lifts its own hold. A person's pause is not this.
       if (this.holds.holdOf(skill.slug)?.code === IDLE_OWNER && this.nobodyAround(skill) === undefined) {
@@ -633,7 +625,8 @@ export class Scheduler {
       }
       // Paused is not due. Not logged per tick: a routine somebody switched off would fill the
       // log with the fact every thirty seconds.
-      if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(skill.slug) !== undefined) continue;
+      if (skill.paused === true || skill.mode === "off") this.stalled(skill, undefined, "off");
+      if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(skill.slug) !== undefined || this.over(skill)) continue;
       if (!isDue(skill.schedule, this.now(), this.lastRun.get(skill.slug), skill.timezone)) continue;
 
       if (this.running.has(skill.slug)) {
@@ -642,6 +635,7 @@ export class Scheduler {
         // about is indistinguishable from a schedule that stopped working.
         this.lastRun.set(skill.slug, this.now());
         this.skip(skill, { code: "overlap_in_flight", text: "the previous run has not finished" });
+        this.stalled(skill, this.runnerDecision(skill).agent);
         continue;
       }
 
@@ -657,11 +651,13 @@ export class Scheduler {
         this.lastRun.set(skill.slug, this.now());
         this.skip(skill, away);
         this.hold(skill, away);
+        this.stalled(skill, agent);
         if (skill.deliver !== undefined) idled.push({ slug: skill.slug, name: skill.name, deliver: skill.deliver });
         continue;
       }
       if (await this.refusal(skill, agent) !== undefined) {
         this.lastRun.set(skill.slug, this.now());
+        this.stalled(skill, agent);
         continue;
       }
       const busy = this.deps.busy?.(skill, agent);
@@ -669,22 +665,30 @@ export class Scheduler {
         // On the run list and not held: the next window runs once the chat is free.
         this.lastRun.set(skill.slug, this.now());
         this.skip(skill, busy, agent);
+        this.stalled(skill, agent);
         continue;
       }
 
       // Marked before starting, so a slow first tick cannot be overtaken by the next one.
       this.lastRun.set(skill.slug, this.now());
+      // Its own check first (INV-2653): nothing new is its own line on the run list and no turn; a check that fails runs the turn and says so.
+      const check = await this.checks.before(skill, agent, this.stalls.of(skill.slug));
+      if (check.stop !== undefined) { this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
-      const prior = this.deps.priorCommitments?.(skill.slug);
+      const opening = this.opening(skill, agent, check.note);
       void this.launch(skill, agent, () => this.deps.run(
         agent,
-        triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent)) + (prior !== undefined ? `\n\n${prior}` : ""),
+        opening,
         skill.deliver,
         skill.slug,
         skill.allowedTools,
-        skill.deliverWhen
-      ), skill.deliver !== undefined ? { deliver: skill.deliver } : {});
+        skill.deliverWhen,
+        undefined,
+        undefined,
+        skill.urgency
+      ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...check.started }).then(end => this.found(skill, agent, end));
     }
+    for (const slug of this.stalls.slugs()) if (!scheduled.some(skill => skill.slug === slug)) this.stalled({ slug, name: slug }, undefined, "off");
     if (idled.length > 0) {
       try { this.idleExplain?.(idled, (this.deps.idle?.days ?? idleDays)()); } catch (error) { this.log(`could not say why routines paused (${error instanceof Error ? error.message : String(error)})`); }
     }
@@ -727,8 +731,13 @@ export class Scheduler {
       hold: RoutineHold | undefined;
       /** Failed runs in a row, towards the pause. */
       failures: number;
-      /** The next five firings, by the tick's rules; empty when paused or on call. */
+      /** The next five firings, by the tick's rules; empty when paused, ended or on call. */
       upcoming: string[];
+      /** The end its file declares, its timed runs so far, and the end it has reached (INV-2654); absent on a routine with none. */
+      end?: RoutineEnd;
+      runsCounted?: number;
+      ended?: Ended;
+      check?: CheckStatus;
     }[]
   > {
     const skills = await this.deps.due().catch(() => []);
@@ -744,12 +753,13 @@ export class Scheduler {
       authoredBy: skill.authoredBy,
       because: skill.because,
       lastRun: this.lastRun.get(skill.slug)?.toISOString(),
-      nextRun: skill.paused === true || this.holds.holdOf(skill.slug) !== undefined ? undefined : nextFire(skill.schedule, this.now(), this.lastRun.get(skill.slug), skill.timezone)?.toISOString(),
+      nextRun: skill.paused === true || this.holds.holdOf(skill.slug) !== undefined || this.ended(skill) !== undefined ? undefined : nextFire(skill.schedule, this.now(), this.lastRun.get(skill.slug), skill.timezone)?.toISOString(),
       running: this.running.has(skill.slug),
       paused: skill.paused === true || this.holds.holdOf(skill.slug) !== undefined,
-      upcoming: skill.paused === true || this.holds.holdOf(skill.slug) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), this.lastRun.get(skill.slug), skill.timezone).map(at => at.toISOString()),
+      upcoming: skill.paused === true || this.holds.holdOf(skill.slug) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), this.lastRun.get(skill.slug), skill.timezone).map(at => at.toISOString()),
       kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
-      boxId: skill.boxId,
+      ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(skill.slug), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}) } : {}),
+      boxId: skill.boxId, ...this.checks.status(skill),
       mode: skill.mode ?? "auto", modeDefaulted: skill.mode === undefined, observed: this.observedOf(skill.slug), hold: this.holds.holdOf(skill.slug), failures: this.holds.streakOf(skill.slug),
     }));
     // Webhook routines belong in the same list: to a person, "what runs by itself" is one
@@ -821,22 +831,15 @@ export class Scheduler {
    * else's.
    */
   runnerDecision(skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string = id => id): { agent?: string; reason?: string; seen?: string } {
-    const fallback = this.deps.defaultAgent(skill.boxId);
-    if (skill.runAs === undefined) return fallback === undefined ? { reason: "No default agent is available to run this automation." } : { agent: fallback };
-    const named = this.deps.resolveAgent?.(skill.runAs);
-    if (named !== undefined && named === fallback) return { agent: named };
-    if (named === undefined && skill.runAs === fallback) return { agent: fallback };
-    // An agent may schedule its own skill to run as itself: the host saw it write the file, so the
-    // permissions the run carries are its own. Any other name is still borrowing.
-    const writer = this.deps.writerOf?.(skill.slug);
-    if (named !== undefined && writer !== undefined && writer.agentId === named) return { agent: named };
-    const seen =
-      writer === undefined
-        ? "the host has no record of who wrote it"
-        : `the host saw ${writer.agentName} write it`;
-    const options = [...new Set([fallback === undefined ? undefined : display(fallback), writer?.agentName].filter(value => value !== undefined))];
-    return { seen, reason: `${skill.runAs} can't run this automation: a routine runs as this installation's default agent or as the agent that wrote it, ` +
-      `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` };
+    return decideRunner(this.deps, skill, display);
+  }
+
+  /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
+  private opening(skill: Scheduled, agent: string, check = this.checks.owed(skill.slug)): string {
+    const prior = this.deps.priorCommitments?.(skill.slug);
+    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen);
+    const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, skill.slug)) ?? "";
+    return trigger + skippedNote(this.stalls.of(skill.slug)) + check + desktop + this.past(skill.slug) + (prior !== undefined ? `\n\n${prior}` : "");
   }
 
   private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }): string | undefined {
@@ -858,27 +861,31 @@ export class Scheduler {
     body: string,
     from?: string,
     options: { wait?: boolean } = {}
-  ): Promise<{ ok: true; said?: string } | { ok: false; reason: string }> {
+  ): Promise<{ ok: true; said?: string } | { ok: false; reason: string; recorded?: true }> {
     const hooked = this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => []);
     const skill = hooked.find(candidate => candidate.slug === slug);
     if (skill === undefined) return { ok: false, reason: `No webhook routine "${slug}".` };
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
-    if (skill.paused === true) return { ok: false, reason: `${skill.name} is paused. In Automations, select Turn on beside this routine, then resend the webhook.` };
-    const held = this.holds.holdOf(slug);
-    if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };
-    if (skill.mode === "off") return { ok: false, reason: `${skill.name} is switched off (mode: off).` };
-    // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
-    // of the same routine, and the second press is nearly always the same content.
-    if (this.running.has(slug)) return { ok: false, reason: `${skill.name} is already running.` };
     const agent = this.runnerFor(skill);
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
-    if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} for a webhook call${from !== undefined ? ` from ${from}` : ""}`); return { ok: true, said: `${skill.name} is in observe mode: recorded what it would have done, nothing ran.` }; }
+    const called = { source: "webhook" as const, agent, skill, subject: body.trim() !== "" ? body : `called${from !== undefined ? ` by ${from}` : ""}`, ...(skill.deliver !== undefined ? { replyTo: skill.deliver } : {}) };
+    const down = standsDown(skill, this.holds.holdOf(slug));
+    if (down !== undefined) return this.undelivered(called, down);
+    // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
+    // of the same routine, and the second press is nearly always the same content.
+    // An urgent call does not wait behind this routine's own run: that run makes way for it.
+    if (this.running.has(slug) && !(await this.yields(skill, agent))) return { ok: false, reason: `${skill.name} is already running.` };
+    if (skill.mode === "observe") {
+      this.observe(skill, agent, `run as ${agent} for a webhook call${from !== undefined ? ` from ${from}` : ""}`);
+      this.undelivered(called, OBSERVING);
+      return { ok: true, said: `${skill.name} is in observe mode: recorded what it would have done, nothing ran.` };
+    }
     const refused = await this.refusal(skill, agent);
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
-    if (refused !== undefined) return { ok: false, reason: `${skill.name} did not run and is paused: ${refused.text}` };
-    // A waiting call runs in the main chat (runAndSay). Its caller holds the routine's secret, not the chat: told only that it is busy.
-    const busy = this.deps.busy?.(options.wait === true && this.deps.runAndSay !== undefined ? { slug: skill.slug, name: skill.name } : skill, agent);
-    if (busy !== undefined) return { ok: false, reason: `${skill.name} did not run: its agent is ${busy.code === "member_paused" ? "paused" : "busy with an earlier request"}; send it again later.` };
+    if (refused !== undefined) return this.undelivered(called, refused);
+    // Its caller holds the routine's secret, not the conversation: told only that it is busy (`notRun`).
+    const busy = this.deps.busy?.(skill, agent);
+    if (busy !== undefined) return this.undelivered(called, busy);
 
     this.lastRun.set(slug, this.now());
     this.log(`${skill.name}: fired by webhook`);
@@ -888,7 +895,7 @@ export class Scheduler {
       body,
       ...(from !== undefined ? { from } : {}),
       ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
-    });
+    }) + this.past(slug);
     const deliver = skill.deliver !== undefined ? { deliver: skill.deliver } : {};
 
     // The caller asked to be told what happened, and is holding a connection open for it. Awaited
@@ -897,9 +904,9 @@ export class Scheduler {
       const runAndSay = this.deps.runAndSay;
       let said: string | undefined;
       let failure: string | undefined;
-      await this.launch(skill, agent, async () => {
+      const run = this.launch(skill, agent, async () => {
         try {
-          const got = await runAndSay(agent, prompt, skill.allowedTools);
+          const got = await runAndSay(agent, prompt, skill.allowedTools, skill.slug);
           if (typeof got === "string") { said = got; return; }
           if ("code" in got) { failure = `${skill.name} did not run: its agent is busy with an earlier request; send it again later.`; return got; }
           said = got.said;
@@ -910,10 +917,12 @@ export class Scheduler {
           throw error;
         }
       }, deliver);
+      this.event(called, run);
+      await run;
       return failure === undefined ? { ok: true, ...(said !== undefined ? { said } : {}) } : { ok: false, reason: failure };
     }
 
-    void this.launch(skill, agent, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen), deliver);
+    this.event(called, this.launch(skill, agent, () => this.deps.run(agent, prompt, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency), deliver));
     return { ok: true };
   }
 
@@ -927,6 +936,9 @@ export class Scheduler {
     const held = this.holds.holdOf(slug);
     if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };
     if (this.running.has(slug)) return { ok: false, reason: `${skill.name} is already running.` };
+    // An ended routine is closed to a run by hand too; the host's retry of a run that started before the end is that run still.
+    const ended = retry === undefined ? this.ended(skill) : undefined;
+    if (ended !== undefined) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
     const agent = this.runnerFor(skill);
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
     const refused = await this.refusal(skill, agent);
@@ -939,15 +951,18 @@ export class Scheduler {
     // By hand is still this routine running (INV-534): same slug, same opening with last
     // time's commitments, same reconcile afterwards. Without them "run it now" was a
     // different code path that skipped the very thing a person clicks it to test.
-    const priorByHand = this.deps.priorCommitments?.(skill.slug);
+    const opening = this.opening(skill, agent);
     void this.launch(skill, agent, () => this.deps.run(
       agent,
-      triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent)) + (priorByHand !== undefined ? `\n\n${priorByHand}` : ""),
+      opening,
       skill.deliver,
       skill.slug,
       skill.allowedTools,
-      skill.deliverWhen
-    ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry } : { manual: true }) });
+      skill.deliverWhen,
+      undefined,
+      undefined,
+      skill.urgency
+    ), { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(retry !== undefined ? { retry } : { manual: true }) }).then(end => this.found(skill, agent, end));
     return { ok: true };
   }
 

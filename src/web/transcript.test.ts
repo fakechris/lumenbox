@@ -10,10 +10,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
 import { toDisplayEntries } from "./transcript.ts";
+import { messagesOf } from "./client-api/conversations.ts";
+import { questionCallIds } from "./question-inbox.ts";
 import { buildAuditPrompt } from "../host/audit.ts";
 import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
 import type { Task } from "../host/tasks.ts";
 import { personWordLine } from "../host/person-word.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const inbound = (from: string, text: string, priority = false) => ({
   id: "m-test", fromId: `id-${from}`,
@@ -21,6 +27,84 @@ const inbound = (from: string, text: string, priority = false) => ({
   text,
   priority,
   receivedAt: "2026-08-18T00:00:00.000Z",
+});
+
+test("message ages distinguish repeated replies from tool narration", () => {
+  const receivedAt = "2026-12-03T10:00:00.000Z";
+  const userAt = "2026-12-03T10:02:00.000Z", saidAt = "2026-12-03T10:03:00.000Z";
+  const user = toDisplayEntries(
+    [{ role: "user", text: "Please check this", at: userAt, causedBy: ["m1"] }],
+    [], undefined, true,
+    id => id === "m1" ? { id, at: receivedAt, conversation: "main", speaker: { by: "person" }, asked: true } : undefined,
+  )[0];
+  const userEntry = user?.kind === "text" ? user : undefined;
+  assert.equal(userEntry?.at, userAt, "the work fold keeps the transcript's turn time");
+  assert.equal(userEntry?.messageAt, receivedAt, "the bubble uses the original host admission time");
+
+  const assistant = toDisplayEntries(
+    [{ role: "assistant", text: "A reply", at: userAt, turnId: "t1" }], [], undefined, true, undefined,
+    () => [{ turnId: "t1", at: saidAt, conversation: "main", kind: "reply", text: "A reply" }],
+  )[0];
+  const assistantEntry = assistant?.kind === "text" ? assistant : undefined;
+  assert.equal(assistantEntry?.at, userAt, "the assistant's work-fold time remains unchanged");
+  assert.equal(assistantEntry?.messageAt, saidAt, "the bubble uses the host's said time");
+
+  const reply = { turnId: "t2", at: "2026-12-03T10:00:00.000Z", conversation: "main", kind: "reply" as const, text: "The final answer." };
+  const narrationAt = "2026-12-03T09:59:00.000Z", narrationWrittenAt = "2026-12-03T10:04:00.000Z";
+  const narration = [
+    { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: reply.text }, { type: "tool_use", id: "call-1", name: "bash", input: { command: "check" } }], at: narrationWrittenAt, messageAt: narrationAt, turnId: "t2" },
+    { role: "assistant", text: reply.text, at: "2026-12-03T10:05:00.000Z", turnId: "t2" },
+  ];
+  const narrated = toDisplayEntries(narration, [], undefined, true, undefined, () => [reply])
+    .filter(entry => entry.kind === "text" && entry.role === "assistant");
+  assert.deepEqual(narrated.map(entry => entry.kind === "text" ? [entry.messageAt, entry.at, entry.aside === true] : []), [
+    [narrationAt, narrationWrittenAt, true],
+    [reply.at, narration[1]!.at, false],
+  ]);
+
+  const rows = [
+    { turnId: "t1", at: "2026-12-03T10:00:00.000Z", conversation: "main", kind: "reply" as const, text: "The check passed." },
+    { turnId: "t1", at: "2026-12-03T10:01:00.000Z", conversation: "main", kind: "reply" as const, text: "The check passed." },
+    { turnId: "t1", at: "2026-12-03T10:02:00.000Z", conversation: "main", kind: "reply" as const, text: "The check" },
+  ];
+  const entries = rows.map((row, index) => ({ role: "assistant", text: row.text, at: "2026-12-03T10:0" + (5 + index) + ":00.000Z", turnId: "t1" }));
+  const shown = toDisplayEntries(entries, [], undefined, true, undefined, () => rows);
+
+  assert.deepEqual(shown.map(entry => entry.kind === "text" ? [entry.messageAt, entry.at] : []), rows.map((row, index) => [row.at, entries[index]!.at]));
+});
+
+test("a streamed assistant aside keeps its first-text time on reload without changing fold time", () => {
+  const messageAt = "2026-12-03T10:00:00.000Z", writtenAt = "2026-12-03T10:08:00.000Z";
+  const blocks = [
+    { type: "text", text: "I am checking this." },
+    { type: "tool_use", id: "call-1", name: "bash", input: { command: "check" } },
+  ];
+  const aside = toDisplayEntries([{ role: "assistant", kind: "blocks", blocks, at: writtenAt, messageAt, turnId: "t1" }], [])
+    .find(entry => entry.kind === "text");
+  assert.equal(aside?.kind, "text");
+  if (aside?.kind !== "text") return;
+  assert.equal(aside.aside, true);
+  assert.equal(aside.messageAt, messageAt, "reload keeps the timestamp from the first streamed text");
+  assert.equal(aside.at, writtenAt, "the work fold keeps the transcript write time");
+
+  const invalid = toDisplayEntries(
+    [{ role: "assistant", kind: "blocks", blocks, at: writtenAt, messageAt: "not-a-date", turnId: "t1" }],
+    [], undefined, false, undefined,
+    () => [{ turnId: "t1", at: messageAt, conversation: "main", kind: "reply", text: "I am checking this." }],
+  ).find(entry => entry.kind === "text");
+  assert.equal(invalid?.kind, "text");
+  if (invalid?.kind === "text") assert.equal(invalid.messageAt, "not-a-date", "an explicit invalid time is not replaced from another source");
+});
+
+test("a pending AskUser projects its stable id onto the exact transcript call, including older watches", () => {
+  const at = "2026-12-01T00:00:00.000Z";
+  const entries = [{ kind: "blocks", turnId: "turn-1", at, blocks: [{ type: "tool_use", id: "call-1", name: "AskUser", input: { question: "Which region?" } }] }];
+  const watch = { id: "question-1", agentId: "ada", agentName: "Ada", conversation: "main", question: "Which region?", askedAt: Date.parse(at), expiresAt: Date.parse(at) + 60_000 };
+  const ids = questionCallIds(entries, [watch]);
+  assert.equal(ids.get("turn-1\u0000call-1"), "question-1");
+  const shown = toDisplayEntries(entries, [], undefined, false, undefined, undefined, (turn, call) => ids.get(`${turn}\u0000${call}`));
+  assert.equal(shown.find(entry => entry.kind === "tools")?.tools[0]?.question?.questionId, "question-1");
+  assert.equal(questionCallIds(entries, [{ ...watch, turnId: "turn-1", toolUseId: "call-1" }]).get("turn-1\u0000call-1"), "question-1");
 });
 
 test("a wake prompt round-trips back to the message that caused it", () => {
@@ -392,11 +476,17 @@ test("a handoff that opened the context is shown as a quiet host row, never as t
   const display = toDisplayEntries([
     { role: "user", kind: "summary", covers: 0, handoff: { fromEpoch: 0 }, text: "[Handoff from the previous context …]\n\n## Goals\n- ship", at: "2026-10-15T00:00:00.000Z" },
     { role: "user", kind: "summary", covers: 0, handoff: { lost: true }, text: "[Handoff … was lost]", at: "2026-10-15T00:00:00.000Z" },
+    // A long conversation the host gave a new stretch (INV-2642): as its window holds it, and as its own record does when the window is kept elsewhere.
+    { role: "user", kind: "summary", covers: 1, handoff: { rollover: true }, text: "[The host started a new stretch …]\n\n## Goals\n- ship", at: "2026-12-03T00:00:00.000Z" },
+    { role: "user", host: true, rollover: true, text: "[The host started a new stretch …]\n\n## Goals\n- ship", at: "2026-12-03T00:00:00.000Z" },
   ], []);
   assert.deepEqual(display.map(entry => [entry.kind, (entry as { label?: string }).label]), [
     ["trigger", "carried over from the previous context"],
     ["trigger", "handoff lost in the switch"],
+    ["trigger", "continued from a handoff the host wrote"],
+    ["trigger", "continued from a handoff the host wrote"],
   ]);
+  assert.match((display[3] as { text: string }).text, /## Goals/, "the row opens to the handoff itself");
   assert.ok(!display.some(entry => entry.kind === "text"), "not a user bubble");
 });
 
@@ -495,7 +585,7 @@ test("a long conversation is drawn from its newest entries, led by one line coun
 test("where the host recorded who said a message, that decides; the text's opening does not", async () => {
   const { HeardRecord } = await import("../agents/heard-record.ts");
   const { mkdtempSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "heard-"));
+  const dir = tempDir("heard-");
   try {
     const heard = new HeardRecord(dir), at = "2026-11-13T00:00:00.000Z";
     const message = (id: string, extra: Record<string, unknown>) => ({ id, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: at, ...extra }) as never;
@@ -534,13 +624,27 @@ test("where the host recorded who said a message, that decides; the text's openi
       "a request says where it came from when it was not typed here, and a routine's brief is the request it opened; " +
       "the harness's own cue for a first turn is a quiet row, not a brief somebody wrote (INV-2061)");
     assert.equal(labelled[3]!.background === true, false, "and the hello it asked for is said to the person");
+    // INV-2677: a resume and a goal's continuation are queued the way a routine is, for the person who set them off, and
+    // were drawn as that person's bubble with the host's markup in it. The words are the host's, whoever stands behind them.
+    heard.note("ada", "main", [message("m-resume", { synthetic: true }), message("m-goal", { synthetic: true })], () => false);
+    const notes = toDisplayEntries([
+      { role: "user", text: "<host_notification source=\"pause\">Chris resumed you after about 1 minute; Chris had paused you.</host_notification>", causedBy: ["m-resume"], at },
+      { role: "assistant", text: "Back on it.", at },
+      { role: "user", text: "<host_notification source=\"goal\">\nContinue working toward goal t1 (continuation 2 of at most 5).\n</host_notification>", causedBy: ["m-goal"], at },
+      { role: "assistant", text: "Continuing.", at },
+    ], [], () => undefined, false, id => heard.get("ada", id));
+    assert.deepEqual(notes.map(entry => [entry.kind, (entry as { provenance?: string }).provenance, entry.background === true]),
+      [["trigger", "host", false], ["text", undefined, false], ["trigger", "host", false], ["text", undefined, false]],
+      "the host's note is a quiet row of the host's, never a bubble, and what the agent says after it is still said to the person");
+    assert.deepEqual(messagesOf("c_x", 0, notes, "en").map(built => [built.message.kind, built.message.text]), [["notice", undefined], ["agent", "Back on it."], ["notice", undefined], ["agent", "Continuing."]],
+      "and a phone reads it as a notice with no text, not as something the person sent");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("where the host recorded what the agent said in a turn, that record decides what was said — for the page and for the chat's reply", async () => {
   const { HeardRecord } = await import("../agents/heard-record.ts"), { replyForMessage } = await import("../host/reply.ts");
   const { mkdtempSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "said-"));
+  const dir = tempDir("said-");
   try {
     const heard = new HeardRecord(dir), at = "t";
     heard.said("ada", "main", "turn-1", "Checking both.", "opening");
@@ -562,7 +666,11 @@ test("where the host recorded what the agent said in a turn, that record decides
       .filter(entry => entry.kind === "text" && entry.role === "assistant") as { text: string; aside?: true; opening?: true; told?: true; files?: { name: string }[] }[];
     assert.deepEqual(shown.map(entry => [entry.text.slice(0, 12), entry.opening === true ? "opening" : entry.told === true ? "told" : entry.aside === true ? "aside" : "reply"]),
       [["Checking bot", "opening"], ["The first on", "told"], ["Note to self", "aside"], ["The second o", "reply"]]);
-    assert.deepEqual(shown[1], { kind: "text", role: "assistant", text: "The first one needs [held] to run.", told: true, files: [{ name: "bench.csv", path: "/home/box/work/bench.csv" }], at: said("turn-1").find(row => row.kind === "told")!.at, turnId: "turn-1" },
+    const toldAt = said("turn-1").find(row => row.kind === "told")!.at;
+    assert.deepEqual(shown[1], {
+      kind: "text", role: "assistant", text: "The first one needs [held] to run.", told: true,
+      files: [{ name: "bench.csv", path: "/home/box/work/bench.csv" }], at, messageAt: toldAt, turnId: "turn-1",
+    },
       "what was told is a message of its own, in the words that were delivered and with its file; a Tell that was refused is not");
     assert.equal(replyForMessage(entries, "m1", said), "The second one, by about 3x.", "and the chat is sent the same words, read from the same record");
     assert.equal(replyForMessage(entries, "m1"), "Note to self: rerun with -O2.\n\nThe second one, by about 3x.", "which the transcript alone gets wrong");

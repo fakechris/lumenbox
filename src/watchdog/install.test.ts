@@ -1,18 +1,21 @@
 /** The resident watchdog (INV-1517): install writes a job and a token file, never the token into the job; uninstall takes it all back. */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_LABEL, type InstallDeps, installWatchdog, plistFor, uninstallWatchdog, watchdogStatus } from "./install.ts";
 import { Watchdog } from "./main.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 const SECRET = "lmbx_0123456789abcdef0123456789abcdef0123456789abcdef";
 
 function harness(people = [{ id: "feishu:ou_chris", name: "Chris", role: "admin" }, { id: "web:x", name: "songs", role: "driver" }]) {
-  const home = mkdtempSync(join(tmpdir(), "wd-home-"));
-  const agents = mkdtempSync(join(tmpdir(), "wd-agents-"));
+  const home = tempDir("wd-home-");
+  const agents = tempDir("wd-agents-");
   writeFileSync(join(home, "principals.json"), JSON.stringify({ principals: people }));
   const requests: { url: string; body: Record<string, unknown>; auth: string }[] = [];
   const ran: string[] = [];

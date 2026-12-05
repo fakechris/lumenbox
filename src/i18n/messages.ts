@@ -30,6 +30,12 @@ import { SERVER_ERRORS } from "./server-errors.ts";
 import { UI_NEXT } from "./ui-next.ts"; import { UI_NEXT_LINE } from "./ui-next-line.ts"; import { UI_NEXT_PRESS } from "./ui-next-press.ts"; import { UI_NEXT_NEW_AGENT } from "./ui-next-new-agent.ts";
 import { UI_NEXT_UNREAD } from "./ui-next-unread.ts";
 import { UI_NEXT_STOP } from "./ui-next-stop.ts";
+import { UI_NEXT_STOP_WORK } from "./ui-next-stop-work.ts";
+import { UI_NEXT_STALL } from "./ui-next-stall.ts"; import { UI_NEXT_AGEING } from "./ui-next-ageing.ts"; import { UI_NEXT_IGNORED } from "./ui-next-ignored.ts"; import { UI_NEXT_EVENTS } from "./ui-next-events.ts";
+import { UI_NEXT_SYSTEM_WORK } from "./ui-next-system-work.ts";
+import { UI_NEXT_FILES } from "./ui-next-files.ts";
+import { UI_NEXT_DELIVERED } from "./ui-next-delivered.ts";
+import { UI_NEXT_QUOTE } from "./ui-next-quote.ts";
 import { UI_NEXT_ASK } from "./ui-next-ask.ts";
 import { UI_NEXT_PLAIN } from "./ui-next-plain.ts";
 import { UI_PERSONAL_COMPUTERS } from "./ui-personal-computers.ts"; import { UI_AUDIT } from "./ui-audit.ts"; import { UI_FIRST_SCREEN } from "./ui-first-screen.ts"; import { UI_DIRECTORY } from "./ui-directory.ts"; import { UI_ORG_SKILLS } from "./ui-org-skills.ts"; import { UI_PHONES } from "./ui-phones.ts";
@@ -53,7 +59,8 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_PAGE,
   ...UI_APP,
   ...UI_TASK_FOCUS, ...UI_WORK_MANAGEMENT,
-  ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, ...UI_NEXT_NEW_AGENT, ...UI_NEXT_UNREAD, ...UI_NEXT_STOP, ...UI_NEXT_PLAIN, ...UI_NEXT_ASK, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
+  ...UI_NEXT, ...UI_NEXT_LINE, ...UI_NEXT_PRESS, ...UI_NEXT_NEW_AGENT, ...UI_NEXT_UNREAD, ...UI_NEXT_STOP, ...UI_NEXT_STOP_WORK, ...UI_NEXT_STALL, ...UI_NEXT_AGEING, ...UI_NEXT_IGNORED, ...UI_NEXT_EVENTS, ...UI_NEXT_SYSTEM_WORK, ...UI_NEXT_FILES, ...UI_NEXT_DELIVERED, ...UI_NEXT_PLAIN, ...UI_NEXT_ASK, // the rebuilt page (INV-1825); a row's one line (INV-1926); what a press leads to
+  ...UI_NEXT_QUOTE,
   ...UI_PERSONAL_COMPUTERS, ...UI_AUDIT, ...UI_DIRECTORY, // the organisation's directory and activation (INV-2202)
   ...UI_ORG_SKILLS, // the organisation's skill library (INV-2222)
   ...UI_FIRST_SCREEN, // the first screen and Settings → Organisation (INV-2311)
@@ -144,6 +151,23 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "guests.failed": "这次没能回答,请稍后再问,或者请组织的成员帮你。",
     "guests.held": "已收到，稍后回复。",
     "routine.idle-paused": "已暂停例行任务：{routines}。已经超过{days}天没有人给我发消息，所以它不再按时运行。有人再给我发消息时，它会自动恢复。",
+    "routine.stalled.member_paused": "例行任务「{routine}」没有在运行：{agent}被暂停了{by}。从{since}起，到期的每个窗口都被跳过。恢复{agent}后，它会在下一个窗口照常运行。",
+    "routine.stalled.member_busy": "例行任务「{routine}」没有在运行：{agent}在这个任务的对话里还在等{card}。从{since}起，到期的每个窗口都被跳过。回答它或者停止它，例行任务就会在下一个窗口照常运行。",
+    "routine.stalled.overlap_in_flight": "例行任务「{routine}」没有在运行：它上一次运行还没有结束。从{since}起，到期的每个窗口都被跳过。如果那次运行卡住了，请停止它；它结束后的下一个窗口会照常运行。",
+    "routine.stalled.held": "例行任务「{routine}」已被暂停：{reason}。处理好原因后，在“自动化”里重新开启它。",
+    "routine.stalled.other": "例行任务「{routine}」没有在运行：{reason}。从{since}起，到期的每个窗口都被跳过。",
+    "routine.stalled.by": "（由{by}暂停）",
+    "event.accepted": "收到，{agent}正在后台处理，结果会发回这里。",
+    "event.lost": "之前在后台处理的这件事（“{subject}”）因为主机重启而中断，结果没有保住。{agent}已经知道；如果还需要，请再说一次。",
+    "event.urgent": "紧急：{what}——{subject}。{agent}正在处理，后台的工作已为它让路。",
+    "event.urgent.said": "紧急：{what}——{subject}",
+    "event.urgent.undelivered": "紧急：{what}——{subject}。这件事已经记录，但没有运行；恢复之前，它再收到的紧急事件同样只记录、不再逐条通知，恢复之后也不会补跑。怎样恢复：{way}",
+    "event.urgent.meanwhile": "说明一下：{agent}同时在处理一件紧急的事（{what}：{subject}），你这边的回答不受影响，会照常继续。",
+    "routine.stalled.earlier-request": "更早的一个请求",
+    "routine.ended": "例行任务「{routine}」已结束：{why}。它不会再运行；要让它继续，请修改它文件里的结束条件。",
+    "routine.ended.until": "已过它的截止时间{value}",
+    "routine.ended.max_runs": "已运行满{value}次",
+    "routine.ended.for": "它所服务的任务{value}已经结束",
     "guests.held-for-admin": "{agent}在群{chat}给访客的回答没有通过审查（{category}），还没发出。请在 设置 → 访客 里批准或丢弃。",
     "org-skills.offer-approved": "你提交的 skill「{name}」已被管理员批准，现在是组织 skill，每个沙盒都能用。",
     "org-skills.offer-declined": "你提交的 skill「{name}」没有被采纳为组织 skill：{reason}",
@@ -282,6 +306,23 @@ const CHAT_AND_SETUP: Record<Locale, Record<string, string>> = {
     "activation.ready": "Hello, I'm {agent}, your LumenBox assistant, and I'm ready. Sign in at {url} with this account to find me, or just talk to me here.",
     "activation.ready-here": "Hello, I'm {agent}, your LumenBox assistant, and I'm ready. Just talk to me here.",
     "routine.idle-paused": "Scheduled work paused: {routines}. Nobody has sent me a message for over {days} days, so it no longer runs on its schedule. It starts again by itself when someone writes to me.",
+    "routine.stalled.member_paused": "Routine {routine} is not running: {agent} is paused{by}. Every window since {since} has been skipped. Resume {agent} and it runs at its next window.",
+    "routine.stalled.member_busy": "Routine {routine} is not running: {agent} is waiting on {card} in the routine's chat. Every window since {since} has been skipped. Answer it or stop it, and the routine runs at its next window.",
+    "routine.stalled.overlap_in_flight": "Routine {routine} is not running: its previous run has not finished. Every window since {since} has been skipped. Stop that run if it is stuck; it runs again at the first window after it ends.",
+    "routine.stalled.held": "Routine {routine} is paused: {reason}. Fix the cause, then turn it on again in Automations.",
+    "routine.stalled.other": "Routine {routine} is not running: {reason}. Every window since {since} has been skipped.",
+    "routine.stalled.by": " by {by}",
+    "event.accepted": "Got it. {agent} is working on this in the background, and the result will come back here.",
+    "event.lost": "The background work on this (\"{subject}\") was cut off when the host restarted, and its result was not kept. {agent} has been told; ask again if it is still needed.",
+    "event.urgent": "Urgent: {what} — {subject}. {agent} is on it, and its background work has made way.",
+    "event.urgent.said": "Urgent: {what} — {subject}",
+    "event.urgent.undelivered": "Urgent: {what} — {subject}. This was recorded and nothing ran. {way} Until then, further urgent events for it are recorded and you are not told of each; none is run afterwards.",
+    "event.urgent.meanwhile": "For your information: {agent} is also handling something urgent ({what}: {subject}). Your answer is not affected and continues as usual.",
+    "routine.stalled.earlier-request": "an earlier request",
+    "routine.ended": "Routine {routine} has ended: {why}. It will not run again; to keep it going, change the end in its file.",
+    "routine.ended.until": "it was to run until {value}",
+    "routine.ended.max_runs": "it has run its {value} times",
+    "routine.ended.for": "the task it was for, {value}, is closed",
     "guests.held-for-admin": "{agent}'s answer to a guest in {chat} did not pass the review ({category}) and has not been sent. Approve or discard it in Settings → Guests.",
     "org-skills.offer-approved": "\"{name}\", the skill you offered, was approved by an Admin and is now an organisation skill, in every sandbox.",
     "org-skills.offer-declined": "\"{name}\", the skill you offered, was not taken as an organisation skill: {reason}",

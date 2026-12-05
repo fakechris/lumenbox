@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   fetchedDir,
@@ -23,6 +22,10 @@ import {
   sha256,
   type KeepPageInput,
 } from "./fetched.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function sample(overrides: Partial<KeepPageInput> = {}): KeepPageInput {
   return {
@@ -42,7 +45,7 @@ function sample(overrides: Partial<KeepPageInput> = {}): KeepPageInput {
 }
 
 test("a kept page is the whole text under a head that says where, when, who and what the page said of itself", () => {
-  const home = mkdtempSync(join(tmpdir(), "fetched-"));
+  const home = tempDir("fetched-");
   try {
     const input = sample();
     const kept = keepFetchedPage(input, home);
@@ -102,7 +105,7 @@ test("retention is read from the environment, defaults to ninety days, and is bo
 });
 
 test("pruning removes kept files older than the retention, empties their month, and leaves the rest", () => {
-  const home = mkdtempSync(join(tmpdir(), "fetched-"));
+  const home = tempDir("fetched-");
   try {
     const now = new Date("2026-09-20T13:00:00Z");
     const old = keepFetchedPage(sample({ fetchedAt: new Date("2026-05-01T00:00:00Z") }), home);
@@ -135,7 +138,7 @@ test("pruning removes kept files older than the retention, empties their month, 
 });
 
 test("pruning on the way past happens at most once an hour and says what it removed", () => {
-  const home = mkdtempSync(join(tmpdir(), "fetched-"));
+  const home = tempDir("fetched-");
   try {
     resetPruneClock();
     const kept = keepFetchedPage(sample({ fetchedAt: new Date("2026-01-01T00:00:00Z") }), home);

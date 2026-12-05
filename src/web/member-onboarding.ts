@@ -35,7 +35,7 @@ interface Deps {
   boxes: PersonalBoxes;
   reconnectBox(entry: BoxEntry): Promise<unknown>;
   memberTemplate(): string | undefined;
-  importTemplate(template: BotTemplate, boxId: string, owner: string): AgentRecord;
+  importTemplate(template: BotTemplate, boxId: string, owner: string): Promise<AgentRecord>;
   locale(principalId: string): Locale;
   /** The Admins' page reads the progress again. */
   changed(): void;
@@ -52,7 +52,7 @@ export class MemberOnboarding {
     try { const entry = deps.registry.boxById(id); if (entry) await deps.reconnectBox(entry); }
     finally {
       try {
-        if (deps.boxes.requestOf(id) === AUTO_REQUEST) ensureHomeAgent(id, { registry: deps.registry, principals: deps.principals, log: deps.log, templatePath: deps.memberTemplate,
+        if (deps.boxes.requestOf(id) === AUTO_REQUEST) await ensureHomeAgent(id, { registry: deps.registry, principals: deps.principals, log: deps.log, templatePath: deps.memberTemplate,
           assistant: owner => ({ ...STARTER_TEAM[0]!, name: tr("ui.personal.assistant", deps.locale(owner)) }), importTemplate: deps.importTemplate });
       } catch (error) { deps.log(`home agent in ${id}: not made (${error instanceof Error ? error.message : String(error)})`); }
     }
@@ -89,4 +89,3 @@ export class MemberOnboarding {
       boxName: person => tr("ui.personal.defaultName", this.deps.locale(person.id), { name: person.name }) };
   }
 }
-

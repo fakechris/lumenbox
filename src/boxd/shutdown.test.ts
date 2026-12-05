@@ -19,10 +19,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { get as httpGet, Agent as HttpAgent } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -69,7 +72,7 @@ function waitForListening(child: ChildProcess): Promise<string> {
 
 test("clipboard paste sends a key only after the requested display owns nonempty text", async t => {
   if (process.platform === "win32") { t.skip("box clipboard commands require Unix"); return; }
-  const base = mkdtempSync(join(tmpdir(), "agentbox-boxd-clipboard-"));
+  const base = tempDir("agentbox-boxd-clipboard-");
   writeFileSync(join(base, "xclip"), [
     "#!/bin/sh",
     'case "$3" in',
@@ -132,7 +135,7 @@ test("clipboard paste sends a key only after the requested display owns nonempty
 });
 
 test("SIGTERM exits the daemon within the hard deadline even with a live keep-alive socket", async t => {
-  const base = mkdtempSync(join(tmpdir(), "agentbox-boxd-test-"));
+  const base = tempDir("agentbox-boxd-test-");
   const dirs = {
     data: join(base, "data"),
     recordings: join(base, "recordings"),

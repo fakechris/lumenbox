@@ -22,6 +22,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { fileRevision } from "./file-revision.ts";
 import { minimalEnv } from "./minimal-env.ts";
 
 export type HookEvent = "PreToolUse" | "PostToolUse" | "Stop" | "PreCompact";
@@ -149,7 +150,7 @@ export function refuseHooksFile(stat: { mode: number; uid: number }, uid = proce
 
 export class HookRunner {
   private config: HooksConfig;
-  private loadedAt = 0;
+  private loadedAt: string | null = null;
 
   constructor(private readonly deps: HookRunnerDeps) {
     this.config = deps.config ?? {};
@@ -196,26 +197,26 @@ export class HookRunner {
     if (this.deps.path === null) return;
     try {
       if (!existsSync(this.deps.path)) {
-        if (this.loadedAt !== 0) this.config = {};
-        this.loadedAt = 0;
+        if (this.loadedAt !== null) this.config = {};
+        this.loadedAt = null;
         return;
       }
-      const stat = statSync(this.deps.path);
-      const mtime = stat.mtimeMs;
-      if (mtime === this.loadedAt) return;
+      const stat = statSync(this.deps.path, { bigint: true });
+      const revision = fileRevision(stat);
+      if (revision === this.loadedAt) return;
       // A hooks file is arbitrary command execution from the state directory (docs/10 S-9), so
       // the one check that keeps it the operator's: it must be ours and only we may write it.
       // A file somebody else could edit is not loaded at all — logged, and treated as empty
       // until it is fixed, rather than trusted on the strength of its path.
-      const refusal = refuseHooksFile(stat);
+      const refusal = refuseHooksFile({ mode: Number(stat.mode), uid: Number(stat.uid) });
       if (refusal !== undefined) {
         this.config = {};
-        this.loadedAt = mtime;
+        this.loadedAt = revision;
         this.deps.log?.(`refusing ${this.deps.path}: ${refusal}`);
         return;
       }
       this.config = parseHooksConfig(JSON.parse(readFileSync(this.deps.path, "utf8")));
-      this.loadedAt = mtime;
+      this.loadedAt = revision;
       const count = Object.values(this.config).reduce((sum, entries) => sum + entries.length, 0);
       this.deps.log?.(`loaded ${count} hook matcher(s) from ${this.deps.path}`);
     } catch (error) {

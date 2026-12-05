@@ -9,8 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { containerNameFor } from "./compose.ts";
@@ -21,6 +20,10 @@ import { staticPolicy } from "./policy.ts";
 import { SqliteControlStore } from "./store.ts";
 import { fakeKubeApi as fakeApi } from "./testing/fake-kube.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 function fixture(
   options: Parameters<typeof fakeApi>[0] & {
     relayUrl?: string;
@@ -30,7 +33,7 @@ function fixture(
     policy?: AllocationPolicy;
   } = {}
 ) {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-kubernetes-"));
+  const dir = tempDir("agentbox-kubernetes-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   const fake = fakeApi(options);
   const allocator = new KubernetesAllocator(store, {
@@ -373,7 +376,7 @@ test("a ready box whose pod loses Ready is demoted, not routed to", async () => 
 });
 
 test("a pod that never becomes ready fails loudly, with its phase", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-kubernetes-"));
+  const dir = tempDir("agentbox-kubernetes-");
   const store = new SqliteControlStore({ path: join(dir, "control.db") });
   try {
     const fake = fakeApi({ neverReady: true });
@@ -455,7 +458,7 @@ test("a control plane pointed at another namespace is told so, not told the box 
   // which reads config.json since INV-856, whose path guard refuses the real home under
   // test. A temp home is the honest answer, the same one the docker tests give.
   const previousHome = process.env.AGENTBOX_HOME;
-  process.env.AGENTBOX_HOME = mkdtempSync(join(tmpdir(), "agentbox-kubernetes-home-"));
+  process.env.AGENTBOX_HOME = tempDir("agentbox-kubernetes-home-");
   const { store, allocator, fake, cleanup } = fixture();
   try {
     const acme = store.upsertTenant({ name: "acme" });
@@ -646,7 +649,7 @@ test("prefix and namespace are validated as DNS-1123 before anything talks to a 
   // One allocator here takes no image, so defaultBoxConfig() runs and reads config.json
   // (INV-856) — under test that path refuses the real home, so give it a temp one.
   const previousHome = process.env.AGENTBOX_HOME;
-  process.env.AGENTBOX_HOME = mkdtempSync(join(tmpdir(), "agentbox-kubernetes-home-"));
+  process.env.AGENTBOX_HOME = tempDir("agentbox-kubernetes-home-");
   const { store, fake, cleanup } = fixture();
   try {
     assert.throws(

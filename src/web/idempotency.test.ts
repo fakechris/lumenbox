@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDEMPOTENCY_TTL_MS, IdempotencyStore } from "./idempotency.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a repeated key replays the first answer, a changed body under it conflicts, keys expire", async () => {
   let now = 1_000;
   const store = new IdempotencyStore(() => now);
@@ -25,7 +29,7 @@ test("a settled reply persisted to the jsonl is replayed by a fresh store, withi
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "idem-"));
+  const dir = tempDir("idem-");
   const path = join(dir, "keys.jsonl");
   try {
     let now = 1_000_000;

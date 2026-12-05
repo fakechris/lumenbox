@@ -2,13 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fieldOf, OPERATOR, PersonRecords } from "./person.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("lines are added once per field and text, the person's own come first, retraction and expiry hide them, and a restart keeps the rest", () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-person-"));
+  const root = tempDir("agentbox-person-");
   try {
     const now = { at: new Date("2026-11-06T09:00:00Z") };
     const people = new PersonRecords(join(root, "people.jsonl"), () => now.at);

@@ -4,14 +4,16 @@
  * The page's "waiting on you" (`GET /api/attention`) and `GET /api/v1/inbox` are one projection:
  * `attentionFor` (host/attention.ts) over the same records — approvals, Outbox drafts, questions,
  * the board's close proposals, reviews and requests, chains the bus paused, routines the host held,
- * failures handed to a person — each filtered by what the person may reach. This is where those
- * records are gathered and filtered, so the two surfaces cannot drift apart. What the page adds on
- * top for Admins (box updates, spend limits, providers at rest) stays the page's.
+ * failures handed to a person, secrets agents asked for — each filtered by what the person may reach,
+ * and what the server lists beside them (`listed`: a box update, a spend line, a verification…). This
+ * is where those records are gathered and filtered, so the two surfaces cannot drift apart; what needs
+ * the person and what is information is decided once, in attention.ts (`classify`, docs/121 §3).
  */
 
 import type { PausedChain } from "../agents/bus.ts";
-import { type Attention, attentionFor } from "../host/attention.ts";
+import { type Attention, type AttentionItem, attentionFor, fileItems } from "../host/attention.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
+import { HOST_DOWN } from "../host/routine-stall.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
 import type { Principals } from "../host/principals.ts";
 import type { PendingApproval } from "../host/policy.ts";
@@ -41,6 +43,10 @@ export interface DecisionWorld {
   workOf(agentId: string): string;
   /** The installation's own box, where a routine with no box runs. */
   defaultBoxId(): string;
+  /** Secrets and settings agents asked for and nobody has answered (secret-requests.ts). */
+  secrets?(): readonly { id: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }[];
+  /** What the server lists for this viewer from its own ledgers (listed-items.ts): filed by attention.ts like every other item. */
+  listed?(viewer: Viewer): readonly AttentionItem[];
 }
 
 /**
@@ -68,7 +74,7 @@ export function viewerOf(person: { id: string; identities: readonly string[] } |
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promise<Attention> {
   const { sees, all } = viewer;
   const agentOk = (agentId: string | undefined) => all || agentId === undefined || sees.agent(agentId);
-  return attentionFor({
+  const found = attentionFor({
     principalId: viewer.principalId,
     identities: viewer.identities,
     tasks: world.tasks().filter(task => all || sees.task(task)),
@@ -83,9 +89,16 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     paused: world.paused().filter(chain => all || sees.agent(chain.fromId) || sees.agent(chain.toId)),
     agentIds: world.agentIds(),
     approvals: world.approvals().filter(item => agentOk(item.agentId)),
+    secrets: (world.secrets?.() ?? []).filter(request => agentOk(request.agentId)),
     outbox: world.drafts().filter(draft => agentOk(draft.agentId)),
     undeliverable: world.undeliverable(),
-    exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
+    notices: world.exceptions().filter(entry => entry.notice === true && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    // An urgent event waits on a person from the moment it arrives (INV-2643), and leads the list.
+    urgentEvents: world.exceptions().filter(entry => entry.urgent === true && entry.skip === undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    // A routine's skipped windows wait on a person without anybody handing them over (INV-2646); the host having been down asks for nothing.
+    routinesStalled: world.exceptions().flatMap(entry => (entry.skip !== undefined && entry.skip.code !== HOST_DOWN && entry.resolvedAt === undefined && agentOk(entry.agent) ? [{ ...entry, skip: entry.skip }] : [])),
     routinesHeld: (await world.routinesHeld()).filter(entry => sees.box(entry.boxId ?? world.defaultBoxId()))
       .map(({ slug, name, at, by, code, reason, agentId }) => ({ slug, name, at, by, code, reason, ...(agentId !== undefined ? { agentId } : {}) })),
     chatKeyOf: world.chatKeyOf,
@@ -93,4 +106,6 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer): Promis
     checkPending: world.checkPending,
     ...(all ? { all: true } : {}),
   });
+  fileItems(found, world.listed?.(viewer) ?? []);
+  return found;
 }

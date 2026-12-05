@@ -2,10 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 type Keychain = { items: Map<string, string>; set(a: string, s: string): Promise<void>; get(a: string): Promise<string | undefined>; remove(a: string): Promise<void> };
 type Connection = { id: string; name: string; origin: string; identity: string; person: string; role: string };
@@ -33,7 +36,7 @@ test("an organisation address is https, or this computer's loopback; an invite l
 });
 
 test("a connection is a record in the shell's file and a token in the keychain, never both in one place; disconnecting clears both (INV-1690)", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "org-store-"));
+  const dir = tempDir("org-store-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "organisations.json");
   const keychain = memoryKeychain();
@@ -62,7 +65,7 @@ test("a connection is a record in the shell's file and a token in the keychain, 
 
 /** One `agentbox web` in its own process and its own AGENTBOX_HOME, as the app or a server starts it. */
 async function startInstallation(t: { after(fn: () => void): void }, label: string, args: string[]): Promise<{ base: string; home: string; child: ChildProcess }> {
-  const root = mkdtempSync(join(tmpdir(), `org-${label}-`));
+  const root = tempDir(`org-${label}-`);
   const home = join(root, ".agentbox");
   const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
   const child = spawn(process.execPath, ["--experimental-transform-types", cli, "web", "--port", "0", "--no-box", ...args], {
@@ -113,7 +116,7 @@ test("the app joins a throwaway organisation beside its personal installation, r
   await assert.rejects(orgs.readOrganisation(address.origin, "web%3Anobody%7C0.forged"), (error: { code?: string }) => error.code === "not-signed-in");
   await assert.rejects(orgs.readOrganisation(personal.base, token), (error: { code?: string }) => error.code === "personal-installation", "a personal installation is not something to join");
 
-  const shellData = mkdtempSync(join(tmpdir(), "org-shell-userdata-"));
+  const shellData = tempDir("org-shell-userdata-");
   t.after(() => rmSync(shellData, { recursive: true, force: true }));
   const keychain = memoryKeychain();
   const store = orgs.connectionStore({ file: join(shellData, "organisations.json"), keychain });

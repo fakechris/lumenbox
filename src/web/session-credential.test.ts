@@ -11,11 +11,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { startWebServer } from "./server.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 // These requests carry identity the way the hosted gateway sends it, so this file runs as a box behind one (INV-1543).
 process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
@@ -24,7 +27,7 @@ const PORT = 7942;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 test("a login hands out a session, never the installation token; the session authenticates and carries the roster's role", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-session-credential-"));
+  const home = tempDir("agentbox-session-credential-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -79,7 +82,7 @@ test("a login hands out a session, never the installation token; the session aut
 });
 
 test("one vocabulary, three entrances, and signing one person out of everywhere (INV-537)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-roles-"));
+  const home = tempDir("agentbox-roles-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -128,7 +131,7 @@ test("one vocabulary, three entrances, and signing one person out of everywhere 
 });
 
 test("a box is for its members: the list, the web, and the chat door all say the same thing (INV-538)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-members-"));
+  const home = tempDir("agentbox-members-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;
@@ -189,7 +192,7 @@ test("a box is for its members: the list, the web, and the chat door all say the
 });
 
 test("what needs me is mine, through the route the page uses (INV-543)", async () => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-attention-"));
+  const home = tempDir("agentbox-attention-");
   const previous = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = home;
   let stop: (() => void) | undefined;

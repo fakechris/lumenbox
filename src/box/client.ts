@@ -7,6 +7,7 @@
 import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
 import { BOXD_PROTOCOL, type DisplayInfo, type DesktopResources, type TeachQueueList, type TeachClaimResult, type TeachBinding } from "../protocol/index.ts";
+import type { BorrowDisplayRequest, BorrowDisplayResult, ReturnDisplayRequest, ReturnDisplayResult } from "../protocol/borrowed-desktop.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { parseSensitiveInput, type SensitiveInput } from "../protocol/sensitive-input.ts";
 import type { UploadPartRequest, UploadPartResult } from "../protocol/upload-part.ts";
@@ -136,9 +137,13 @@ export class BoxClient {
   private async post<T>(
     path: string,
     body: unknown,
-    timeoutMs = this.timeoutMs
+    timeoutMs = this.timeoutMs,
+    signal?: AbortSignal
   ): Promise<T> {
     const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     this.watch.asked?.();
     try {
@@ -213,6 +218,7 @@ export class BoxClient {
       throw failure;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -347,6 +353,16 @@ export class BoxClient {
     return this.post("/displays/pin", { index, owner, pinned }, 10_000);
   }
 
+  /** A desktop lent to a routine's run, with the agent's browser login copied in before its browser starts (docs/120). */
+  borrowDisplay(request: BorrowDisplayRequest): Promise<BorrowDisplayResult> {
+    return this.post<BorrowDisplayResult>("/displays/borrow", request, 120_000);
+  }
+
+  /** The run is over: the borrowed desktop is stopped and its copied profile deleted. */
+  returnDisplay(request: ReturnDisplayRequest): Promise<ReturnDisplayResult> {
+    return this.post<ReturnDisplayResult>("/displays/return", request, 60_000);
+  }
+
   ensureDisplay(index: number, owner?: string): Promise<EnsureDisplayResult> {
     // Starting Xvfb, a window manager, VNC and noVNC takes a moment.
     return this.post<EnsureDisplayResult>("/displays/ensure", { index, owner }, 120_000);
@@ -425,10 +441,10 @@ export class BoxClient {
   }
 
   /** Waits for a job to finish, for a line to appear, or for the time to run out. */
-  waitForJob(request: JobWaitRequest): Promise<JobWaitResult> {
+  waitForJob(request: JobWaitRequest, signal?: AbortSignal): Promise<JobWaitResult> {
     // The HTTP timeout has to outlast the wait the box is doing, or the request dies
     // before the answer it is waiting for exists.
-    return this.post<JobWaitResult>("/jobs/wait", request, (request.timeout_ms ?? 60_000) + 15_000);
+    return this.post<JobWaitResult>("/jobs/wait", request, (request.timeout_ms ?? 60_000) + 15_000, signal);
   }
 
   killJob(jobId: string): Promise<JobStatus> {

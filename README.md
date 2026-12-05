@@ -95,7 +95,7 @@ The whole argument, with the layers, the decisions and the paths refused:
 
 ## Getting started
 
-1. **Install.** Download the `.dmg` for your Mac (Apple Silicon `-arm64`, or Intel) from the
+1. **Install.** Download the Apple Silicon `.dmg` from the
    [latest release](https://github.com/fakechris/lumenbox/releases/latest) and drag LumenBox
    to Applications. The app is not notarized yet, so the first time either right-click →
    *Open*, or run `xattr -dr com.apple.quarantine /Applications/LumenBox.app`.
@@ -183,7 +183,7 @@ makes sure a promise is followed by an action.
 
 Early, used daily by its author, English and Chinese. The current release is
 [0.4.8](docs/releases/v0.4.8.md); every release's notes are in [docs/releases](docs/releases/).
-The app is built for macOS only so far (Apple Silicon and Intel); the sandbox image runs on
+The app is built for Apple Silicon Macs only; the sandbox image runs on
 linux/arm64 and linux/amd64. Issues and pull requests are welcome; the design docs say what each part is for, and a change that contradicts
 one should say so.
 

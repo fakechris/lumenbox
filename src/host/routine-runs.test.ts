@@ -5,8 +5,7 @@
 
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { attentionFor } from "./attention.ts";
 import { CredentialChecks } from "./credential-waits.ts";
@@ -15,6 +14,10 @@ import { cmdRoutines } from "./routine-runs-cli.ts";
 import { runsOf, type RunRecord } from "./routine-runs.ts";
 import { parseSchedule, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs, Scheduler, type Scheduled, type SchedulerDeps } from "./schedule.ts";
 import { upcomingFires } from "./schedule-time.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 function scheduleOf(text: string) {
   const parsed = parseSchedule(text);
@@ -184,7 +187,7 @@ test("a run that ends done breaks the streak; K is a setting and 0 never pauses"
 });
 
 test("a hold and K survive a restart; the CLI prints the same runs", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-runs-"));
+  const dir = tempDir("agentbox-routine-runs-");
   try {
     const path = join(dir, "schedules.jsonl");
     const f = fixture(path, [fail("disk full"), fail("disk full")]);
@@ -249,5 +252,5 @@ test("a paused routine is a decision on the attention list, for everyone", () =>
   });
   const item = answer.mine.find(entry => entry.kind === "routine-paused");
   assert.equal(item?.ref, "hourly");
-  assert.match(item?.title ?? "", /Routine Hourly check is paused: failed 3 times in a row/);
+  assert.match(item?.title ?? "", /Resume the routine Hourly check: paused, failed 3 times in a row/);
 });

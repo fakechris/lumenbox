@@ -5,16 +5,19 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { identify, permitted } from "../egress/relay.ts";
 import { BundleStore } from "./bundles.ts";
 import { DEFAULT_HOSTS, hostEntry, hostNetwork, NOTHING, setThisComputerHosts, thisComputerHosts } from "./local-egress.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("this computer's box reaches the list and nothing else; an emptied list reaches nothing, not anywhere", () => {
-  const dir = mkdtempSync(join(tmpdir(), "local-egress-"));
+  const dir = tempDir("local-egress-");
   try {
     const bundles = new BundleStore(join(dir, "bundles.json"));
     assert.deepEqual(thisComputerHosts(bundles), [...DEFAULT_HOSTS]);

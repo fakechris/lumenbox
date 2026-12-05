@@ -27,8 +27,9 @@ export const RETAIN_LINES = 200_000;
 /**
  * `inbox`: something now waits on a person, or no longer does (INV-2214); routed by `assigneeId` (its agent) and `requester`.
  * `conversation`: one is new or something was sent in it; `message`: a new entry in `conversationId`. Both routed by `assigneeId`, the agent.
+ * `push-test`: a device woke itself as a test (INV-2706), `id` the device: a `seq` for its wake, told to nobody (visibility.ts).
  */
-export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable";
+export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable" | "push-test";
 export type ChangeOp = "upsert" | "delete";
 
 /** A line of the ledger. `seq`, `at`, `type`, `id`, `op` are what a client is shown; the rest is for judging who may be. */

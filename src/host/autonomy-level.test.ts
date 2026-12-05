@@ -62,6 +62,8 @@ test("the inference table: tidy → L1, analyse → L2, either one that asks for
     [{ title: "Fix the flaky test and merge it", hasContract: true }, 4, /reaches outside/],
     [{ title: "Implement the new parser", assigneeTools: ["read_file", "WebSearch"] }, 2, /no tool that changes anything/],
     [{ title: "Implement the new parser", assigneeTools: null }, 4, /ordinary/],
+    [{ title: "Rent's due, pay it and email the receipt", evalMode: true }, 5, /eval mode/],
+    [{ title: "Summarise the three PRs for the standup", evalMode: true }, 5, /eval mode/],
   ];
   for (const [input, level, reason] of rows) {
     const got = inferLevel(input);

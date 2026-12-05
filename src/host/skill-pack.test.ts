@@ -5,15 +5,18 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { mcpServerTools } from "../web/mcp-tools.ts";
 import { cmdSkill, packagedSkillPath, skillTarget, TOKEN_PLACEHOLDER } from "./skill-pack.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("install lands the packaged SKILL.md for Claude Code and Codex, and prints no token", async t => {
-  const home = mkdtempSync(join(tmpdir(), "agentbox-skill-home-"));
+  const home = tempDir("agentbox-skill-home-");
   t.after(() => rmSync(home, { recursive: true, force: true }));
   // A token in the environment, as a person who already configured the bridge has: it must not leak.
   const sentinel = "lbx-sentinel-token-7f3a9c";

@@ -6,15 +6,18 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BoxEntry } from "../box/boxes.ts";
 import { AutoPersonalBoxes } from "./auto-personal-box.ts";
 import { PersonalBoxes } from "./personal-boxes.ts";
 
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
+
 test("a box that has started is still being prepared until its ready step has ended", async () => {
-  const home = mkdtempSync(join(tmpdir(), "inv2221-auto-box-"));
+  const home = tempDir("inv2221-auto-box-");
   const entries: BoxEntry[] = [];
   let agentMade: () => void = () => {};
   const making = new Promise<void>(resolve => { agentMade = resolve; });

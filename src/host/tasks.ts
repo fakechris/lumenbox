@@ -200,6 +200,9 @@ export type AgingEvent =
   | { kind: "closed"; task: Task; text: string };
 
 export const AGING_ACTOR = "aging";
+/** What ageing may archive for not moving (INV-532): see `age`. */
+export const ageingArchivable = (task: Task, t: number): boolean =>
+  task.goal === undefined && (task.status === "open" || task.status === "doing") && task.waitingOn === undefined && (task.due === undefined || Date.parse(task.due) < t);
 
 /** How long a task must have existed before its assignee may put a close clock on it. */
 export const CLOSE_PROPOSAL_MIN_AGE_MS = 24 * 3_600_000;
@@ -237,14 +240,8 @@ export class TaskStore {
   private lines = 0;
   /** Who may be named assignee or reviewer, set by the orchestrator; unset takes any id (INV-1542). */
   agents: TaskAgents | undefined;
-  /**
-   * Called after every recorded change with the task as it now stands. The auto-audit
-   * listens here for tasks landing in review; the channel wiring listens for blocked
-   * landings. Methods rather than constructor arguments because subscribers are wired
-   * after the store exists — and additive, because an assignable field would have the
-   * second subscriber silently unseat the first.
-   */
-  private readonly listeners: ((task: Task) => void)[] = []; private readonly created: ((task: Task) => void)[] = []; // created: told of a new task, apart from changes (INV-1740)
+  private readonly listeners: ((task: Task) => void)[] = []; private readonly created: ((task: Task) => void)[] = [];
+  evalMode = false;
 
   /**
    * A person commits a proposed task: from then on it is ordinary work anyone may take.
@@ -331,7 +328,8 @@ export class TaskStore {
     const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200);
     if (title === "") return undefined;
     refuseUnknownAgents(this.agents, input); if (input.blockedBy !== undefined) refuseBlockers(this.tasks, undefined, input.blockedBy);
-    const at = (input.now ?? new Date()).toISOString(); const inferred = inferLevel({ title, ...(input.description !== undefined ? { description: input.description } : {}), hasContract: input.contract !== undefined, isPursuit: input.pursuit !== undefined, requesterIsAgent: this.agents?.has(input.requester) ?? false }); // INV-1650
+    const at = (input.now ?? new Date()).toISOString();
+    const inferred = inferLevel({ title, ...(input.description !== undefined ? { description: input.description } : {}), hasContract: input.contract !== undefined, isPursuit: input.pursuit !== undefined, requesterIsAgent: this.agents?.has(input.requester) ?? false, ...(this.evalMode ? { evalMode: true } : {}) });
     this.counter += 1;
     const task: Task = {
       id: `t${this.counter}`,
@@ -474,13 +472,12 @@ export class TaskStore {
     // Attributed to whoever the work belongs to, so the gate sees the same thing it sees
     // when that agent marks its own task done — because that is what is happening.
     const by = task.assigneeId ?? "channel";
-    // The one-shot chat ask closes when its turn ends (docs/16); a task that carries a date,
-    // an outside dependency or acceptance criteria does not. Those were written down because
-    // somebody will check them, and "stopped" is not "checked" (INV-817): it waits in review
-    // for the requester, the named reviewer, or the audit.
+    // The one-shot chat ask ends with its turn as a submitted one does: on delivery, never
+    // accepted (docs/121 §5). A date, an outside dependency or criteria were written down to be
+    // checked, and "stopped" is not "checked" (INV-817): it goes to review.
     const held = heldForReview(task);
     if (held !== undefined || task.reviewerId !== undefined) return this.deliveryCommand(id, "submit", by, { note: `turn ended; result submitted; stopped, not verified${held ? `: ${held}` : ""}` }, undefined, now);
-    return this.update(id, { status: "done" }, by, undefined, now);
+    return this.update(id, { status: "done", closed: "delivery" }, by, undefined, now);
   }
 
   mayDeliver(task: Task, by: string, action: DeliveryAction): boolean { return !(action === "accept" && task.reviewerId !== undefined && task.reviewerId !== by && by === task.assigneeId) && ([task.requester, task.assigneeId, task.reviewerId].includes(by) || HARNESS_ACTORS.has(by)); }
@@ -681,7 +678,7 @@ export class TaskStore {
    * received archived the work, silently, which is the exact failure the sweep exists to
    * prevent. Undeliverable means uncounted; the sweep proposes it again next hour.
    */
-  age(now: Date = new Date()): AgingEvent[] {
+  age(now: Date = new Date(), hold?: (task: Task) => boolean): AgingEvent[] {
     const events: AgingEvent[] = [];
     const t = now.getTime();
     for (const task of [...this.tasks.values()]) {
@@ -699,7 +696,7 @@ export class TaskStore {
       const since = task.aging === undefined ? Infinity : t - Date.parse(task.aging.lastNudgedAt);
       // A goal past the cap is asked about less often, not never (INV-768).
       const quiet = task.goal !== undefined && (task.aging?.nudges ?? 0) >= TASK_NUDGES_BEFORE_ARCHIVE;
-      if (since < TASK_NUDGE_GAP_MS * (quiet ? GOAL_QUIET_FACTOR : 1)) continue;
+      if (since < TASK_NUDGE_GAP_MS * (quiet ? GOAL_QUIET_FACTOR : 1) || hold?.(task) === true) continue; // hold: the caller's, e.g. its agent is paused
       const reason: "overdue" | "idle" = overdue ? "overdue" : "idle";
       const nudges = (task.aging?.nudges ?? 0) + 1;
       // What may be archived for not moving, and what may only be asked about (INV-532).
@@ -709,11 +706,7 @@ export class TaskStore {
       // which contradicts the rule the sweep is written under: silence is never consent
       // to close work. They are nudged up to the cap and then go quiet, still open.
       // A goal is closed by the person's word — done, or let go — never by the sweep (INV-768).
-      const archivable =
-        task.goal === undefined &&
-        (task.status === "open" || task.status === "doing") &&
-        task.waitingOn === undefined &&
-        (overdue || task.due === undefined);
+      const archivable = ageingArchivable(task, t);
       if (nudges > TASK_NUDGES_BEFORE_ARCHIVE && !archivable && task.goal === undefined) continue;
       if (nudges > TASK_NUDGES_BEFORE_ARCHIVE && archivable) {
         const text = `${task.id} "${task.title}" was archived: ${reason} and no movement after ${TASK_NUDGES_BEFORE_ARCHIVE} nudges. Reopen it on the board if it still matters.`;

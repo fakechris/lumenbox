@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HookRunner, parseHooksConfig, refuseHooksFile } from "./hooks.ts";
+
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+
+useTempDirCleanup();
 
 test("a Claude Code settings file and a bare hooks object read the same", () => {
   const bare = parseHooksConfig({
@@ -19,7 +22,7 @@ test("a Claude Code settings file and a bare hooks object read the same", () => 
 });
 
 test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches by tool name", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-"));
+  const root = tempDir("agentbox-hooks-");
   try {
     const seen = join(root, "seen.jsonl");
     const script = join(root, "guard.sh");
@@ -46,6 +49,7 @@ test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches 
         },
       })
     );
+    const mtime = statSync(path).mtime;
     const lines: string[] = [];
     const runner = new HookRunner({ path, cwd: root, log: line => lines.push(line) });
 
@@ -71,8 +75,9 @@ test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches 
     assert.equal(readFileSync(join(root, "stops"), "utf8"), "stop\n");
 
     // An edit takes effect without a restart.
-    await new Promise(resolve => setTimeout(resolve, 10));
     writeFileSync(path, JSON.stringify({ PreToolUse: [] }));
+    const editedAt = new Date(mtime.getTime() + 1000);
+    utimesSync(path, editedAt, editedAt);
     assert.equal(runner.has("PreToolUse", "bash"), false);
     assert.ok(lines.some(line => /loaded 2 hook matcher/.test(line)));
   } finally {
@@ -81,7 +86,7 @@ test("a hook blocks with exit 2 and stderr, or with JSON on stdout, and matches 
 });
 
 test("a hook runs with minimalEnv of the server's, its passEnv names and CLAUDE_PROJECT_DIR: a key it did not name is not in what reaches the model (INV-2408)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-"));
+  const root = tempDir("agentbox-hooks-");
   try {
     const command = 'echo "secret=${FAKE_SECRET:-absent} named=${FAKE_NAMED:-absent} dir=$CLAUDE_PROJECT_DIR" >&2; exit 2';
     const config = parseHooksConfig({ PreToolUse: [{ hooks: [{ type: "command", command, passEnv: ["FAKE_NAMED", "not a name", 7] }] }] });
@@ -112,11 +117,14 @@ test("a hook that cannot run or times out is a log line, never a block", async (
 });
 
 test("a hooks file somebody else could write is refused, not loaded (docs/10 S-9)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "agentbox-hooks-perm-"));
+  const root = tempDir("agentbox-hooks-perm-");
   try {
     const path = join(root, "hooks.json");
     const marker = join(root, "ran");
     writeFileSync(path, JSON.stringify({ Stop: [{ hooks: [{ type: "command", command: `touch ${marker}` }] }] }));
+    const fixedMtime = new Date("2026-01-01T00:00:00.000Z");
+    utimesSync(path, fixedMtime, fixedMtime);
+    const originalMtimeNs = statSync(path, { bigint: true }).mtimeNs;
     const log: string[] = [];
 
     chmodSync(path, 0o666);
@@ -124,10 +132,17 @@ test("a hooks file somebody else could write is refused, not loaded (docs/10 S-9
     assert.equal(loose.has("Stop"), false, "a world-writable file contributes no hooks");
     assert.match(log.join("\n"), /refusing .*hooks\.json: writable by group or others \(mode 666\)/);
 
-    // Fixed in place: the next look loads it, as the mtime rule already promises.
+    // Fixing the permissions and config at the same mtime takes effect on the next look.
     chmodSync(path, 0o600);
-    writeFileSync(path, JSON.stringify({ Stop: [{ hooks: [{ type: "command", command: `touch ${marker}` }] }] }));
-    assert.equal(loose.has("Stop"), true);
+    writeFileSync(path, JSON.stringify({ PostToolUse: [{ hooks: [{ type: "command", command: `touch ${marker}` }] }] }));
+    utimesSync(path, fixedMtime, fixedMtime);
+    assert.equal(statSync(path, { bigint: true }).mtimeNs, originalMtimeNs);
+    assert.equal(loose.has("Stop"), false);
+    assert.equal(loose.has("PostToolUse"), true);
+
+    chmodSync(path, 0o666);
+    assert.equal(statSync(path, { bigint: true }).mtimeNs, originalMtimeNs);
+    assert.equal(loose.has("PostToolUse"), false, "a permission-only change is refused at the same mtime");
 
     // The rule as a rule: ownership is checked too, where the platform has a uid.
     assert.equal(refuseHooksFile({ mode: 0o100644, uid: 1 }, 1), undefined);
