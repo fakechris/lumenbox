@@ -70,6 +70,9 @@ async function walk(lang, browser, words) {
       if (await page.locator("#need-focus").isHidden()) {
         await page.locator("#need-pill .need-pill").waitFor({ state: "visible", timeout: 15000 });
         await page.locator("#need-pill .need-pill").click();
+        // The pill lands on the message the item is about (INV-2739); its card opens from beside it, or by itself where none is held.
+        await until(page, async () => (await page.locator("#need-focus").isVisible()) || (await page.locator(".thread .land-open").count()) > 0, 10000, 50);
+        if (await page.locator("#need-focus").isHidden()) await page.locator(".thread .land-open").first().click();
         await page.locator("#need-focus").waitFor({ state: "visible", timeout: 5000 });
       }
     },

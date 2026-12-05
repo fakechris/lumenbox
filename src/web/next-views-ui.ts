@@ -173,12 +173,10 @@ function renderWork(view) {
 var INBOX_GROUPS = ["answer", "approve", "review", "stuck", "other"];
 
 /**
- * Where a row that is not about one piece of work is dealt with: a Settings pane, the automations, or the agent it names.
- * Without it the row said the way in words ("Settings → Boxes → Apply update") and pressing it did nothing.
+ * Where a row that is not about a message is dealt with: the card a stalled routine waits behind, or the place the item
+ * names (next-land-ui.ts, placeOf). Without it the row said the way in words ("Settings → Boxes → Apply update") and
+ * pressing it did nothing. The place, the words on its button; none where the row opens what it is about itself.
  */
-var INBOX_PLACES = { "box-update": ["settings", "boxes"], "provider-resting": ["settings", "model"], "team-memory": ["settings", "team"], "routine-paused": ["auto", ""] };
-var INBOX_AGENT_KINDS = ["spend-limit", "boundary-probe"];
-/** The place a row goes to, with the words on its button; none where the row opens what it is about itself. */
 function inboxPlace(item) {
   // A stalled routine goes to what is in its way: the card it waits behind, else the agent that has to be resumed.
   var card = item.stall && item.stall.card && isTask(item.stall.card.id) ? item.stall.card.id : "";
@@ -186,13 +184,7 @@ function inboxPlace(item) {
   // A record nobody asked for that holds a conversation (INV-2676) goes to its own panel, where it is stopped.
   if (item.holds) return { go: function () { openPanel(item.ref); }, label: t("ui.next.inbox.go", { place: item.ref }) };
   if (item.stall && next.agents[item.agentId]) return { go: function () { openChat(item.agentId); }, label: t("ui.next.inbox.go", { place: agentName(item.agentId) }) };
-  var place = INBOX_PLACES[item.kind];
-  if (place) {
-    var where = place[0] === "settings" ? t("ui.pane." + place[1]) : t("ui.next.nav." + place[0]);
-    return { go: function () { if (place[0] === "settings") openSettingsPane(place[1]); else navigateView(place[0], place[1]); }, label: t("ui.next.inbox.go", { place: where }) };
-  }
-  if (INBOX_AGENT_KINDS.indexOf(item.kind) >= 0 && next.agents[item.ref]) return { go: function () { openChat(item.ref); }, label: t("ui.next.inbox.go", { place: agentName(item.ref) }) };
-  return null;
+  return placeOf(item);
 }
 
 function settle(node, text) { node.replaceChildren(el("span", "body", text)); node.style.opacity = "0.6"; refreshSoon(); }
@@ -204,15 +196,13 @@ function inboxRow(item) {
   body.appendChild(el("div", "why", owedText(item)));
   open.appendChild(el("span", "who", initial(item.with || item.title)));
   open.appendChild(body);
-  // A row with a place goes there and nowhere else (a routine's slug can look like a work id); else it opens the work
-  // when it is about work, or the conversation with the agent that asked.
-  var hasQuestion = item.kind === "question" && item.answer && item.answer.questionId;
-  var place = hasQuestion ? null : inboxPlace(item);
-  if (hasQuestion) open.addEventListener("click", function () { openInboxQuestion(item); });
+  // A row about a message lands on it (INV-2739); one with a place goes there and nowhere else (a routine's slug can look
+  // like a work id); else it opens the work when it is about work, or the conversation with the agent that asked.
+  var place = item.at ? null : inboxPlace(item);
+  if (item.at) open.addEventListener("click", function () { landOn(item); });
   else if (place) open.addEventListener("click", place.go);
   else if (isTask(item.ref)) open.addEventListener("click", function () { openPanel(item.ref); });
   else if (item.answer) open.addEventListener("click", function () { openChat(item.answer.agentId); });
-  else if (item.kind === "verification") open.addEventListener("click", function () { window.open("/verification/" + encodeURIComponent(item.ref), "_blank", "noopener"); }); // its report page (INV-1925)
   if (place) {
     var go = el("button", "act-primary", place.label);
     go.addEventListener("click", place.go);
@@ -291,7 +281,7 @@ function sendQuestionAnswer(item, text, controls, onSent) {
     refreshSoon();
     var conversation = item.answer.conversation || "main";
     if (chat.agentId === item.answer.agentId) {
-      if (chat.questionFocusId === item.answer.questionId) chat.questionFocusId = "";
+      if (chat.anchor && chat.anchor.question === item.answer.questionId) chat.anchor = null;
       if (chat.topics && chat.topics[conversation]) openTopic(conversation, true);
       if ((chat.focus || chat.conversation || "main") === conversation) {
         chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
@@ -312,22 +302,6 @@ function questionAnswerForm(item, onSent) {
   send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
   form.appendChild(input); form.appendChild(send);
   return form;
-}
-
-function openInboxQuestion(item) {
-  var answer = item.answer || {}, conversation = answer.conversation || "main";
-  var pending = next.mine.some(function (candidate) {
-    return candidate.kind === "question" && candidate.answer && candidate.answer.questionId === answer.questionId
-      && candidate.answer.agentId === answer.agentId && (candidate.answer.conversation || "main") === conversation;
-  });
-  chat.questionFocusId = pending ? answer.questionId : "";
-  chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];
-  if (conversation === "main") { chat.focus = ""; chat.focusAsked = ""; }
-  else { chat.focus = conversation; chat.focusAsked = ""; }
-  openChat(answer.agentId);
-  if (conversation !== "main") showConversation(answer.agentId, conversation);
-  else render();
-  if (!pending) { failed(new Error(t("ui.next.done.gone"))); refreshSoon(); }
 }
 
 function renderInbox(view) {
