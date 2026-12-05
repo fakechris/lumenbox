@@ -102,6 +102,8 @@ exactly what makes way and what does not.
 
 ```
 agentbox routines runs <name> [--limit N]   # a routine's last runs, and whether it was paused
+agentbox events [--agent A] [--source S] [--open|--closed] [--limit N]
+                                            # what happened and how each was handled
 ```
 
 First select *Turn on* beside the webhook routine in the Automations tab. Then send an HTTP
@@ -118,6 +120,11 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
   routine, its address, its secret and how many times it was called.
 - *Needs you*: a routine that has stopped running, with what ends it.
 - The chat named by `deliver:`: the report itself.
+- Settings → *System* → *Events*: every call to a routine's URL, message a listener matched, question
+  asked in a chat and urgent report — where it came from, its words, how urgent it was, where the
+  answer goes and each step of how it was handled. One still owed (its work went to the background
+  and the result has not been delivered yet) says so and opens that work. You see the events of the
+  agents you can see. The list keeps everything still owed and the most recent of the rest.
 
 ## Limits
 

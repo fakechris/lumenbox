@@ -274,7 +274,7 @@ import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
-import { routineRunsRoute } from "./routine-runs-routes.ts";
+import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
 import { taskGateRoute } from "./task-gate-routes.ts";
 import { isForkChild } from "../host/pending-work.ts";
@@ -3082,7 +3082,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
       record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), // and which device sent it; desktops (INV-2214)
     deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)), pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
-    appRedirects: appRedirects() }); // the https app links a sign-in's code may go to (INV-2332)
+    appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault, pushBudget) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
 
   const phoneRelay = phoneRelayFor(principals.installation().mode, mobileRelayAddress(), { home: agentboxHome(), devices: v1.relayDevices, handle: v1.handle, record: recordToken, recordMint, log, // phones through the relay (INV-2327)
@@ -3964,7 +3964,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 
         // Every result a routine's runs produced, newest first — delivered or not (INV-776).
         // Read like the list above: what a routine found is no more secret than that it ran.
-        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentOf: nameOrId => { const agent = registry.tryGet(nameOrId) ?? registry.list().find(entry => entry.profile.name === nameOrId); return agent === undefined ? undefined : { id: agent.id, name: agent.profile.name }; }, mayReadAgent, conversationOf: conversationIdFor }) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
+        const runsRoute = await routineRunsRoute(route, url, orchestrator.scheduler, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), ...runLookup(registry), mayReadAgent }) ?? eventLedgerRoute(route, url, orchestrator.eventIntake, mayReadAgent, vault) ?? await reminderRoute(route, orchestrator.pendingWork, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), agentName: id => registry.tryGet(id)?.profile.name, mayReadAgent }); if (runsRoute !== undefined) { if (runsRoute.status !== 0) send(res, runsRoute.status, runsRoute.body); return; } /* INV-1665 */ if (route === "GET /api/schedules/results") {
           const slug = url.searchParams.get("slug") ?? undefined;
           const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50));
           send(res, 200, { results: orchestrator.routineResults.list({ ...(slug !== undefined ? { slug } : {}), limit }).filter(entry => mayReadAgent(entry.agentId)) });

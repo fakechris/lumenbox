@@ -1,0 +1,46 @@
+{
+  "id": "Lr4Z6IGMJEYcxVH",
+  "at": "2026-11-28T10:00:00Z",
+  "agentId": "00000000-0000-4000-8000-00000000002f",
+  "agentName": "Writer",
+  "source": {
+    "kind": "added-later",
+    "name": "feishu",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "urgency": "added-later",
+  "words": "Can you count this month's new subscribers?",
+  "replyTo": {
+    "kind": "added-later",
+    "chat": "feishu:oc_news",
+    "fieldAddedLater": {
+      "note": "A field this version of the document does not have."
+    }
+  },
+  "disposition": "added-later",
+  "open": true,
+  "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yqY2P-VcJNDb2Oz",
+  "steps": [
+    {
+      "how": "added-later",
+      "at": "2026-11-28T10:00:00Z",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "background": [
+    {
+      "forkId": "pw-contract",
+      "state": "added-later",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

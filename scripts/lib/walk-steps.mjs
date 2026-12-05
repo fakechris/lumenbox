@@ -1594,6 +1594,33 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2695: what became of a question in a chat could be read only from a file on the server.
+    name: "System → Events: a question taken to the background reads as still owed and opens its background work; one whose result was delivered reads as delivered",
+    when: c => c.meta.events !== undefined,
+    act: async c => {
+      const { owed, delivered } = c.meta.events;
+      await c.page.evaluate(() => navigateView("system"));
+      const row = id => c.page.locator(`#view .event-row[data-event="${id}"]`);
+      c.eventsShown = await row(owed).waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.eventOwed = c.eventsShown ? await row(owed).innerText() : "";
+      c.eventDelivered = await row(delivered).innerText().catch(() => "");
+      c.eventOpens = await row(owed).locator("button[data-fork]").count();
+      if (c.eventOpens > 0) {
+        await row(owed).locator("button[data-fork]").click();
+        c.eventForkWanted = await c.page.evaluate(() => [chat.focus || chat.conversation, forkUi.wanted, screen2.tab].join(" "));
+      }
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.eventsShown, "the System page lists no Events"),
+      ...want(inc(c.eventOwed, c.meta.events.words) && inc(c.eventOwed, c.t("ui.next.events.how.accepted")) && inc(c.eventOwed, c.t("ui.next.events.owed")), `the question still owed does not say so, with its words: "${c.eventOwed}"`),
+      ...want(inc(c.eventOwed, c.t("ui.next.events.toChat", { chat: "feishu:oc_walk" })), `it does not say where its answer goes: "${c.eventOwed}"`),
+      ...want(inc(c.eventDelivered, c.t("ui.next.events.how.delivered")) && !inc(c.eventDelivered, c.t("ui.next.events.owed")), `the delivered one does not read as delivered: "${c.eventDelivered}"`),
+      ...want(c.eventOpens === 1 && c.eventForkWanted === "feishu-oc_walk pw-walk-1 worker", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
     // Last, so no step after it moves in time.
     name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",
