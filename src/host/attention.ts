@@ -66,6 +66,27 @@ export interface AttentionItem {
   holds?: { conversation: string; reason?: string };
   /** A nudged task the ageing sweep archives if nobody answers: when (INV-2680). The page words it. */
   archiveAt?: string;
+  /** Where pressing it lands (INV-2739, docs/121 §4): its conversation and, where the record has one, the message it is about. */
+  at?: ItemAnchor;
+  /** Not about a message: the place that resolves it (INV-2739), so no row is pressed for nothing. */
+  place?: ItemPlace;
+}
+
+/**
+ * The message an item is about (INV-2739): an AskUser question by its id; else the turn that asked or delivered,
+ * whose last words to the person are the message; else the person's message that opened the work. With none of the
+ * three, the conversation itself. The transcript read centres its window on it (web/request-thread.ts `anchorAt`).
+ */
+export interface ItemAnchor { agentId: string; conversation: string; question?: string; turn?: string; message?: string }
+/** A place on the page: a Settings pane, a routine in Automations, what went wrong, an agent, a verification report. */
+export type ItemPlace = { view: "settings"; pane: string } | { view: "auto"; routine: string } | { view: "system" } | { view: "chat"; agentId: string } | { view: "report"; id: string };
+
+/** A task's item lands on the latest move its member made on it, else on the message that opened it (INV-2739). */
+export function taskAnchor(task: Task): ItemAnchor | undefined {
+  if (task.assigneeId === undefined) return undefined;
+  const turn = task.history.findLast(change => change.run !== undefined && change.by === task.assigneeId)?.run;
+  const where = { agentId: task.assigneeId, conversation: task.conversation ?? "main" };
+  return turn !== undefined ? { ...where, turn } : task.sourceMessageId !== undefined ? { ...where, message: task.sourceMessageId } : where;
 }
 
 export interface Attention {
@@ -97,7 +118,7 @@ export interface AttentionInput {
   /** The agents (INV-1647): a task an agent reviews is the team's to settle, not the person's. */
   agentIds?: ReadonlySet<string>; personIds?: ReadonlySet<string>;
   /** Pending approvals, the most common block (INV-1622/1627): one item each, answered from the strip. */
-  approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; requestedAt: string; why?: string; taskLevel?: number }[];
+  approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
   /** Outbox drafts waiting for a person (INV-1739); each is listed once, as itself, never again as its consent record. */
   outbox?: readonly Draft[];
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
@@ -158,6 +179,7 @@ export function attentionFor(input: AttentionInput): Attention {
       title: `${draft.agentName || input.nameOf(draft.agentId)}: ${draft.kind} to ${draft.target}`,
       detail: `${draft.body.replace(/\s+/g, " ").slice(0, 120)}${draft.level !== undefined ? ` · task L${draft.level}` : ""}`,
       with: draft.agentName || input.nameOf(draft.agentId), agentId: draft.agentId,
+      at: { agentId: draft.agentId, conversation: draft.conversation },
       draft: { id: draft.id, kind: draft.kind, target: draft.target, body: draft.body, why: draft.why, agentName: draft.agentName, createdAt: draft.createdAt, ...(draft.background !== undefined ? { background: draft.background } : {}), ...(draft.taskId !== undefined ? { taskId: draft.taskId } : {}), ...(draft.level !== undefined ? { level: draft.level } : {}) },
     });
   }
@@ -169,6 +191,7 @@ export function attentionFor(input: AttentionInput): Attention {
       title: `${approval.agentName || input.nameOf(approval.agentId)} ${approval.action !== undefined ? `wants to ${approval.action}` : "needs your consent"}`, // the ledger replays an approval without its agent's name
       detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${approval.requestedAt.slice(0, 16).replace("T", " ")}Z${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
       with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId,
+      at: { agentId: approval.agentId, conversation: approval.returnTo?.conversation ?? "main" },
     });
   }
 
@@ -192,6 +215,7 @@ export function attentionFor(input: AttentionInput): Attention {
       deadline: new Date(question.expiresAt).toISOString(),
       with: question.agentName, agentId: question.agentId, ...(putTo !== undefined ? { for: putTo } : {}),
       answer: { agentId: question.agentId, conversation: question.conversation, ...(question.options !== undefined ? { options: question.options } : {}), questionId: question.id },
+      at: { agentId: question.agentId, conversation: question.conversation, question: question.id },
     });
   }
 
@@ -203,7 +227,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: chain.fromId,
       title: `${chain.fromName} ↔ ${chain.toName}: paused after ${chain.hops} turns with no person`,
       detail: `${chain.fromName} wanted to message ${chain.toName} again; message either of them to decide`,
-      with: chain.fromName, agentId: chain.fromId,
+      with: chain.fromName, agentId: chain.fromId, at: { agentId: chain.fromId, conversation: "main" },
     });
   }
 
@@ -214,7 +238,7 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "routine-paused", ref: held.slug, title: `Routine ${held.name} is paused: ${held.reason}`,
       // What ends it is the cause's own (INV-2646): nobody writing is not a failure to fix, and its count is not a failure count.
       detail: held.code === "consecutive_failures" ? `${when}; fix the cause, then resume it — its failure count starts again.` : `${when}. ${wayOut({ ...held, held: true }, who)}`,
-      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}),
+      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}), place: { view: "auto", routine: held.slug },
     });
   }
 
@@ -232,7 +256,7 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const entry of [...urgent, ...(input.notices ?? [])]) {
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
     mine.push({
-      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}),
+      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), place: { view: "system" },
       detail: `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });
@@ -241,7 +265,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // A failure handed to a person (INV-1741): one decision each, retried or dismissed from where it is listed.
   for (const entry of input.exceptionsHanded ?? []) {
     mine.push({ kind: "exception", ref: entry.id, title: `${entry.task !== undefined ? `${entry.task}: ` : ""}${entry.kind} failed ${entry.attempt} time${entry.attempt === 1 ? "" : "s"}: ${entry.subject.slice(0, 80)}`, detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
-      ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) });
+      ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 
   for (const receipt of input.undeliverable ?? []) {
@@ -250,6 +274,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ref: receipt.chatKey,
       title: `${receipt.chatKey}: ${receipt.purpose} not delivered`,
       detail: `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
+      place: { view: "settings", pane: "doors" },
     });
   }
 
@@ -392,6 +417,7 @@ export function attentionFor(input: AttentionInput): Attention {
     const task = item.stage !== undefined ? byId.get(item.ref) : undefined;
     if (task === undefined) continue;
     if (item.agentId === undefined && task.assigneeId !== undefined) item.agentId = task.assigneeId;
+    item.at ??= taskAnchor(task);
     if (item.for === undefined && isDecision(item.kind)) item.for = item.kind === "reauthorize" ? task.mandate?.by ?? task.requester : task.requester;
   }
 
@@ -437,26 +463,31 @@ export function nudgeListed(task: Task, reason: "overdue" | "idle", world: Omit<
  */
 export const listedItem = {
   boxUpdate: (update: { runningRef?: string | undefined; expectedRef?: string | undefined }): AttentionItem =>
-    ({ kind: "box-update", ref: "box", title: "The box can be updated", detail: `It runs ${update.runningRef ?? "an older image"}; this app expects ${update.expectedRef}. Settings → Boxes → Apply update.` }),
+    ({ place: { view: "settings", pane: "boxes" },
+      kind: "box-update", ref: "box", title: "The box can be updated", detail: `It runs ${update.runningRef ?? "an older image"}; this app expects ${update.expectedRef}. Settings → Boxes → Apply update.` }),
   spendLimits: (paused: readonly { agentId: string; day: string }[], nameOf: (id: string) => string): AttentionItem[] => paused.map(({ agentId, day }) =>
-    ({ kind: "spend-limit", ref: agentId, agentId, title: `${nameOf(agentId)} is paused: its daily spend line was reached`,
+    ({ kind: "spend-limit", ref: agentId, agentId, place: { view: "chat", agentId },
+      title: `${nameOf(agentId)} is paused: its daily spend line was reached`,
       detail: `Reached on ${day}; it resumes tomorrow by itself. Resume it now or raise the line in Settings → Team → Agents.` })),
   providerResting: (rest: { account: string; label: string; until: string | number }): AttentionItem =>
-    ({ kind: "provider-resting", ref: rest.account, title: `${rest.label} is out of usage`, detail: `Every agent on it waits until ${new Date(rest.until).toLocaleString()}; top up the plan or Retry now in Settings → Model.` }),
+    ({ place: { view: "settings", pane: "model" },
+      kind: "provider-resting", ref: rest.account, title: `${rest.label} is out of usage`, detail: `Every agent on it waits until ${new Date(rest.until).toLocaleString()}; top up the plan or Retry now in Settings → Model.` }),
   boundaryProbe: (probe: { agentId: string; agentName: string; count: number; detail: string; paused?: boolean }): AttentionItem => ({
-    kind: "boundary-probe", ref: probe.agentId, agentId: probe.agentId, title: `${probe.agentName} reached for this machine's credentials`,
+    kind: "boundary-probe", ref: probe.agentId, agentId: probe.agentId, place: { view: "chat", agentId: probe.agentId },
+    title: `${probe.agentName} reached for this machine's credentials`,
     detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused; the latest ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
   }),
   teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
-    ({ kind: "team-memory", ref: writer, agentId: writer, title: `${writerName ?? "An agent"} wants the team to remember something`, detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
+    ({ place: { view: "settings", pane: "team" },
+      kind: "team-memory", ref: writer, agentId: writer, title: `${writerName ?? "An agent"} wants the team to remember something`, detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
   verification: (report: { id: string; agentName: string; taskId: string; title: string; conclusion?: string | undefined }, counts: { passed: number; failed: number; unchecked: number }): AttentionItem => ({
-    kind: "verification", ref: report.id, with: report.agentName,
+    kind: "verification", ref: report.id, with: report.agentName, place: { view: "report", id: report.id },
     title: `${report.agentName} verified ${report.taskId}: ${report.title}`,
     detail: `${counts.passed} passed · ${counts.failed} failed${counts.unchecked ? ` · ${counts.unchecked} not checked` : ""} — ${report.conclusion ?? ""}`.slice(0, 300),
   }),
   orgKnowledge: (id: string, text: string, staleness: { kind: "review-due" } | { kind: "evidence"; ref: string; change: string }): AttentionItem => ({
     kind: "org-knowledge",
-    ref: id,
+    ref: id, place: { view: "settings", pane: "memory" },
     title: staleness.kind === "review-due" ? `An organisation item you own is due for review (${id})` : `An organisation item you own is stale: ${staleness.ref} was ${staleness.change} (${id})`,
     detail: `"${text.slice(0, 140)}" — ${staleness.kind === "review-due" ? "re-verify it, supersede it or retract it" : "supersede it with an item that cites current evidence, or retract it"}.`
       + ` Until then agents see it marked ${staleness.kind === "review-due" ? "review due" : "stale"}, after everything current.`,

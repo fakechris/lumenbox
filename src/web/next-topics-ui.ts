@@ -151,7 +151,7 @@ function openTopic(id, quiet, tail) {
   chat.topics[id] = { entries: was.entries, loading: true, request: request, tail: tail || was.tail || 0 };
   if (!quiet) render();
   var url = "/api/transcript?sent=1&requests=1" + (chat.topics[id].tail ? "&tail=" + chat.topics[id].tail : "");
-  if (chat.questionFocusId && chat.focus === id) url += "&questionId=" + encodeURIComponent(chat.questionFocusId);
+  if (chat.focus === id) url += anchorQuery(); // next-land-ui.ts
   getJson(url + "&agent=" + encodeURIComponent(agentId) + "&conversation=" + encodeURIComponent(id)).then(function (entries) {
     var state = chat.topics[id];
     if (chat.agentId !== agentId || !state || state.request !== request) return;
