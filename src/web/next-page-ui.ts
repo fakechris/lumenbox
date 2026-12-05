@@ -395,6 +395,7 @@ button.link { text-align: left; font-weight: 600; text-decoration: underline; te
 .connector-callback[hidden] + label { margin-top: 12px; }
 .files img { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); }
 .files pre.raw { max-height: none; }
+.files .report { max-height: none; overflow: visible; border-left: 0; padding-left: 0; margin-top: 8px; }
 .setting > label select, .setting > label input { width: 100%; max-width: 420px; }
 .setting .acts > input { flex: 1; min-width: 120px; width: auto; }
 .setting .fact .acts { flex-wrap: wrap; justify-content: flex-end; } .setting .fact select { padding: 4px 8px; font-size: 12.5px; max-width: 180px; }
