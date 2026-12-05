@@ -46,7 +46,8 @@ export type ExportTask = ReturnType<typeof exportTask>;
 
 /** Reference-only: even a delivered file cannot reauthorize DOM, context or prompt bodies. */
 export function exportStep(row: ExecutionDetail, task: ExportTask, redaction: ReturnType<typeof exportRedaction>) {
-  const { input: _input, result, detail: _detail, gate: _gate, ...metadata } = row;
+  // The phrase and the narration are read from the call's body (INV-2742): reference-only drops them with it.
+  const { input: _input, result, detail: _detail, gate: _gate, phrase: _phrase, said: _said, ...metadata } = row;
   const artifact = result == null ? undefined : task.artifacts.find(item => item.sha256 === digestOf(Buffer.from(result)));
   return redaction.clean({ ...metadata, detail: "", input: null, result: null, bodyPolicy: "source-references-only",
     ...(artifact ? { artifactId: artifact.id } : {}),
