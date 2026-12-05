@@ -12,7 +12,7 @@ import { downloadDeliverable, getDeliverable } from "./deliverables.ts";
 import { authorizeDesktopClipboard, issueDesktopTicket, useDesktopClipboard } from "./desktops.ts";
 import type { Handlers } from "./frame.ts";
 import { answerInboxItem, decideApproval, decideWork, listInbox } from "./inbox.ts";
-import { clearDevicePush, getNotification, setDevicePush } from "./push.ts";
+import { clearDevicePush, getNotification, getPushDiagnostics, setDevicePush, testDevicePush } from "./push.ts";
 import { meOf } from "./me.ts";
 import { getBoard, getWork, listWork, listWorkHistory } from "./work.ts";
 import { getChanges, streamEvents } from "./sync.ts";
@@ -20,7 +20,7 @@ import { API_VERSION, OPERATIONS } from "./schema.ts";
 
 export const HANDLERS: Handlers = {
   listAgents, getAgent, listWork, getWork, listWorkHistory, getBoard, getChanges, streamEvents,
-  listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush,
+  listAuthProviders, startOAuth, exchangeOAuthCode, pairDevice, refreshDeviceToken, signOutDevice, listDevices, deleteDevice, setDevicePush, clearDevicePush, getPushDiagnostics, testDevicePush,
   listInbox, decideApproval, answerInboxItem, decideWork, getNotification,
   listConversations, listMessages, sendMessage, sendNow, sendCardAction, stopTurn, streamConversation, uploadFile,
   getDeliverable, downloadDeliverable, issueDesktopTicket, desktopClipboard: Object.assign(useDesktopClipboard, { authorize: authorizeDesktopClipboard }),

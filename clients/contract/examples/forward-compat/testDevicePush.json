@@ -1,0 +1,10 @@
+{
+  "at": "2026-11-28T10:00:00Z",
+  "seq": 9007199254740001,
+  "kind": "added-later",
+  "outcome": "added-later",
+  "reason": "已交给推送网关。",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

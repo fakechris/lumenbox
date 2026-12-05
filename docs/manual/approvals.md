@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-11-30
+     updated: 2026-12-04
 -->
 # Approvals
 
@@ -90,6 +90,10 @@ rule ([Rules reference](reference-rules.md)).
 - Settings → Mine: your standing approvals, and *Would have asked (last 7 days)* — what
   LumenBox would ask about if the gate were enforced.
 - The Tasks tab: a task held for a credential shows "<task> is waiting: before it can start".
+- On a phone: a request waiting on you reaches the phone even in the quiet hours you set, without
+  sound or vibration; quiet hours hold back only "work finished" notifications, and those are not
+  sent again when they end. The phone's push diagnostics show whether each recent notification was
+  sent and, if not, why, and can send a test notification.
 
 ## Limits
 

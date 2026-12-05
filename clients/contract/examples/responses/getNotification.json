@@ -4,5 +4,13 @@
   "kind": "outbox",
   "title": "Writer: message to the newsletter list",
   "body": "The December issue is out.",
-  "at": "2026-11-28T10:00:00Z"
+  "at": "2026-11-28T10:00:00Z",
+  "actions": [
+    "approve",
+    "edit",
+    "reject"
+  ],
+  "stepUpRequired": true,
+  "agentId": "00000000-0000-4000-8000-00000000002f",
+  "agentName": "Writer"
 }

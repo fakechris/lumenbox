@@ -26,6 +26,12 @@ export const known = (description: string, values: readonly string[]): Schema =>
 export const list = (items: Schema, description: string): Schema => ({ type: "array", items, description });
 /** A resource declared in `SCHEMAS`; the OpenAPI builder refuses a name that is not there. */
 export const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+/** An object schema whose required field names are explicit. */
+export const object = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({
+  type: "object", description, properties: fields, required: [...required],
+});
+/** A request body: an object that takes no field it does not declare. Never an answer, which stays open for new fields. */
+export const request = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({ ...object(description, fields, required), additionalProperties: false });
 
 /** What a credential may be used for. A token never raises anything: a call needs the person's role, the scope and the person's reach. */
 export const SCOPES = {

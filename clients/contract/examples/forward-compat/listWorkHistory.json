@@ -14,7 +14,7 @@
     {
       "at": "2026-11-28T10:00:00Z",
       "byKind": "added-later",
-      "byId": "00000000-0000-4000-8000-00000000002c",
+      "byId": "00000000-0000-4000-8000-00000000002f",
       "byName": "Writer",
       "note": "proposed to close: the plan is in the shared folder (closes 2026-11-30T10:00:00.000Z unless dee objects)",
       "fieldAddedLater": {
@@ -24,7 +24,7 @@
     {
       "at": "2026-11-28T10:00:00Z",
       "byKind": "added-later",
-      "byId": "00000000-0000-4000-8000-00000000002c",
+      "byId": "00000000-0000-4000-8000-00000000002f",
       "byName": "Writer",
       "note": "delivered plan.md — the plan",
       "fieldAddedLater": {

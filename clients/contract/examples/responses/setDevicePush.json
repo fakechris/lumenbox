@@ -1,9 +1,10 @@
 {
-  "deviceId": "dev_75f35c99715148a5",
+  "deviceId": "dev_4abadcb918d8d7f1",
   "connId": "conn_contract",
   "level": "needs-you-and-completions",
   "quietFrom": "22:00",
   "quietUntil": "07:00",
   "timeZone": "Asia/Shanghai",
+  "quietCatchUp": "none",
   "updatedAt": "2026-11-28T10:00:00Z"
 }

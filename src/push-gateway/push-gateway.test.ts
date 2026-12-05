@@ -20,6 +20,7 @@ import {
 } from "./index.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { heldBack, silentAt } from "./wake-rules.ts";
 
 useTempDirCleanup();
 
@@ -395,4 +396,20 @@ test("where wakes go: LumenBox's gateway unless AGENTBOX_PUSH_GATEWAY_URL says, 
   assert.equal(isWithinQuietHours({ from: "15:00", until: "16:00", timeZone: "UTC" }, at), true);
   assert.equal(isWithinQuietHours({ from: "15:31", until: "16:00", timeZone: "UTC" }, at), false, "to the minute");
   assert.equal(isWithinQuietHours(undefined, at), false);
+});
+
+test("quiet hours hold back completions only, across midnight and in the device's own zone; what needs the person goes and is shown silently; urgent is never held nor hushed (INV-2705)", () => {
+  const night = { from: "23:00", until: "08:00", timeZone: "Asia/Shanghai" };
+  const all = { level: "needs-you-and-completions", quiet: night } as const;
+  const lateEvening = new Date("2026-11-28T15:30:00Z"), earlyMorning = new Date("2026-11-28T23:30:00Z"), afternoon = new Date("2026-11-28T06:00:00Z");
+  // 23:30 and 07:30 in Shanghai are both inside one window that crosses midnight; 14:00 is not.
+  assert.deepEqual([heldBack("completion", all, lateEvening), heldBack("completion", all, earlyMorning), heldBack("completion", all, afternoon)], ["quiet-hours", "quiet-hours", undefined]);
+  for (const wake of ["needs-you", "urgent"] as const) assert.equal(heldBack(wake, all, lateEvening), undefined, `${wake} goes through quiet hours`);
+  assert.deepEqual([silentAt("needs-you", night, earlyMorning), silentAt("urgent", night, earlyMorning), silentAt("needs-you", night, afternoon)], [true, false, false]);
+  // The same instant in the zone the phone moved to: 23:30 UTC is mid-afternoon in Los Angeles, and nothing is held.
+  const moved = { ...all, quiet: { ...night, timeZone: "America/Los_Angeles" } };
+  assert.equal(heldBack("completion", moved, earlyMorning), undefined);
+  // A phone that asked only for what needs the person never gets completions, quiet hours or not; urgent is held by nothing.
+  assert.equal(heldBack("completion", { level: "needs-you" }, afternoon), "level");
+  assert.equal(heldBack("urgent", { level: "needs-you", quiet: night }, earlyMorning), undefined, "nothing holds back urgent: not the level, not quiet hours");
 });

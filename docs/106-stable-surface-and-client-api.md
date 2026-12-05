@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: compatibility
-     updated: 2026-11-29
+     updated: 2026-12-04
 -->
 # What stays stable: release lines, the stable list, remote access, and the client API
 
@@ -671,8 +671,20 @@ was decided here that docs/110 §5 and INV-2215 left open:
   (`push: change <seq> woke nobody`) and not retried: the phone catches up from `/changes` when it opens.
 - **Preferences**, per device, replaced whole by each `PUT`: `level` `needs-you` (the default) or
   `needs-you-and-completions`; quiet hours `quietFrom`/`quietUntil` (`HH:MM`) in `timeZone` (IANA, checked
-  when it is set), together or not at all. In quiet hours a wake is dropped, not held: what waits is still
-  in `/inbox` afterwards. Turning push off is `DELETE`; there is no `off` level.
+  when it is set), together or not at all. Turning push off is `DELETE`; there is no `off` level.
+- **Quiet hours hold back completions only** (INV-2705, 1.12; was: every wake, through 1.11). What needs the
+  person still wakes the phone, and `GET /notifications/{seq}` says `silent: true` so it is shown without
+  sound; a completion in quiet hours is dropped and not sent again when they end (`quietCatchUp: none`). The
+  classes and what holds each back are one table, docs/101 §2.1.
+- **One request is enough** (INV-2704, 1.12): for an inbox item, `Notification` carries the item's own
+  `actions`, `stepUpRequired`, `agentId`, `agentName`, `conversationId` and `workId`, taken from the one
+  `/inbox` reckoning (absent where the item's are); `work` and `test` carry none. The push is unchanged.
+- **Diagnostics and a test wake** (INV-2706, 1.12): `GET /devices/self/push/diagnostics` gives the calling
+  device's last 20 wakes of the last 7 days (in memory: a restart starts it again) — `seq`, kind, outcome
+  (`sent`, `level`, `quiet-hours`, `not-registered`, `push-off`, `device-not-registered`, `gateway-refused`
+  with the gateway's code, `gateway-unreachable`) and a sentence — never a token, the words, or the gateway's
+  address. `POST /devices/self/push/test` wakes the device through the same dispatcher, about a `push-test`
+  change record that `/changes` and `/events` tell nobody of; its words are kind `test`, to that device only.
 - **Cleanup**: a `DeviceNotRegistered` ticket forgets that capability, on whichever device held it; the
   same capability given by a second device moves to it (one app on one phone); a person removed from the
   roster is woken no more at once (their sign-in no longer holds) and their devices end.

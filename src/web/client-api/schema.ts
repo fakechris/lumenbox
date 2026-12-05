@@ -1,6 +1,6 @@
 /**
  * The client API's one schema source (docs/106 §4.1, S10): every resource, operation, scope and
- * error of `/api/v1` is declared here once (the errors in `errors.ts`, re-exported here). The OpenAPI document (`openapi.ts`, written to
+ * error of `/api/v1` is declared here once (the errors in `errors.ts`, the push half in `schema-push.ts`, spread in here). The OpenAPI document (`openapi.ts`, written to
  * `docs/api/v1.openapi.json`), the route table and request validation (`routes.ts`), the surface
  * ratchet's items (`scripts/surface-ratchet.mjs`) and the contract tests all read this file and nothing else; a handler builds the resource this file names, never an internal object.
  *
@@ -16,23 +16,19 @@
  */
 
 import { ERRORS, type ApiErrorCode } from "./errors.ts";
-import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, type ClientTokenKind, type CredentialKind, type Schema, type Scope, flag, known, list, ref, text, time } from "./schema-types.ts";
+import { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES, type ClientTokenKind, type CredentialKind, type Schema, type Scope, flag, known, list, object, ref, request, text, time } from "./schema-types.ts";
+import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_OPERATION, NOTIFICATION_SCHEMAS } from "./schema-push.ts";
+
+export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH_LEVELS } from "./schema-push.ts";
 
 export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
 export type { ClientTokenKind, CredentialKind, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 11;
+export const API_REVISION = 12;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
-/** An object schema whose required field names are explicit. */
-const object = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({
-  type: "object", description, properties: fields, required: [...required],
-});
-
-/** A request body: an object that takes no field it does not declare. Never an answer, which stays open for new fields. */
-const request = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({ ...object(description, fields, required), additionalProperties: false });
 /** A service token's view, as `SCHEMAS.ServiceView` documents it. */
 export interface ServiceView {
   allAgents: boolean;
@@ -60,16 +56,6 @@ export const UPLOAD_KINDS = ["image", "voice", "file"] as const;
 /** What a conversation's live stream says: words as they come, a step, a turn's start and end, a message sent, a message kept. */
 export const STREAM_EVENT_KINDS = ["text", "step", "turn", "turn_snapshot", "sent", "message"] as const;
 export const TURN_STATES = ["started", "ended", "failed", "stopped"] as const;
-/**
- * What waits on a person (`InboxItem.kind`): the page's own kinds (host/attention.ts), and a secret an agent asked for.
- * Open: a newer server adds kinds, and a client shows an unknown one by its words and offers the page.
- */
-export const INBOX_KINDS = [
-  "approval", "outbox", "question", "secret", "close-proposal", "review", "reauthorize", "flagged", "nudged",
-  "paused", "routine-paused", "exception", "undeliverable", "unanswered", "verification", "org-knowledge",
-] as const;
-/** What a client may do about an item here; anything else is done on the page (`open-on-page`). */
-export const INBOX_ACTIONS = ["allow", "deny", "approve", "edit", "reject", "answer", "save", "dismiss", "done", "keep-open", "put-off", "stop", "open-on-page"] as const;
 /** What an answer did. */
 export const DECISION_OUTCOMES = ["allowed", "denied", "approved", "edited", "rejected", "answered", "saved", "dismissed", "done", "kept-open", "put-off", "stopped"] as const;
 /** The policy gate's classes of what an action does (host/side-effects.ts `SideEffectTier`), as v1 names them. */
@@ -82,10 +68,6 @@ export const PROVIDER_TYPES = ["dingtalk", "feishu"] as const;
 export const SIGN_IN_STATUSES = ["authenticated", "asked_to_join"] as const;
 export const DEVICE_PLATFORMS = ["ios", "android", "macos", "windows", "linux"] as const;
 export const DEVICE_SIGN_IN_METHODS = ["oauth", "pairing"] as const;
-/** What a device is woken for (docs/110 §5): what waits on the person, and with it work they asked for ending. */ export const PUSH_LEVELS = ["needs-you", "needs-you-and-completions"] as const;
-/** What a notification is about: what waits on the person (an `InboxItem.kind`), or `work` they asked for that reached its end. */
-export const NOTIFICATION_KINDS = [...INBOX_KINDS, "work"] as const;
-/** Where work ends: the states a completion is woken for. */ export const ENDED_WORK_STATES = ["done", "dropped"] as const;
 
 // --- errors: errors.ts, re-exported here ----------------------------------------------------
 
@@ -402,22 +384,7 @@ export const SCHEMAS = {
     outcome: known("What happened.", DECISION_OUTCOMES),
     at: time("When."),
   }, ["id", "outcome", "at"]),
-  Notification: object([
-    "What a wake-only push is about (docs/110 §5): the push carried only `seq`; the words come from here, to a device that may read them.",
-    "Discriminated by `kind`: an inbox item's kind, or `work` (work the person asked for reached its end), whose `work` says which and how.",
-  ].join(" "), {
-    seq: { type: "integer", format: "int64", description: "The position in the change record the push named." },
-    itemId: text("The inbox item; for `work`, the work's id."),
-    kind: known("Its kind.", NOTIFICATION_KINDS),
-    title: text("A line for the notification's title."),
-    body: text("A line for its body."),
-    at: time("When it arrived."),
-    work: ref("NotificationWork"),
-  }, ["seq", "itemId", "kind", "title", "body", "at"]),
-  NotificationWork: object("Work the person asked for that reached its end (kind `work`).", {
-    id: text("The work: what `GET /work/{id}` names."),
-    state: known("Where it ended.", ENDED_WORK_STATES),
-  }, ["id", "state"]),
+  ...NOTIFICATION_SCHEMAS,
   Conversation: object("A conversation with an agent the caller may reach, as the page's chat lists it. A service token reads none unless its view includes conversation text.", {
     id: text("The conversation: what `/conversations/{id}/…` names. Opaque."),
     agentId: text("The agent it is with."),
@@ -575,27 +542,7 @@ export const SCHEMAS = {
     id: text("The device."),
     endedAt: time("When."),
   }, ["id", "endedAt"]),
-  DevicePushRequest: request("How this device is woken (docs/110 §5): the gateway's capability for it, its own handle, and what for. Replaces what it said before.", {
-    pushToken: text("What the push gateway gave this app for this phone: `LumenPushToken[…]`. Kept here, sent only to the gateway.", { pattern: "^LumenPushToken\\[[0-9A-Za-z]{22}\\]$" }),
-    connId: text("The app's own name for this connection, which the wake carries back to it so it knows whom to ask.", { pattern: "^[A-Za-z0-9._:-]{4,128}$" }),
-    level: known("What it is woken for: `needs-you` (the default), or `needs-you-and-completions`.", PUSH_LEVELS),
-    quietFrom: text("Quiet hours start, local time `HH:MM`: nothing wakes it from then until `quietUntil`. With `quietUntil` and `timeZone`.", { pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }),
-    quietUntil: text("Quiet hours end, local time `HH:MM`.", { pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }),
-    timeZone: text("The IANA time zone quiet hours are in (`Asia/Shanghai`).", { maxLength: 64 }),
-  }, ["pushToken", "connId"]),
-  DevicePush: object("How this device is woken, as the server keeps it. Never the push token.", {
-    deviceId: text("The device."),
-    connId: text("Its handle, as given."),
-    level: known("What it is woken for.", PUSH_LEVELS),
-    quietFrom: text("Quiet hours start, `HH:MM`, when it has them."),
-    quietUntil: text("Quiet hours end."),
-    timeZone: text("Their time zone."),
-    updatedAt: time("When it was said."),
-  }, ["deviceId", "connId", "level", "updatedAt"]),
-  DevicePushRemoved: object("This device is no longer woken.", {
-    deviceId: text("The device."),
-    removed: flag("Whether it was woken before this."),
-  }, ["deviceId", "removed"]),
+  ...DEVICE_PUSH_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -802,22 +749,7 @@ export const OPERATIONS = [
     summary: "Sign one of the person's devices out",
     description: "Ends the device: its tokens stop at once, its open streams and desktops close, its push token is forgotten, and it is told `access-removed`. Another person's device answers 404.",
   },
-  {
-    operationId: "setDevicePush", method: "PUT", path: "/devices/self/push", auth: "credential", scope: "devices:manage", tier: "stable", response: "DevicePush", requestBody: "DevicePushRequest",
-    errors: ["device-credential-needed"],
-    summary: "Wake this device",
-    description: [
-      "The calling device is woken by the push gateway when something waits on the person, and with `needs-you-and-completions` when work they asked for ends:",
-      "the gateway is sent `{ to, connId, seq }` and nothing else, and the app asks `GET /notifications/{seq}` for the words. Not during quiet hours. A device credential only.",
-      "Forgotten when the device ends, and when the gateway says the app is no longer on the phone.",
-    ].join(" "),
-  },
-  {
-    operationId: "clearDevicePush", method: "DELETE", path: "/devices/self/push", auth: "credential", scope: "devices:manage", tier: "stable", response: "DevicePushRemoved",
-    errors: ["device-credential-needed"],
-    summary: "Stop waking this device",
-    description: "The calling device's push token is forgotten: nothing wakes it until it says again. A device credential only.",
-  },
+  ...DEVICE_PUSH_OPERATIONS,
   {
     operationId: "listInbox", method: "GET", path: "/inbox", auth: "credential", scope: "work:decide", tier: "stable", response: "InboxPage",
     query: [limit("How many items.", 50), cursor], errors: ["api-cursor-invalid"],
@@ -856,15 +788,7 @@ export const OPERATIONS = [
       "(no trusted record of what runs), it is refused with `decision-refused` and nothing is dropped: stop it on the page.",
     ].join(" "),
   },
-  {
-    operationId: "getNotification", method: "GET", path: "/notifications/{seq}", auth: "credential", scope: "work:decide", tier: "stable", response: "Notification",
-    pathParams: [{ name: "seq", description: "The `seq` the push carried.", schema: { type: "integer", minimum: 1, format: "int64" } }], errors: ["api-not-found"],
-    summary: "The words for a wake-only push",
-    description: [
-      "For a phone's notification handler: what the change at `seq` is about, while it still concerns the person — an item still waiting on them,",
-      "or work they asked for still ended. Gone, answered, reopened or not theirs: 404, and the generic banner stays.",
-    ].join(" "),
-  },
+  NOTIFICATION_OPERATION,
   {
     operationId: "listConversations", method: "GET", path: "/conversations", auth: "credential", scope: "chat:read", tier: "stable", response: "ConversationPage",
     query: [{ name: "agentId", description: "Only this agent's.", schema: { type: "string", maxLength: 200 } }, limit("How many conversations.", 50), cursor], errors: ["api-cursor-invalid"],

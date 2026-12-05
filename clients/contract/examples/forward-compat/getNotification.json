@@ -5,6 +5,14 @@
   "title": "Writer: message to the newsletter list",
   "body": "The December issue is out.",
   "at": "2026-11-28T10:00:00Z",
+  "actions": [
+    "added-later",
+    "added-later",
+    "added-later"
+  ],
+  "stepUpRequired": true,
+  "agentId": "00000000-0000-4000-8000-00000000002f",
+  "agentName": "Writer",
   "fieldAddedLater": {
     "note": "A field this version of the document does not have."
   }

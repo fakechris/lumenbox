@@ -53,6 +53,7 @@ export function sightOf(call: Call): Sight {
   };
   const scopes = credential.scopes;
   const change = (line: Pick<ChangeLine, "type" | "id" | "requester" | "assigneeId" | "boxId" | "workId">): boolean => {
+    if (line.type === "push-test") return false; // only the device that asked is woken for it, and nobody is told of it
     if (line.type === "agent") {
       if (!scopes.includes("agents:read")) return false;
       if (call.deps.world.agents().some(fact => fact.id === line.id)) return agent(line.id);

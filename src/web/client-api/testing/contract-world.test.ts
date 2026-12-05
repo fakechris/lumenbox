@@ -29,25 +29,28 @@ export const KEYS = [
 ] as const;
 
 /**
- * A stand-in push gateway on loopback — never LumenBox's own: every body it was sent, and which capabilities it answers
- * `DeviceNotRegistered` for (`gone`), as gateway-server.ts answers `POST /v1/push/send`.
+ * A stand-in push gateway on loopback — never LumenBox's own: every body it was sent, which capabilities it answers
+ * `DeviceNotRegistered` for (`gone`) or could not deliver to (`refused`), as gateway-server.ts answers `POST /v1/push/send`,
+ * and whether it is `down` (answers 503, as a gateway that cannot be reached is to the sender).
  */
 export async function standInGateway(t: TestContext) {
   const sent: unknown[] = [];
-  const gone = new Set<string>();
+  const gone = new Set<string>(), refused = new Set<string>(), state = { down: false };
+  const ticket = (to: string) => (gone.has(to) ? { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } }
+    : refused.has(to) ? { status: "error", message: "the provider said no", details: { error: "InvalidCredentials", provider: "apns" } } : { status: "ok", id: "ticket" });
   const gateway = createServer((req, res) => {
     let raw = "";
     req.on("data", chunk => { raw += String(chunk); });
     req.on("end", () => {
       const body = JSON.parse(raw) as { to: string }[];
       sent.push(body);
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: body.map(item => (gone.has(item.to) ? { status: "error", message: "gone", details: { error: "DeviceNotRegistered" } } : { status: "ok", id: "ticket" })) }));
+      res.writeHead(state.down ? 503 : 200, { "content-type": "application/json" });
+      res.end(state.down ? "{}" : JSON.stringify({ data: body.map(item => ticket(item.to)) }));
     });
   });
   await new Promise<void>(resolve => gateway.listen(0, "127.0.0.1", resolve));
   t.after(() => { gateway.close(); });
-  return { url: `http://127.0.0.1:${(gateway.address() as { port: number }).port}`, sent, gone };
+  return { url: `http://127.0.0.1:${(gateway.address() as { port: number }).port}`, sent, gone, refused, state };
 }
 
 export type Doc = { paths: Record<string, Record<string, { operationId: string; responses: Record<string, { "x-error-codes"?: ApiErrorCode[] }> }>> };
@@ -323,7 +326,16 @@ export const SUCCEED: Record<string, (box: Box, token: string) => Promise<Respon
   // Only a device is woken: a phone signed in for the purpose.
   setDevicePush: async box => box.call(box.op("setDevicePush"), { token: (await box.phone()).tokens.accessToken, body: { ...WELL_FORMED.setDevicePush, level: "needs-you-and-completions", quietFrom: "22:00", quietUntil: "07:00", timeZone: "Asia/Shanghai" } }),
   clearDevicePush: async box => box.call(box.op("clearDevicePush"), { token: (await box.phone()).tokens.accessToken }),
+  testDevicePush: async box => box.call(box.op("testDevicePush"), { token: await wokenPhone(box) }),
 };
+
+/** A phone signed in for Dee that asked to be woken: its access token. */
+export async function wokenPhone(box: Box): Promise<string> {
+  const token = (await box.phone()).tokens.accessToken;
+  const asked = await box.call(box.op("setDevicePush"), { token, body: WELL_FORMED.setDevicePush });
+  assert.equal(asked.status, 200, await asked.text());
+  return token;
+}
 
 /**
  * Keeps a real answer for the contract package's examples (scripts/contract-package.mjs `--capture`, INV-2217): only when
