@@ -41,7 +41,10 @@ function loadCards(invalidate) {
     if (sequence !== secretListSequence) return;
     var before = JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]), previousSecrets = cards.secrets, now = got[0].pending || [];
     // One answered or ended, here, in a chat or by the host, leaves a line in its conversation (INV-2385): the thread is read again.
-    var settled = cards.approvals.some(function (row) { return row.agentId === chat.agentId && !now.some(function (still) { return still.id === row.id; }); });
+    var gone = cards.approvals.filter(function (row) { return !now.some(function (still) { return still.id === row.id; }); });
+    var settled = gone.some(function (row) { return row.agentId === chat.agentId; });
+    // What left the gate's list leaves "Needs you" in this same draw, not a debounced re-read later (INV-2749). A failed read is no answer.
+    var counted = Array.isArray(got[0].pending) && typeof needsAnswered === "function" && needsAnswered(gone.map(function (row) { return row.id; }));
     cards.approvals = now; cards.handovers = got[2].pending || [];
     if (got[1].failed || !got[1].value || !Array.isArray(got[1].value.requests)) {
       secretListError = true;
@@ -53,7 +56,7 @@ function loadCards(invalidate) {
       if (typeof secretAskClearCompleted === "function") secretAskClearCompleted();
     }
     if (typeof secretAskRefreshStatus === "function") secretAskRefreshStatus();
-    if (before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]) && next.view === "chat") render();
+    if ((before !== JSON.stringify([cards.approvals, cards.secrets, cards.handovers, secretListError]) && next.view === "chat") || counted) render();
     if (settled && next.view === "chat") loadThread();
   }).finally(function () {
     cardRefreshInFlight = false;

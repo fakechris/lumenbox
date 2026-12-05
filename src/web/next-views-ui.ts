@@ -436,7 +436,7 @@ function refresh() {
     var first = Object.keys(next.agents).length === 0;
     next.agents = {}; member.allTools = got[0].allTools || [];
     (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
-    next.mine = got[1].mine || []; next.unread = got[1].unread || [];
+    next.mine = stillWaiting(got[1].mine || []); next.unread = got[1].unread || [];
     next.rows = got[2].tasks || [];
     comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no
@@ -455,6 +455,22 @@ function refresh() {
 
 var refreshTimer = 0, dueTimer = 0;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 400); }
+
+/**
+ * Consents seen leaving the gate's list (loadCards, next-cards-ui.ts) leave "Needs you" in the same draw as their card (INV-2749).
+ * The count came from the debounced re-read above, which every event of the agent's reply pushed back: the refused card was gone
+ * and its line written while "Needs you · 1" still stood. An id is a UUID and never waits again, so a re-read begun before the
+ * answer cannot put it back either.
+ */
+var answeredConsents = {};
+function stillWaiting(mine) { return mine.filter(function (item) { return !(item.kind === "approval" && answeredConsents[item.ref]); }); }
+/** True when the count changed. */
+function needsAnswered(ids) {
+  ids.forEach(function (id) { answeredConsents[id] = true; });
+  var before = next.mine.length;
+  next.mine = stillWaiting(next.mine);
+  return next.mine.length !== before;
+}
 
 /** Work put off comes back to "needs you" when its time is up (INV-2398): no event says so, so the page reads again then. */
 function comeBackWhenDue() {
