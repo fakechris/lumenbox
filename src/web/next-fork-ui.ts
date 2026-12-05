@@ -65,7 +65,7 @@ export const NEXT_FORK_CSS = `
 `;
 
 export const NEXT_FORK_JS = `
-var forkUi = { selectedId: "", wanted: "", workTitles: {}, entries: [], live: null, loading: false, request: 0, stopping: {}, liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
+var forkUi = { selectedId: "", wanted: "", workTitles: {}, entries: [], live: null, loading: false, request: 0, stopping: {}, asking: "", liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
 
 function forkDoingText(value) {
   if (!value) return "";
@@ -378,12 +378,22 @@ function forkInspectorBlock(agent) {
     head.appendChild(back);
   }
   var acts = el("div", "fork-pane-acts");
-  if (forkActive(fork) && !watchOnly()) {
+  if (forkActive(fork) && !watchOnly() && forkUi.asking === fork.id) {
+    // The first press says what becomes of what it found and of the work it served (INV-2741); the second stops it.
+    var work = fork.taskId ? ((ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId) : "";
+    var words = el("p", "why", t("ui.next.stopWork.fork.ask") + " " + forkStopWords(fork, agentName, work));
+    words.dataset.forkStopWords = fork.id; head.appendChild(words);
+    var sure = el("button", "act-danger", t("ui.next.stopWork.fork.confirm")), keep = el("button", "act", t("ui.next.stopWork.fork.keep"));
+    sure.type = "button"; keep.type = "button"; sure.dataset.forkStopConfirm = fork.id; sure.disabled = !!forkUi.stopping[fork.id];
+    sure.addEventListener("click", function () { forkUi.asking = ""; stopForkFromInspector(fork); });
+    keep.addEventListener("click", function () { forkUi.asking = ""; renderScreen(); });
+    acts.appendChild(sure); acts.appendChild(keep);
+  } else if (forkActive(fork) && !watchOnly()) {
     var stopBtn = el("button", "act", t("ui.next.fork.stop"));
     stopBtn.type = "button";
     stopBtn.dataset.forkStop = fork.id;
     stopBtn.disabled = !!forkUi.stopping[fork.id];
-    stopBtn.addEventListener("click", function () { stopForkFromInspector(fork); });
+    stopBtn.addEventListener("click", function () { forkUi.asking = fork.id; renderScreen(); });
     acts.appendChild(stopBtn);
   }
   if (!watchOnly() && forkCanGuide(fork)) {
