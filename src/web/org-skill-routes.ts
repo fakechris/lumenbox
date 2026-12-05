@@ -22,6 +22,7 @@ import type { ErrorCode } from "../i18n/server-errors.ts";
 import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
 import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup, setupWarnings } from "../host/org-skill-setup.ts";
+import { setupSummary } from "../host/org-skill-gate.ts";
 import { attachOrgSkills, type BoxSyncStatus, type OrgSkillSync, type OrgSkillsHost } from "../host/org-skill-sync.ts";
 import { type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor } from "../host/org-skills.ts";
 import { IMPORT_MAX_FILES } from "../host/skill-import.ts";
@@ -33,6 +34,7 @@ const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
   personal: { status: 409, code: "org-skill-personal" },
   invalid: { status: 400, code: "org-skill-invalid" },
   credential: { status: 400, code: "org-skill-credential" },
+  unkept: { status: 400, code: "org-skill-unkept" },
   unknown: { status: 404, code: "org-skill-unknown" },
   unchanged: { status: 409, code: "org-skill-unchanged" },
 };
@@ -122,7 +124,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
       const files = deps.library.offerFiles(offer) ?? {};
       const refusal = publishRefusal(offer.slug, files, deps.library.held());
       const check = refusal === undefined ? { ok: true } : { ok: false, why: refusal.why };
-      return { ...offerView(offer), content: files, check, warnings: setupWarnings(files), replaces: deps.library.get(offer.slug)?.version ?? null };
+      return { ...offerView(offer), content: files, check, warnings: setupWarnings(files), setup: setupSummary(offer.slug, files), replaces: deps.library.get(offer.slug)?.version ?? null };
     });
     return { status: 200, body: { offers: waiting } };
   }
@@ -142,7 +144,10 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const names = new Map(deps.boxes().map(box => [box.id, box.name]));
     const count = (state: BoxSyncStatus["state"]) => boxes.filter(box => box.state === state).length;
     return {
-      skills: deps.library.list().map(skill => ({ ...skill, byName: deps.nameOf(skill.by), warnings: setupWarnings(deps.library.filesOf(skill) ?? {}), consent: consentOf(skill.slug) })),
+      skills: deps.library.list().map(skill => {
+        const files = deps.library.filesOf(skill) ?? {};
+        return { ...skill, byName: deps.nameOf(skill.by), warnings: setupWarnings(files), setup: setupSummary(skill.slug, files), consent: consentOf(skill.slug) };
+      }),
       waiting: deps.library.offers().filter(offer => offer.state === "waiting").length,
       // A box holds every skill or is behind on the library as a whole: the counts are of boxes.
       boxes: { current: count("current"), behind: count("behind"), offline: count("offline"), each: boxes.map(box => ({ ...box, name: names.get(box.boxId) ?? box.boxId })) },
@@ -172,7 +177,8 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const result = deps.library.offer(/^[a-z0-9][a-z0-9._-]*$/.test(skill) ? skill : slugFor(read), read, deps.by(), `box:${from.id}/${skill}`);
     if (!result.ok) return refused(result);
     deps.log(`organisation skills: ${deps.by()} offered ${result.offer.slug} (${result.offer.id}) from ${from.name}`);
-    return { status: 200, body: { offer: offerView(result.offer) } };
+    // The member hears what the Admin will hear of where its install goes: a warning, never a refusal.
+    return { status: 200, body: { offer: offerView(result.offer), warnings: setupWarnings(read) } };
   }
   if (route === "POST /api/org-skills/offers/decide") {
     const decision = body.decision === "approved" || body.decision === "declined" ? body.decision : undefined;

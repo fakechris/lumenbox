@@ -266,6 +266,7 @@ export const SERVER_ERRORS = {
   "err.org-skill-personal": ["个人安装没有组织 skill：它的 skill 就是它自己沙盒里的。", "A personal installation has no organisation skills: its skills are its sandbox's own."],
   "err.org-skill-invalid": ["不能发布为组织 skill：{why}", "Not published as an organisation skill: {why}"],
   "err.org-skill-credential": ["不能发布：{why}", "Not published: {why}"],
+  "err.org-skill-unkept": ["不能发布：检查行 {why} 看的地方不在工作卷上，沙盒重建后那里什么都不剩，这一行就再也判断不对。改成检查 $LUMENBOX_TOOLS 下的东西（程序放 $LUMENBOX_TOOLS/bin，状态放 $LUMENBOX_TOOLS/state/<skill 名>）或 $LUMENBOX_WORK 下的东西，或者运行 skill 自己目录里的脚本（例如 sh scripts/check）。", "Not published: the check line {why} looks at nothing on the work volume, so after a sandbox is rebuilt what it checks is gone and the line is wrong from then on. Make it look under $LUMENBOX_TOOLS (the program in $LUMENBOX_TOOLS/bin, its state in $LUMENBOX_TOOLS/state/<skill>) or $LUMENBOX_WORK, or run a script in the skill's own folder (such as sh scripts/check)."],
   "err.org-skill-unknown": ["组织里没有这个 skill。", "The organisation has no such skill."],
   "err.org-skill-unchanged": ["没有变化：{why}", "Nothing changed: {why}"],
   "err.org-skill-source": ["请给出要发布的内容：上传的文件（files）、模板里的 skill（template、skill），或某个沙盒里的 skill（`box`、skill）。", "Say what to publish: uploaded files (files), a template's skill (template, skill), or a skill in a sandbox (`box`, skill)."],
