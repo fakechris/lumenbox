@@ -5,7 +5,7 @@
  * The record itself is the diagnostics tab (next-diagnostics-ui.ts), one explicit click away.
  */
 export const NEXT_PANEL_JS = `
-var panel = { taskId: "", task: null, steps: [], total: 0, snapshot: "", coverage: "", tab: "overview" };
+var panel = { taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "", tab: "overview" };
 
 function section(title) { var box = el("section"); box.appendChild(el("h2", "group", title)); return box; }
 function duration(ms) {
@@ -140,26 +140,52 @@ function processText(value) {
   return typeof value === "string" && value !== "[object Object]" ? value : "";
 }
 
+/** One step in words (INV-2742, docs/121 §7): the phrase for what it did; the raw command is the diagnostics tab's. */
+function stepWords(step, intact) {
+  if (step.metadataUpdate && (step.outcome === "failed" || step.outcome === "refused"))
+    return t("ui.next.step.metadataFailed") + " " + t(intact ? "ui.next.step.metadataDeliveryIntact" : "ui.next.step.metadataRetry");
+  return processText(step.phrase && (step.phrase["{{@locale}}"] || step.phrase.en)) || processText(step.name);
+}
+
+/** Steps that read the same in a row are one line with a count; what the agent said before a step starts a line and is its text. */
+function processLines(steps, intact) {
+  var lines = [];
+  steps.forEach(function (step) {
+    var words = stepWords(step, intact), said = processText(step.said), last = lines[lines.length - 1];
+    if (last && !said && last.words === words && last.agentId === step.agentId) { last.steps.push(step); return; }
+    lines.push({ words: words, said: said, agentId: step.agentId, steps: [step] });
+  });
+  return lines;
+}
+
+/** Collapsed to "12 steps · 4 min"; opened, what was done in words. Stays open across redraws once the person opens it. */
 function processBlock(task) {
   if (panel.steps.length === 0) return null; // nothing ran on record: no heading over an empty space
-  var box = section(t("ui.next.panel.process"));
-  var list = el("ul", "steps");
+  var box = section(t("ui.next.panel.process")), list = el("ul", "steps"), fold = el("details", "process");
   var hasFiles = (task.deliverables || []).length > 0, submitted = task.delivery && task.delivery.submitted;
   if (hasFiles || submitted) box.appendChild(el("p", "why", t(hasFiles ? "ui.next.step.filesDelivered" : "ui.next.step.resultSubmitted")));
-  panel.steps.slice(-12).forEach(function (step) {
-    var line = el("li"), flagged = step.outcome !== "succeeded" && MSG["ui.next.step." + step.outcome];
-    var updateFailed = step.metadataUpdate && (step.outcome === "failed" || step.outcome === "refused");
-    var label = updateFailed
-      ? t("ui.next.step.metadataFailed") + " " + t(hasFiles || submitted ? "ui.next.step.metadataDeliveryIntact" : "ui.next.step.metadataRetry")
-      : [processText(step.name), processText(step.detail)].filter(Boolean).join(" ").split(DELIVERED_WORK + "/").join(""); // paths as the files are shown: in the work directory
-    line.appendChild(el("b", "", agentName(step.agentId)));
-    line.appendChild(el("span", "what", label));
-    if (flagged && !updateFailed) line.appendChild(el("span", "flag" + (step.outcome === "failed" || step.outcome === "refused" ? " bad" : ""), t("ui.next.step." + step.outcome)));
+  var total = Math.max(panel.total, panel.steps.length), took = Date.parse(panel.lastAt || "") - Date.parse(panel.steps[0].startedAt || "");
+  var summary = t(total === 1 ? "ui.next.panel.processOne" : "ui.next.panel.processSteps", { n: total });
+  fold.appendChild(el("summary", "", took >= 60000 ? summary + " · " + duration(took) : summary));
+  var lines = processLines(panel.steps, hasFiles || submitted), shown = lines.slice(-12), hidden = total;
+  shown.forEach(function (group) {
+    var line = el("li"), step = group.steps[group.steps.length - 1];
+    var odd = group.steps.filter(function (s) { return s.outcome === "failed" || s.outcome === "refused"; })[0] || step;
+    hidden -= group.steps.length;
+    line.title = group.words;
+    line.appendChild(el("b", "", agentName(group.agentId)));
+    line.appendChild(el("span", "what", (group.said || group.words).split(DELIVERED_WORK + "/").join(""))); // paths as the files are shown
+    if (group.steps.length > 1) line.appendChild(el("span", "flag", t("ui.next.step.times", { n: group.steps.length })));
+    if (odd.outcome !== "succeeded" && MSG["ui.next.step." + odd.outcome] && !odd.metadataUpdate)
+      line.appendChild(el("span", "flag" + (odd.outcome === "failed" || odd.outcome === "refused" ? " bad" : ""), t("ui.next.step." + odd.outcome)));
     line.appendChild(el("time", "", clock(step.endedAt || step.startedAt)));
     list.appendChild(line);
   });
-  box.appendChild(list);
-  if (panel.total > 12) box.appendChild(el("p", "why", t("ui.next.more", { n: panel.total - 12 })));
+  fold.appendChild(list);
+  if (hidden > 0) fold.appendChild(el("p", "why", t("ui.next.more", { n: hidden })));
+  fold.open = panel.processOpen;
+  fold.addEventListener("toggle", function () { panel.processOpen = fold.open; });
+  box.appendChild(fold);
   return box;
 }
 
@@ -251,10 +277,12 @@ function loadPanel() {
     panel.task = got.task;
     renderPanel();
     // The process is a second read: the panel is already useful without it, and a viewer may not have it.
-    return getJson("/api/tasks/execution?task=" + encodeURIComponent(id) + "&limit=50").then(function (page) {
+    return getJson("/api/tasks/execution?task=" + encodeURIComponent(id) + "&limit=200").then(function (page) {
       if (panel.taskId !== id) return;
       panel.steps = (page.steps || []).filter(function (step) { return step.kind === "tool"; });
-      panel.total = page.total || panel.steps.length; panel.snapshot = page.snapshot || ""; panel.coverage = page.coverage || "";
+      var latest = (page.activity && page.activity.latest) || panel.steps[panel.steps.length - 1] || {};
+      panel.total = (page.total || 0) - (page.steps || []).length + panel.steps.length; // tool steps: upkeep rows are not steps
+      panel.lastAt = latest.endedAt || latest.startedAt || ""; panel.snapshot = page.snapshot || ""; panel.coverage = page.coverage || "";
       renderPanel();
     }, function () {});
   }, failed);
@@ -262,7 +290,7 @@ function loadPanel() {
 
 function openPanel(taskId) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
-  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.tab = "overview"; diag.open = ""; diag.detail = null;
+  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; panel.tab = "overview"; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
   $("panel").hidden = false; $("scrim").hidden = false;
   loadPanel();

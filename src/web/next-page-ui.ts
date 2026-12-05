@@ -448,6 +448,7 @@ body.electron-mac .side { padding-top: 40px; }
 .steps .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .steps time, .steps .flag { color: var(--muted); flex: none; }
 .steps .flag.bad { color: var(--bad); }
+.process > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
 .foot { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); } .foot .acts { flex-wrap: wrap; }
 .foot-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px; max-width: 80vw; }

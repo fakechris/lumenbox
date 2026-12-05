@@ -51,26 +51,42 @@ test("rejected model credentials stay Stuck and offer the right next step for th
   assert.equal(modelAuthBlock({ ...task, reading: { phase: "waiting", blocker: { kind: "failed" } } }), null);
 });
 
-test("work process distinguishes delivered files from a task metadata update failure", () => {
+test("the work's process is folded to a count, and opened says what was done in words, repeats counted (INV-2742)", () => {
   const node = (tag: string, cls = "", text = "") => ({
-    tag, cls, text, kids: [] as unknown[],
+    tag, cls, text, kids: [] as unknown[], open: false, listeners: {} as Record<string, () => void>,
     appendChild(child: unknown) { this.kids.push(child); },
+    addEventListener(type: string, listener: () => void) { this.listeners[type] = listener; },
   });
-  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" }, DELIVERED_WORK: "/home/box/work" });
-  vm.runInContext(NEXT_PANEL_JS, context);
+  const context = vm.createContext({ el: node, t: (key: string, vars?: { n?: number }) => key + (vars?.n !== undefined ? ":" + vars.n : ""), agentName: () => "Ada",
+    MSG: { "ui.next.step.failed": "failed" }, DELIVERED_WORK: "/home/box/work" });
+  vm.runInContext(NEXT_PANEL_JS.replaceAll("{{@locale}}", "en"), context);
+  const run = (bash: string, at: number, extra = "") => `{ agentId: "ada", name: "bash", detail: "cd /home/box/work && ${bash}", phrase: { en: "running a command (git)", zh: "运行命令(git)" }, outcome: "succeeded", startedAt: new Date(${at}).toISOString()${extra} }`;
   vm.runInContext(`panel.steps = [
-    { name: "Tasks", detail: "update", metadataUpdate: true, outcome: "failed" },
-    { name: "Tasks", detail: "submit", outcome: "succeeded" },
-    { name: "tool", detail: { status: "unexpected" }, outcome: "failed" }
-  ]`, context);
-  const render = (task: string): string => vm.runInContext("JSON.stringify(processBlock(" + task + "))", context);
-  const delivered = render("{ deliverables: [{ id: 'report' }] }");
-  assert.match(delivered, /filesDelivered.*metadataFailed.*metadataDeliveryIntact.*Tasks submit/);
-  assert.doesNotMatch(delivered, /Tasks update|\[object Object\]/);
-  assert.match(delivered, /ui\.next\.step\.failed/, "unrelated failures still have a flag");
-  assert.match(render("{}"), /metadataFailed.*metadataRetry/);
-  assert.doesNotMatch(render("{}"), /filesDelivered|resultSubmitted|metadataDeliveryIntact/);
-  assert.match(render("{ delivery: { submitted: true } }"), /resultSubmitted.*metadataDeliveryIntact/);
+    ${run("git status", 0, ', said: "Checking what changed."')}, ${run("git diff", 60000)}, ${run("git log", 120000)},
+    { agentId: "ada", name: "read_file", detail: "/home/box/work/notes.md", phrase: { en: "reading notes.md" }, outcome: "failed" },
+    { agentId: "ada", name: "Tasks", detail: "update", metadataUpdate: true, phrase: { en: "checking the task board" }, outcome: "failed" },
+    { agentId: "ada", name: "Tasks", detail: "submit", phrase: { en: "checking the task board" }, outcome: "succeeded" },
+    { agentId: "ada", name: "tool", detail: { status: "unexpected" }, outcome: "failed" }
+  ]; panel.total = 7; panel.lastAt = new Date(240000).toISOString();`, context);
+  type Node = ReturnType<typeof node>;
+  const block = (task: string): Node => vm.runInContext("processBlock(" + task + ")", context);
+  const fold = (box: Node) => box.kids.find(kid => (kid as Node).tag === "details") as Node;
+  const lines = (box: Node) => ((fold(box).kids[1] as Node).kids as Node[]).map(line => (line.kids as Node[]).filter(part => part.tag !== "time").map(part => part.text).filter(Boolean).join(" | "));
+  const delivered = block("{ deliverables: [{ id: 'report' }] }");
+  assert.equal(fold(delivered).open, false, "the process is folded until the person opens it");
+  assert.equal((fold(delivered).kids[0] as Node).text, "ui.next.panel.processSteps:7 · ui.next.panel.minutes:4", "folded, it is one line: how many steps and how long");
+  assert.deepEqual(lines(delivered), [
+    "Ada | Checking what changed. | ui.next.step.times:3", // what it said before the first command is the line; the two after it fold in
+    "Ada | reading notes.md | ui.next.step.failed",
+    "Ada | ui.next.step.metadataFailed ui.next.step.metadataDeliveryIntact",
+    "Ada | checking the task board",
+    "Ada | tool | ui.next.step.failed",
+  ]);
+  assert.doesNotMatch(JSON.stringify(delivered), /cd \/home|git status|\/home\/box\/work|\[object Object\]/, "no raw command or argument outside diagnostics");
+  assert.match(JSON.stringify(block("{}")), /metadataFailed ui\.next\.step\.metadataRetry/);
+  assert.match(JSON.stringify(block("{ delivery: { submitted: true } }")), /resultSubmitted.*metadataDeliveryIntact/);
+  const opened = fold(block("{}")); opened.open = true; opened.listeners.toggle!();
+  assert.equal(fold(block("{}")).open, true, "once opened it stays open when the panel redraws");
 });
 
 test("Files opens in the main view and downloads from the selected box", async () => {

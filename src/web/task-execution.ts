@@ -8,6 +8,7 @@ import type { TurnLedger } from "../host/resume.ts";
 import type { ExecutionStepRecord } from "../host/execution-records.ts";
 import type { TaskBinding } from "../host/execution-binding.ts";
 import { contentFor, executionContent, sourceDigest } from "./execution-source.ts";
+import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 
 export interface ExecutionAccess {
   task: (id: string) => boolean;
@@ -20,7 +21,8 @@ export interface ExecutionStep {
   toolUseId?: string; workId: string; agentId: string; boxId: string; conversation: string;
   kind: "tool" | "maintenance";
   contextEpoch: number; role: TaskBinding["role"]; parent?: TaskBinding["parent"];
-  name: string; detail: string; outcome: "running" | "succeeded" | "failed" | "unknown" | "waiting" | "refused";
+  /** `name`/`detail` are the raw call, for diagnostics; the panel shows `phrase` and what the agent `said` (INV-2742). */
+  name: string; detail: string; phrase?: Phrase; said?: string; outcome: "running" | "succeeded" | "failed" | "unknown" | "waiting" | "refused";
   metadataUpdate?: true;
   startedAt?: string; endedAt?: string; sourceRefs: string[];
   coverage: "exact" | "partial";
@@ -36,6 +38,12 @@ interface Snapshot {
   rows: FrozenStep[]; partial: boolean;
 }
 export class ExecutionReset extends Error {}
+
+/** The agent's narration before a call, as one short line: its first paragraph, cut at a sentence's length. */
+function saidOf(text: string | undefined): { said?: string } {
+  const first = (text ?? "").split(/\n\s*\n/)[0]!.replace(/\s+/g, " ").trim();
+  return first ? { said: first.length > 200 ? first.slice(0, 199) + "…" : first } : {};
+}
 
 export class TaskExecutions {
   private readonly snapshots = new Map<string, Snapshot>();
@@ -137,6 +145,7 @@ export class TaskExecutions {
         role: selected.role, ...(selected.parent ? { parent: selected.parent } : {}),
         name: content.call?.name ?? r.tool, detail: (content.call?.detail ?? "").split("\n")[0]!.slice(0, 160),
         ...(content.call?.name === "Tasks" && callInput?.action === "update" ? { metadataUpdate: true } : {}),
+        phrase: activityPhrases(content.call?.name ?? r.tool, content.call?.input), ...saidOf(content.call?.said),
         outcome: reported === "unknown" || reported === "waiting" || reported === "refused" ? reported : known ? (!pair.end ? "unknown" : reported === "failed" || content.result!.isError ? "failed" : "succeeded") : pair.end || ended.has(r.executionId) ? "unknown" : "running",
         ...(pair.start ? { startedAt: pair.start.at } : {}), ...(pair.end ? { endedAt: pair.end.at } : {}),
         sourceRefs: [pair.start?.recordId, pair.end?.recordId, content.call?.hash, content.result?.hash].filter((v): v is string => !!v), coverage,

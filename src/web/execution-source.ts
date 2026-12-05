@@ -7,7 +7,8 @@ import { toDisplayEntries } from "./transcript.ts";
 
 export const sourceDigest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export interface ExecutionContent {
-  call?: { hash: string; epoch: number; name: string; detail: string; input: unknown };
+  /** `said`: the agent's own words just before this call in the same message, when it said any (INV-2742). */
+  call?: { hash: string; epoch: number; name: string; detail: string; input: unknown; said?: string };
   result?: { hash: string; epoch: number; text: string; isError: boolean };
 }
 
@@ -22,7 +23,9 @@ export function executionContent(registry: Pick<AgentRegistry, "readContextTrans
         const entry = raw as { turnId?: string; executionId?: string; kind?: string; blocks?: Record<string, unknown>[] };
         if (!entry.turnId || !Array.isArray(entry.blocks)) continue;
         const recordHash = sourceDigest([scope.agentId, scope.conversation, epoch, raw]);
+        let said = "";
         for (const block of entry.blocks) {
+          if (entry.kind === "blocks" && block.type === "text" && typeof block.text === "string") said += (said ? "\n" : "") + block.text;
           const id = entry.kind === "blocks" && block.type === "tool_use" ? block.id
             : entry.kind === "results" && block.type === "tool_result" ? block.tool_use_id : undefined;
           if (typeof id !== "string") continue;
@@ -35,10 +38,11 @@ export function executionContent(registry: Pick<AgentRegistry, "readContextTrans
             const shown = toDisplayEntries([{ ...entry, blocks: [block] }], []).find(e => e.kind === "tools");
             const tool = shown?.kind === "tools" ? shown.tools[0] : undefined;
             if (tool) {
-              value.call = { hash, epoch, name: tool.name, detail: tool.detail, input: block.input };
+              value.call = { hash, epoch, name: tool.name, detail: tool.detail, input: block.input, ...(said.trim() ? { said: said.trim() } : {}) };
               logicalValue.call = value.call;
               values.set("hash:" + hash, { call: value.call });
             }
+            said = "";
           } else {
             const text = typeof block.content === "string" ? block.content : Array.isArray(block.content)
               ? block.content.filter(p => p?.type === "text").map(p => p.text ?? "").join("\n") : "";
