@@ -173,7 +173,9 @@ function orgOfferRow(offer) {
   fold.appendChild(el("summary", "", t("ui.next.orgSkills.offerHead", { name: offer.name, who: offer.byName, when: agoText(offer.at) })));
   body.appendChild(el("p", "why", offer.description));
   if (offer.replaces) body.appendChild(el("p", "why", t("ui.next.orgSkills.offerReplaces", { version: offer.replaces })));
-  body.appendChild(el("p", "why", offer.check && offer.check.ok ? t("ui.next.orgSkills.offerChecked") : t("ui.next.orgSkills.offerRefused", { why: (offer.check || {}).why || "" })));
+  var refusal = offer.check || {};
+  // A check line no rebuild keeps: the line, why, and how to fix it, as the publish would say it.
+  body.appendChild(el("p", "why", refusal.ok ? t("ui.next.orgSkills.offerChecked") : refusal.code === "unkept" ? t("err.org-skill-unkept", { why: refusal.why || "" }) : t("ui.next.orgSkills.offerRefused", { why: refusal.why || "" })));
   var setupBlock = orgSkillSetupBlock(offer.setup); if (setupBlock) body.appendChild(setupBlock);
   (offer.warnings || []).forEach(function (line) { body.appendChild(el("p", "why", line)); });
   Object.keys(offer.content || {}).sort().forEach(function (path) {
@@ -277,7 +279,9 @@ function offerSkillBlock() {
     go.addEventListener("click", function () {
       go.disabled = true;
       postJson("/api/org-skills/offer", { box: mySkillOffers.box, skill: skillPick.value }).then(function (got) {
-        toast(t("ui.next.orgSkills.offered")); mySkillOffers.data = null;
+        toast(t("ui.next.orgSkills.offered"));
+        // Read again in the background: the warnings are this answer's, and need no second request to show.
+        getJson("/api/org-skills/offers/mine").then(function (fresh) { mySkillOffers.data = fresh; render(); }, function () {});
         mySkillOffers.warned = got && got.warnings && got.warnings.length ? t("ui.next.orgSkills.offerWarned") + " " + got.warnings.join(" ") : "";
         render();
       }, function (error) { go.disabled = false; failed(error); });

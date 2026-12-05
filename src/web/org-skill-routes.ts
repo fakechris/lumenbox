@@ -123,7 +123,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const waiting = deps.library.offers().filter(offer => offer.state === "waiting").map(offer => {
       const files = deps.library.offerFiles(offer) ?? {};
       const refusal = publishRefusal(offer.slug, files, deps.library.held());
-      const check = refusal === undefined ? { ok: true } : { ok: false, why: refusal.why };
+      const check = refusal === undefined ? { ok: true } : { ok: false, why: refusal.why, code: refusal.code };
       return { ...offerView(offer), content: files, check, warnings: setupWarnings(files), setup: setupSummary(offer.slug, files), replaces: deps.library.get(offer.slug)?.version ?? null };
     });
     return { status: 200, body: { offers: waiting } };

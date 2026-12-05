@@ -26,14 +26,14 @@ test("a check line that looks at nothing a rebuild keeps is refused; one on the 
   // The contract itself: an install with no line that says whether it is there.
   assert.match(publishRefusal("t", skill(["install: sh scripts/install.sh"]))?.why ?? "", /install: .* and installed: .* go together/);
 
-  // Looking where the image put it, or asking the PATH: true until the next image update, then wrong for good.
-  for (const check of ["test -x /usr/local/bin/dws", "command -v dws", "test -s ~/.dws/token"]) {
+  // Looking where the image put it, asking the PATH, or climbing out of the skill's folder: true until the next image update, then wrong for good.
+  for (const check of ["test -x /usr/local/bin/dws", "command -v dws", "test -s ~/.dws/token", "test -x ../../../../usr/local/bin/dws"]) {
     assert.deepEqual(publishRefusal("t", skill(["install: npm install -g dws", `installed: ${check}`])), { code: "unkept", why: `installed: ${check}` }, check);
   }
   assert.equal(unkeptCheck(skill(["install: sh scripts/i", 'installed: test -x "$LUMENBOX_TOOLS/bin/dws"', "sign_in: DWS", "sign_in_start: dws login", "signed_in: dws whoami"])), "signed_in: dws whoami", "the sign-in check is held to it too");
 
-  // Kept: the volume by either spelling, a script in the skill's folder however it is run, a file the skill carries.
-  for (const check of ['test -x "$LUMENBOX_TOOLS/bin/dws"', "test -x ${LUMENBOX_TOOLS}/bin/dws", 'test -s "$LUMENBOX_WORK/.dws/token"', "sh scripts/check", "./check.sh", "scripts/dws whoami >/dev/null"]) {
+  // Kept: the volume by either spelling, ~/.config (a volume of its own), a script in the skill's folder however it is run, a file the skill carries.
+  for (const check of ['test -x "$LUMENBOX_TOOLS/bin/dws"', "test -x ${LUMENBOX_TOOLS}/bin/dws", 'test -s "$LUMENBOX_WORK/.dws/token"', "sh scripts/check", "./check.sh", "scripts/dws whoami >/dev/null", "test -s ~/.config/dws/token", 'test -s "$HOME/.config/dws/token"']) {
     assert.equal(unkeptCheck(skill(["install: sh scripts/install.sh", `installed: ${check}`])), undefined, check);
   }
   assert.equal(unkeptCheck(skill(["install: sh i.sh", "installed: sh check.sh"], { "check.sh": "exit 0\n" })), undefined, "a file the skill carries, named bare");

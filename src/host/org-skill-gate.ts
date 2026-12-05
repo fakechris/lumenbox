@@ -4,8 +4,8 @@
  *
  * - **Refused: what needs no reading of shell.** A check line (`installed:`, `signed_in:`) is what
  *   the host runs after every rebuild to know whether the tool and the sign-in are still there
- *   (`org-skill-setup.ts`). One that names neither the work volume (`$LUMENBOX_WORK`) nor the tools
- *   directory on it (`$LUMENBOX_TOOLS`), and runs nothing in the skill's own directory, looks at a
+ *   (`org-skill-setup.ts`). One that names neither the work volume (`$LUMENBOX_WORK`), the tools
+ *   directory on it (`$LUMENBOX_TOOLS`) nor `~/.config`, and runs nothing in the skill's own directory, looks at a
  *   place a rebuild does not keep: it can only be right until the next image update. That is
  *   refused at publish and at an offer, with no Admin override — there is no misreading to
  *   override. (`install:` without `installed:` is refused already, by `skillSetupFrom`.)
@@ -20,6 +20,8 @@ import type { SkillFiles } from "./org-skills.ts";
 import { parseSkillFile, SKILL_FILENAME, type SkillSetup, skillSetupFrom } from "./skills.ts";
 
 const VOLUME = new RegExp(`\\$\\{?(${WORK_VARIABLE}|${TOOLS_VARIABLE})(?![A-Za-z0-9_])`);
+/** `~/.config`, the other place a rebuild keeps (docs/12 §1), however the home is spelled. */
+const CONFIG = /(~|\$HOME|\$\{HOME\}|\/home\/box)\/\.config(\/|\b)/;
 
 function setupOf(files: SkillFiles): SkillSetup | undefined {
   const read = skillSetupFrom("", parseSkillFile(files[SKILL_FILENAME] ?? "").meta);
@@ -28,10 +30,10 @@ function setupOf(files: SkillFiles): SkillSetup | undefined {
 
 /** Whether a check line looks at the volume or runs something of the skill's own directory, where the line runs. */
 function looksAtKeptPlace(line: string, files: SkillFiles): boolean {
-  if (VOLUME.test(line)) return true;
+  if (VOLUME.test(line) || CONFIG.test(line)) return true;
   return line.split(/[\s;&|()<>`]+/).map(token => token.replace(/^["']+|["']+$/g, "")).some(token =>
     (token !== SKILL_FILENAME && files[token.replace(/^\.\//, "")] !== undefined) ||
-    (!/^[/~$-]/.test(token) && !token.includes("://") && !token.includes("=") && (token.startsWith("./") || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]*[A-Za-z0-9_-]$/.test(token))));
+    (!/^[/~$-]/.test(token) && !token.split("/").includes("..") && !token.includes("://") && !token.includes("=") && (token.startsWith("./") || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]*[A-Za-z0-9_-]$/.test(token))));
 }
 
 /** The check line, as `installed: <line>`, that looks at nothing a rebuild keeps; undefined when every one does. */
