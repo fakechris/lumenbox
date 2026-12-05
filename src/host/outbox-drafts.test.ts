@@ -186,6 +186,6 @@ test("the person's list shows a draft once, as itself, as a decision — never a
     assert.deepEqual(answer.mine.map(item => item.kind), ["outbox"]);
     assert.equal(answer.mine[0]!.draft?.body, "The release moves to Friday.");
     assert.equal(answer.mine[0]!.ref, kept.id);
-    assert.equal(isDecision("outbox"), true, "counted in the strip's N decisions");
+    assert.equal(isDecision(answer.mine[0]!), true, "counted in the strip's N decisions");
   } finally { w.cleanup(); }
 });

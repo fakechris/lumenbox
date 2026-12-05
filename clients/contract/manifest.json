@@ -1,14 +1,14 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.14.11",
-  "api": "1.14",
+  "version": "1.15.12",
+  "api": "1.15",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
     {
       "path": "openapi/v1.openapi.json",
       "role": "openapi",
-      "sha256": "1c23fa29dc0bb34503648b44021392261ad0f409e89535d0e0636c463c9fce30",
-      "bytes": 412340
+      "sha256": "60f8872cdfc3ada0f804e2b6a861f86b219e613e8e71049a9a2d7b10a2eb6bf7",
+      "bytes": 414112
     },
     {
       "path": "examples/responses/answerInboxItem.json",
@@ -268,8 +268,8 @@
       "operationId": "getNotification",
       "schema": "Notification",
       "source": "contract test",
-      "sha256": "c55d967983d7fe945bef866c2fda9057e093b92cac9f1b988ee7c9c421ea0037",
-      "bytes": 351
+      "sha256": "930d699d440910cb2d3b2fa7b175aed34b4c14a909a7f4cae6e391a6a3ae03f2",
+      "bytes": 439
     },
     {
       "path": "examples/forward-compat/getNotification.json",
@@ -277,8 +277,8 @@
       "operationId": "getNotification",
       "schema": "Notification",
       "source": "examples/responses/getNotification.json, as a newer server",
-      "sha256": "3ec0917a96abe286e6abeb42009f999eb85ad7d525df610930737919b0927953",
-      "bytes": 481
+      "sha256": "90dd7688d7160628f5a5f1ebc2881c0f56b179f293ece68a00d831c346ba212c",
+      "bytes": 569
     },
     {
       "path": "examples/responses/getPushDiagnostics.json",
@@ -430,8 +430,8 @@
       "operationId": "listInbox",
       "schema": "InboxPage",
       "source": "contract test",
-      "sha256": "9cdc71791dae80cfd7943eb1626bfd839fcd706229086c373809fcca1006183d",
-      "bytes": 3172
+      "sha256": "3730035c165641e3bfe9b2ba9f3f31ce128be75241c7ff66b0a2b2e0a4f08cca",
+      "bytes": 3020
     },
     {
       "path": "examples/forward-compat/listInbox.json",
@@ -439,8 +439,8 @@
       "operationId": "listInbox",
       "schema": "InboxPage",
       "source": "examples/responses/listInbox.json, as a newer server",
-      "sha256": "cb7652a68318bbc182e0354a2f4d1839ffa0c5199b186c430e0f226e637f3e35",
-      "bytes": 4462
+      "sha256": "e44a1e62464c253aeec69618f3c4ab7e87465fdeb8554047521e7a37a0b85dc0",
+      "bytes": 4086
     },
     {
       "path": "examples/responses/listMessages.json",

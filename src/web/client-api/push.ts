@@ -140,11 +140,12 @@ export async function notificationOf(call: Call, seq: number) {
     // done about it and where it opens are the inbox item's own fields, from the one reckoning (inbox.ts), never worked out again.
     const item = (await inboxOf(call)).find(entry => entry.id === line.id);
     if (item === undefined) return undefined;
-    const { agentId, agentName, conversationId, workId } = item, urgent = item.urgent === true ? { urgent: true } : {};
+    const { agentId, agentName, conversationId, workId, ifIgnored } = item, urgent = item.urgent === true ? { urgent: true } : {};
     return {
       seq, itemId: item.id, kind: item.kind, title: item.title, body: item.detail, at, actions: item.actions, stepUpRequired: item.stepUpRequired,
       ...(agentId !== undefined ? { agentId } : {}), ...(agentName !== undefined ? { agentName } : {}),
-      ...(conversationId !== undefined ? { conversationId } : {}), ...(workId !== undefined ? { workId } : {}), ...urgent, ...silentFor(call, wakeClassOf(line, item)),
+      ...(conversationId !== undefined ? { conversationId } : {}), ...(workId !== undefined ? { workId } : {}), ...(ifIgnored !== undefined ? { ifIgnored } : {}),
+      ...urgent, ...silentFor(call, wakeClassOf(line, item)),
     };
   }
   if (line.type !== "work") return undefined;

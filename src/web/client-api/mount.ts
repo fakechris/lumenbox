@@ -196,8 +196,9 @@ export function mountClientApi(server: {
   const inboxOf = async (person: { id: string }) => {
     const reach = world.reachOf({ id: person.id, name: "", role: "viewer" }), roster = principals.byId(person.id);
     const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [] }, reach);
+    const found = await decisionsFor(decisions.world, viewer);
     return {
-      items: (await decisionsFor(decisions.world, viewer)).mine, approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),
+      items: [...found.mine, ...found.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),
       secrets: [...decisions.secrets.pending.values()].filter(request => reach.agent(request.agentId)), paused: decisions.world.paused(),
     };
   };
@@ -205,7 +206,8 @@ export function mountClientApi(server: {
   let noting: Promise<void> | undefined;
   const noteInbox = (): Promise<void> => (noting ??= (async () => {
     const everyone = { principalId: "", identities: [], all: true, sees: { agent: () => true, box: () => true, task: () => true } };
-    const found = { items: (await decisionsFor(decisions.world, everyone)).mine, approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: [...decisions.secrets.pending.values()] };
+    const all = await decisionsFor(decisions.world, everyone);
+    const found = { items: [...all.mine, ...all.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(), secrets: [...decisions.secrets.pending.values()] };
     for (const line of inboxChanges(changes.lastOf("inbox"), inboxRouting(found))) changes.append(line);
   })().catch(error => { server.log(`inbox changes: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { noting = undefined; }));
   const inboxWatch = setInterval(() => { void noteInbox(); }, 5_000);

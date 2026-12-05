@@ -58,17 +58,19 @@ test("two lists, soonest first, and somebody else's items are not mine", () => {
   });
 
   assert.deepEqual(answer.mine.map(item => [item.kind, item.ref]), [
-    ["nudged", "t-nudged"],
     ["question", "feishu-oc_x"],
-    ["close-proposal", "t-close"],
     ["review", "t-review"],
   ], "soonest deadline first; the review has no date so it is last");
+  // A nudge and a close proposal carry a safe default: to read, not to decide (docs/121 §3).
+  assert.deepEqual(answer.unread.map(item => [item.kind, item.ref]), [["nudged", "t-nudged"], ["close-proposal", "t-close"]]);
   assert.match(answer.mine.find(item => item.kind === "question")!.detail, /with no answer it goes with: the work account/);
   assert.deepEqual(answer.mine.find(item => item.kind === "question")!.answer, { agentId: "a1", conversation: "feishu-oc_x", options: ["us", "eu"], questionId: "q1" }, "choices and stable identity survive the pending projection");
   assert.equal(answer.mine.some(item => item.title === "Expired question"), false, "an expired watch is not still presented as pending");
-  assert.match(answer.mine.find(item => item.kind === "close-proposal")!.detail, /Say nothing and it closes/);
+  const close = answer.unread.find(item => item.kind === "close-proposal")!;
+  assert.match(close.detail, /Say nothing and it closes/);
+  assert.deepEqual(close.ignored, { code: "closes-at", at: "2026-09-16T09:00:00Z" });
   // Nudged twice: silence archives it one gap after the last nudge, and the row says so, and when (INV-2680).
-  const nudged = answer.mine.find(item => item.kind === "nudged")!;
+  const nudged = answer.unread.find(item => item.kind === "nudged")!;
   assert.equal(nudged.archiveAt, "2026-09-16T09:00:00.000Z");
   assert.match(nudged.detail, /close it, move the date, or say carry on\. With no answer it is archived at 2026-09-16T09:00:00\.000Z\.$/);
   assert.deepEqual(answer.theirs.map(item => [item.ref, item.detail]), [["t-waiting", "waiting on the supplier"]]);
@@ -91,10 +93,10 @@ test("the operator's own credential sees everything with a clock on it", () => {
     ],
     now: new Date(T0),
   });
-  assert.deepEqual(answer.mine.map(item => item.kind), ["question", "nudged", "nudged"]);
+  assert.deepEqual([answer.mine.map(item => item.kind), answer.unread.map(item => item.kind)], [["question"], ["nudged", "nudged"]]);
   // Once more to ask, then a gap; waiting on somebody outside, it is never archived, and the row promises nothing (INV-2680).
-  assert.deepEqual(answer.mine.filter(item => item.kind === "nudged").map(item => [item.ref, item.archiveAt]), [["t-hers", "2026-09-18T09:00:00.000Z"], ["t-waits", undefined]]);
-  assert.doesNotMatch(answer.mine.find(item => item.ref === "t-waits")!.detail, /archived/);
+  assert.deepEqual(answer.unread.map(item => [item.ref, item.archiveAt, item.ignored?.code]), [["t-hers", "2026-09-18T09:00:00.000Z", "archived-at"], ["t-waits", undefined, "stays-open"]]);
+  assert.doesNotMatch(answer.unread.find(item => item.ref === "t-waits")!.detail, /archived/);
 });
 
 test("a paused teammate chain is everyone's to see, with either agent as the way back in (INV-1277)", () => {
@@ -107,8 +109,9 @@ test("a paused teammate chain is everyone's to see, with either agent as the way
     paused: [{ fromId: "a1", fromName: "Ada", toName: "Bob", hops: 4, at: "2026-10-19T08:30:00.000Z" }],
     now: new Date(T0),
   });
-  const row = answer.mine.find(item => item.kind === "paused");
+  const row = answer.unread.find(item => item.kind === "paused");
   assert.ok(row !== undefined, "shown without being the operator");
+  assert.equal(answer.mine.length, 0, "stopped is the safe state: to read, with the way to let them continue");
   assert.equal(row.ref, "a1");
   assert.match(row.title, /Ada ↔ Bob: paused after 4 turns with no person/);
   assert.match(row.detail, /message either of them/);
@@ -171,14 +174,16 @@ test("a pending approval is mine, first on the strip, with the agent, what it as
   const approval = out.mine.find(item => item.kind === "approval");
   assert.ok(approval);
   assert.equal(approval.ref, "ap-1");
-  assert.equal(approval.title, "Vic wants to run a command in the box");
+  assert.equal(approval.title, "Allow or refuse: Vic wants to run a command in the box");
+  // The gate refuses what waited a day (approval-wait.ts): the item says so, and when.
+  assert.deepEqual([approval.deadline, approval.ignored], ["2026-11-05T02:36:16.275Z", { code: "refused-at", at: "2026-11-05T02:36:16.275Z" }]);
   assert.match(approval.detail, /^bash — cd \/home\/box\/work; find \. -name '\.scratch\*' \| xargs rm · asked 2026-11-04 02:36Z$/);
   assert.equal(approval.with, "Vic");
   assert.ok(urgencyOf("approval") < urgencyOf("question") && urgencyOf("question") < urgencyOf("spend-limit") && urgencyOf("spend-limit") < urgencyOf("review"));
 });
 
-test("a task an agent reviews is the team's, not mine, even for the operator; every kind is a decision or a notice (INV-1647)", async () => {
-  const { DECISION_KINDS, isDecision } = await import("./attention.ts");
+test("a task an agent reviews is the team's, not mine, even for the operator; every kind is a decision or a notice (INV-1647, INV-2738)", async () => {
+  const { isDecision } = await import("./attention.ts");
   const out = attentionFor({
     principalId: "", identities: [], all: true, nameOf,
     agentIds: new Set(["bot", "vic"]),
@@ -192,9 +197,10 @@ test("a task an agent reviews is the team's, not mine, even for the operator; ev
   assert.deepEqual(out.mine.filter(item => item.kind === "review").map(item => item.ref), ["t-mine"]);
   assert.equal(out.stages["t-team"], "review");
   assert.equal(out.stages["t-mine"], "person/review");
-  assert.ok(isDecision("approval") && isDecision("question") && !isDecision("review") && isDecision("close-proposal") && isDecision("reauthorize"));
-  assert.ok(!isDecision("provider-resting") && !isDecision("box-update") && !isDecision("boundary-probe") && !isDecision("undeliverable") && !isDecision("nudged") && !isDecision("team-memory") && !isDecision("flagged"));
-  assert.ok(DECISION_KINDS.size >= 5);
+  const decides = (kind: string) => isDecision({ kind: kind as never });
+  assert.ok(["approval", "outbox", "secret", "question", "review", "reauthorize", "routine-paused", "undeliverable", "team-memory"].every(decides));
+  assert.ok(!["close-proposal", "nudged", "flagged", "paused", "unanswered", "verification", "org-knowledge", "box-update", "spend-limit", "provider-resting"].some(decides));
+  assert.equal(isDecision({ kind: "exception", decision: false }), false, "what the source says of the one item wins over its kind");
 });
 
 test("an approval item carries the task's level and the agent's labelled case; a question item says what the agent leans to (INV-1651)", () => {
@@ -210,7 +216,7 @@ test("an approval item carries the task's level and the agent's labelled case; a
 
 test("an urgent event leads what needs a person, ahead of a question with a deadline, and so does the stall of an urgent routine (INV-2643)", () => {
   const skip = { name: "Disk watch", code: "member_paused", count: 2, since: "2026-12-03T04:00:00.000Z", reason: "Ada is paused" };
-  const { mine } = attentionFor({
+  const { mine, unread } = attentionFor({
     principalId: "", identities: [], all: true, tasks: [], nameOf: id => (id === "ada" ? "Ada" : id),
     questions: [{ id: "q1", agentId: "ada", agentName: "Ada", conversation: "main", question: "Which account?", askedAt: "2026-12-03T04:00:00.000Z", expiresAt: "2026-12-03T05:00:00.000Z" }] as never,
     routinesStalled: [{ id: "x1", subject: "queue-check", agent: "ada", skip: { ...skip, name: "Queue check" } }, { id: "x2", subject: "disk-watch", agent: "ada", skip, urgent: true }],
@@ -218,13 +224,15 @@ test("an urgent event leads what needs a person, ahead of a question with a dead
     // A notice no chat door could carry (INV-2680) is listed the same way, and does not lead.
     notices: [{ id: "x4", reason: "t9 \"file the receipts\" was archived", attempt: 1, agent: "ada" }],
   });
-  assert.deepEqual(mine.map(item => [item.ref, item.urgent]).slice(0, 2).sort(), [["x2", true], ["x3", true]], "both urgent items come before everything else");
-  assert.deepEqual(mine.slice(2).map(item => item.urgent), mine.slice(2).map(() => undefined), "and nothing else is marked");
-  const event = mine.find(item => item.ref === "x3")!;
+  // The urgent routine's stall needs a person; the urgent event itself is an urgent line to read, told at once (docs/121 §8a row 16).
+  assert.deepEqual(mine.map(item => [item.ref, item.urgent]).slice(0, 1), [["x2", true]], "the urgent stall comes before everything else");
+  assert.deepEqual(mine.slice(1).map(item => item.urgent), mine.slice(1).map(() => undefined), "and nothing else is marked");
+  assert.deepEqual(unread.map(item => [item.ref, item.urgent]), [["x3", true], ["x4", undefined]], "the urgent event leads what is to read");
+  const event = unread.find(item => item.ref === "x3")!;
   assert.equal(event.title, "Urgent: Disk alert — db-1 disk at 97%. Ada is on it, and its background work has made way.");
   assert.match(event.detail, /^2 such events since this was last dismissed; this is the latest\. Dismiss it once you have seen it\.$/);
   assert.deepEqual([event.kind, event.agentId, event.with], ["exception", "ada", "Ada"], "it is dismissed where a handed failure is");
-  const notice = mine.find(item => item.ref === "x4")!;
+  const notice = unread.find(item => item.ref === "x4")!;
   assert.deepEqual([notice.kind, notice.title, notice.detail, notice.urgent], ["exception", 't9 "file the receipts" was archived', "Dismiss it once you have seen it.", undefined]);
 });
 
@@ -257,13 +265,13 @@ test("a routine the host paused says what ends it by its cause, and its skipped 
   record("Host work: w2", "host", root("w2", "waiting", "focus")); record("Host work: w3", "host", root("w3", "answered")); record("Asked by a person", "chris", root("w5", "waiting", "interrupted"));
   board.update(record("Host work: w4", "host", root("w4", "waiting", "interrupted")).id, { snoozeUntil: "2099-01-01T00:00:00.000Z" }, "host");
   const waits = attentionFor({ principalId: "", identities: [], all: true, tasks: board.list(), questions: [], nameOf: id => (id === "ada" ? "Ada" : id), agentIds: new Set(["ada"]), personIds: new Set(["chris"]) }).mine.filter(item => item.holds !== undefined);
-  assert.deepEqual(waits.map(item => [item.kind, item.ref, item.title, item.holds, item.agentId]), [["exception", holding.id, "Host work: w1", { conversation: "ops", reason: "execution interrupted" }, "ada"]]);
+  assert.deepEqual(waits.map(item => [item.kind, item.ref, item.title, item.holds, item.agentId]), [["exception", holding.id, "Stop or keep: Host work: w1", { conversation: "ops", reason: "execution interrupted" }, "ada"]]);
 });
 
 test("every item says where a press lands: the message it is about, else the place that resolves it (INV-2739)", async () => {
   const { listedItem } = await import("./attention.ts");
   const moved = (over: Partial<Task>, run?: string) => task({ assigneeId: "bot", conversation: "c-1", history: [{ at: "t", by: "bot", status: over.status ?? "doing", ...(run !== undefined ? { run } : {}) }], ...over });
-  const { mine } = attentionFor({
+  const { mine, unread } = attentionFor({
     principalId: "", identities: [], all: true, nameOf, now: new Date(T0),
     questions: [question({ turnId: "turn-ask" })],
     tasks: [
@@ -279,7 +287,7 @@ test("every item says where a press lands: the message it is about, else the pla
     exceptionsHanded: [{ id: "x-handed", kind: "routine", subject: "nightly", reason: "429", attempt: 3 }],
     undeliverable: [{ id: "r1", chatKey: "feishu:oc_9", purpose: "a notice", attempts: 3 }],
   });
-  const where = Object.fromEntries(mine.map(item => [item.ref, item.at ?? item.place]));
+  const where = Object.fromEntries([...mine, ...unread].map(item => [item.ref, item.at ?? item.place]));
   assert.deepEqual(where, {
     "feishu-oc_x": { agentId: "a1", conversation: "feishu-oc_x", question: "q1" }, // AskUser: its call, as before
     "t-review": { agentId: "bot", conversation: "c-1", turn: "turn-delivered" }, // a result: the turn that delivered it
@@ -294,4 +302,66 @@ test("every item says where a press lands: the message it is about, else the pla
     listedItem.verification({ id: "v1", agentName: "Ada", taskId: "t1", title: "x" }, { passed: 1, failed: 0, unchecked: 0 }), listedItem.orgKnowledge("o1", "x", { kind: "review-due" })];
   assert.deepEqual(added.map(item => item.place), [{ view: "settings", pane: "boxes" }, { view: "chat", agentId: "a1" }, { view: "settings", pane: "model" },
     { view: "chat", agentId: "a1" }, { view: "settings", pane: "team" }, { view: "report", id: "v1" }, { view: "settings", pane: "memory" }]);
+});
+
+test("only what needs the person is under \"Needs you\", each saying what silence does; every other source is to read, with its default (docs/121 §8a, INV-2738)", async () => {
+  const { fileItems, ignoredText, listedItem, IGNORED_WORDS } = await import("./attention.ts");
+  const { UI_NEXT_IGNORED } = await import("../i18n/ui-next-ignored.ts");
+  // The page says each in both languages, and its English is the API's: one sentence, two places it is read.
+  for (const [code, words] of Object.entries(IGNORED_WORDS)) assert.equal(UI_NEXT_IGNORED[`ui.next.ignored.${code}`]?.[1], words, code);
+  const board = new TaskStore(null);
+  const root = { state: { id: "w1", owner: "bot", conversation: "ops", generation: 1, epoch: 0, status: "waiting" as const, wait: "interrupted" as const, messages: [], peers: [], awaiting: [] } };
+  board.create({ title: "Host work: w1", requester: "host", assigneeId: "bot", conversation: "ops", origin: { kind: "internal" }, workRoot: root });
+  const on = (over: Partial<Task>) => task({ requester: "p-chris", assigneeId: "bot", ...over });
+  const found = attentionFor({
+    principalId: "p-chris", identities: [], nameOf, now: new Date(T0), agentIds: new Set(["bot", "a1", "a2"]), personIds: new Set(["p-chris"]),
+    questions: [question({ asker: "p-chris", fallback: "the work account" })],
+    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "curl example.com", requestedAt: "2026-09-15T08:00:00.000Z" }, { id: "ap-9", agentId: "a2", agentName: "Vic", description: "send", requestedAt: "2026-09-15T08:00:00.000Z" }],
+    outbox: [{ id: "d-1", agentId: "a2", agentName: "Vic", conversation: "c-3", kind: "email", target: "x@example.com", body: "hi", why: "asked", approvalId: "ap-9", createdAt: "2026-09-15T08:00:00.000Z", status: "waiting" }] as never,
+    secrets: [{ id: "GITHUB_TOKEN", agentId: "a2", agentName: "Vic", description: "to push", conversation: "c-4" }],
+    tasks: [
+      ...board.list(),
+      on({ id: "t-ask", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "Please do: sign in\nWhy you: the code goes to your phone" }] }),
+      on({ id: "t-options", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "us or eu?", options: ["us", "eu"] }] }),
+      on({ id: "t-review", status: "review", reviewerId: "p-chris", history: [{ at: "2026-09-14T09:00:00.000Z", by: "bot", status: "review" }] }),
+      on({ id: "t-stale", mandate: { by: "p-chris", strength: "explicit", grantedAt: "t", stale: { at: "t", reasons: ["rules-changed"] } } }),
+      on({ id: "t-close", closeProposal: { by: "bot", at: "t", reason: "done elsewhere", decideBy: "2026-09-16T09:00:00Z" } }),
+      on({ id: "t-nudged", aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
+      on({ id: "t-flagged", flag: { at: "t", by: "a1", note: "check the totals" } }),
+    ],
+    paused: [{ fromId: "a1", fromName: "Ada", toName: "Bob", hops: 4, at: "t" }],
+    routinesHeld: [{ slug: "nightly", name: "Nightly", at: "2026-09-15T04:00:00.000Z", by: "host", code: "consecutive_failures", reason: "failed 3 times" }],
+    routinesStalled: [{ id: "x-stall", subject: "watch", agent: "a1", skip: { name: "Watch", code: "overlap_in_flight", count: 3, since: "2026-09-15T04:00:00.000Z", reason: "busy" } }],
+    exceptionsHanded: [{ id: "x-handed", kind: "routine", subject: "nightly", reason: "429", attempt: 3 }],
+    urgentEvents: [{ id: "x-urgent", reason: "Disk at 97%", attempt: 1 }],
+    notices: [{ id: "x-notice", reason: "t9 was archived", attempt: 1 }],
+    undeliverable: [{ id: "r1", chatKey: "feishu:oc_9", purpose: "a notice", attempts: 3 }],
+    all: false,
+  });
+  fileItems(found, [listedItem.boxUpdate({ expectedRef: "b" }), ...listedItem.spendLimits([{ agentId: "a1", day: "d" }], nameOf), listedItem.providerResting({ account: "k", label: "K", until: T0 }),
+    listedItem.boundaryProbe({ agentId: "a1", agentName: "Ada", count: 1, detail: "x" }), listedItem.boundaryProbe({ agentId: "a2", agentName: "Vic", count: 2, detail: "y", paused: true }),
+    listedItem.teamMemory("a1", "Ada", "x"), listedItem.verification({ id: "v1", agentName: "Ada", taskId: "t1", title: "x" }, { passed: 1, failed: 0, unchecked: 0 }),
+    listedItem.orgKnowledge("o1", "x", { kind: "review-due" })]);
+  const source = (item: { kind: string; ref: string }) => `${item.kind} ${item.ref}`;
+  // Fifteen of the sixteen sources that stay; the sixteenth, a desktop handover or a credential request, is the conversation's own card.
+  assert.deepEqual(found.mine.map(source).sort(), [
+    "approval ap-1", "boundary-probe a2", "exception t1", "exception x-handed", "exception x-stall", "outbox d-1", "question feishu-oc_x", "question t-ask", "question t-options",
+    "reauthorize t-stale", "review t-review", "routine-paused nightly", "secret GITHUB_TOKEN", "team-memory a1", "undeliverable feishu:oc_9",
+  ]);
+  // The thirteenth source that leaves, a result nobody set up to accept, ends on delivery and is listed nowhere (INV-2737).
+  assert.deepEqual(found.unread.map(source).sort(), [
+    "boundary-probe a1", "box-update box", "close-proposal t-close", "exception x-notice", "exception x-urgent", "flagged t-flagged", "nudged t-nudged", "org-knowledge o1", "paused a1",
+    "provider-resting k", "spend-limit a1", "verification v1",
+  ]);
+  assert.ok([...found.mine, ...found.unread].every(item => item.decision === (found.mine.includes(item))), "each item says which it is");
+  for (const item of [...found.mine, ...found.unread]) assert.ok(item.ignored !== undefined && ignoredText(item.ignored).trim() !== "", `${source(item)} says what happens if nobody acts`);
+  const by = (ref: string) => found.mine.find(item => item.ref === ref)!;
+  assert.deepEqual([by("d-1").deadline, ignoredText(by("d-1").ignored!)], ["2026-09-16T08:00:00.000Z", "It is refused automatically at 2026-09-16 08:00Z."], "a draft is refused with its consent, a day on");
+  assert.equal(ignoredText(by("t-review").ignored!), "It closes unreviewed at 2026-09-21 09:00Z, not counted as accepted.");
+  assert.equal(ignoredText(by("feishu-oc_x").ignored!), "With no answer by 2026-09-15 10:00Z it goes with: the work account.");
+  // The title is what the person does, not what the item is.
+  assert.deepEqual(["ap-1", "d-1", "GITHUB_TOKEN", "t-review", "t-stale", "nightly", "x-handed", "feishu:oc_9", "a1", "t1"].map(ref => by(ref).title.split(/[:]/)[0]), [
+    "Allow or refuse", "Approve or refuse", "Give Vic the secret GITHUB_TOKEN", "Confirm or send back", "Re-authorise or stop t-stale", "Resume the routine Nightly", "Retry or dismiss", "Check the door",
+    "Approve or reject what Ada wants the team to remember", "Stop or keep",
+  ]);
 });

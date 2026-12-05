@@ -59,7 +59,7 @@ test("a turn's prose counts once per conversation until the turn ends; the perso
   assert.equal(facts.forAgent("vic").unreadCount, 3);
 });
 
-test("waiting on the person is their own list: an outbox draft, a close proposal and a held routine wait on the row as in the inbox, and one person's item is not another's (INV-2350)", async () => {
+test("waiting on the person is their own list: an outbox draft, stale authority and a held routine wait on the row as in the inbox, and one person's item is not another's (INV-2350)", async () => {
   const { facts, state } = harness();
   const drafts: Draft[] = [], tasks: Task[] = [], held: { slug: string; name: string; at: string; by: string; code: string; reason: string; agentId?: string }[] = [];
   const questions: WatchedQuestion[] = [], approvals: PendingApproval[] = [], stalled: ExceptionEntry[] = [];
@@ -75,7 +75,7 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   // The row agrees with the inbox: every agent the person's decisions are with is waiting, and no other.
   const agree = async (viewer: Viewer) => {
     const waits = await agentWaits(world, viewer);
-    const inbox = new Set((await decisionsFor(world, viewer)).mine.filter(item => isDecision(item.kind)).map(item => item.agentId));
+    const inbox = new Set((await decisionsFor(world, viewer)).mine.filter(item => isDecision(item)).map(item => item.agentId));
     for (const id of ["ada", "vic"]) assert.equal(facts.forAgent(id, waits).awaiting !== undefined, inbox.has(id), `${viewer.principalId || "operator"} on ${id}`);
     return waits;
   };
@@ -86,13 +86,18 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   assert.equal(facts.forAgent("ada", waits).marker, "blocked");
   drafts.length = 0;
 
-  tasks.push({ id: "t1", title: "Old thread", status: "doing", requester: "ann", assigneeId: "vic", history: [], createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z",
-    closeProposal: { by: "vic", at: "2026-11-29T00:00:00.000Z", reason: "superseded", decideBy: "2026-11-30T00:00:00.000Z" } } as Task);
+  // A close proposal closes by itself: to read, so it waits on nobody's row (docs/121 §8a row 8).
+  const base = { title: "Old thread", status: "doing", requester: "ann", assigneeId: "vic", history: [], createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z" };
+  tasks.push({ ...base, id: "t1", closeProposal: { by: "vic", at: "2026-11-29T00:00:00.000Z", reason: "superseded", decideBy: "2026-11-30T00:00:00.000Z" } } as Task);
+  assert.equal(facts.forAgent("vic", await agree(ann)).awaiting, undefined, "a close proposal asks nothing of Ann");
+  tasks.length = 0;
+  // Work whose authority went stale waits on the person whose word it was.
+  tasks.push({ ...base, id: "t1", mandate: { by: "ann", strength: "explicit", grantedAt: "2026-11-28T00:00:00.000Z", stale: { at: "2026-11-29T00:00:00.000Z", reasons: ["rules-changed"] } } } as Task);
   waits = await agree(ann);
-  assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "close-proposal", "Ann's work: the close is hers to stop");
+  assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "reauthorize", "Ann's work: hers to re-authorise or stop");
   waits = await agree(bea);
-  assert.equal(facts.forAgent("vic", waits).awaiting, undefined, "Bea shares the sandbox; Ann's close does not wait on her");
-  assert.deepEqual(facts.forAgent("vic", waits).waitingOn, { kind: "close-proposal", name: "Ann" }, "she is told whom it waits on instead");
+  assert.equal(facts.forAgent("vic", waits).awaiting, undefined, "Bea shares the sandbox; Ann's re-authorising does not wait on her");
+  assert.deepEqual(facts.forAgent("vic", waits).waitingOn, { kind: "reauthorize", name: "Ann" }, "she is told whom it waits on instead");
   assert.equal(facts.forAgent("vic", waits).marker, undefined);
   tasks.length = 0;
 
@@ -127,17 +132,16 @@ test("waiting on the person is their own list: an outbox draft, a close proposal
   assert.ok(!JSON.stringify(facts.forAgent("ada", waits)).includes("ou_stranger"), "the account id appears nowhere on the row");
   questions.length = 0;
 
-  // Nobody signed in, the desktop on its own: the operator is waited on for everything, as before, and for an agent at its spend line.
+  // Nobody signed in, the desktop on its own: the operator is waited on for everything, as before.
   approvals.push({ id: "ap2", agentId: "vic", agentName: "Vic", description: "bash — cp report.md outbox/", requestedAt: "2026-11-29T03:00:00.000Z" } as PendingApproval);
   waits = await agree(operator);
   assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "approval");
   state.viewed("vic", "main");
   assert.equal(facts.forAgent("vic", waits).marker, "blocked", "looking does not answer the approval");
   approvals.length = 0;
-  waits = await agentWaits(world, operator, listedItem.spendLimits([{ agentId: "ada", day: "2026-11-29" }], world.nameOf));
-  assert.equal(facts.forAgent("ada", waits).awaiting?.kind, "spend-limit");
-  waits = await agree(operator);
-  assert.equal(facts.forAgent("ada", waits).awaiting, undefined, "answered, it clears: nothing else records it");
+  // An agent at its spend line resumes by itself tomorrow: to read, so its row waits on nobody (docs/121 §8a row 25).
+  waits = await agentWaits({ ...world, listed: () => listedItem.spendLimits([{ agentId: "ada", day: "2026-11-29" }], world.nameOf) }, operator);
+  assert.equal(facts.forAgent("ada", waits).awaiting, undefined);
   assert.equal(facts.forAgent("ada").awaiting, undefined, "and a row read with no person's list waits on nobody");
   rmSync(dir, { recursive: true, force: true });
 });
