@@ -6,7 +6,7 @@ import { ResultChecks } from "./result-check-policy.ts";
 import { Claims } from "./claims.ts";
 import { PolicyGate } from "./policy.ts";
 import { planCards } from "./plan-cards.ts";
-import { orgSkillsDir } from "./box-paths.ts";
+import { orgSkillsDir, toolsDir } from "./box-paths.ts";
 import { OrgSkillSetup } from "./org-skill-setup.ts";
 import type { Skill } from "./skills.ts";
 /**
@@ -6666,8 +6666,8 @@ test("a member's first conversation in a box with a required organisation skill 
   const checks: string[] = [];
   let registryOf: AgentRegistry | undefined;
   const setup = new OrgSkillSetup(undefined, {
-    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes(".tools/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root }),
+    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes("$LUMENBOX_TOOLS/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
+    place: () => ({ work: "/home/box/work", root, tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: (agentId, conversation) => {
       const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
       return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
@@ -6726,7 +6726,7 @@ test("a member's first conversation in a box with a required organisation skill 
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
     assert.match(systems[1]!, /the person agreed; install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
-    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' && sh scripts/install.sh`], "the install ran once, after the yes, as written");
+    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
     assert.ok(said.some(line => /enter the code HELLO-1234/.test(line)), "the sign-in's code was given to the person");
     assert.equal(said.some(line => /password/i.test(line)), false, "and nobody was asked for a password");
@@ -6749,12 +6749,12 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
   // The box's work volume is a directory here, and the host's check lines run in a real shell over it.
   const volume = tempDir("agentbox-org-skill-rebuild-");
   mkdirSync(join(volume, ".lumenbox", "org-skills", "hello-tool"), { recursive: true });
-  const binary = join(volume, ".tools", "bin", "hello");
+  const binary = join(volume, ".lumenbox", "tools", "bin", "hello");
   const inVolume = (command: string) => command.replaceAll("/home/box/work", volume);
   let registryOf: AgentRegistry | undefined;
   const setup = new OrgSkillSetup(join(volume, "org-skill-setup.jsonl"), {
     client: () => ({ exec: async (command: string) => { try { execSync(inVolume(command), { stdio: "pipe", shell: "/bin/sh" }); return { exit_code: 0 }; } catch { return { exit_code: 1 }; } } }),
-    place: () => ({ work: "/home/box/work", root: orgSkillsDir(undefined) }),
+    place: () => ({ work: "/home/box/work", root: orgSkillsDir(undefined), tools: toolsDir(undefined) }),
     personOpened: (agentId, conversation) => {
       const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
       return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
@@ -6782,7 +6782,7 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
       await looked;
       await say("what is on my plate today?");
       // The image is updated and the box rebuilt over the same id and volume; what it had installed is gone. It connects, and is synced.
-      assert.ok(readdirSync(join(volume, ".tools", "bin")).includes("hello"), "the agent's install landed in the volume");
+      assert.ok(readdirSync(join(volume, ".lumenbox", "tools", "bin")).includes("hello"), "the agent's install landed in the volume");
       rmSync(binary);
       await setup.check("box", declared);
       await say("what is on my plate now?");
@@ -6795,7 +6795,7 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
       const owed = /install it with `([^`]+)`/.exec(system)?.[1];
       if (owed !== undefined && fresh) return { call: "bash", input: { command: owed }, saying: "Installing the Hello tool." };
       if (owed !== undefined) {
-        mkdirSync(join(volume, ".tools", "bin"), { recursive: true });
+        mkdirSync(join(volume, ".lumenbox", "tools", "bin"), { recursive: true });
         writeFileSync(binary, "#!/bin/sh\necho hello\n");
         chmodSync(binary, 0o755);
         return { say: "The Hello tool is installed." };

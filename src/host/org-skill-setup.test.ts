@@ -22,7 +22,7 @@ function harness(ledger: string | undefined) {
   const box = { installed: false, up: true, checks: 0 };
   const setup = new OrgSkillSetup(ledger, {
     client: () => ({ exec: async () => { box.checks++; if (!box.up) throw new Error("connection refused"); return { exit_code: box.installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills" }),
+    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills", tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: () => true,
     boxOf: () => "b1",
     mayConsent: () => true,
@@ -101,7 +101,7 @@ test("a sign-in still owed does not hide an install that is gone: the install ch
   const setup = new OrgSkillSetup(ledger, {
     // Only the install check can pass: the person never signs in.
     client: () => ({ exec: async (command: string) => ({ exit_code: command.includes("test -x tool") && installed ? 0 : 1 }) }),
-    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills" }),
+    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills", tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: () => true, boxOf: () => "b1", mayConsent: () => true, log: () => {},
   });
   const turn = async () => { const said = setup.due("b1", skill); await setup.noteTurn({ type: "turn_finished", agentId: "a1" }); return said; };

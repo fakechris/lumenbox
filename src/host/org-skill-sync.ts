@@ -44,7 +44,7 @@
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { BusEvent } from "../agents/bus.ts";
 import type { ExecResult } from "../protocol/index.ts";
-import { type BoxPlace, orgSkillsDir, skillsDir, workDir } from "./box-paths.ts";
+import { type BoxPlace, orgSkillsDir, skillsDir, toolsDir, workDir } from "./box-paths.ts";
 import { OrgSkillSetup, type SetupBox } from "./org-skill-setup.ts";
 import type { OrgSkill, OrgSkills, SkillFiles } from "./org-skills.ts";
 import { type OrgSkillRoot, parseSkillFile, SKILL_FILENAME, skillSetupFrom } from "./skills.ts";
@@ -385,7 +385,10 @@ function personOpened(transcript: readonly unknown[]): boolean {
  */
 export function attachOrgSkills(host: OrgSkillsHost, library: OrgSkills, log: (line: string) => void, options: OrgSkillsOptions = {}): { sync: OrgSkillSync; setup: OrgSkillSetup } {
   const organisation = () => library.mode() !== "single-machine";
-  const place = (boxId: string) => ({ work: workDir(host.registry.boxById(boxId)), root: orgSkillsDir(host.registry.boxById(boxId)) });
+  const place = (boxId: string) => {
+    const box = host.registry.boxById(boxId);
+    return { work: workDir(box), root: orgSkillsDir(box), tools: toolsDir(box) };
+  };
   const setup = new OrgSkillSetup(options.setupLedger, {
     mayConsent: options.mayConsent ?? (() => false),
     consented: async boxId => { await host.skillsFor(boxId).refresh(true); },
