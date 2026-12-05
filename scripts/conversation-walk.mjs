@@ -95,7 +95,7 @@ async function walk(lang, browser, words) {
     fetchTurns: async () => (await fetch(fixture.meta.model + "/walk/turns")).json(),
     open: async () => {
       await page.goto(`${fixture.meta.base}/?ui=next&lang=${lang}&agent=${fixture.meta.agent}`);
-      await page.waitForSelector(".agent"); await page.locator(".agent", { hasText: "Ada" }).first().click(); await page.waitForTimeout(900);
+      await page.waitForSelector(".agent"); await page.locator(".agent .title").getByText("Ada", { exact: true }).first().click(); await page.waitForTimeout(900);
     },
   };
   const check = async (step, when) => {
