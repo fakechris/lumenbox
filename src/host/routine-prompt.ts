@@ -17,7 +17,8 @@ export function triggerPrompt(
   described: string,
   deliver?: string,
   /** The work directory of the box it runs on (`workDir`, box-paths.ts; INV-1737). */
-  work: string = DOCKER_WORK
+  work: string = DOCKER_WORK,
+  deliverWhen?: "always" | "changed"
 ): string {
   return [
     `[scheduled] This turn was started by a timer, not by a person. ${
@@ -25,7 +26,9 @@ export function triggerPrompt(
         ? "Nobody is waiting on a reply and no one will answer a question, so do the work and record the result where it can be found later."
         : "Nobody will answer a question, so decide rather than ask — but your reply is delivered to a chat where people will read it, so write it for them."
     } The rules for unattended work in your system prompt apply: the skill's text is your whole authorization, and a step it did not ask for ` +
-      "is a recommendation in your result, not an action. If there is nothing to do this time, call NothingToSay with the reason.",
+      "is a recommendation in your result, not an action. " +
+      (deliver && deliverWhen === "always" ? "Report every run, including a brief all-clear when nothing changed." :
+        "If there is nothing to do this time, call NothingToSay with the reason."),
     "",
     `You are running the **${skillName}** skill, scheduled ${described}. Read \`${path}\` and follow it.`,
     "",
@@ -33,7 +36,7 @@ export function triggerPrompt(
       ? `If it produces something, write it under ${work} and say the path — that is how anyone sees it. ` +
         "If it cannot run, say why in one line rather than retrying: this will come round again."
       : "Your final message is what the chat receives, so make it the thing itself — the brief, the summary, the numbers — not a report that a brief was written. " +
-        `Keep it short enough to read on a phone; put the long version under ${work} and name the file. If it could not run, say so in one line: this comes round again.`,
+        `Keep routine checks backstage unless the reader needs them. Keep it short enough to read on a phone; put the long version under ${work} and name the file. If it could not run, say so in one line: this comes round again.`,
   ].join("\n");
 }
 

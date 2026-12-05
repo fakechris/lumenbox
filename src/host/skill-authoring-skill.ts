@@ -140,7 +140,8 @@ A scheduled, listening or webhook run starts cold: it gets the skill and nothing
 
 - Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
 - Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
-- Record what you last reported before telling anyone, so the next run does not tell them again. When nothing changed, say nothing.
+- Record what you last reported before telling anyone, so the next run does not tell them again.
+  For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
 - Say what to do when a source fails, and after how many failures to mention that coverage is thin.
 
 ## Writing a routine

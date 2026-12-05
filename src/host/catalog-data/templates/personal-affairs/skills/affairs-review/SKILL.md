@@ -83,7 +83,9 @@ calendar conflict as useful. Mention a closed item if it resolves an earlier ale
 
 - Write in the language the person writes to you in.
 - Overdue items go first in their group, marked "overdue".
-- Leave out a group that has nothing in it.
+- Leave out a group that has nothing in it. A zero-duration calendar entry can still be
+  a deadline. Surface a first reminder, an approaching cutoff or a changed action.
+  Skip repeated reminders when the person already knows and nothing actionable changed.
 - When nothing needs the person: "Nothing needs you today. <n> items are open, the next
   one due <date>."
 

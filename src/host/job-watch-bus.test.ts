@@ -71,3 +71,28 @@ test("twenty jobs, two failures: the agent is woken at most three times, and the
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a mixed receipt loses only a result read by its owning work, including on inbox replay", async () => {
+  const { Inbox } = await import("../agents/inbox.ts");
+  const root = tempDir("job-receipt-");
+  const inboxPath = join(root, "inbox.jsonl");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Tester" });
+  const other = registry.create({ name: "Observer" });
+  const bus = new AgentBus(registry, async () => {}, undefined, new Inbox<InboundMessage>(inboxPath));
+  const work = { id: "fixture-work", owner: agent.id, conversation: "export", generation: 1, epoch: 0 };
+  const receipts = [{ jobId: "export", note: "Export finished" }, { jobId: "verify", note: "Verification failed" }];
+  bus.sendFromUser(agent.id, "Both steps ended", { conversation: "export", work, origin: "host:jobs", jobBatch: { receipts, work } });
+  bus.withdrawJobReceipt(other.id, "export", "export", work);
+  bus.withdrawJobReceipt(agent.id, "another-chat", "export", work);
+  bus.withdrawJobReceipt(agent.id, "export", "export", { ...work, generation: 2 });
+  assert.equal(bus.snapshot().queued[0]?.message.jobBatch?.receipts.length, 2);
+
+  bus.withdrawJobReceipt(agent.id, "export", "export", work);
+  const replayed = new Inbox<InboundMessage>(inboxPath).pending();
+  assert.deepEqual(replayed.map(item => item.message.text), ["Verification failed"]);
+  assert.deepEqual(bus.snapshot().queued.map(item => item.message.text), ["Verification failed"]);
+  bus.withdrawJobReceipt(agent.id, "export", "verify", work);
+  assert.deepEqual(bus.drain(agent.id, "export"), []);
+  assert.deepEqual(new Inbox<InboundMessage>(inboxPath).pending(), []);
+});

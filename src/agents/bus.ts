@@ -25,15 +25,10 @@ import { readPause } from "./pause.ts";
 import { SEND_NOW, TurnInterrupt } from "./step-interrupt.ts";
 import type { BusEvent, PausedChain } from "./bus-event.ts";
 export type { BusEvent, PausedChain } from "./bus-event.ts";
-import {
-  AgentNotFoundError,
-  clampMessage,
-  MAIN_CONVERSATION,
-  type AgentRecord,
-  type AgentRegistry,
-} from "./registry.ts";
+import { AgentNotFoundError, clampMessage, MAIN_CONVERSATION, type AgentRecord, type AgentRegistry } from "./registry.ts";
 import { SYSTEM_SENDER } from "./senders.ts";
 
+import { withdrawReceipt } from "./job-receipt.ts";
 export const AGENT_MESSAGE_MAX_LENGTH = 8000;
 /** How long an identical agent-to-agent message counts as a repeat. */
 export const DUPLICATE_SEND_WINDOW_MS = 10 * 60_000;
@@ -425,6 +420,10 @@ export class AgentBus {
     return dropped;
   }
 
+  withdrawJobReceipt(agentId: string, conversation: string, jobId: string, work?: WorkStamp): void {
+    withdrawReceipt(this.pending, this.inbox, agentId, conversation, jobId, work, AGENT_MESSAGE_MAX_LENGTH);
+  }
+
   /** True when there is no durable inbox at all: a queued note is then as delivered as it gets. */
   get inboxless(): boolean {
     return this.inbox === undefined;
@@ -460,6 +459,7 @@ export class AgentBus {
       fromName: "user",
       ...(options.synthetic === true || options.origin !== undefined ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
       ...(options.addressed === false ? { addressed: false as const } : {}),
+      ...(options.jobBatch ? { jobBatch: options.jobBatch } : {}),
       text: clampMessage(text, options.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
