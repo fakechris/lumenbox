@@ -1,0 +1,57 @@
+/**
+ * A routine's runs as a caller reads them (INV-1665, INV-2711): the one reading the page's `GET /api/schedules/runs`
+ * (routine-runs-routes.ts) answers with and `GET /api/v1/routines/{id}/runs` (client-api/ledgers.ts) is built from.
+ */
+
+import { conversationIdFor } from "../agents/registry.ts";
+import type { Scheduler } from "../host/schedule.ts";
+import { DONE_MEANS, type RoutineHold, type RoutineRun } from "../host/routine-runs.ts";
+import { type RoutineStall, stallListed, wayOut } from "../host/routine-stall.ts";
+
+/** How a run's record is read for a caller: the agent it names, whether the caller may read that agent, and where a chat's runs landed. */
+export interface RunLook {
+  /** The agent a run's record names, as an id and a name the page can link to. */
+  agentOf: (nameOrId: string) => { id: string; name: string } | undefined;
+  mayReadAgent: (agentId: string) => boolean;
+  /** The conversation a chatKey's runs landed in, for a run from before a routine had its own (INV-2641); `own` marks a run in the routine's. */
+  conversationOf: (chatKey: string) => string;
+}
+
+/** The registry's half of `RunLook`: an agent by id or by name, and a chat's conversation. */
+export function runLookup(registry: { tryGet(id: string): { id: string; profile: { name: string } } | undefined; list(): readonly { id: string; profile: { name: string } }[] }) {
+  const agentOf = (nameOrId: string) => {
+    const agent = registry.tryGet(nameOrId) ?? registry.list().find(entry => entry.profile.name === nameOrId);
+    return agent === undefined ? undefined : { id: agent.id, name: agent.profile.name };
+  };
+  return { agentOf, conversationOf: conversationIdFor };
+}
+
+export type ReadRun = RoutineRun & { agentId?: string; agentName?: string; own?: boolean };
+/** The windows a routine has not run since it last started (INV-2646): how many, since when, what is in the way, and what ends it. */
+export type ReadStall = Pick<RoutineStall, "count" | "since" | "at" | "code" | "reason" | "card" | "by"> & { wayOut: string; held?: true; agentId?: string };
+
+/**
+ * One routine's runs as a caller may read them, with its upcoming windows, its hold and its stall: what the page's
+ * `GET /api/schedules/runs` answers and `GET /api/v1/routines/{id}/runs` is built from (INV-2711), so the two cannot differ.
+ * A run by an agent the caller may not read is left out, and so is a stall of one.
+ */
+export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: number, look: RunLook) {
+  const runs: ReadRun[] = scheduler.runs(slug, limit).flatMap(run => {
+    const agent = run.agent === undefined ? undefined : look.agentOf(run.agent);
+    if (agent !== undefined && !look.mayReadAgent(agent.id)) return [];
+    if (agent === undefined) return [run];
+    const where = run.conversation !== undefined ? { conversation: run.conversation, own: true } : { conversation: run.deliver !== undefined ? look.conversationOf(run.deliver) : "main" };
+    return [{ ...run, agentId: agent.id, agentName: agent.name, ...where }];
+  });
+  const upcoming = (await scheduler.status()).find(entry => entry.slug === slug)?.upcoming ?? [];
+  const hold: RoutineHold | null = scheduler.holds.holdOf(slug) ?? null;
+  const open = scheduler.stalls.of(slug), agent = open?.agent === undefined ? undefined : look.agentOf(open.agent);
+  let stall: ReadStall | null = null;
+  if (open !== undefined && stallListed(open) && (agent === undefined || look.mayReadAgent(agent.id))) {
+    const { count, since, at, code, reason, card, by } = open, held = hold !== null ? { held: true as const } : {};
+    stall = { count, since, at, code, reason, ...(card !== undefined ? { card } : {}), ...(by !== undefined ? { by } : {}), ...held, ...(agent !== undefined ? { agentId: agent.id } : {}),
+      wayOut: wayOut({ code, reason, ...(card !== undefined ? { card } : {}), ...(by !== undefined ? { by } : {}), ...held }, agent?.name ?? "its agent") };
+  }
+  return { slug, runs, upcoming, hold, failures: scheduler.holds.streakOf(slug), pauseAfter: scheduler.holds.pauseAfter, doneMeans: DONE_MEANS, stall };
+}
+

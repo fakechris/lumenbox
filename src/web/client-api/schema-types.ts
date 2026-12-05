@@ -57,3 +57,15 @@ export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 export type ClientTokenKind = Exclude<CredentialKind, "device">;
 /** What a device credential carries: everything a person's own client does, except driving a desktop, which v1 leaves to the page (docs/110 §4). */
 export const DEVICE_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(scope => scope !== "desktop:control");
+
+/** An operation's parameter: in its path or its query. */
+export interface Param {
+  name: string;
+  description: string;
+  schema: Schema;
+  required?: boolean;
+}
+
+export const limit = (description: string, fallback: number): Param => ({ name: "limit", description: `${description} 1 to 100; ${fallback} when absent.`, schema: { type: "integer", minimum: 1, maximum: 100 } });
+export const cursor: Param = { name: "cursor", description: "`nextCursor` from the page before.", schema: { type: "string", maxLength: 512 } };
+export const idParam = (what: string): Param => ({ name: "id", description: `The ${what}'s id.`, schema: { type: "string", maxLength: 200 } });

@@ -65,6 +65,7 @@ import { NEXT_CONTROLS_CSS } from "./next-controls-ui.ts";
 import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
+import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
 
 const STYLE = `
@@ -692,6 +693,7 @@ ${NEXT_FORK_JS}
 ${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
+${NEXT_EVENTS_JS}
 nextStart();
 </script>
 <script>${INSTALLATIONS_JS}</script>

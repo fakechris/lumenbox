@@ -24,6 +24,7 @@ import { refuse } from "./frame.ts";
 import { stepUpRequiredFor, stepUpText, verifyStepUp, wordsDigest } from "./step-up.ts";
 import { apiTime } from "./times.ts";
 import { conversationIdOf } from "./conversations.ts";
+import { type eventResource, inboxEventOf } from "./ledgers.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
 /** What the decision operations read and do (mount.ts wires it to the server's own paths). */
@@ -52,6 +53,8 @@ type Built = {
   id: string; kind: string; title: string; detail: string; decision: boolean; actions: string[]; stepUpRequired: boolean;
   deadline?: string; agentId?: string; agentName?: string; workId?: string; conversationId?: string;
   approval?: Record<string, unknown>; draft?: Record<string, unknown>; question?: Record<string, unknown>; secret?: Record<string, unknown>; closeProposal?: Record<string, unknown>;
+  /** An urgent event or an urgent routine's stall (INV-2643), and the event it stands for (INV-2712, ledgers.ts). */
+  urgent?: true; event?: ReturnType<typeof eventResource>;
   /** Not in the resource: what an answer needs. */
   hidden: { approvalId?: string; draftId?: string; secretId?: string; agentId?: string; conversation?: string; questionId?: string; options?: string[] };
 };
@@ -81,9 +84,12 @@ export async function inboxOf(call: Call): Promise<Built[]> {
   const built: Built[] = [];
   for (const item of [...found.items].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind))) {
     const task = tasks.get(item.ref);
+    // An urgent one carries the event it stands for: where it came from, the words it arrived with, where an answer goes.
+    const event = item.urgent === true ? inboxEventOf(call, item.ref) : undefined;
     const base = {
       kind: item.kind, title: item.title, detail: item.detail, decision: DECIDED_KINDS.has(item.kind),
       ...(isAt(item.deadline) ? { deadline: apiTime(item.deadline) } : {}), ...(item.with !== undefined && item.with !== "" ? { agentName: item.with } : {}),
+      ...(item.urgent === true ? { urgent: true as const } : {}), ...(event !== undefined ? { event } : {}),
     };
     if (item.kind === "approval") {
       const approval = approvals.get(item.ref);

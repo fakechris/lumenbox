@@ -48,7 +48,6 @@ import {
   describeProvider,
   keylessStart,
   type ProviderProfile,
-  providerNames,
   resolveProvider,
   resolveSummaryProvider,
 } from "./host/provider.ts";
@@ -1313,6 +1312,7 @@ Agents:
   agents                    List agents
   agent new <name> [desc]   Create an agent
   routines runs <slug>      A routine's last 20 runs, and whether the host paused it
+  events [--agent A] [--source S] [--open|--closed]  What happened and how each was handled
 
 Templates (through the running web server; docs/29):
   template import <path> [--name N]
@@ -1541,6 +1541,7 @@ async function main(): Promise<number> {
     case "supervise": return (await import("./supervisor/main.ts")).cmdSupervise(rest, { openaiToken: process.env.OPENAI_TOKEN ?? process.env.OPENAI_API_KEY, doorToken: process.env.AGENTBOX_SUPERVISOR_TOKEN }); // INV-1518, docs/90 §3.5
     case "supervision": return (await import("./supervision/main.ts")).cmdSupervision(rest, { uiToken: process.env.AGENTBOX_UI_TOKEN, keyFor: name => process.env[name] ?? (name === "OPENAI_API_KEY" ? process.env.OPENAI_TOKEN : undefined) }); // INV-1527: the app's watchdog + supervisor process
     case "bundle": return cmdBundle(rest); case "routines": return (await import("./host/routine-runs-cli.ts")).cmdRoutines(rest, out, err); // INV-1665
+    case "events": return (await import("./host/event-ledger-cli.ts")).cmdEvents(rest, out, err); // INV-2695
 
     case "node": { const { AGENTBOX_NODE_CREDENTIAL: credential, ...baseEnv } = process.env; return (await import("./box/node-cli.ts")).cmdNode(rest, { credential, baseEnv, home: agentboxHome(), version: packageVersion(), boxdBundle: daemonAt, out, err, docker: (containerName, advertise) => { process.env.AGENTBOX_BOXD_PUBLISH_ADDRESS = advertise; const manager = new BoxManager(boxConfig({ containerName, host: advertise })); return { up: async () => ({ baseUrl: (await manager.up()).status.boxdUrl ?? "", token: manager.config.token }), down: () => manager.down() }; } }); } // an organisation's node (INV-1697); the credential never reaches a box daemon's environment
     case "host": {
@@ -1563,15 +1564,7 @@ async function main(): Promise<number> {
     case "web":
       return cmdWeb(rest);
 
-    case "providers": {
-      for (const name of providerNames()) {
-        const profile = resolveProvider(name);
-        const key = process.env[profile.keyEnv] ? "key set" : `needs ${profile.keyEnv}`;
-        out(`${bold(name)}  ${dim(`${key}`)}`);
-        out(dim(`  ${describeProvider(profile)}`));
-      }
-      return 0;
-    }
+    case "providers": return (await import("./host/providers-cli.ts")).cmdProviders(process.env, out, { bold, dim });
 
     // Live conformance probes: does this endpoint behave like the wire the turn engine assumes? Run before trusting a new provider, and after a vendor "update".
     case "probe": {

@@ -40,6 +40,11 @@ export function isRoutineConversation(conversation: string): boolean {
   return conversation.startsWith(PREFIX);
 }
 
+/** The routine whose own conversation this is, by its slug; undefined for any other conversation. */
+export function routineOfConversation(conversation: string): string | undefined {
+  return isRoutineConversation(conversation) && conversation.length > PREFIX.length ? conversation.slice(PREFIX.length) : undefined;
+}
+
 /** The runs a routine's conversation holds before its next run opens a new stretch. */
 export const SESSION_RUNS = 6;
 /** And the entries: one run that called a hundred tools is as long as six that called none. */

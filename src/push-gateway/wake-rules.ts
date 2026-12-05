@@ -7,11 +7,12 @@
  * without sound; only a completion is held. Three classes:
  *
  *   completion  work the person asked for reached its end   held by: level `needs-you`, quiet hours
- *   needs-you   something now waits on the person           held by: nothing; silent in quiet hours
+ *   needs-you   something now waits on the person           held by: its agent's spent daily allowance; silent in quiet hours
  *   urgent      an event raised as urgent (event-urgency)   held by: nothing, ever; never silent
  *
- * A daily cap on wakes, when there is one, joins `HELD_BY` for `completion` and `needs-you` and never for `urgent`:
- * `urgent` is the class nothing holds back.
+ * The daily allowance (INV-2712) is the agent's allowance of unprompted messages (host/push-budget.ts): once the agent has
+ * spent it for the day, what it puts before the person no longer wakes a phone — it waits in the inbox. A completion is owed
+ * to the person who asked and is counted on no allowance; `urgent` is the class nothing holds back.
  *
  * After quiet hours end, nothing a completion was held for is sent again (`QUIET_CATCH_UP`): the work is on `/work` and
  * `/changes` as ever, and the device's diagnostics say each one was held. One sound at the end of a night for what
@@ -24,10 +25,10 @@ export const WAKE_CLASSES = ["completion", "needs-you", "urgent"] as const;
 export type WakeClass = (typeof WAKE_CLASSES)[number];
 
 /** Why a wake was held back for a device. */
-export type WakeHold = "level" | "quiet-hours";
+export type WakeHold = "level" | "quiet-hours" | "daily-allowance";
 
 /** What may hold back each class, in the order it is asked. */
-export const HELD_BY: Readonly<Record<WakeClass, readonly WakeHold[]>> = { completion: ["level", "quiet-hours"], "needs-you": [], urgent: [] };
+export const HELD_BY: Readonly<Record<WakeClass, readonly WakeHold[]>> = { completion: ["level", "quiet-hours"], "needs-you": ["daily-allowance"], urgent: [] };
 
 /** What happens to held completions when quiet hours end: `none`, not sent again. */
 export const QUIET_CATCH_UP = "none" as const;
@@ -38,9 +39,10 @@ export interface WakeSettings {
   readonly quiet?: QuietHours | undefined;
 }
 
-/** Why a wake of this class is held back for this device at `now`; undefined: it goes. */
-export function heldBack(wake: WakeClass, device: WakeSettings, now: Date): WakeHold | undefined {
+/** Why a wake of this class is held back for this device at `now`; undefined: it goes. `allowanceSpent`: the agent it is from has spent its day's. */
+export function heldBack(wake: WakeClass, device: WakeSettings, now: Date, allowanceSpent = false): WakeHold | undefined {
   for (const hold of HELD_BY[wake]) {
+    if (hold === "daily-allowance" && allowanceSpent) return hold;
     if (hold === "level" && device.level !== "needs-you-and-completions") return hold;
     if (hold === "quiet-hours" && isWithinQuietHours(device.quiet, now)) return hold;
   }
