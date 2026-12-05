@@ -7,6 +7,9 @@
 
 import type { Task } from "../../host/tasks.ts";
 import { answeredInChat } from "../../host/task-audience.ts";
+import { needsPerson, type StageWorld, taskStage } from "../../host/task-stage.ts";
+import { workWait } from "../../host/work-reading.ts";
+import { receiptOf } from "../../host/person-word.ts";
 import { tr } from "../../i18n/messages.ts";
 import { type BoardItem, boardOrder, isTaskRef } from "../board-order.ts";
 import { lastReport } from "../task-board-record.ts";
@@ -27,6 +30,8 @@ interface Reading {
   agentName(id: string): string | undefined;
   /** The v1 id of the conversation this work was asked in, when the caller may open it with `/conversations/{id}`. */
   conversationOf(task: Task): string | undefined;
+  stageWorld(task: Task): StageWorld | undefined;
+  isAgent(id: string): boolean;
 }
 
 function readingOf(call: Call): Reading {
@@ -47,7 +52,8 @@ function readingOf(call: Call): Reading {
     if (!mayRead || assigneeId === undefined || conversation === undefined || !names.has(assigneeId) || !sight.agent(assigneeId)) return undefined;
     return threadsOf(assigneeId).has(conversation) ? conversationIdOf(assigneeId, conversation) : undefined;
   };
-  return { sight, owed, mine, theirs, agentName: id => names.get(id), conversationOf };
+  const stageWorld = (task: Task) => call.deps.world.stageWorld?.(task);
+  return { sight, owed, mine, theirs, agentName: id => names.get(id), conversationOf, stageWorld, isAgent: id => names.has(id) };
 }
 
 /** The highest piece of work above this one the caller may read: the grouping a client shows. */
@@ -59,6 +65,21 @@ function visibleTop(task: Task, sight: Sight): Task {
     at = parent;
   }
   return at;
+}
+
+/**
+ * Where the work stands, by the page's own rules (INV-2709): its stage (`taskStage`), why it waits and
+ * what ends that (`workWait`), both from the world the page's task view reads, and how the newest wait
+ * on a person ended (`receiptOf`, the card's answered line). With no world to read, no stage and no wait.
+ */
+function standingOf(task: Task, reading: Reading) {
+  const world = reading.stageWorld(task), receipt = receiptOf(task, reading.isAgent);
+  const stage = world !== undefined ? taskStage(task, world) : undefined, wait = world !== undefined ? workWait(task, world) : undefined;
+  return {
+    ...(stage !== undefined ? { stage, needsPerson: needsPerson(stage) } : {}),
+    ...(wait !== undefined ? { waitReason: wait.kind, waitEndsWhen: wait.endsWhen } : {}),
+    ...(receipt !== undefined ? { settled: receipt.what, settledAt: apiTime(receipt.at) } : {}),
+  };
 }
 
 export function workOf(task: Task, reading: Reading) {
@@ -83,6 +104,7 @@ export function workOf(task: Task, reading: Reading) {
     deliverableIds: (task.deliverables ?? []).map(file => file.id),
     ...((task.deliverables ?? []).length > 0 ? { deliverables: deliverableRefs(task) } : {}),
     ...(task.due !== undefined ? { due: task.due } : {}),
+    ...standingOf(task, reading),
     createdAt: apiTime(task.createdAt),
     updatedAt: apiTime(task.updatedAt),
   };

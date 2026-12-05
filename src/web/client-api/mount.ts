@@ -12,6 +12,7 @@ import type { AgentRegistry } from "../../agents/registry.ts";
 import { attentionFor } from "../../host/attention.ts";
 import type { Principals } from "../../host/principals.ts";
 import type { Task } from "../../host/tasks.ts";
+import type { StageWorld } from "../../host/task-stage.ts";
 import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import { ACCESS_PREFIX, DeviceStore } from "../device-credentials.ts";
@@ -65,6 +66,8 @@ export function mountClientApi(server: {
   /** The page's two questions about a task in flight, as its attention asks them. */
   taskActive(task: Task): boolean;
   checkPending(task: Task): boolean;
+  /** What a task's stage reads beside its record: the one the page's task view and the side door read (server.ts). */
+  stageWorld?(task: Task): StageWorld;
   /** Told of every task made or changed: the board's own hooks (TaskStore.onCreate, onChange). */
   onTask(listener: (task: Task) => void): void;
   /** `tokens.jsonl` (token-ledger.ts): every device signed in, rotated and ended goes there with who. */
@@ -148,6 +151,15 @@ export function mountClientApi(server: {
       agentIds: new Set(registry.list().map(agent => agent.id)), personIds: new Set(principals.list().flatMap(entry => [entry.id, ...entry.identities])),
       active: server.taskActive, checkPending: server.checkPending,
     }),
+    // Unreadable, the stage is left out rather than guessed (INV-2709); the log says why.
+    stageWorld: task => {
+      try {
+        return server.stageWorld?.(task);
+      } catch (error) {
+        server.log(`work ${task.id}: its stage could not be read (${error instanceof Error ? error.message : String(error)})`);
+        return undefined;
+      }
+    },
     actor: id => {
       const agent = registry.tryGet(id);
       if (agent !== undefined) return { kind: "agent", name: agent.profile.name };

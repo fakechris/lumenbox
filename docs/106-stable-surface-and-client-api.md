@@ -353,6 +353,13 @@ Outside it the answer is `api-not-found`, the same as for nothing at all.
   show (`open` is "ready", `doing` "in progress", `review` "in review"). There is no "needs you"
   state: `waitsOnMe` (with `waitKind`) is the page's own mark — the attention it computes for the
   person (`attentionFor`) — and any live state may carry it.
+- **Where work stands** (INV-2709, 1.16): `stage` is the page's own (`taskStage`, docs/99 §4; nine
+  values) with `needsPerson`; `waitReason` and `waitEndsWhen` are why its work waits and what ends
+  that — the page's reason (`workWait`, eleven values) and one ending each from a closed list; `settled`
+  (with `settledAt`) is how the newest wait on a person ended, the page's answered line (`receiptOf`):
+  `closed` and `lapsed` are the end of asking, never `accepted`. All are read from the world the page's
+  task view reads (`stageWorldOf`); where it cannot be read, `stage` and the wait are absent, not guessed.
+  `state`, `waitsOnMe` and `waitKind` mean what they meant.
 - **Top-level work** is a task nothing made (no `origin.parentId`); `topLevelId` is the highest one
   the caller may read, and `?topLevelId=` lists it with what was made for it.
 - **Order**: `/work` most recently changed first (a keyset cursor, exact across pages; work that

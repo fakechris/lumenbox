@@ -3,9 +3,10 @@ import type { Task } from "./tasks.ts";
 import { taskStage, type StageWorld } from "./task-stage.ts";
 import type { CheckSnapshot } from "./result-check-policy.ts";
 import { evidenceDigest, type VerificationRecord } from "./review-dispatch.ts";
-import { MODEL_AUTH_REJECTED } from "../agents/work-attention.ts";
+import { MODEL_AUTH_REJECTED, type WorkWait } from "../agents/work-attention.ts";
 
-export type WorkSource = "user" | "collaboration" | "internal" | "unknown";
+export interface WorkWaitReading { kind: WaitReason; tools: string[]; endsWhen: (typeof WAIT_ENDS)[WaitReason] }
+export type WorkSource ="user" | "collaboration" | "internal" | "unknown";
 export interface WorkReference {
   title: string;
   id?: string;
@@ -19,7 +20,7 @@ export interface WorkReading {
   reason: string;
   source: WorkSource;
   evidenceVersion: string;
-  blocker?: { kind: string; tools: string[] };
+  blocker?: WorkWaitReading;
   boundary: "linked" | "historical" | "unverified";
   conversation?: { agentId: string; id: string };
   references: WorkReference[];
@@ -52,6 +53,43 @@ export function workReference(
     ? { id: task.id, title: task.title, availability: "available", relation }
     : { title: "", availability: "unavailable", relation };
 }
+/**
+ * Why work waits, as the page says it, and what ends each reason (docs/99 §4: `waiting` carries one
+ * reason from a closed list, and every reason names what ends it). The root's own wait (`WorkWait`),
+ * or how its last turn ended when that is what holds it. A reason with nothing to end it is a defect
+ * here, not a state; the page and `/api/v1` both read this table.
+ */
+export const WAIT_ENDS = {
+  queue: "turn-comes", // the agent finishes what is ahead of it
+  interrupted: "resumed", // it is picked up again
+  focus: "focus-returns", // the person's newer request is done
+  capability: "tool-available", // the tool or computer it lacks is there again
+  confirmation: "person-answers",
+  dependency: "result-arrives", // the related work's result comes back
+  plan: "next-slice",
+  execution: "next-slice",
+  empty_output: "person-asks-again",
+  failed: "person-decides",
+  [MODEL_AUTH_REJECTED]: "credentials-replaced",
+} as const satisfies Record<WorkWait | "empty_output" | "failed" | typeof MODEL_AUTH_REJECTED, string>;
+export type WaitReason = keyof typeof WAIT_ENDS;
+export const WAIT_REASONS = Object.keys(WAIT_ENDS) as WaitReason[];
+export const WAIT_ENDINGS = [...new Set(Object.values(WAIT_ENDS))];
+
+/** What a piece of work waits on now, read off its root, or undefined when its root does not wait. */
+export function workWait(task: Pick<Task, "workRoot">, stage: Pick<StageWorld, "questionPending">): WorkWaitReading | undefined {
+  const root = task.workRoot?.state;
+  if (root?.status !== "waiting") return undefined;
+  const ending =
+    root.reason === "failed" || root.reason === MODEL_AUTH_REJECTED
+      ? root.reason
+      : root.reason === "empty_output"
+        ? stage.questionPending ? "confirmation" : "empty_output"
+        : undefined;
+  const kind: WaitReason = ending ?? (root.reason === "aborted" ? "interrupted" : (root.wait ?? "execution"));
+  return { kind, tools: [...new Set((root.unavailable ?? []).map(row => row.tool))], endsWhen: WAIT_ENDS[kind] };
+}
+
 export function workReading(
   task: Task,
   world: { stage: StageWorld; checks: CheckSnapshot; references?: WorkReference[]; verdicts?: VerificationRecord[] },
@@ -106,20 +144,7 @@ export function workReading(
   const boundary = task.workRoot?.state.unresolved ? "unverified" : task.workRoot ? "linked" : "historical";
   const reason = phase === "waiting" && boundary !== "linked" ? "historicalWaiting" : phase;
   const references = world.references ?? [];
-  const root = task.workRoot?.state,
-    ending =
-      root?.reason === "failed" || root?.reason === MODEL_AUTH_REJECTED
-        ? root.reason
-        : root?.reason === "empty_output"
-          ? world.stage.questionPending ? "confirmation" : "empty_output"
-          : undefined,
-    blocker =
-      root?.status === "waiting"
-        ? {
-            kind: ending ?? (root.reason === "aborted" ? "interrupted" : (root.wait ?? "execution")),
-            tools: [...new Set((root.unavailable ?? []).map(row => row.tool))],
-          }
-        : undefined;
+  const blocker = workWait(task, world.stage);
   return {
     ...(blocker ? { blocker } : {}),
     id: task.id,

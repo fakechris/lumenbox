@@ -1,12 +1,12 @@
 {
-  "deviceId": "dev_8d2635b7bfdbffcd",
+  "deviceId": "dev_ba1574d514edf4d8",
   "pushOn": true,
   "registered": true,
   "level": "needs-you",
   "items": [
     {
       "at": "2026-11-28T10:00:00Z",
-      "seq": 10,
+      "seq": 9,
       "kind": "test",
       "outcome": "sent",
       "reason": "已交给推送网关。"

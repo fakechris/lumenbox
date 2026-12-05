@@ -26,7 +26,8 @@ import { personMessage } from "../agents/work-attention.ts";
 import type { InboundMessage } from "../agents/bus.ts";
 
 /** How a wait ended: the result accepted, sent back, the request answered, the work dropped, or ended by the host with nobody's word. */
-export type ReceiptKind = "accepted" | "returned" | "answered" | "dropped" | "closed" | "lapsed";
+export const RECEIPT_KINDS = ["accepted", "returned", "answered", "dropped", "closed", "lapsed"] as const;
+export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
 
 /** One settled wait: what was asked, how it ended, who ended it, when, what they said, and whether they said it in the conversation (INV-2384). */
 export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string; heard?: true }

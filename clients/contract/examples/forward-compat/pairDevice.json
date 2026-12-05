@@ -1,12 +1,12 @@
 {
   "status": "added-later",
   "tokens": {
-    "deviceId": "dev_b2318ee753316504",
+    "deviceId": "dev_d15f05727aef638e",
     "tokenType": "added-later",
-    "accessToken": "lbxd_34d9641d2b83f7fd472efaea0641ecb10b0f2e72a4e8ffc8d4c97ce88fa3bba9",
+    "accessToken": "lbxd_6f68012da051ff686a7adcd7f2fcfc4728e7dea12d1a18f370c394c615066e8b",
     "expiresInSeconds": 900,
     "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
-    "refreshToken": "lbxr_75f35c99715148a5387b91abd704e36104ea54c307452851cf6238ab30acd2d4",
+    "refreshToken": "lbxr_1374793068f3645c26cbbf50b5ea00af7f40266000c83971725713a7e9d4ece1",
     "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
     "scopes": [
       "added-later",
@@ -28,7 +28,7 @@
     "name": "Dee",
     "role": "added-later",
     "credential": {
-      "id": "dev_b2318ee753316504",
+      "id": "dev_d15f05727aef638e",
       "kind": "added-later",
       "label": "Dee's tablet",
       "scopes": [

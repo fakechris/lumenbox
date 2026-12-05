@@ -13,17 +13,9 @@
 import {workRootSummary} from "./work-root-store.ts";
 import type { Task } from "./tasks.ts";
 
-export type TaskStage =
-  | "person/delivery"
-  | "person/answer"
-  | "person/review"
-  /** In review with an agent named as reviewer (INV-1647): the K-reviewer record settles it, no person is asked. */
-  | "review"
-  | "person/blocked"
-  | "working/queued"
-  | "working"
-  | "idle"
-  | "ended";
+/** Every stage the table below gives. `review`: an agent is named as reviewer (INV-1647), the K-reviewer record settles it, no person is asked. */
+export const TASK_STAGES = ["person/delivery", "person/answer", "person/review", "review", "person/blocked", "working/queued", "working", "idle", "ended"] as const;
+export type TaskStage = (typeof TASK_STAGES)[number];
 
 /** What the stage table reads beside the task's own record. */
 export interface StageWorld {
