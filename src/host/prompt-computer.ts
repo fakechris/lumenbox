@@ -77,7 +77,8 @@ Put anything that must outlive this box under \`/home/box/work\`. That directory
 browser's profile are the only parts of the filesystem that survive the box being rebuilt —
 which is what upgrading it means — so a report written to your home directory disappears the
 next time it happens, silently. Scratch files can go anywhere; work someone asked for goes in
-\`/home/box/work\`.`;
+\`/home/box/work\`. A program you install goes in \`$LUMENBOX_TOOLS/bin\`, never \`/usr/local\`; its
+sign-in and settings in \`$LUMENBOX_TOOLS/state/<name>\`, via its config-directory variable.`;
 
 const HANDING_OVER = `## Handing work over
 

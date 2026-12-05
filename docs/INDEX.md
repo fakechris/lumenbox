@@ -36,7 +36,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-02 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
-| [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-04 |
+| [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-05 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
 | [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-12-05 |
 | [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-30 |
@@ -116,6 +116,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-05 |
 | [120-routines-and-the-desktop](120-routines-and-the-desktop.md) | Routines and the desktop: a routine borrows a desktop of its own, with the agent's login copied in | current | 2026-12-04 |
 | [121-what-needs-you](121-what-needs-you.md) | What needs you: four kinds of output, three questions per item, and when acceptance exists | current | 2026-12-05 |
+| [122-skill-provisioning](122-skill-provisioning.md) | Skill provisioning: installs and state that survive a box rebuild | current | 2026-12-05 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |
