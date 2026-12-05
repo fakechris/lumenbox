@@ -1440,14 +1440,14 @@ test("a result waiting for the person says where it came from and what was repor
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
   };
   const resultCard = pageFunction("resultCard", { ...resultGlobals, resultActs: pageFunction("resultActs", resultGlobals) });
-  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["files", "remarked"] };
+  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["blocks", "undecided"], blocks: ["t7", "t8"] };
   const card = resultCard(row) as Fake;
   const chips = (from: Fake) => seen(from).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
   // Folded above the box you type in (INV-2422), the card is what to decide and its buttons; the rest is one "Show more" away.
   assert.deepEqual(card.kids.map(kid => kid.cls), ["card-head", "more", "acts"], "the title, what it folds, the buttons: no paragraph under them");
   const work = seen(card).find(kid => kid.text === "October report · ui.next.origin.feishu · 3d")!;
   assert.equal(work.cls, "elsewhere", "which work, and where the request came from, in one line that opens it");
-  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.files6", "ui.next.because.remarked"], "why it waits for the person (INV-1904)");
+  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.blocks2", "ui.next.because.undecided"], "why it waits for the person (INV-1904), never that files were handed over (docs/121 §5)");
   assert.ok(seen(card).some(kid => kid.cls === "report" && kid.text.includes("cannot be accepted")), "what was reported is on the card");
   assert.equal(chips(card).filter(kid => kid.cls === "chip-file").length, 4, "the files are names in one row, not a box each");
   assert.ok(chips(card).some(kid => kid.text === "ui.next.chat.moreFiles2"), "the rest are counted, not listed");

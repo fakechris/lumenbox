@@ -5145,7 +5145,8 @@ test("a result check cannot buy more model calls or create recursive tasks after
     assert.equal(calls, 2, "the third physical provider attempt is refused before the fake wire");
     assert.equal(checks.snapshot(tasks.get(checkedTask)!).calls, 2);
     assert.equal(tasks.list().length, 1, "forged live probe creation never becomes a task");
-    assert.equal(tasks.get(checkedTask)!.status, "review", "exhaustion is never business acceptance");
+    const ended = tasks.get(checkedTask)!; // nobody set it up to be accepted, so an undecided check is worth a look, not a sign-off (docs/121 §5)
+    assert.deepEqual([ended.status, ended.history.at(-1)!.closed], ["done", "delivery"], "exhaustion is never business acceptance");
   } finally { episode.cleanup(); }
 });
 
@@ -5314,7 +5315,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
     team: [{ name: "Ada" }], tasks, says: [],
     script: () => JSON.parse(JSON.stringify(steps[step++] ?? { say: "Done." }).replaceAll('"TASK"', JSON.stringify(target))),
     drive: async ({ bus, frontId }) => {
-      target = tasks.create({ title: "Write the Q3 summary", requester: "person", assigneeId: frontId, conversation: "main" })!.id;
+      target = tasks.create({ title: "Write the Q3 summary", requester: "person", assigneeId: frontId, conversation: "main", signOff: true })!.id; // asked to see it first: it waits for the person's word (docs/121 §5)
       tasks.update(target, { status: "doing" }, frontId);
       bus.sendFromUser(frontId, "Write the Q3 summary as a file."); await bus.wake(frontId); await bus.idle();
       assert.equal(tasks.get(target)!.status, "review", "the first delivery was submitted");

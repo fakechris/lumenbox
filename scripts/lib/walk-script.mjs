@@ -17,7 +17,7 @@ export const WORDS = {
     asideConsent: "OpsOne 是做什么的？", asideResult: "发布说明有多长？",
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
-    deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
+    answered: "我在等哪些事？把清单写进一个文件", deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
@@ -34,7 +34,7 @@ export const WORDS = {
     asideConsent: "What would OpsOne do?", asideResult: "How long are the notes?",
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
-    deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
+    answered: "What is waiting for me? Put the list in a file", deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
@@ -52,7 +52,7 @@ export const SAYS = {
     aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
     tellWait: "告诉我名字和模板的位置，我就开始建。", tellDone: "收到：按 templates/ops.md 建 Lumen。",
-    consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
+    answeredDone: "清单在 waiting.md 里：合同盖章和十月发票。", consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
     workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
@@ -67,7 +67,7 @@ export const SAYS = {
     parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
     tellNote: "Please tell me: what to call the new agent, and where the template is\nWhat happened: There is no template in the workspace.\nWhy you: The name and the template are yours.",
     tellWait: "Tell me the name and where the template is, and I'll start.", tellDone: "Got it: building Lumen from templates/ops.md.",
-    consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
+    answeredDone: "The list is in waiting.md: the contract stamp and the October invoice.", consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
     delivered: "The release notes are with you.", queuedDone: "June checked too: the numbers match.",
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
@@ -173,6 +173,13 @@ export function reply(lang, said, turn) {
   if (has(w.aside)) return [text(s.aside)];
   if (has(w.asideConsent)) return [text(s.asideConsent)];
   if (has(w.asideResult)) return [text(s.asideResult)];
+  // A question answered in a file and submitted, as the tool teaches: nobody set it up to be accepted, so it asks nothing (docs/121 §5).
+  if (has(w.answered)) {
+    const path = "/home/box/work/waiting.md";
+    return plan([["write", () => call("write_file", { path, content: "- contract stamp\n- October invoice\n" }, "write")],
+      ["hand", () => call("DeliverFile", { path, note: s.answeredDone }, "hand")],
+      ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.answered), note: s.answeredDone, evidence: ["waiting.md: the list"] }, "submit")]], s.answeredDone);
+  }
   // Asked again where it is stuck: the agent parks the same work on the person again, a new request (INV-2491).
   if (has(w.parkAgain)) return plan([update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
   if (has(w.park)) return plan([onTask(w.park), update(w.park, { status: "blocked", note: s.parkNote })], s.parkWait);
