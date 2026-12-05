@@ -10,7 +10,7 @@ import type { PushTicket } from "../../push-gateway/gateway-server.ts";
 
 /** What became of one wake for one device. */
 export const PUSH_OUTCOMES = [
-  "sent", "level", "quiet-hours", "not-registered", "push-off", "device-not-registered", "gateway-refused", "gateway-unreachable",
+  "sent", "level", "quiet-hours", "daily-allowance", "not-registered", "push-off", "device-not-registered", "gateway-refused", "gateway-unreachable",
 ] as const;
 export type PushOutcome = (typeof PUSH_OUTCOMES)[number];
 /** The gateway's codes for a wake it took and could not deliver, other than `DeviceNotRegistered` (gateway-server.ts `PushTicketErrorCode`). */

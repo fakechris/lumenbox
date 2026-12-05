@@ -4,6 +4,7 @@
  * that names the server's objects.
  */
 
+import type { LedgerAccess } from "./ledgers.ts";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
@@ -94,6 +95,9 @@ export function mountClientApi(server: {
   appRedirects?: string | undefined;
   /** `AGENTBOX_PUSH_GATEWAY_URL` as given (config.ts): where phones are woken from; unset, LumenBox's own gateway (docs/110 §5). */
   pushGatewayUrl?: string | undefined;
+  /** The event ledger and routines' runs as the page reads them (ledgers.ts), and the allowance an ordinary wake keeps to (push.ts). */
+  ledgers?: LedgerAccess;
+  allowanceSpent?(agentId: string): boolean;
 }) {
   const { registry, principals } = server;
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
@@ -288,6 +292,7 @@ export function mountClientApi(server: {
       of: id => devices.pushTargets(holds).find(target => target.credential.id === id)?.push,
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
+    ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.

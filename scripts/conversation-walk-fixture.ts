@@ -69,6 +69,34 @@ if (existsSync(join(root, "src/i18n/ui-next-system-work.ts"))) {
   if (made) hostWork = { id: made.id, title: made.title, conversation };
 }
 
+// The event ledger (INV-2695): a question in a chat taken to the background whose result is still owed, and one whose result
+// was delivered, written by the intake's own rules before the server reads them. The walk finds both under System → Events.
+let events: { owed: string; delivered: string; words: string } | undefined;
+if (existsSync(join(root, "src/host/event-ledger.ts"))) {
+  const { EventIntake } = await from("src/host/event-intake.ts");
+  const { forkTag } = await from("src/host/pending-work.ts");
+  const forks = [{ id: "pw-walk-1", agentId: ada.id, parent: "feishu-oc_walk", child: "fork/pw-walk-1", status: "running" }, { id: "pw-walk-2", agentId: ada.id, parent: "feishu-oc_walk", child: "fork/pw-walk-2", status: "running" }];
+  const said = new Map<string, unknown[]>();
+  const intake = new EventIntake({
+    path: join(agentboxHome(), "events.jsonl"), bus: { supersede: () => [], isActive: () => false, personTurnsOf: () => [] }, forks: () => forks, settleIn: async () => {},
+    readTranscript: (_agent: string, conversation: string) => said.get(conversation) ?? [], replyFor: () => (lang === "zh" ? "本周新增 12 个订阅。" : "12 new subscribers this week."),
+    parked: () => false, toChat: async () => ({ delivered: true }), toPeople: async () => ({ delivered: true }), localeOf: () => lang, nameOf: () => "Ada",
+  });
+  const asked = (subject: string, fork: (typeof forks)[number]) => intake.answer({ agentId: ada.id, conversation: "feishu-oc_walk", replyTo: "feishu:oc_walk", subject }, async () => {
+    intake.forkEvent({ event: "fork.spawned", id: fork.id }, fork);
+    return lang === "zh" ? "好的，我在后台做。" : "On it.";
+  });
+  const words = lang === "zh" ? "这个月新增了多少订阅？" : "How many people subscribed this month?";
+  await asked(lang === "zh" ? "这周新增了多少订阅？" : "How many people subscribed this week?", forks[1]!);
+  forks[1]!.status = "done";
+  said.set("feishu-oc_walk", [{ role: "user", text: `${forkTag("pw-walk-2")} A fork you started has finished`, causedBy: ["walk-wake"] }]);
+  intake.forkEvent({ event: "fork.merged", id: "pw-walk-2" }, forks[1]!);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await asked(words, forks[0]!);
+  const [delivered, owed] = intake.list().map((event: { id: string }) => event.id);
+  events = { owed, delivered, words };
+}
+
 type Block = Record<string, unknown>;
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map(b => (b as Block).type === "text" ? String((b as Block).text) : "").join("") : "";
@@ -233,5 +261,5 @@ const stop = await startWebServer({
 personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork, events }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

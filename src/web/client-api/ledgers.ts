@@ -1,0 +1,126 @@
+/**
+ * The event ledger and routines' run history in `/api/v1` (INV-2712, INV-2711, INV-2695).
+ *
+ * Neither is read a second way here. An event is `eventView` (host/event-ledger.ts) — the projection the page's Events
+ * view and `agentbox events` print — turned into the `LedgerEvent` resource field by field; a routine's runs are
+ * `routineRunsFor` (web/routine-runs-routes.ts), the function the page's `GET /api/schedules/runs` answers with, its
+ * stall the same fold of skipped windows the exception list keeps (routine-stall.ts, INV-2646).
+ *
+ * Who may read what: an event or a run is its agent's, and is read by whoever may read that agent (`sightOf`); a routine
+ * lives in a box, and one in a box the person may not enter, or run by an agent they may not read, answers 404 as one
+ * that does not exist. An event's words are what somebody outside sent: data, given only to a caller who may read
+ * conversation text, with held values scrubbed — never something a client should act on.
+ */
+
+import { conversationIdFor } from "../../agents/registry.ts";
+import type { EventRecord, EventSource } from "../../host/event-intake.ts";
+import { type EventView, eventOfEntry, eventsFor, eventView } from "../../host/event-ledger.ts";
+import type { Scheduler } from "../../host/schedule.ts";
+import { conversationIdOf } from "./conversations.ts";
+import type { Call } from "./frame.ts";
+import { refuse } from "./frame.ts";
+import { apiTime } from "./times.ts";
+import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
+import { type ReadRun, type ReadStall, routineRunsFor, runLookup } from "../routine-runs-read.ts";
+
+/** What the ledger operations read (mount.ts wires it to the orchestrator's own). */
+export interface LedgerAccess {
+  /** The intake's ledger now, oldest first (event-intake.ts `list`). */
+  events(): readonly EventRecord[];
+  /** Held values scrubbed from words on their way out (INV-1360). */
+  redact(text: string): string;
+  scheduler: Scheduler;
+  registry: Parameters<typeof runLookup>[0] & { box: { id: string } };
+  /** The exception list's entry an item under "Needs you" names (exceptions.ts). */
+  entry(id: string): { agent?: string; subject: string; urgent?: true } | undefined;
+}
+
+const ledgersOf = (call: Call): LedgerAccess => call.deps.ledgers ?? refuse("api-not-found");
+
+/** One event as v1 says it: built from the page's own projection, never the record. */
+export function eventResource(call: Call, view: EventView) {
+  const sight = sightOf(call), agent = call.deps.world.agents().find(fact => fact.id === view.agentId);
+  const conversation = sight.text ? { conversationId: conversationIdOf(view.agentId, view.conversation) } : {};
+  return {
+    id: view.id, at: apiTime(view.at), agentId: view.agentId, ...(agent !== undefined ? { agentName: agent.name } : {}),
+    source: { kind: view.source.kind, name: view.source.name }, urgency: view.urgency, ...(sight.text ? { words: view.words } : {}),
+    replyTo: view.replyTo.kind === "chat" ? { kind: "chat", chat: view.replyTo.chat } : { kind: "people" },
+    disposition: view.disposition, open: view.open, ...conversation, ...(view.routine !== undefined ? { routineId: view.routine.slug, routineName: view.routine.name } : {}),
+    steps: view.steps.map(step => ({
+      how: step.how, at: apiTime(step.at), ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.cause !== undefined ? { cause: step.cause } : {}),
+      ...(step.since !== undefined && !Number.isNaN(Date.parse(step.since)) ? { since: apiTime(step.since) } : {}), ...(step.by !== undefined ? { by: step.by } : {}),
+    })),
+    background: view.background.map(work => ({ forkId: work.fork, state: work.state })),
+  };
+}
+
+export function listEventLedger(call: Call) {
+  const ledgers = ledgersOf(call), sight = sightOf(call);
+  const agentId = typeof call.params.agentId === "string" ? call.params.agentId : undefined;
+  const source = typeof call.params.source === "string" ? call.params.source : undefined;
+  const open = typeof call.params.open === "boolean" ? call.params.open : undefined;
+  const filters = `event-ledger:${agentId ?? ""}:${source ?? ""}:${open ?? ""}`;
+  const after = decodeCursor(call.params.cursor, filters, (value: unknown): value is string => typeof value === "string");
+  const filter = { ...(agentId !== undefined ? { agentId } : {}), ...(source !== undefined ? { source: source as EventSource } : {}), ...(open !== undefined ? { open } : {}) };
+  const events = ledgers.events();
+  // The event a cursor stopped at fell off the feed: say so, rather than start again under the client's feet.
+  if (after !== undefined && !events.some(record => record.id === after)) return refuse("api-cursor-invalid");
+  const page = eventsFor(events, { sees: sight.agent, redact: text => ledgers.redact(text) }, { ...filter, limit: limitOf(call), ...(after !== undefined ? { after } : {}) });
+  return { items: page.items.map(view => eventResource(call, view)), ...(page.more ? { nextCursor: encodeCursor(page.items.at(-1)!.id, filters) } : {}) };
+}
+
+export function getLedgerEvent(call: Call) {
+  const ledgers = ledgersOf(call), id = String(call.params.id);
+  const record = ledgers.events().find(row => row.id === id);
+  if (record === undefined || !sightOf(call).agent(record.agentId)) return refuse("api-not-found");
+  return eventResource(call, eventView(record, text => ledgers.redact(text)));
+}
+
+/** The event an item under "Needs you" stands for (an urgent event, an urgent routine's stall), when the caller may read it. */
+export function inboxEventOf(call: Call, entryId: string) {
+  const ledgers = call.deps.ledgers, entry = ledgers?.entry(entryId);
+  if (ledgers === undefined || entry === undefined || entry.urgent !== true) return undefined;
+  const record = eventOfEntry(ledgers.events(), entry);
+  return record === undefined || !sightOf(call).agent(record.agentId) ? undefined : eventResource(call, eventView(record, text => ledgers.redact(text)));
+}
+
+// --- routines' runs ------------------------------------------------------------------------------
+
+const NO_TURN: ReadonlySet<string> = new Set(["skipped", "unchanged", "ended", "observed"]);
+
+function runResource(call: Call, run: ReadRun) {
+  const sight = sightOf(call);
+  const ended = run.ms !== undefined && run.outcome !== "running" ? { endedAt: apiTime(new Date(Date.parse(run.at) + run.ms).toISOString()) } : {};
+  // A window that started no model turn ran in no conversation.
+  const turned = !NO_TURN.has(run.outcome);
+  const where = turned && run.agentId !== undefined && run.conversation !== undefined && sight.text ? { conversationId: conversationIdOf(run.agentId, run.conversation) } : {};
+  return {
+    startedAt: apiTime(run.at), ...ended, outcome: run.outcome, ...(run.reason !== undefined ? { reason: run.reason } : {}), ...(run.code !== undefined ? { code: run.code } : {}),
+    ...(run.agentId !== undefined ? { agentId: run.agentId, agentName: run.agentName } : {}), ...where,
+    ...(run.said !== undefined && sight.text ? { output: run.said } : {}), ...(run.manual === true ? { manual: true } : {}), ...(run.retry !== undefined ? { retry: run.retry } : {}),
+    ...(run.check !== undefined ? { check: run.check } : {}), ...(run.checkSaid !== undefined ? { checkSaid: run.checkSaid } : {}), ...(run.tokens !== undefined ? { tokens: run.tokens } : {}),
+  };
+}
+
+const stallResource = (stall: ReadStall) => ({
+  count: stall.count, since: apiTime(stall.since), latestAt: apiTime(stall.at), code: stall.code, reason: stall.reason, wayOut: stall.wayOut, held: stall.held === true,
+  ...(stall.card !== undefined ? { card: { id: stall.card.id, ...(stall.card.title !== undefined ? { title: stall.card.title } : {}) } } : {}), ...(stall.by !== undefined ? { by: stall.by } : {}),
+});
+
+export async function listRoutineRuns(call: Call) {
+  const ledgers = ledgersOf(call), slug = String(call.params.id), sight = sightOf(call);
+  const look = { ...runLookup(ledgers.registry), mayReadAgent: sight.agent, conversationOf: conversationIdFor };
+  // A routine is its box's and its agent's: one the person may not reach is no routine at all to them, as one that is not there.
+  const known = (await ledgers.scheduler.status({ includeListeners: true })).find(entry => entry.slug === slug);
+  const reach = call.deps.world.reachOf(call.caller!.person);
+  const agent = known?.agent !== undefined ? look.agentOf(known.agent) : undefined;
+  if (known !== undefined && (!reach.box(known.boxId ?? ledgers.registry.box.id) || (agent !== undefined && !sight.agent(agent.id)))) return refuse("api-not-found");
+  const read = await routineRunsFor(ledgers.scheduler, slug, limitOf(call, 20), look);
+  // One removed since is known by its history: what of it the caller may read.
+  if (known === undefined && read.runs.length === 0) return refuse("api-not-found");
+  return {
+    routineId: slug, ...(known !== undefined ? { routineName: known.name } : {}), items: read.runs.map(run => runResource(call, run)),
+    ...(read.stall !== null ? { stall: stallResource(read.stall) } : {}), ...(read.hold !== null ? { hold: { at: apiTime(read.hold.at), by: read.hold.by, code: read.hold.code, reason: read.hold.reason } } : {}),
+    failures: read.failures, doneMeans: read.doneMeans,
+  };
+}

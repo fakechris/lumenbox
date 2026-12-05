@@ -472,13 +472,12 @@ export class TaskStore {
     // Attributed to whoever the work belongs to, so the gate sees the same thing it sees
     // when that agent marks its own task done — because that is what is happening.
     const by = task.assigneeId ?? "channel";
-    // The one-shot chat ask closes when its turn ends (docs/16); a task that carries a date,
-    // an outside dependency or acceptance criteria does not. Those were written down because
-    // somebody will check them, and "stopped" is not "checked" (INV-817): it waits in review
-    // for the requester, the named reviewer, or the audit.
+    // The one-shot chat ask ends with its turn as a submitted one does: on delivery, never
+    // accepted (docs/121 §5). A date, an outside dependency or criteria were written down to be
+    // checked, and "stopped" is not "checked" (INV-817): it goes to review.
     const held = heldForReview(task);
     if (held !== undefined || task.reviewerId !== undefined) return this.deliveryCommand(id, "submit", by, { note: `turn ended; result submitted; stopped, not verified${held ? `: ${held}` : ""}` }, undefined, now);
-    return this.update(id, { status: "done" }, by, undefined, now);
+    return this.update(id, { status: "done", closed: "delivery" }, by, undefined, now);
   }
 
   mayDeliver(task: Task, by: string, action: DeliveryAction): boolean { return !(action === "accept" && task.reviewerId !== undefined && task.reviewerId !== by && by === task.assigneeId) && ([task.requester, task.assigneeId, task.reviewerId].includes(by) || HARNESS_ACTORS.has(by)); }

@@ -1,6 +1,6 @@
 /**
  * A task that ends in a file, on the real stack (INV-1663): the scripted agent takes the task,
- * writes the report, marks it with DeliverFile and submits for review. The task's card lists the
+ * writes the report, marks it with DeliverFile and submits it, which ends it on delivery. The task's card lists the
  * file, and the download route serves the bytes it was delivered with — after the box has moved on.
  */
 
@@ -43,8 +43,9 @@ test("an agent delivers the file its task was for; the card lists it and the dow
   try {
     assert.deepEqual(episode.score.refusals, []);
     assert.ok(episode.score.trail.includes("Ada:DeliverFile"), episode.score.trail.join(" "));
+    await new Promise(resolve => setImmediate(resolve)); // the settle rule has had its look (INV-1904)
     const task = tasks.get("t1")!;
-    assert.equal(task.status, "review");
+    assert.deepEqual([task.status, task.history.at(-1)!.closed], ["done", "delivery"], "a file handed over is worth a look, not a sign-off (docs/121 §5)");
     assert.equal(task.deliverables?.length, 1);
     assert.equal(task.deliverables![0]!.name, "q3-summary.md");
 

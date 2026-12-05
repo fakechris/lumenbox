@@ -1,0 +1,47 @@
+{
+  "routineId": "digest",
+  "items": [
+    {
+      "startedAt": "2026-11-28T09:30:00Z",
+      "endedAt": "2026-11-28T09:30:00Z",
+      "outcome": "added-later",
+      "reason": "the mailing list API answered 500",
+      "code": "turn_failed",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentName": "Writer",
+      "conversationId": "c_rpik0_U6U2I8VLL79nDytCNSCKPUjzOCEuiuWVYMLJNFihwwxRq-DdgPaA-GjgLGHqEt",
+      "manual": true,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "startedAt": "2026-11-28T09:00:00Z",
+      "outcome": "added-later",
+      "reason": "its check found nothing new: no new sign-ups",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentName": "Writer",
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "startedAt": "2026-11-28T08:00:00Z",
+      "endedAt": "2026-11-28T08:01:00Z",
+      "outcome": "added-later",
+      "agentId": "00000000-0000-4000-8000-00000000002f",
+      "agentName": "Writer",
+      "conversationId": "c_rpik0_U6U2I8VLL79nDytCNSCKPUjzOCEuiuWVYMLJNFihwwxRq-DdgPaA-GjgLGHqEt",
+      "output": "12 new subscribers this week.",
+      "tokens": 900,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "failures": 1,
+  "doneMeans": "Done means the run ended, not that its work was accepted.",
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

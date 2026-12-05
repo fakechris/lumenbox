@@ -63,15 +63,18 @@ push path asks for every wake, a test wake included:
 | Class | What it is | Held back by | In the phone's quiet hours |
 | --- | --- | --- | --- |
 | `completion` | work the person asked for reached `done` or `dropped` | the device's `level` being `needs-you`; its quiet hours | not sent |
-| `needs-you` | something now waits on the person (an `/inbox` item), and a test wake | nothing | sent, shown without sound (`Notification.silent`) |
+| `needs-you` | something now waits on the person (an `/inbox` item), and a test wake | its agent's spent daily allowance (§2) | sent, shown without sound (`Notification.silent`) |
 | `urgent` | an event raised as urgent (§2, [docs/118](118-event-intake.md)) | nothing, ever | sent, and not silenced |
 
 Quiet hours decide how loud, not whether: what needs the person reaches the phone at night and is
 shown silently, so an approval asked at 02:00 is on the lock screen at 07:00. **After quiet hours
 end, nothing a completion was held for is sent again** (`quietCatchUp: none`): the work is on
 `/work` and `/changes` as ever, and the phone's diagnostics (`GET /devices/self/push/diagnostics`,
-INV-2706) say each one was held and why. A daily cap on phone wakes, when one is built, joins the
-table for `completion` and `needs-you` and never for `urgent`.
+INV-2706) say each one was held and why. **The daily allowance holds `needs-you`** (INV-2712): once
+an item's agent has spent its day's allowance of unprompted messages (§2, `push-budget.ts`), what it
+puts before the person waits in the inbox without waking a phone (outcome `daily-allowance`). A
+completion is owed to the person who asked and counted on no allowance; `urgent` is never held. An
+`/inbox` item that is urgent (`InboxItem.urgent`) wakes as `urgent`.
 
 ## 3. Whether anybody is there
 

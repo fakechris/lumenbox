@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: user-work
-     updated: 2026-11-30
+     updated: 2026-12-05
 -->
 # 99. A person's work: requests, work, and what happens inside it
 
@@ -110,28 +110,34 @@ the contract and `taskStage` is its one implementation:
 A model ending its turn, a command exiting 0, and a process being killed are observations. None of
 them is `accepted`.
 
-### 4.1 When acceptance is asked for (INV-1904)
+### 4.1 When acceptance is asked for (INV-1904, INV-2737)
 
 On 2026-11-17 the inbox asked for an Accept on an answer given in a Feishu chat 27 days earlier.
 Nothing waited on it, nothing had been handed over, and the answer had been read the day it was
 given. Every request a person made ended in `submitted`, so every finished request became a button.
-A person's word is asked for only where it changes something
-(`src/host/review-settle.ts`, `signOffReasons`):
+On 2026-12-05 an answered question still did, because the agent wrote the answer to a file and
+called `submit` (docs/121 §1, §8b). Acceptance is asked for only where the work was **set up to be
+accepted** (docs/121 §5; `src/host/review-settle.ts`, `signOffReasons`):
 
 | Reason | Why the word matters | Shown |
 |---|---|---|
 | `blocks` | Live work waits on this result and would start on something nobody looked at | 确认后，等着它的 n 件事会开始 |
-| `files` | Files were handed over; a file is looked at before it is used | 交给你 n 个文件，用之前先看一眼 |
-| `asked` | The person asked to see it first (`Task.signOff`, set from the conversation), or a person is named to review it | 你要求做完先给你过目 |
-| `undecided` | A check could not settle it and said a person decides (`TaskChange.decide`) | 检查没能下结论，需要你来判断 |
-| `remarked` | Somebody wrote about the result after it was delivered | 交付之后有人对结果提了意见 |
+| `asked` | The person asked to see it first (`Task.signOff`, set from the conversation), wrote acceptance criteria (`contract.acceptance`), or a person is named to review it | 你要求做完先给你过目 |
+| `undecided` | On work set up to be accepted, a check could not settle it and said a person decides (`TaskChange.decide`); on other work the check's words are worth a look | 检查没能下结论，需要你来判断 |
 
-Otherwise a person's request ends when its result is delivered — after any check of it, and after a
-named agent reviewer's verdict. A request nobody answered for seven days
-(`AGENTBOX_REVIEW_LAPSE_DAYS`) ends too, unless live work waits on it. Neither is `accepted`: the
-change carries `closed: "delivery"` or `closed: "lapsed"` and says no person accepted it, so a count
-of accepted work (docs/75) never includes it. A person who says the result is wrong reopens it
-(the agent moves it back to `doing`).
+Otherwise a person's request ends when its result is delivered — whether the agent called `submit`
+or only ended its turn, after any check of it, and after a named agent reviewer's verdict. A file
+handed over is not a reason: it is listed and opened, worth a look. A remark after delivery is not a
+reason either: a person's word is a message to the agent, which reopens the work. A request nobody
+answered for seven days (`AGENTBOX_REVIEW_LAPSE_DAYS`) ends too, unless live work waits on it.
+Neither is `accepted`: the change carries `closed: "delivery"` or `closed: "lapsed"` and says no
+person accepted it, so a count of accepted work (docs/75) never includes it. A person who says the
+result is wrong reopens it (the agent moves it back to `doing`).
+
+Work **handed back unfinished** (`handoff`: out of budget, stuck) is not a result and is never
+accepted: it waits on the person as a request (等你回答), in the agent's words of where it stopped
+and why, with three answers — continue, change the plan, stop (`handedBack`,
+`src/host/task-delivery.ts`). The side door still reads it `incomplete` with its reason.
 
 This is the one exception to "silence is never consent to close work" (docs/51 §0, INV-532): the
 ending is recorded as the end of asking, never as agreement. Goals and pursuits keep the rule

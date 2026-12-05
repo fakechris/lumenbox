@@ -18,8 +18,7 @@
  * It changes no permission. Every family can be put off to one of a few ready times. Each button says in its
  * title what follows; there is no paragraph under them explaining the buttons: a button that needs one is misnamed.
  *
- * What was handed over is one row of names: a picture, a recording or a text opens where the card
- * stands, and anything else is downloaded.
+ * What was handed over is one row of names, one per file: each opens where the card stands (next-delivered-ui.ts).
  */
 import { ASK_SENTENCES, askProse } from "../host/person-ask.ts";
 
@@ -59,31 +58,11 @@ function askBrief(box, ask) {
   }
 }
 
-var PREVIEW_KIND = { png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", mp4: "video", webm: "video", md: "text", txt: "text", csv: "text", json: "text", log: "text" };
-
-/** A file that was handed over, as its name: a picture, a recording or a text opens under the row; anything else is a download. */
+/** A file that was handed over, as its name: pressed, its kept copy opens under the row (next-delivered-ui.ts), whatever its kind. */
 function fileRow(taskId, file, under) {
-  var address = "/api/tasks/deliverable?task=" + encodeURIComponent(taskId) + "&id=" + encodeURIComponent(file.id);
-  var kind = PREVIEW_KIND[String(file.name || "").split(".").pop().toLowerCase()], key = taskId + "/" + file.id;
-  if (!kind) { var link = el("a", "chip-file", file.name); link.href = address; return link; }
   var row = el("button", "chip-file", file.name);
-  row.setAttribute("aria-expanded", String(!!need.previews[key]));
-  row.addEventListener("click", function () {
-    var shown = need.previews[key];
-    if (shown) { shown.remove(); delete need.previews[key]; row.setAttribute("aria-expanded", "false"); return; }
-    var box = need.previews[key] = el("div", "preview"), save = el("a", "", t("ui.next.need.download"));
-    save.href = address;
-    if (kind === "text") {
-      fetch(address + "&inline=1").then(function (got) { return got.text(); }).then(function (text) {
-        box.insertBefore(/\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), save);
-      }, failed);
-    } else {
-      var media = document.createElement(kind === "image" ? "img" : "video");
-      media.src = address + "&inline=1"; media.alt = file.name; if (kind === "video") media.controls = true;
-      box.appendChild(media);
-    }
-    box.appendChild(save); under.appendChild(box); row.setAttribute("aria-expanded", "true");
-  });
+  row.setAttribute("aria-expanded", String(!!need.previews[taskId + "/" + file.id]));
+  row.addEventListener("click", function () { toggleDelivered(row, under, taskId, file); });
   return row;
 }
 
@@ -92,7 +71,8 @@ function fileRow(taskId, file, under) {
  * the result. The evidence named and the files past the first few are in the work's panel.
  */
 function embedInto(card, row) {
-  var files = row.deliverables || [], checked = row.reading && row.reading.checks && row.reading.checks.result;
+  // One chip per file, its newest delivery: the versions are in the work's panel (INV-2740).
+  var files = deliveredFiles(row.deliverables || [], [], DELIVERED_WORK).files.map(function (file) { return file.newest; }), checked = row.reading && row.reading.checks && row.reading.checks.result;
   var told = checked && checked !== "notChecked";
   if (files.length === 0 && !told) return;
   var under = el("div", "embeds"), strip = el("div", "chips");

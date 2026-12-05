@@ -18,6 +18,7 @@ import type { SendMessage, SendResult } from "../send-message.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import type { AgentFact, Call } from "./frame.ts";
 import { refuse } from "./frame.ts";
+import { routineOfConversation } from "../../host/routine-session.ts";
 import { apiTime } from "./times.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
@@ -92,6 +93,10 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
   const add = (index: number, sub: number, fields: Record<string, unknown>) => {
     built.push({ at: [index, sub], message: { id: messageIdOf(conversationId, epoch, [index, sub]), conversationId, ...fields } });
   };
+  // In a routine's own conversation (INV-2711), its brief and what the agent said in its runs are the routine's, marked so;
+  // what a person wrote there is not.
+  const routine = routineOfConversation(conversationOfId(conversationId)?.conversation ?? "");
+  const ofRoutine = (person: boolean, source?: string) => (routine !== undefined && (!person || source === "routine") ? { routineId: routine } : {});
   for (let index = from; index < entries.length; index += 1) {
     const entry = entries[index]!;
     // A turn nobody asked for in this conversation: the page folds it away, and so does this.
@@ -100,8 +105,8 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
     if (entry.kind === "text") {
       const from = entry.source !== undefined ? { from: entry.source } : {}, sent = entry.causedBy !== undefined && entry.causedBy.length > 0 ? { sentIds: [...entry.causedBy] } : {};
       const files = entry.files !== undefined && entry.files.length > 0 ? { files: entry.files.map(file => file.name) } : {};
-      if (entry.role === "user") add(index, 0, { kind: "person", ...at, text: entry.text, ...from, ...sent });
-      else add(index, 0, { kind: "agent", ...at, text: entry.text, ...(entry.aside === true ? { aside: true } : {}), ...files });
+      if (entry.role === "user") add(index, 0, { kind: "person", ...at, text: entry.text, ...from, ...sent, ...ofRoutine(true, entry.source) });
+      else add(index, 0, { kind: "agent", ...at, text: entry.text, ...(entry.aside === true ? { aside: true } : {}), ...files, ...ofRoutine(false) });
     } else if (entry.kind === "peer") {
       entry.messages.forEach((said, sub) => { add(index, sub, { kind: "teammate", ...at, from: said.from, text: said.text }); });
     } else if (entry.kind === "trigger") {
@@ -149,6 +154,7 @@ function conversationOf(call: Call, agent: AgentFact, row: { id: string; lastAt?
     id: conversationIdOf(agent.id, row.id), agentId: agent.id, agentName: agent.name, kind, title: first !== undefined && first !== "" ? first : kind === "main" ? agent.name : row.id,
     ...(row.lastAt !== undefined && !Number.isNaN(Date.parse(row.lastAt)) ? { updatedAt: apiTime(row.lastAt) } : {}), running: chat.running(agent.id, row.id),
     ...unreadOf(chat.unread(agent.id, row.id)), canWrite: person.role !== "viewer" && credential.scopes.includes("chat:write"),
+    ...(routineOfConversation(row.id) !== undefined ? { routineId: routineOfConversation(row.id) } : {}),
   };
 }
 
