@@ -7,6 +7,7 @@
 import { needsCount, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
 const sq = text => String(text ?? "").replace(/\s+/g, "");
@@ -1815,5 +1816,46 @@ export const STEPS = [
     expect: async c => want(c.resumeTaken, "the agent did not start on the note it was resumed with"),
     needs: 0,
     reload: "after the resume",
+  },
+  {
+    // INV-2747: before every sandbox carries an organisation skill, the Admin reads in one block what its set-up does; and a
+    // check line that looks at nothing a rebuild keeps is refused, in the page's language. Read on an organisation, then back.
+    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; a check a rebuild cannot keep is refused",
+    act: async c => {
+      await c.addOtherPerson();
+      try {
+        const files = Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(new URL(`../../src/host/fixtures/org-skill-hello/${path}`, import.meta.url), "utf8")]));
+        await c.api("/api/org-skills/publish", { files });
+        const unkept = { "SKILL.md": files["SKILL.md"].replace(/^installed: .*$/m, "installed: command -v hello") };
+        c.unkeptRefusal = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept }).then(() => "published", error => String(error.message));
+        await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
+        const row = c.page.locator('[data-org-skill="hello-tool"]');
+        await row.waitFor({ state: "visible", timeout: 15000 });
+        await row.locator("summary").first().click();
+        const block = row.locator("[data-org-skill-setup]");
+        await block.waitFor({ state: "visible", timeout: 5000 });
+        c.setupBlock = await block.innerText();
+      } finally {
+        await c.restorePersonalRoster();
+        await c.open();
+      }
+    },
+    expect: async c => {
+      const sentences = [
+        c.t("ui.next.orgSkills.setup.title"),
+        c.t("ui.next.orgSkills.setup.install", { run: "sh scripts/install.sh" }),
+        c.t("ui.next.orgSkills.setup.programs", { paths: "$LUMENBOX_TOOLS/bin/hello" }),
+        c.t("ui.next.orgSkills.setup.state", { paths: "$LUMENBOX_TOOLS/state/hello-tool" }),
+        c.t("ui.next.orgSkills.setup.signIn", { name: "Hello", start: "sh scripts/hello login" }),
+        c.t("ui.next.orgSkills.setup.installed", { check: 'test -x "$LUMENBOX_TOOLS/bin/hello"' }),
+        c.t("ui.next.orgSkills.setup.signedIn", { check: 'test -s "$LUMENBOX_TOOLS/state/hello-tool/session"' }),
+      ];
+      const refusal = c.t("err.org-skill-unkept", { why: "installed: command -v hello" });
+      return [
+        ...sentences.flatMap(words => want(inc(c.setupBlock, words), `the set-up block does not say "${words}": ${JSON.stringify(c.setupBlock)}`)),
+        ...want(inc(c.unkeptRefusal, '"code":"org-skill-unkept"') && inc(c.unkeptRefusal, refusal.slice(0, 40)), `a check line on no volume was not refused in this language: ${c.unkeptRefusal}`),
+      ];
+    },
+    needs: 0,
   },
 ];

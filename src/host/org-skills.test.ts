@@ -512,7 +512,7 @@ test("what a set-up may not leave out, and what an Admin is warned of: an instal
   assert.deepEqual(stateIn('test -s "$LUMENBOX_TOOLS/state/t/session"'), []);
   assert.match(setupWarnings(withMeta(["sign_in: T", "sign_in_start: t login", "signed_in: test -s ~/.foo/s"]))[0]!, /\$LUMENBOX_TOOLS\/state\/<slug> through its config-directory variable/, "and the Admin is told where it goes instead");
   // A warning is not a refusal: it is published, and the Admin was told.
-  assert.equal(publishRefusal("t", withMeta(["install: sudo apt-get install -y t", "installed: command -v t"])), undefined);
+  assert.equal(publishRefusal("t", withMeta(["install: sudo apt-get install -y t", 'installed: test -x "$LUMENBOX_TOOLS/bin/t"'])), undefined);
 });
 
 test("three hundred boxes: an unchanged library costs each box one small request a sweep, and a dead or slow box holds up nobody", async () => {
