@@ -47,6 +47,8 @@ export interface BoxPaths {
   skills: string;
   /** Where the server places the organisation's skills, read-only (INV-2222): a projection, never a source. */
   orgSkills: string;
+  /** Where what the box installs is kept, `bin` and `state/<name>` (`toolsDir`). */
+  tools: string;
   /** Where each agent's memory is mirrored as files, `<memory>/<agent id>` (INV-1734). */
   memory: string;
   /** Where each agent's standing files are mirrored, `<standing>/<agent id>` (INV-777, INV-1736). */
@@ -174,6 +176,15 @@ export function orgSkillsBeside(skills: string): string {
   return lumenboxDirs(posix.dirname(skills)).orgSkills;
 }
 
+/**
+ * Where what a box installs is kept (INV-2732, INV-2745): `bin` for programs, `state/<name>` for a
+ * program's sign-in and settings. On the work volume, so a rebuild keeps both; the image sets
+ * `LUMENBOX_TOOLS` to this for a Docker box, and a set-up line and a host box's commands are given it.
+ */
+export function toolsDir(box: BoxPlace): string {
+  return lumenboxDirs(workDir(box)).tools;
+}
+
 /** The box's memory mirror (INV-1734): `memoryMirrorDir` puts each agent's files under it. */
 export function memoryDir(box: BoxPlace): string {
   return lumenboxDirs(workDir(box)).memory;
@@ -215,9 +226,10 @@ export function inBox(text: string, box: BoxPlace): string {
   return work === DOCKER_WORK ? text : text.replaceAll(DOCKER_WORK, work);
 }
 
-function lumenboxDirs(work: string): Pick<BoxPaths, "work" | "skills" | "orgSkills" | "memory" | "standing" | "engines" | "enginesBin" | "mcpFaces" | "reports"> {
+function lumenboxDirs(work: string): Pick<BoxPaths, "work" | "skills" | "orgSkills" | "tools" | "memory" | "standing" | "engines" | "enginesBin" | "mcpFaces" | "reports"> {
   return {
     work,
+    tools: `${work}/.lumenbox/tools`,
     skills: `${work}/skills`,
     orgSkills: `${work}/.lumenbox/org-skills`,
     memory: `${work}/memory`,

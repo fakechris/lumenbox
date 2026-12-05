@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-04
+     updated: 2026-12-05
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -175,17 +175,27 @@ The image does not carry every tool an organisation uses. A skill that needs one
 five keys above: two shell lines for the tool (`install`, `installed`) and a name and two shell lines
 for the sign-in (`sign_in`, `sign_in_start`, `signed_in`). Each line is run in the skill's own
 directory with `LUMENBOX_WORK` exported as the box's work directory — `/home/box/work` on the
-image, the box's own on a host box — so one skill names a kept place on every kind of box.
+image, the box's own on a host box — and `LUMENBOX_TOOLS` as the tools directory in it
+(`<work>/.lumenbox/tools`, `toolsDir` in `src/host/box-paths.ts`), so one skill names a kept place
+on every kind of box.
 
 - **What survives an image update** is the work volume and `~/.config` (docs/12 §1; both are
   volumes in `src/box/docker.ts` and in the Kubernetes pod, `src/control/kube-box.ts`). A host box
-  has only its work directory. An install goes under `$LUMENBOX_WORK` (`$LUMENBOX_WORK/.tools/` by
-  convention), and so do the tool's credentials, or `~/.config`.
+  has only its work directory.
+- **Where a tool goes (INV-2745): one place for each part.** The program in
+  `$LUMENBOX_TOOLS/bin/<name>` (on PATH in the image, INV-2732; `npm -g` and `uv tool install` land
+  in the same directory). Its sign-in and settings in `$LUMENBOX_TOOLS/state/<slug>`, which is made
+  before each line runs, or in `~/.config` for a tool that follows XDG — never the `~/.<name>` a tool
+  picks by itself, which a rebuild loses even when the program survived. A wrapper `scripts/<name>`
+  in the skill sets the tool's config-directory variable to that state directory and `exec`s the
+  program; the skill's lines and its body run the wrapper. `installed:` checks the program and
+  `signed_in:` the state. The example is `src/host/fixtures/org-skill-hello`. An agent installing a
+  program for itself is told the same in the box section of its prompt.
 - **Checked at publish, not refused.** An install line, or the script it runs, that uses `sudo`, a
-  system package manager, a global npm or a pip install with no target, a system directory, or a
-  place in the home directory that is neither `work` nor `.config` is published with a warning the
-  Admin sees (`setupWarnings`, `src/host/org-skill-setup.ts`). A line of shell cannot be read for
-  certain, so it is never a refusal.
+  system package manager, a pip install with no target, a system directory, or a place in the home
+  directory that is neither `work` nor `.config` (a tool's state in `~/.<name>`) is published with a
+  warning the Admin sees (`setupWarnings`, `src/host/org-skill-setup.ts`). A line of shell cannot be
+  read for certain, so it is never a refusal.
 - **Nothing runs in a box until its person agrees** (decided 2026-11-28). A personal box holds its
   member's own sign-ins, and an Admin cannot enter it; a required skill whose lines ran there by
   themselves would be an Admin's code over everybody's credentials. So, per box and per skill, the

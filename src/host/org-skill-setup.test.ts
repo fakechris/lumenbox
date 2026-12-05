@@ -22,7 +22,7 @@ function harness(ledger: string | undefined) {
   const box = { installed: false, up: true, checks: 0 };
   const setup = new OrgSkillSetup(ledger, {
     client: () => ({ exec: async () => { box.checks++; if (!box.up) throw new Error("connection refused"); return { exit_code: box.installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills" }),
+    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills", tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: () => true,
     boxOf: () => "b1",
     mayConsent: () => true,
@@ -101,7 +101,7 @@ test("a sign-in still owed does not hide an install that is gone: the install ch
   const setup = new OrgSkillSetup(ledger, {
     // Only the install check can pass: the person never signs in.
     client: () => ({ exec: async (command: string) => ({ exit_code: command.includes("test -x tool") && installed ? 0 : 1 }) }),
-    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills" }),
+    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills", tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: () => true, boxOf: () => "b1", mayConsent: () => true, log: () => {},
   });
   const turn = async () => { const said = setup.due("b1", skill); await setup.noteTurn({ type: "turn_finished", agentId: "a1" }); return said; };
@@ -139,7 +139,7 @@ test("a box's own skill is checked with no consent, in its own directory: what f
   const exits = { installed: 1, signedIn: 1 };
   const setup = new OrgSkillSetup(ledger, {
     client: () => ({ exec: async (command: string) => { ran.push(command); return { exit_code: command.includes("hello status") ? exits.signedIn : exits.installed }; } }),
-    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills" }),
+    place: () => ({ work: "/home/box/work", root: "/home/box/work/.lumenbox/org-skills", tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: () => true, boxOf: () => "b1", mayConsent: () => true, log: () => {},
   });
   const ownSetup: SkillSetup = { install: { run: "sh install.sh", check: "test -x \"$LUMENBOX_TOOLS/bin/hello\"" }, signIn: { name: "Hello", start: "hello login", check: "hello status" } };
@@ -150,10 +150,10 @@ test("a box's own skill is checked with no consent, in its own directory: what f
   const turn = async () => { const said = index(); await setup.noteTurn({ type: "turn_finished", agentId: "a1" }); return said; };
 
   await check();
-  assert.ok(ran.length > 0 && ran.every(command => command.startsWith("cd '/home/box/work/skills/hello-cli' && export LUMENBOX_WORK='/home/box/work' && ")), "only the box's own skill's checks ran, in its own directory, before anybody agreed to anything");
+  assert.ok(ran.length > 0 && ran.every(command => command.startsWith("cd '/home/box/work/skills/hello-cli' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && ")), "only the box's own skill's checks ran, in its own directory, before anybody agreed to anything");
   const first = await turn();
   assert.match(first, /\*\*Set-up the organisation asks for in this box\.\*\*[\s\S]*\*\*Hello tool\*\*[\s\S]*nothing of it runs here until the person agrees/, "the organisation's skill still asks first");
-  assert.match(first, new RegExp(`\\*\\*Set-up this box's own skills are missing\\.\\*\\*[\\s\\S]*- \\*\\*Hello CLI\\*\\* \\(\`/home/box/work/skills/hello-cli/SKILL\\.md\`\\): not installed — install it with \`cd '/home/box/work/skills/hello-cli' && export LUMENBOX_WORK='/home/box/work' && sh install\\.sh\``));
+  assert.match(first, new RegExp(`\\*\\*Set-up this box's own skills are missing\\.\\*\\*[\\s\\S]*- \\*\\*Hello CLI\\*\\* \\(\`/home/box/work/skills/hello-cli/SKILL\\.md\`\\): not installed — install it with \`cd '/home/box/work/skills/hello-cli' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/\\.lumenbox/tools' && mkdir -p "\\$LUMENBOX_TOOLS/state/hello-cli" && sh install\\.sh\``));
   assert.match(first, /; not signed in — only the person can: offer the Hello sign-in, `cd '\/home\/box\/work\/skills\/hello-cli' [^`]*hello login` starts it/);
   assert.doesNotMatch(first, /\(`\/home\/box\/work\/skills\/hello-cli\/SKILL\.md`\): the person agreed/, "nobody was asked to agree to the box's own");
   assert.deepEqual(setup.forBox("b1").map(entry => entry.slug), ["hello-tool"], "Settings → Mine lists only what asks for agreement");

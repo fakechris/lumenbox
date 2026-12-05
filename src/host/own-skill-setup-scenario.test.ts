@@ -48,10 +48,10 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
   // The box's own skill, as an agent or a template would leave it: the example tool, its install and its check; no sign-in.
   const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
   const skillDir = join(volume, "skills", "hello-cli");
-  mkdirSync(join(skillDir, "scripts"), { recursive: true });
-  for (const file of ["scripts/install.sh", "scripts/hello"]) cpSync(join(fixture, file), join(skillDir, file));
+  for (const dir of ["scripts", "vendor"]) mkdirSync(join(skillDir, dir), { recursive: true });
+  for (const file of ["scripts/install.sh", "scripts/hello", "vendor/hello"]) cpSync(join(fixture, file), join(skillDir, file));
   writeFileSync(join(skillDir, "SKILL.md"), readFileSync(join(fixture, "SKILL.md"), "utf8").replace("name: Hello tool", "name: Hello CLI").replace(/^sign_in.*\n|^signed_in.*\n/gm, ""));
-  const binary = join(volume, ".tools", "bin", "hello");
+  const binary = join(volume, ".lumenbox", "tools", "bin", "hello");
   const box = volumeBox(volume);
 
   let registryOf: AgentRegistry | undefined;
@@ -71,7 +71,7 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
   let looked: Promise<void> = Promise.resolve();
 
   // Installed some time ago, by the agent, as its skill says; the box connects and its checks pass.
-  assert.equal((await box.exec(`cd '${DOCKER_WORK}/skills/hello-cli' && export LUMENBOX_WORK='${DOCKER_WORK}' && sh scripts/install.sh`)).exit_code, 0);
+  assert.equal((await box.exec(`cd '${DOCKER_WORK}/skills/hello-cli' && export LUMENBOX_WORK='${DOCKER_WORK}' LUMENBOX_TOOLS='${DOCKER_WORK}/.lumenbox/tools' && sh scripts/install.sh`)).exit_code, 0);
   await check("box");
   assert.ok(existsSync(binary));
 
@@ -123,7 +123,7 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
     assert.deepEqual(systems.map(entry => entry.routine), [false, true, true]);
     assert.doesNotMatch(systems[0]!.system, /Set-up this box's own skills/, "installed: nothing owed");
     assert.match(systems[1]!.system, /\*\*Set-up this box's own skills are missing\.\*\*/, "after the rebuild the timed run's index says so");
-    assert.match(systems[1]!.system, new RegExp(`\\*\\*Hello CLI\\*\\* \\(\`${DOCKER_WORK}/skills/hello-cli/SKILL\\.md\`\\): not installed — install it with \`cd '${DOCKER_WORK}/skills/hello-cli' && export LUMENBOX_WORK='${DOCKER_WORK}' && sh scripts/install\\.sh\``));
+    assert.ok(systems[1]!.system.includes(`**Hello CLI** (\`${DOCKER_WORK}/skills/hello-cli/SKILL.md\`): not installed — install it with \`cd '${DOCKER_WORK}/skills/hello-cli' && export LUMENBOX_WORK='${DOCKER_WORK}' LUMENBOX_TOOLS='${DOCKER_WORK}/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-cli" && sh scripts/install.sh\``), "the install line, as the host would run it");
     assert.doesNotMatch(systems[1]!.system, /the person agreed|agree hello-cli/, "the box's own skill asks nobody to agree");
     assert.doesNotMatch(systems[2]!.system, /Set-up this box's own skills|install it with/, "the check passed after the run, and the line is gone");
     assert.equal(result.observations.filter(entry => entry.kind === "call" && entry.name === "bash").length, 1);
