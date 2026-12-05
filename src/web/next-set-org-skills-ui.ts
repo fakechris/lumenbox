@@ -32,17 +32,17 @@ function warnOf(got) { if (got && got.warnings && got.warnings.length) orgSkills
 /** One block of what a skill's set-up does, from its frontmatter lines: what it installs, where, where its state goes, who signs in, how each check decides. */
 function orgSkillSetupBlock(setup) {
   if (!setup || (!setup.install && !setup.signIn)) return null;
-  var part = el("div", ""), say = function (key, vars) { part.appendChild(el("p", "why", t("ui.next.orgSkills.setup." + key, vars))); };
+  var part = el("div", ""), say = function (text) { part.appendChild(el("p", "why", text)); };
   part.setAttribute("data-org-skill-setup", "");
   part.appendChild(el("h4", "group", t("ui.next.orgSkills.setup.title")));
   if (setup.install) {
-    say("install", { run: setup.install.run });
-    if (setup.programs.length) say("programs", { paths: setup.programs.join(", ") }); else say("noPrograms");
+    say(t("ui.next.orgSkills.setup.install", { run: setup.install.run }));
+    say(setup.programs.length ? t("ui.next.orgSkills.setup.programs", { paths: setup.programs.join(", ") }) : t("ui.next.orgSkills.setup.noPrograms"));
   }
-  if (setup.state.length) say("state", { paths: setup.state.join(", ") }); else say("stateDefault", { path: setup.stateDir });
-  if (setup.signIn) say("signIn", { name: setup.signIn.name, start: setup.signIn.start });
-  if (setup.install) say("installed", { check: setup.install.check });
-  if (setup.signIn) say("signedIn", { check: setup.signIn.check });
+  say(setup.state.length ? t("ui.next.orgSkills.setup.state", { paths: setup.state.join(", ") }) : t("ui.next.orgSkills.setup.stateDefault", { path: setup.stateDir }));
+  if (setup.signIn) say(t("ui.next.orgSkills.setup.signIn", { name: setup.signIn.name, start: setup.signIn.start }));
+  if (setup.install) say(t("ui.next.orgSkills.setup.installed", { check: setup.install.check }));
+  if (setup.signIn) say(t("ui.next.orgSkills.setup.signedIn", { check: setup.signIn.check }));
   return part;
 }
 function keepOrgSkills(got) { orgSkills.data = got; orgSkills.note = ""; render(); }
