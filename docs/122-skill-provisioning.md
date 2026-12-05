@@ -94,27 +94,26 @@ The decisions below are what that rule needs.
 
 ### 4.1 One tools location, and a convention for state
 
-- **Binaries:** `$LUMENBOX_TOOLS/bin/<name>`. One directory: the one INV-2732 made and put on
-  `PATH`. No second `.tools` under the work directory; the example moves (INV-2745).
-- **State:** `$LUMENBOX_TOOLS/state/<slug>/`, or `~/.config/<name>` for a tool that follows XDG
-  (the `.config` volume is kept).
-- **Entry:** a wrapper in the skill's own directory, `scripts/<name>`, that points the tool's
-  config-directory variable at the state directory and `exec`s the binary:
+The convention itself is specified in [docs/93](93-skills.md) §2a (INV-2745, PR #1104); this
+record keeps the decision and why. In short: the program in `$LUMENBOX_TOOLS/bin/<name>`; its
+sign-in and settings in `$LUMENBOX_TOOLS/state/<slug>` (made before each set-up line runs) or in
+`~/.config` for a tool that follows XDG; a wrapper `scripts/<name>` that sets the tool's
+config-directory variable to that state directory and `exec`s the program, which the skill's lines
+and body run (the example, `src/host/fixtures/org-skill-hello`, sets `HELLO_HOME`).
 
-  ```bash
-  #!/usr/bin/env bash
-  export EXAMPLE_CONFIG_DIR="${LUMENBOX_TOOLS:?}/state/example"
-  exec "${LUMENBOX_TOOLS}/bin/example" "$@"
-  ```
+Why:
 
-  The skill's prose and its `sign_in_start:` / `signed_in:` lines call the wrapper, so the tool
-  never falls back to its default directory in the home.
-- **`state:` stays a convention, not a frontmatter field.** A field would add a key to the
-  stable surface for something a wrapper already says; revisit only if skills keep getting it
-  wrong after the publish gate (§4.4) is in.
-- The set-up lines get `LUMENBOX_TOOLS` exported beside `LUMENBOX_WORK` (on a host box,
-  `$LUMENBOX_WORK/.lumenbox/tools`), so one skill names the same place on every kind of box
-  (INV-2745).
+- **One directory, not two.** INV-2732 already made `$LUMENBOX_TOOLS` and put its `bin` on `PATH`,
+  and `npm -g` and `uv tool install` land there; a second `.tools` beside it, as the example had,
+  splits one idea in two. The set-up lines get `LUMENBOX_TOOLS` exported beside `LUMENBOX_WORK`
+  (`toolsDir`, `src/host/box-paths.ts`), and host boxes get it too (`src/boxd/confinement.ts`), so
+  one skill names the same place on every kind of box.
+- **State is the part a rebuild still takes.** A program on the volume survives; the `~/.<name>` it
+  picks for its sign-in does not. The wrapper is the one place that can stop the tool falling back
+  to it.
+- **`state:` stays a convention, not a frontmatter field.** A field would add a key to the stable
+  surface for something the wrapper already says; revisit only if skills keep getting it wrong
+  after the publish gate (§4.4) is in.
 
 ### 4.2 Failure episodes, not a permanent `told`
 
