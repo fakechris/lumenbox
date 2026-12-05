@@ -1221,7 +1221,7 @@ test("welcome setup uses the latest box result even when setup is the last respo
   const drawn: string[][] = [];
   Object.assign(screen.globals, { panel: {}, rereadRole: () => {}, failed: (error: unknown) => { throw error; }, render: () => { drawn.push(sandboxStep()); },
     getJson: (path: string) => path === "/api/setup" ? delayedSetup : path.startsWith("/api/boxes") ? Promise.resolve({ boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" }) : Promise.resolve({ agents: [], box: {} }) });
-  const refresh = pageFunctions(["refresh"], screen.globals).refresh!;
+  const refresh = pageFunctions(["refresh", "stillWaiting"], screen.globals).refresh!;
   assert.deepEqual(sandboxStep(), ["○", "ui.first.step.sandbox · ui.first.state.stopped", "ui.first.startIt"]);
   const pending = refresh();
   await new Promise(resolve => setImmediate(resolve));
@@ -1244,7 +1244,7 @@ test("saving a model key takes the model step off Getting started without reload
     getJson: (path: string) => Promise.resolve(path === "/api/setup" ? { installationId: "fresh", edition: "personal", key: saved }
       : path.startsWith("/api/boxes") ? { boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" } : { agents: [{ id: "ada", name: "Ada", boxId: "b1" }], box: {} }),
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh"], screen.globals);
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "refresh", "stillWaiting"], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const form = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
   for (const input of form) if (input.value === undefined) input.value = "";
