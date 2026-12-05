@@ -553,6 +553,29 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-2742: the process was an open list of up to twelve raw calls ("write_file /home/box/work/notes.md", "Tasks update").
+    name: "the work's process is one folded line; opened, it says what was done in words, not the calls",
+    act: async c => {
+      await c.openNeed(); await c.page.locator("#need-focus button.elsewhere").first().click({ timeout: 5000 });
+      const fold = c.page.locator("#panel-inner details.process");
+      await fold.waitFor({ state: "attached", timeout: 10000 });
+      c.processSummary = await fold.locator("summary").innerText();
+      c.processListShown = await fold.locator("ul.steps").isVisible();
+      await fold.locator("summary").click();
+      await fold.locator("ul.steps").waitFor({ state: "visible", timeout: 5000 });
+      c.processLines = await fold.locator("ul.steps li .what").allInnerTexts();
+      await c.page.locator("#panel-close").click();
+    },
+    expect: async c => {
+      const wrote = c.lang === "zh" ? "写入文件 notes.md" : "writing notes.md", raw = c.processLines.filter(line => /write_file|DeliverFile|Tasks |\/home\/box/.test(line));
+      return [...want(!c.processListShown, "the process list was open before the person opened it"),
+        ...want(/\d/.test(c.processSummary) && inc(c.processSummary, c.t("ui.next.panel.processSteps", { n: "" }).trim()), `the folded process does not say how many steps: ${JSON.stringify(c.processSummary)}`),
+        ...want(has(c.processLines, wrote), `opened, the process does not say "${wrote}": ${JSON.stringify(c.processLines)}`),
+        ...want(raw.length === 0, `the process shows raw calls outside diagnostics: ${JSON.stringify(raw)}`)];
+    },
+    needs: 1,
+  },
+  {
     name: "accepted: the result card closes into a line",
     act: async c => { await c.dockButton(c.t("ui.next.act.accept")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.page.waitForTimeout(800); },
     expect: async (c, seen) => want(has(seen.receipts, c.t("ui.next.receipt.accepted", { title: "" }).trim()), `no "${c.t("ui.next.receipt.accepted", { title: "" }).trim()}" line: ${JSON.stringify(seen.receipts)}`),

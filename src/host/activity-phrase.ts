@@ -142,8 +142,8 @@ function clamp(text: string): string {
 
 /** The program a command line starts with — `python`, never `python batch.py --key …`. */
 function programOf(command: string): string | undefined {
-  // Skip leading `VAR=value` assignments and `sudo`/`env`, which are not the program.
-  const tokens = command.trim().split(/\s+/);
+  // Skip leading `VAR=value` assignments and `sudo`/`env`, which are not the program; nor is the `cd <dir> &&` agents open with.
+  const tokens = command.replace(/^(\s*cd\s+\S+\s*(&&|;)\s*)+/, "").trim().split(/\s+/);
   for (const token of tokens) {
     if (token === "" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(token) || token === "sudo" || token === "env") continue;
     const program = posix.basename(token.replace(/^["']|["']$/g, ""));

@@ -50,6 +50,8 @@ test("bash shows the program and never the command", () => {
   }
   // An env assignment or sudo is not the program; a path to the program is the program.
   assert.equal(safeDetailOf("bash", { command: "FOO=1 sudo /usr/bin/node script.js" }), "node");
+  assert.equal(safeDetailOf("bash", { command: "cd /home/box/work && git status" }), "git", "changing directory first is not what it runs");
+  assert.equal(safeDetailOf("bash", { command: "cd /home/box/work" }), "cd");
   assert.equal(safeDetailOf("bash", { command: "   " }), undefined);
   assert.equal(activityPhrase("bash", {}, "en"), "running a command");
   assert.equal(activityPhrase("bash", {}, "zh"), "运行命令");

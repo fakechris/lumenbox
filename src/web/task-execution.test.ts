@@ -47,6 +47,21 @@ test("execution projection identifies task updates from their action, not the fi
   } finally { f.cleanup(); }
 });
 
+test("a step carries what it did in words and what the agent said before it; the raw command stays for diagnostics (INV-2742)", () => {
+  const f = fixture(0);
+  try {
+    f.start(0, { tool: "bash" }, { command: "cd /home/box/work && git status" });
+    (f.entries.at(-1) as { blocks: unknown[] }).blocks.unshift({ type: "text", text: "Checking what changed since yesterday.\n\nThen the notes." });
+    f.start(1, { tool: "bash" }, { command: "cd /home/box/work && git diff" });
+    const [first, second] = f.service().open("task-A", access).steps;
+    assert.deepEqual(first!.phrase, { en: "running a command (git)", zh: "运行命令(git)" });
+    assert.equal(first!.said, "Checking what changed since yesterday.", "the narration's first paragraph, not the whole message");
+    assert.equal(second!.said, undefined, "narration belongs to the call it preceded, not every call after it");
+    assert.doesNotMatch(JSON.stringify([first!.phrase, second!.phrase]), /\/home\/box|&&/, "the words never carry the command line");
+    assert.equal(first!.detail, "cd /home/box/work && git status", "the raw command is still there for the diagnostics tab");
+  } finally { f.cleanup(); }
+});
+
 test("2000 retained steps paginate exactly once after archive/live duplication and service restart", () => {
   const f = fixture(2000);
   try {
