@@ -66,7 +66,7 @@ test("every operation in the document answers its resource — every field docum
       if (operation.secret === true) assert.equal(answer.headers.get("cache-control"), "no-store", `${operation.operationId} holds a token: stored nowhere on the way`);
       continue;
     }
-    const required = operation.operationId === "getChanges" ? "?since=0" : "";
+    const required = operation.operationId === "getChanges" ? "?since=0" : operation.operationId === "listSkills" ? `?agentId=${box.ids.writer}` : "";
     // What a turn writes in a conversation would change the answer between two reads.
     if (operation.path.startsWith("/conversations")) await box.quiet(all.token);
     // A notification names the change record of something waiting on the caller.

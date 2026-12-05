@@ -10,7 +10,7 @@ import { BOXD_PROTOCOL } from "../../../protocol/index.ts";
 
 /** A box daemon: health, uploads kept by path, listings of what was uploaded, desktop sockets held open, and an empty answer for anything else. */
 export async function fakeBox(t: TestContext) {
-  const uploads = new Map<string, Buffer>();
+  const uploads = new Map<string, Buffer>(), files = new Map<string, string>();
   const clipboard = { calls: [] as { path: string; body: unknown }[], text: "From the desktop", fail: false };
   const desktop = { running: true, started: 0, onList: async () => {} };
   const parts = new Map<string, { size: number; sha256: string; largest: number }>(), writing = new Map<string, { size: number; hash: ReturnType<typeof createHash>; largest: number }>();
@@ -44,9 +44,18 @@ export async function fakeBox(t: TestContext) {
       res.end(JSON.stringify({ path: body.path, size: open.size }));
       return;
     }
+    // Text files put here by a test, read and written whole (a routine's SKILL.md, INV-2264); any other read answers as before.
+    if (req.url === "/fs/read" && files.has(body.path!)) {
+      const content = files.get(body.path!)!;
+      res.end(JSON.stringify({ path: body.path, content, total_lines: content.split("\n").length, truncated: false }));
+      return;
+    }
+    if (req.url === "/fs/write") { files.set(body.path!, body.content!); res.end(JSON.stringify({ path: body.path, bytes: Buffer.byteLength(body.content!) })); return; }
     if (req.url === "/fs/list") {
-      const prefix = `${body.path}/`;
-      res.end(JSON.stringify({ entries: [...uploads.keys(), ...parts.keys()].filter(path => path.startsWith(prefix)).map(path => ({ name: path.slice(prefix.length), type: "file", size: 1 })) }));
+      const prefix = `${body.path}/`, entries = new Map<string, string>();
+      for (const path of [...uploads.keys(), ...parts.keys()]) if (path.startsWith(prefix)) entries.set(path.slice(prefix.length), "file");
+      for (const path of files.keys()) if (path.startsWith(prefix)) { const [name, ...deeper] = path.slice(prefix.length).split("/"); entries.set(name!, deeper.length > 0 ? "directory" : "file"); }
+      res.end(JSON.stringify({ entries: [...entries].map(([name, type]) => ({ name, type, size: 1 })) }));
       return;
     }
     res.end(JSON.stringify({ entries: [], skills: [], recordings: [], sessions: [], stdout: "", stderr: "", exit_code: 0 }));
@@ -60,7 +69,7 @@ export async function fakeBox(t: TestContext) {
   });
   await new Promise<void>(resolve => daemon.listen(0, "127.0.0.1", resolve));
   t.after(() => { for (const held of sockets) held.socket.destroy(); daemon.closeAllConnections(); daemon.close(); });
-  return { uploads, parts, sockets, clipboard, desktop, port: (daemon.address() as { port: number }).port };
+  return { uploads, files, parts, sockets, clipboard, desktop, port: (daemon.address() as { port: number }).port };
 }
 
 /** The card the scripted model draws, and its one action. */

@@ -1,0 +1,507 @@
+{
+  "items": [
+    {
+      "id": "designer",
+      "kind": "added-later",
+      "name": "设计",
+      "title": "组队者",
+      "summary": "先问你几个问题，提出一支分工清楚的小团队，你同意后把它建好，然后安静待命。",
+      "domain": "engineering",
+      "routines": [],
+      "skills": [
+        "grill-me",
+        "deep-research"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "lin",
+      "kind": "added-later",
+      "name": "Lin",
+      "title": "工程师",
+      "summary": "写代码并验证；小改动亲手做，大改动交给编码引擎。",
+      "domain": "engineering",
+      "routines": [],
+      "skills": [
+        "diagnose",
+        "fullstack-dev",
+        "grill-me",
+        "code-review"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "heng",
+      "kind": "added-later",
+      "name": "Heng",
+      "title": "审查",
+      "summary": "审查改动的正确性和安全性；只写审查意见，不改仓库。",
+      "domain": "engineering",
+      "routines": [],
+      "skills": [
+        "code-review",
+        "diagnose",
+        "fullstack-dev"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "mo",
+      "kind": "added-later",
+      "name": "Mo",
+      "title": "产品",
+      "summary": "把模糊的想法变成别人能照着做的需求说明；不负责实现。",
+      "domain": "product",
+      "routines": [],
+      "skills": [
+        "grill-me",
+        "market-researcher",
+        "deep-research"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "jian",
+      "kind": "added-later",
+      "name": "Jian",
+      "title": "主笔",
+      "summary": "让人愿意读完的长文：文章、简报、解读。",
+      "domain": "media",
+      "routines": [],
+      "skills": [
+        "khazix-writer",
+        "humanizer",
+        "wechat-longform"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "he",
+      "kind": "added-later",
+      "name": "He",
+      "title": "种草",
+      "summary": "小红书风格的笔记：标题、封面文案、正文，再加几个变体。",
+      "domain": "media",
+      "routines": [],
+      "skills": [
+        "xiaohongshu-note",
+        "marketing-skills",
+        "humanizer",
+        "content-repurposer"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "jing",
+      "kind": "added-later",
+      "name": "Jing",
+      "title": "编剧",
+      "summary": "口播短视频脚本：开头钩子、正文、行动号召。不含拍摄素材。",
+      "domain": "media",
+      "routines": [],
+      "skills": [
+        "short-video-script",
+        "content-repurposer",
+        "humanizer"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "xi",
+      "kind": "added-later",
+      "name": "Xi",
+      "title": "分析师",
+      "summary": "把表格变成人能据此行动的句子，每个数字都注明来源。",
+      "domain": "data",
+      "routines": [],
+      "skills": [
+        "data-brief",
+        "minimax-xlsx",
+        "deep-research",
+        "market-researcher"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "ship",
+      "kind": "added-later",
+      "name": "研发团队",
+      "summary": "产品写需求，工程来实现，审查由另一个人来做。",
+      "domain": "engineering",
+      "routines": [],
+      "skills": [],
+      "connectors": [],
+      "team": [
+        {
+          "name": "Mo",
+          "title": "产品",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Lin",
+          "title": "工程师",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Heng",
+          "title": "审查",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        }
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "media-desk",
+      "kind": "added-later",
+      "name": "内容团队",
+      "summary": "一份素材，三种形式：长文、小红书笔记、短视频脚本。",
+      "domain": "media",
+      "routines": [],
+      "skills": [],
+      "connectors": [],
+      "team": [
+        {
+          "name": "Jian",
+          "title": "主笔",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "He",
+          "title": "种草",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Jing",
+          "title": "编剧",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        }
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "sales-desk",
+      "kind": "added-later",
+      "name": "销售团队",
+      "summary": "每个工作日早上把客户和线索晨报发到你的群里；跟进消息替你起草，由你来发。",
+      "domain": "sales",
+      "routines": [],
+      "skills": [],
+      "connectors": [
+        "mcp:crm"
+      ],
+      "team": [
+        {
+          "name": "Shang",
+          "title": "销售晨报",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Gen",
+          "title": "跟进起草",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        }
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "data-desk",
+      "kind": "added-later",
+      "name": "数据团队",
+      "summary": "用只读查询回答关于数仓的问题，由另一个智能体复核；任何写操作一律拒绝。",
+      "domain": "data",
+      "routines": [],
+      "skills": [],
+      "connectors": [
+        "mcp:warehouse"
+      ],
+      "team": [
+        {
+          "name": "Shu",
+          "title": "只读分析",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Yan",
+          "title": "结果复核",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        }
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "pm-desk",
+      "kind": "added-later",
+      "name": "产品团队",
+      "summary": "一周里汇总任务板，每周五写出产品周报。",
+      "domain": "product",
+      "routines": [],
+      "skills": [],
+      "connectors": [
+        "mcp:task-board"
+      ],
+      "team": [
+        {
+          "name": "Ban",
+          "title": "任务板汇总",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Bao",
+          "title": "产品周报",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        }
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "review-desk",
+      "kind": "added-later",
+      "name": "审核团队",
+      "summary": "把内容从稿子送到发布：一个整理，审核人把关，通过的才由另一个发布。",
+      "domain": "media",
+      "routines": [],
+      "skills": [],
+      "connectors": [],
+      "team": [
+        {
+          "name": "Bian",
+          "title": "整理稿件",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Shen",
+          "title": "审核把关",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        },
+        {
+          "name": "Fa",
+          "title": "发布",
+          "fieldAddedLater": {
+            "note": "A field this version of the document does not have."
+          }
+        }
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "copy-edit",
+      "kind": "added-later",
+      "name": "改稿",
+      "title": "把稿子改得像人写的",
+      "summary": "帮你改中文或英文稿子，让它读起来像人写的：观点清楚、没有废话、没有机器腔。你的意思、你的语气和每一个事实都保留，最后列出改了哪里、为什么改。",
+      "domain": "media",
+      "skills": [
+        "copy-editing"
+      ],
+      "routines": [],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "daily-brief",
+      "kind": "added-later",
+      "name": "每日简报",
+      "title": "按你选的主题，每天一份简报",
+      "summary": "每天早上按你选的主题读一遍公开网页，往你的群里发一份简短的简报：发生了什么、为什么重要、原文链接。没有值得说的事，就只说一句。",
+      "domain": "office",
+      "skills": [
+        "brief-writing"
+      ],
+      "routines": [
+        "morning-brief"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "meeting-follow-up",
+      "kind": "added-later",
+      "name": "会议跟进",
+      "title": "整理纪要，盯住每一项承诺",
+      "summary": "把会议记录或逐字稿整理成简短纪要、一份“谁答应了什么、什么时候完成”的承诺清单（每一条都引用原文那一行），以及带日期的跟进事项。它会记一本承诺台账，工作日早上可以提醒你哪些到期了、哪些已经逾期。",
+      "domain": "office",
+      "skills": [
+        "commitments-ledger",
+        "meeting-minutes"
+      ],
+      "routines": [
+        "due-commitments"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "mention-watch",
+      "kind": "added-later",
+      "name": "提及监控",
+      "title": "盯住公开网络上对你或你品牌的新提及",
+      "summary": "盯着新闻、论坛、公开的社交页面、代码托管平台和应用商店里对你的名字、品牌或产品的提及，工作日每天两次只告诉你新出现、值得看的：谁说的、影响多大、什么语气、要不要回应。",
+      "domain": "media",
+      "skills": [
+        "mention-watching"
+      ],
+      "routines": [
+        "mention-check"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "nightly-code-audit",
+      "kind": "added-later",
+      "name": "夜间代码审计",
+      "title": "每晚为你的仓库做一处小而安全的整理",
+      "summary": "每天夜里在自己的电脑上读一遍你的代码仓库，挑一处不改变功能的小整理（死代码、重复的小函数、过时的注释、缺的测试），跑通项目自己的检查后开一个合并请求。早上你会看到一个理由清楚的 PR，或者一句“今晚没有值得改的”。",
+      "domain": "engineering",
+      "skills": [
+        "nightly-clean-up"
+      ],
+      "routines": [
+        "nightly-audit"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "personal-affairs",
+      "kind": "added-later",
+      "name": "个人事务",
+      "title": "表格、账单、回信，一件不漏",
+      "summary": "每天早上看一遍你的邮件和日历，告诉你今天要回复什么、本周有哪些账单、表格、续费要到期、日程哪里冲突。有了新消息，它会跟进前面悬着的事。它会帮你起草回信等你确认，绝不自己发信、付款或接受邀请。",
+      "domain": "office",
+      "skills": [
+        "affairs-review",
+        "reply-drafting"
+      ],
+      "routines": [
+        "morning-affairs"
+      ],
+      "connectors": [
+        "mcp:mail",
+        "mcp:calendar"
+      ],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "researcher",
+      "kind": "added-later",
+      "name": "研究员",
+      "title": "认真查证，每句话都有出处",
+      "summary": "你提一个需要认真查证的问题，它去公开网页上深入调查，交回一份报告：先给结论，再给证据和还不确定的地方，每一条说法都附上出处。",
+      "domain": "data",
+      "skills": [
+        "research-method",
+        "research-report"
+      ],
+      "routines": [],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "secops",
+      "kind": "added-later",
+      "name": "安全运营",
+      "title": "接入你的 MDR 平台的安全运营分析员",
+      "summary": "通过 AIMDR 平台帮你做安全运营：告警研判、威胁狩猎、事件响应、日志深挖、提取威胁指标并映射到 ATT&CK。每天早上发一份带评分的安全态势报告，有新的严重告警会马上提醒。它只查询、只给建议，处置由你的团队决定和执行。",
+      "domain": "security",
+      "skills": [
+        "alert-triage",
+        "incident-response",
+        "log-deep-dive",
+        "quick-investigate",
+        "security-posture-check",
+        "soc-method",
+        "threat-hunt"
+      ],
+      "routines": [
+        "critical-alert-watch",
+        "daily-security-posture"
+      ],
+      "connectors": [],
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

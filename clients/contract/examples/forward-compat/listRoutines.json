@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "id": "digest",
+      "name": "Digest",
+      "kind": "added-later",
+      "schedule": "0 9 * * 1",
+      "described": "at 09:00 on Mon",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentName": "Writer",
+      "enabled": true,
+      "mode": "added-later",
+      "running": false,
+      "nextRunAt": "2026-11-29T20:28:00Z",
+      "lastRunAt": "2026-11-28T09:30:00Z",
+      "failures": 1,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    },
+    {
+      "id": "unfilled",
+      "name": "Unfilled",
+      "kind": "added-later",
+      "schedule": "0 8 1 1 *",
+      "described": "at 08:00 on day 1 of the month in Jan",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentName": "Writer",
+      "enabled": false,
+      "mode": "added-later",
+      "running": false,
+      "failures": 0,
+      "fieldAddedLater": {
+        "note": "A field this version of the document does not have."
+      }
+    }
+  ],
+  "fieldAddedLater": {
+    "note": "A field this version of the document does not have."
+  }
+}

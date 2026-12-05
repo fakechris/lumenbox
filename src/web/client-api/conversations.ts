@@ -147,7 +147,7 @@ export function conversationFor(call: Call, id: string): { id: string; agent: Ag
   return { id, agent, conversation: named.conversation };
 }
 
-function conversationOf(call: Call, agent: AgentFact, row: { id: string; lastAt?: string }) {
+export function conversationOf(call: Call, agent: AgentFact, row: { id: string; lastAt?: string }) {
   const { chat } = call.deps, { person, credential } = call.caller!, kind = chat.kindOf(row.id);
   const first = kind === "main" ? undefined : chat.firstLine(agent.id, row.id)?.trim().slice(0, 120);
   return {

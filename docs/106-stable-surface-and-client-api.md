@@ -107,6 +107,8 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
 | Decisions | `GET /inbox` (what needs this person, discriminated by kind — tool approvals, outbox drafts, secrets, questions, results set up to be accepted, paused routines, exceptions — each with `ifIgnored`; `include=information` adds what is only to read, `decision: false`, docs/121 §3), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
+| Starting | `POST /conversations` (the first message to an agent, with what the share sheet handed over), `GET /templates` (the shelf, read only), `GET /skills?agentId=` (for `/`) | `chat:write`; `agents:read` |
+| Routines | `GET /routines`, `PATCH /routines/{id}` (`enabled` only: the page's Pause and Turn on), `GET /routines/{id}/runs` | `work:read`; `work:decide` to switch |
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |
@@ -709,6 +711,30 @@ was decided here that docs/110 §5 and INV-2215 left open:
 - **The push token is kept as given**, in `devices.json` (0600): it is what a wake is sent to. It is a
   capability for one app on one phone at the gateway, which rate-limits per recipient; it never appears in
   an answer, a log or a change record.
+
+**Starting and switching (INV-2264, 1.17).** `client-api/start.ts`, `client-api/schema-start.ts`,
+the routine half in `client-api/ledgers.ts`; the page's side in `web/client-start-access.ts` and
+`web/routine-switch.ts`. What was decided here:
+
+- **`POST /conversations` is the page's first message**, not a new kind of conversation: the agent's
+  `main` conversation, through the send path every v1 message takes (`clientMessageId` and
+  `Idempotency-Key` make it once in 24 hours). A conversation has one agent on this host, so there is no
+  list of participants to give: other agents are reached by asking this one, as on the page.
+  `forwardedContext` (the share sheet's source app, title, address and forwarded chat messages) reaches
+  the agent before the person's words, labelled as material and never as an instruction — the rule a
+  quoted chat message follows (`feishu.ts` `quotedPrefix`). There is no `templateId`: a template here
+  makes agents, which asks for a box, a name and connectors and stays on the page.
+- **`GET /templates` is the shelf, read only** (`template-intake.ts` `shelfLists`); **`GET /skills?agentId=`**
+  is what that agent's turn is offered (its box's skills, narrowed by the box's bundles, and those written
+  for it alone), each with the words the page's composer puts in a message for it (`useText`). Skills
+  carry no argument hints on this host, so none are given.
+- **`GET /routines` and `PATCH /routines/{id}`** read and switch what the Automations page does, with the
+  visibility `GET /routines/{id}/runs` already had (one function, `routineSeen`): a routine in a box the
+  person may not enter, or that wakes an agent they may not read, is 404. `PATCH` takes `enabled` only and
+  goes through the page's own Pause and Turn on (`switchRoutine`, `POST /api/schedules/pause|resume`), on a
+  routine of the installation's own box, a driver's (`work:decide`); turning on one with an unfilled
+  placeholder is `409 skill-placeholders`. How often a routine runs is its file's; no host setting is a
+  routine's do-not-disturb, so neither is offered.
 
 **The contract package (INV-2217).** The document, a real answer of every operation and every
 error, the forward-compatibility examples and the relay's vectors go to the phone apps as one
