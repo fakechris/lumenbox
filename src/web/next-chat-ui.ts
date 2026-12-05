@@ -697,7 +697,7 @@ function loadThread() {
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
   chat.loading = id;
-  var question = !chat.focus ? anchorQuery() : ""; // what a press on "Needs you" landed on (next-land-ui.ts)
+  var question = !chat.focus && typeof anchorQuery === "function" ? anchorQuery() : ""; // what a press on "Needs you" landed on (next-land-ui.ts)
   getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
     chatReadFinish(read, snapshot, function (entries) {
