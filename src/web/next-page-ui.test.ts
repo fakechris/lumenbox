@@ -3822,5 +3822,6 @@ test("NEXT_PAGE includes unified control tokens and custom select chevron primit
     assert.match(html, /--ctrl-select-pr:\s*28px/);
     assert.match(html, /appearance:\s*none/);
     assert.ok(html.includes(".setting > .acts:has(> label)"));
+    assert.match(html, /\.files \.report \{[^}]*max-height:\s*none/);
   }
 });
