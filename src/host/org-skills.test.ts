@@ -239,7 +239,7 @@ test("what is refused at publish: a credential, a routine, an agent's own scope,
     const { sync } = attachOrgSkills(host, library, () => {});
     await sync.syncDue();
     assert.deepEqual(sync.status(), [], "a personal installation has no box to sync");
-    assert.equal(host.orgSkillRoot("b1"), undefined, "and its loader has no second root");
+    assert.equal(host.orgSkillRoot("b1")?.root, undefined, "and its loader has no second root");
     assert.equal(existsSync(join(dir, ".lumenbox")), false, "and no such directory");
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -384,7 +384,8 @@ test("a required skill's install and sign-in run only after the box's person agr
     const install = /install it with `([^`]+)`/.exec(owed)?.[1] ?? "";
     const named = `cd '${ROOT}/hello-tool' && export LUMENBOX_WORK='${DOCKER_WORK}' LUMENBOX_TOOLS='${DOCKER_WORK}/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && `;
     assert.equal(install, `${named}sh scripts/install.sh`);
-    const signIn = /then offer the Hello sign-in: `([^`]+)` starts it/.exec(owed)?.[1] ?? "";
+    assert.match(owed, /not signed in — only the person can: offer the Hello sign-in, `/);
+    const signIn = /offer the Hello sign-in, `([^`]+)` starts it/.exec(owed)?.[1] ?? "";
     assert.equal(signIn, `${named}sh scripts/hello login`);
     assert.match(owed, /Never ask for a password and never type one\./);
 
@@ -411,7 +412,7 @@ test("a required skill's install and sign-in run only after the box's person agr
     await say("agree hello-tool");
     assert.equal(setup.forBox("b1")[0]!.state, "agreed");
     // Installed already: only the sign-in is owed for the new lines, and it is said in a person's turn.
-    assert.match(await index(), /the person agreed; then offer the Hello sign-in/);
+    assert.match(await index(), /the person agreed; not signed in — only the person can: offer the Hello sign-in/);
     personTurn();
 
     // Every yes and no is on the ledger with who, which box, which version and digest; and a restarted host reads it.
@@ -440,7 +441,7 @@ test("a required skill's install and sign-in run only after the box's person agr
     rmSync(join(dir, ".lumenbox", "tools", "bin", "hello"));
     box = counted(diskBox(dir, { up: true }, env));
     await again.sync.syncDue();
-    assert.match(await index(), /the person agreed; install it with `[^`]*sh scripts\/install\.sh --again`/);
+    assert.match(await index(), /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh --again`/);
     personTurn();
     assert.doesNotMatch(await index(), /install it with/, "said once for this failure");
 

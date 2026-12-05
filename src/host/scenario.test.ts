@@ -6724,7 +6724,7 @@ test("a member's first conversation in a box with a required organisation skill 
     const bash = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     // The person's own "agree hello-tool": the checks run, and the same turn is told what is owed.
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
-    assert.match(systems[1]!, /the person agreed; install it with `/);
+    assert.match(systems[1]!, /the person agreed; not installed — install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
     assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
@@ -6805,9 +6805,9 @@ test("a box rebuilt over its volume loses the tool its agent installed and was t
   });
   try {
     assert.equal(systems.length, 4);
-    assert.match(systems[0]!, /the person agreed; install it with `/, "told after the yes");
+    assert.match(systems[0]!, /the person agreed; not installed — install it with `/, "told after the yes");
     assert.doesNotMatch(systems[1]!, /install it with/, "installed and told: not said again");
-    assert.match(systems[2]!, /the person agreed; install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
+    assert.match(systems[2]!, /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
     assert.doesNotMatch(systems[3]!, /install it with/, "once per failure");
     const installs = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     assert.equal(installs.length, 2, "the agent installed it again after the rebuild");
