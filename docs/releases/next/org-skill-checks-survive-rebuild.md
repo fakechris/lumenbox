@@ -1,0 +1,5 @@
+section: Organisation administration
+inv: INV-2747
+
+- An organisation skill whose `installed:` or `signed_in:` line looks at nothing a rebuild keeps is no longer published, and a member's offer of one is refused the same way. Such a line — `command -v dws`, `test -x /usr/local/bin/dws`, `test -s ~/.dws/token` — is only right until the next image update, and then wrong for good. The refusal names the line and says how to fix it: look under `$LUMENBOX_TOOLS` (the program in `$LUMENBOX_TOOLS/bin`, its state in `$LUMENBOX_TOOLS/state/<skill>`) or `$LUMENBOX_WORK`, or run a script in the skill's own folder. There is no override. Where an install line puts things (`sudo`, `apt-get`, `/usr/…`, `~/.<name>`) is still a warning, not a refusal — and now the member who offers the skill reads it too, not only the Admin.
+- Settings → Team → Organisation skills, and each offer waiting for review, now say in one block what a skill's set-up does in every sandbox: the line that installs it, where its program goes, where its state is kept, who signs in to what, and when each check counts it as installed or signed in.
