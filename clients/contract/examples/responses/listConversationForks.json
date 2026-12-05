@@ -1,0 +1,72 @@
+{
+  "items": [
+    {
+      "id": "pw-figures",
+      "conversationId": "c_VCqSJep_lJevgYJGkuJu2Rbj2V1DnCkVbFMyci840rgdSsfYzhDH5yqY2P-VcJNDb2OzaIlJ",
+      "parentConversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentName": "Writer",
+      "title": "Last month's subscribers",
+      "brief": "count last month's new subscribers",
+      "status": "done",
+      "workId": "t1",
+      "handover": {
+        "forwardedRequest": "How many people subscribed last month?",
+        "scope": "Read the mailing list's export",
+        "doNotTouch": [
+          "the list itself"
+        ],
+        "doneWhen": "The month's total is known"
+      },
+      "mode": "explore",
+      "model": "model-a",
+      "startedAt": "2026-11-28T09:30:00Z",
+      "updatedAt": "2026-11-28T09:35:00Z"
+    },
+    {
+      "id": "pw-post",
+      "conversationId": "c_dxFvgV3S3KuPmTIOIjdIjaB430nvVjJzwhSjjYQ2vlp5Y_i2cB6JC_I8vFkZcRb2vGO8",
+      "parentConversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentName": "Writer",
+      "title": "Post the issue",
+      "brief": "look into fork/main-post",
+      "status": "waiting",
+      "reason": "post the issue to the newsletter list",
+      "waitingFor": "post the issue to the newsletter list",
+      "waitingApprovalId": "ap-reach",
+      "workId": "t1",
+      "mode": "execute",
+      "startedAt": "2026-11-28T09:40:00Z",
+      "updatedAt": "2026-11-28T09:42:00Z"
+    },
+    {
+      "id": "pw-stopped",
+      "conversationId": "c_1e3sF6ZjtA62vMySYLY04WNB0bxLcibBQP1ZxEOxWlfSbody9DjS40KHUo1q_43PgIvIbku4",
+      "parentConversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentName": "Writer",
+      "title": "look into fork/main-stopped",
+      "brief": "look into fork/main-stopped",
+      "status": "cancelled",
+      "reason": "not needed any more",
+      "startedAt": "2026-11-28T09:45:00Z",
+      "updatedAt": "2026-11-28T09:46:00Z"
+    },
+    {
+      "id": "pw-loose",
+      "conversationId": "c_XNzM-r3hsd_MyBkOaNmm5RzM_qhE62XKp-PBiZVkDKB4zDtjG98ZQmgP3FI4YLM8WOFsup",
+      "parentConversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+      "agentId": "00000000-0000-4000-8000-000000000030",
+      "agentName": "Writer",
+      "title": "look into fork/main-loose",
+      "brief": "look into fork/main-loose",
+      "status": "running",
+      "startedAt": "2026-11-28T09:50:00Z",
+      "updatedAt": "2026-11-28T09:50:00Z"
+    }
+  ],
+  "total": 4,
+  "done": 1,
+  "active": 2
+}

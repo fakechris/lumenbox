@@ -5,6 +5,8 @@
  */
 
 import type { LedgerAccess } from "./ledgers.ts";
+import type { ForkAccess } from "../fork-read.ts";
+import { conversationIdOf } from "./conversations.ts";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
@@ -101,10 +103,14 @@ export function mountClientApi(server: {
   /** The event ledger and routines' runs as the page reads them (ledgers.ts), and the allowance an ordinary wake keeps to (push.ts). */
   ledgers?: LedgerAccess;
   allowanceSpent?(agentId: string): boolean;
+  /** Background runs as the page reads and stops them (fork-read.ts `forkAccess`, INV-2710). */
+  forks?: ForkAccess;
 }) {
   const { registry, principals } = server;
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
   const changes = new ChangeLedger(join(server.home, CHANGES_LEDGER), server.log);
+  // A fork's every step is a change of its own, routed by its agent as its conversation is; the conversation that started it is named.
+  server.forks?.onChange(fork => { changes.append({ type: "fork", id: fork.id, op: "upsert", assigneeId: fork.agentId, conversationId: conversationIdOf(fork.agentId, fork.parent) }); });
   // A deliverable handed over is a change of its own, routed as its work is; each is written once.
   const delivered = new Set(changes.lastOf("deliverable").keys());
   server.onTask(task => {
@@ -307,6 +313,7 @@ export function mountClientApi(server: {
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
     ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
+    ...(server.forks !== undefined ? { forks: server.forks } : {}),
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.

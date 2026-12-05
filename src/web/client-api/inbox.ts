@@ -26,6 +26,7 @@ import { stepUpRequiredFor, stepUpText, verifyStepUp, wordsDigest } from "./step
 import { apiTime } from "./times.ts";
 import { conversationIdOf } from "./conversations.ts";
 import { type eventResource, inboxEventOf } from "./ledgers.ts";
+import { forkOfApproval } from "./forks.ts";
 import { decodeCursor, encodeCursor, limitOf, sightOf } from "./visibility.ts";
 
 /** What the decision operations read and do (mount.ts wires it to the server's own paths). */
@@ -56,6 +57,8 @@ type Built = {
   approval?: Record<string, unknown>; draft?: Record<string, unknown>; question?: Record<string, unknown>; secret?: Record<string, unknown>; closeProposal?: Record<string, unknown>;
   /** An urgent event or an urgent routine's stall (INV-2643), and the event it stands for (INV-2712, ledgers.ts). */
   urgent?: true; event?: ReturnType<typeof eventResource>;
+  /** The background run an approval was asked for by and waits on (INV-2710, forks.ts). */
+  forkId?: string;
   /** Not in the resource: what an answer needs. */
   hidden: { approvalId?: string; draftId?: string; secretId?: string; agentId?: string; conversation?: string; questionId?: string; options?: string[] };
 };
@@ -98,7 +101,7 @@ export async function inboxOf(call: Call): Promise<Built[]> {
       const scopes = approval.onceOnly === true ? ["once"] : ["once", "session"];
       built.push({
         ...base, id: itemIdOf(item), actions: mayDecide ? ["allow", "deny"] : [], stepUpRequired: stepUpRequiredFor(approval.tier), agentId: approval.agentId,
-        ...(approval.returnTo?.work?.taskId !== undefined ? { workId: approval.returnTo.work.taskId } : {}),
+        ...(approval.returnTo?.work?.taskId !== undefined ? { workId: approval.returnTo.work.taskId } : {}), ...forkOfApproval(call, approval.agentId, approval.id),
         approval: {
           id: approval.id, description: approval.description, ...(approval.action !== undefined ? { action: approval.action } : {}), ...(approval.why !== undefined ? { why: approval.why } : {}),
           ...(approval.tier !== undefined ? { tier: approval.tier } : {}), scopes, requestedAt: apiTime(approval.requestedAt),

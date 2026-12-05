@@ -1,11 +1,11 @@
 {
   "items": [
     {
-      "id": "00000000-0000-4000-8000-00000000002f",
+      "id": "00000000-0000-4000-8000-000000000030",
       "name": "Writer",
       "title": "editor",
       "description": "Writes the newsletter.",
-      "boxId": "box_u7MueNMLEeuIsjXWjNPdeHaJXKAxRlBcyKj6",
+      "boxId": "box_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tg",
       "boxName": "agentbox-box",
       "teams": [
         "media"

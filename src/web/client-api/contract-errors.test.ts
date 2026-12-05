@@ -35,7 +35,7 @@ test("every error the document lists for an operation is provoked on it, and an 
   const bodyOf = (operation: Operation) => (operation.requestBody !== undefined ? { body: WELL_FORMED[operation.operationId] } : {});
   const CONFLICT_FIELD: Record<string, string> = {
     startOAuth: "state", exchangeOAuthCode: "code", pairDevice: "code", refreshDeviceToken: "refreshToken", decideApproval: "reason", answerInboxItem: "reason", decideWork: "note",
-    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId",
+    sendMessage: "text", sendCardAction: "action", issueDesktopTicket: "mode", desktopClipboard: "text", setDevicePush: "connId", cancelFork: "reason",
   };
   /** Where an operation is made to answer a code its own way: a credential in the body, not in `Authorization`. */
   const special: Record<string, Partial<Record<ApiErrorCode, () => Promise<Response>>>> = {
@@ -96,12 +96,19 @@ test("every error the document lists for an operation is provoked on it, and an 
       "upload-too-large": () => box.upload(dee, Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]), "image/png"),
       "upload-type-refused": () => box.upload(dee, Buffer.from("<svg/>"), "image/svg+xml"),
       "api-idempotency-key-invalid": () => box.upload(dee, PNG, "image/png", { headers: { "idempotency-key": "short" } }),
+      "fork-read-only": () => box.upload(dee, PNG, "image/png", { query: `?conversationId=${encodeURIComponent(box.forks.conversation)}&name=a.png` }),
       "api-idempotency-conflict": async () => {
         await (await box.upload(dee, PNG, "image/png", { headers: { "idempotency-key": "upload-key-0001" } })).body?.cancel();
         return box.upload(dee, Buffer.concat([PNG, Buffer.from("x")]), "image/png", { headers: { "idempotency-key": "upload-key-0001" } });
       },
     },
     getDeliverable: { "api-param-invalid": () => box.call(box.op("getDeliverable"), { token: dee, id: "x".repeat(401) }) },
+    listConversationForks: { "api-param-invalid": () => box.call(box.op("listConversationForks"), { token: dee, id: "x".repeat(401) }) },
+    cancelFork: {
+      "api-role-needed": () => box.call(box.op("cancelFork"), { token: viewer, id: box.forks.loose, body: WELL_FORMED.cancelFork }),
+      // Running on the record, with no turn and no sandbox job the host could stop and see stopped: refused, never said stopped.
+      "fork-cancel-failed": () => box.call(box.op("cancelFork"), { token: dee, id: box.forks.loose, body: WELL_FORMED.cancelFork }),
+    },
     downloadDeliverable: {
       "api-not-found": () => box.call(box.op("downloadDeliverable"), { query: "?link=not-a-link" }),
       "api-param-invalid": () => box.call(box.op("downloadDeliverable")),
@@ -221,6 +228,9 @@ test("every error the document lists for an operation is provoked on it, and an 
     "link-expired": undefined, "desktop-control-refused": undefined, "desktop-unavailable": undefined, "deliverable-missing": undefined,
     "desktop-clipboard-refused": undefined, "desktop-clipboard-failed": undefined,
     "console-context-command": undefined, "upload-unknown": undefined, "upload-too-large": undefined, "upload-type-refused": undefined, "model-not-configured": undefined, "box-not-running": undefined,
+    "fork-cancel-failed": undefined,
+    // A background run's own conversation: read as its parent's is, written in by nobody but the turn that sent it out.
+    "fork-read-only": operation => box.call(operation, { token: dee, id: box.forks.conversation, ...bodyOf(operation) }),
     // No card is drawn under this name: the press does nothing and makes no work.
     "surface-work-unavailable": () => box.call(box.op("sendCardAction"), { token: dee, body: WELL_FORMED.sendCardAction }),
   };
