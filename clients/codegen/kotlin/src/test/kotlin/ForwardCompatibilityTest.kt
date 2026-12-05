@@ -24,13 +24,16 @@ import com.lumenopen.lumenbox.generated.models.PushDiagnostics
 import com.lumenopen.lumenbox.generated.models.PushDispatch
 import com.lumenopen.lumenbox.generated.models.DeviceSignIn
 import com.lumenopen.lumenbox.generated.models.DeviceTokens
+import com.lumenopen.lumenbox.generated.models.EventPage
 import com.lumenopen.lumenbox.generated.models.InboxPage
+import com.lumenopen.lumenbox.generated.models.LedgerEvent
 import com.lumenopen.lumenbox.generated.models.Me
 import com.lumenopen.lumenbox.generated.models.MessagePage
 import com.lumenopen.lumenbox.generated.models.MessageSent
 import com.lumenopen.lumenbox.generated.models.Meta
 import com.lumenopen.lumenbox.generated.models.Notification
 import com.lumenopen.lumenbox.generated.models.OAuthStarted
+import com.lumenopen.lumenbox.generated.models.RoutineRunPage
 import com.lumenopen.lumenbox.generated.models.SendNow
 import com.lumenopen.lumenbox.generated.models.TurnStop
 import com.lumenopen.lumenbox.generated.models.Upload
@@ -75,13 +78,16 @@ class ForwardCompatibilityTest {
         "PushDispatch" to PushDispatch.serializer(),
         "DeviceSignIn" to DeviceSignIn.serializer(),
         "DeviceTokens" to DeviceTokens.serializer(),
+        "EventPage" to EventPage.serializer(),
         "InboxPage" to InboxPage.serializer(),
+        "LedgerEvent" to LedgerEvent.serializer(),
         "Me" to Me.serializer(),
         "MessagePage" to MessagePage.serializer(),
         "MessageSent" to MessageSent.serializer(),
         "Meta" to Meta.serializer(),
         "Notification" to Notification.serializer(),
         "OAuthStarted" to OAuthStarted.serializer(),
+        "RoutineRunPage" to RoutineRunPage.serializer(),
         "SendNow" to SendNow.serializer(),
         "TurnStop" to TurnStop.serializer(),
         "Upload" to Upload.serializer(),
