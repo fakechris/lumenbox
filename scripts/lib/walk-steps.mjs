@@ -428,6 +428,12 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a question answered in a file and submitted asks nothing: no Confirm, nothing under Needs you",
+    act: async c => { await c.send(c.w.answered); await until(c.page, async () => inc((await c.seen()).visible, c.s.answeredDone), 15000); await c.idle(); await c.page.waitForTimeout(800); },
+    expect: async (c, seen) => want(!seen.needPill && !seen.dock, `an answered question waits to be accepted: ${JSON.stringify(seen.dock)}`),
+    needs: 0,
+  },
+  {
     name: "the agent delivers a result to look at",
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
