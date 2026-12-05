@@ -8,11 +8,14 @@
  * products this is measured against have no such step: the reply is the result, and "that is
  * wrong" in the conversation is how a person sends it back.
  *
- * So a person's request ends when its result is delivered, unless something gives their word a
- * consequence — the rows of `signOffReasons`. A result nobody answered for a week ends too, unless
- * other work waits on it. Neither ending is an acceptance: the change says `closed`, which
- * nothing counts as accepted work (docs/75), and the history says a person never looked. Silence
- * is still never consent (INV-532); it is the end of asking.
+ * So a person's request ends when its result is delivered, unless the work was set up to be
+ * accepted — the rows of `signOffReasons` (docs/121 §5). Whether the agent ended its turn or called
+ * `submit` makes no difference, and neither does a file handed over: a file is worth a look, listed
+ * and openable, not a sign-off. Work handed back unfinished is not a result at all; it asks the
+ * person what next (task-delivery.ts). A result nobody answered for a week ends too, unless other
+ * work waits on it. Neither ending is an acceptance: the change says `closed`, which nothing counts
+ * as accepted work (docs/75), and the history says a person never looked. Silence is still never
+ * consent (INV-532); it is the end of asking.
  */
 import { envNumber } from "../config.ts";
 import { dependencyView } from "./task-deps.ts";
@@ -24,16 +27,12 @@ export const SETTLE_ACTOR = "settle";
 export const REVIEW_LAPSE_MS = envNumber("AGENTBOX_REVIEW_LAPSE_DAYS", 7) * 86_400_000;
 
 /**
- * Why a person's word matters here:
+ * Why a person's word matters here — only where the work was set up to be accepted (docs/121 §5):
  * - `blocks`: live work waits on this result, and would start on something nobody looked at;
- * - `files`: files were handed over, and a file is looked at before it is used;
  * - `asked`: the person asked to see the result before it counts (`Task.signOff`), wrote acceptance criteria, or is named to review it;
- * - `unfinished`: the work was handed back incomplete (a `handoff`: out of budget, stuck), not delivered;
- * - `undecided`: a check could not settle it and said a person decides;
- * - `remarked`: somebody — the requester included — wrote about the result after it was delivered — the 2026-11-02 note on
- *   that card said the result did not hold, and a closing would have buried it.
+ * - `undecided`: a check could not settle work set up to be accepted, and said a person decides. On other work the check's words are worth a look, not a sign-off.
  */
-export type SignOff = "blocks" | "files" | "asked" | "unfinished" | "undecided" | "remarked";
+export type SignOff = "blocks" | "asked" | "undecided";
 
 /** Who writes notes to keep the books, not to say anything about the result. */
 export const BOOKKEEPERS: ReadonlySet<string> = new Set(["aging", "audit-guard", "review-guard", "restart", "host", "channel", SETTLE_ACTOR]);
@@ -62,14 +61,12 @@ export function signOffView(task: Task, board: Board, isAgent: (id: string) => b
 export function signOffReasons(task: Task, board: Board, isAgent: (id: string) => boolean, checks?: ChecksRecord): SignOff[] {
   const reasons: SignOff[] = [];
   if (blocksAny(task, board)) reasons.push("blocks");
-  if ((task.deliverables?.length ?? 0) > 0) reasons.push("files");
   if (task.signOff === true || task.contract?.acceptance !== undefined || task.reviewerId !== undefined && !isAgent(task.reviewerId)) reasons.push("asked");
-  if (task.delivery?.action === "handoff" && task.delivery.submitted !== true) reasons.push("unfinished");
+  if (reasons.length === 0) return reasons; // not set up to be accepted: delivery ends it
   const since = sinceDelivery(task.history);
   // A check said a person decides, or ran on this evidence and never moved it: exhausted, interrupted, cut short — no verdict either way.
   const verdict = since.some(change => change.by === "review-guard" && change.status !== undefined);
   if (since.some(change => change.decide === true) || task.history.at(-1)?.decide === true || checks?.checked(task) === true && !verdict) reasons.push("undecided");
-  if (since.some(change => change.note !== undefined && change.status === undefined && !BOOKKEEPERS.has(change.by))) reasons.push("remarked"); // the requester's own word on it too: they answered
   return reasons;
 }
 
@@ -96,10 +93,13 @@ function reviewerToCome(task: Task, isAgent: (id: string) => boolean): boolean {
   return reviewer !== undefined && isAgent(reviewer) && !sinceDelivery(task.history).some(change => change.by === reviewer || change.by === "review-guard" && change.status !== undefined);
 }
 
+/** Handed back unfinished and never submitted: not a delivery. Today that asks the person what next (task-delivery.ts); a review left by an older hand-back waits, and lapses. */
+const unfinished = (task: Task): boolean => task.delivery?.action === "handoff" && task.delivery.submitted !== true;
+
 /** The note that ends a delivered result nobody needs to answer, or undefined when it waits for a person. */
 export function deliveredClose(task: Task, world: SettleWorld): string | undefined {
-  if (outOfScope(task, world) || reviewerToCome(task, world.isAgent) || signOffReasons(task, world.board, world.isAgent, world.checks).length > 0) return undefined;
-  return "ended on delivery: nothing waits on it, no files were handed over, and nobody asked to see it first. Not accepted by a person — if it is wrong, say so and it reopens.";
+  if (outOfScope(task, world) || unfinished(task) || reviewerToCome(task, world.isAgent) || signOffReasons(task, world.board, world.isAgent, world.checks).length > 0) return undefined;
+  return "ended on delivery: nothing waits on it and nobody asked to see it first. Not accepted by a person — if it is wrong, say so and it reopens.";
 }
 
 /** When the result went into review, as far as the bounded history remembers. */
