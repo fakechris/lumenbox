@@ -18,7 +18,15 @@ var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
-  return Object.keys(next.agents).map(function (id) { return next.agents[id]; }).filter(function (agent) { return !chat.box || agent.boxId === chat.box; });
+  return Object.keys(next.agents)
+    .map(function (id) { return next.agents[id]; })
+    .filter(function (agent) { return !chat.box || agent.boxId === chat.box; })
+    .sort(function (a, b) {
+      var atA = (a && a.facts && a.facts.lastActivityAt) || "";
+      var atB = (b && b.facts && b.facts.lastActivityAt) || "";
+      if (atB !== atA) return atB > atA ? 1 : -1;
+      return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+    });
 }
 /** The sandboxes to choose between: the ones the server lists, else the ones the agents name. */
 function boxesKnown() {
@@ -132,7 +140,12 @@ function renderSide() {
   // Before the agents are read there is nobody to compare with: a link that names an agent keeps naming it until then.
   if (Object.keys(next.agents).length && !everyone.some(function (agent) { return agent.id === chat.agentId; })) chat.agentId = here[0] ? here[0].id : "";
   list.replaceChildren();
-  var all = Object.keys(next.agents).map(function (id) { return next.agents[id]; });
+  var all = Object.keys(next.agents).map(function (id) { return next.agents[id]; }).sort(function (a, b) {
+    var atA = (a && a.facts && a.facts.lastActivityAt) || "";
+    var atB = (b && b.facts && b.facts.lastActivityAt) || "";
+    if (atB !== atA) return atB > atA ? 1 : -1;
+    return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+  });
   sandboxes.forEach(function (box) {
     list.appendChild(sandboxHeading(box));
     var why = sandboxWhy(box); if (why) list.appendChild(why);
@@ -596,9 +609,11 @@ function renderChat(view) {
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
   var shortcut = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "⌘↵" : "Ctrl+Enter";
-  $("composer-text").placeholder = !agent ? "" : chat.live
+  var composerInput = $("composer-text");
+  composerInput.placeholder = !agent ? "" : chat.live
     ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: shortcut })
     : t("ui.next.chat.placeholder", { name: agent.name });
+  if (typeof sizeChatComposer === "function") sizeChatComposer(composerInput);
   if (agent && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId) loadThread();
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
@@ -729,8 +744,11 @@ function addressed(text) {
 function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation]); }
 
 function sizeChatComposer(input) {
+  if (!input || !input.style) return;
   input.style.height = "";
-  if (input.value) input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  if (input.value || (input.scrollHeight && input.clientHeight && input.scrollHeight > input.clientHeight)) {
+    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  }
 }
 
 function chatDraft(key) {

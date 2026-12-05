@@ -194,7 +194,8 @@ h2.group:first-child { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .livebar .live-text { animation: none; background: none; color: var(--soft); } }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 10px 14px; line-height: 1.45; box-sizing: border-box; field-sizing: content; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+#composer-send { height: 44px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
 .composer-quote {
   width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
   display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
@@ -359,10 +360,17 @@ button.fact { width: 100%; text-align: left; }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }
 .teams { display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; } .teams[hidden] { display: none; }
-.teams select, .teams input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
+.teams select, .teams input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
+.teams select {
+  appearance: none; -webkit-appearance: none; padding-right: 28px;
+  background-repeat: no-repeat; background-position: right 9px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2378716c' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
 .teams button { font-size: 12px; color: var(--muted); }
 /* The plus sits at the right of the row under it (first-screen-ui.ts .side-add); the team picker leaves it that room (INV-2370). */
-.teams:not([hidden]) { padding-right: 34px; }
+.teams:not([hidden]) { padding-right: 38px; }
+.side-add:has(+ .teams:not([hidden])) { top: 0; margin: 0 4px; }
+.side-add:has(+ .teams:not([hidden])) button { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
 /* Making an agent (INV-2370): the three ways, then the templates, each row saying what it brings. */
 .ways { display: flex; flex-direction: column; gap: 10px; }
 .way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
