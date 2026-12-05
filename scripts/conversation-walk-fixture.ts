@@ -69,6 +69,16 @@ if (existsSync(join(root, "src/i18n/ui-next-system-work.ts"))) {
   if (made) hostWork = { id: made.id, title: made.title, conversation };
 }
 
+// Work Chris asked for three days ago, which Ada proposes closing (INV-2738): it closes by itself if he says nothing, so it
+// is his to read under "For your information", never counted under "Needs you" — in every step of the walk, not only its own.
+let closing: { id: string; title: string } | undefined;
+if (existsSync(join(root, "src/i18n/ui-next-ignored.ts"))) {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const store = new TaskStore();
+  const asked = store.create({ title: "Tidy the walk notes", requester: "chris", assigneeId: ada.id, conversation: "walk-close", origin: { kind: "user" }, now: new Date(Date.now() - 3 * 86_400_000) });
+  if (asked && "task" in store.proposeClose(asked.id, ada.id, "the notes were tidied in another request")) closing = { id: asked.id, title: asked.title };
+}
+
 // The event ledger (INV-2695): a question in a chat taken to the background whose result is still owed, and one whose result
 // was delivered, written by the intake's own rules before the server reads them. The walk finds both under System → Events.
 let events: { owed: string; delivered: string; words: string } | undefined;
@@ -261,5 +271,5 @@ const stop = await startWebServer({
 personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork, events }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork, events, closing }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

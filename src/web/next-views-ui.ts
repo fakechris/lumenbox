@@ -3,16 +3,22 @@
  * Secondary by design — the main line is the conversation (next-chat-ui.ts) — but one click away.
  *
  * Default level only (docs/99 §6): a state and a reason per row. Anything richer is the panel's.
- * The inbox is `/api/attention`'s `mine`; the work list is `/api/tasks/list?records=user` — the same
- * two reads the classic page makes, shown without the rest.
+ * The inbox is `/api/attention`'s `mine` — only what needs the person (docs/121 §3) — and, under it, its
+ * `unread`: what is only to read, each with its default; the work list is `/api/tasks/list?records=user`.
  */
 export const NEXT_VIEWS_JS = `
-var next = { view: "chat", layout: "list", agents: {}, mine: [], rows: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
+var next = { view: "chat", layout: "list", agents: {}, mine: [], unread: [], rows: [], loading: false, refreshAgain: false, records: "user", system: null, systemEnded: false };
 
 function agentName(id) { return next.agents[id] ? next.agents[id].name : (id || ""); }
 function initial(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
 function agoText(iso) { var ago = nextAgo(iso, Date.now()); return t("ui.next.time." + ago.key, { n: ago.n }); }
 function isTask(ref) { return /^t\\d+$/.test(ref); }
+
+/** What happens if the person does nothing (docs/121 §4), in the page's words and the person's clock. */
+function ignoredLine(ignored) {
+  var at = ignored.at ? new Date(ignored.at).toLocaleString() : "";
+  return t("ui.next.ignored." + ignored.code, { at: at, who: ignored.who || t("ui.next.stall.itsAgent"), value: ignored.value || "" });
+}
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
@@ -194,6 +200,7 @@ function inboxRow(item) {
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   body.appendChild(el("div", "title", item.stall ? stallTitle(item.stall) : item.title));
   body.appendChild(el("div", "why", owedText(item)));
+  if (item.ignored) body.appendChild(el("div", "ignored", ignoredLine(item.ignored))); // what silence does: every item says it (docs/121 §4)
   open.appendChild(el("span", "who", initial(item.with || item.title)));
   open.appendChild(body);
   // A row about a message lands on it (INV-2739); one with a place goes there and nowhere else (a routine's slug can look
@@ -305,7 +312,7 @@ function questionAnswerForm(item, onSent) {
 }
 
 function renderInbox(view) {
-  if (next.mine.length === 0) { view.appendChild(el("p", "empty", t("ui.next.inbox.empty"))); return; }
+  if (next.mine.length === 0) view.appendChild(el("p", "empty", t("ui.next.inbox.empty")));
   var list = el("div", "list");
   INBOX_GROUPS.forEach(function (name) {
     var items = next.mine.filter(function (item) { return nextInboxGroupOf(item.kind) === name; });
@@ -313,7 +320,14 @@ function renderInbox(view) {
     list.appendChild(el("h2", "group", t("ui.next.group." + name)));
     items.forEach(function (item) { list.appendChild(inboxRow(item)); });
   });
-  view.appendChild(list);
+  // What is only to read, under its own heading and counted nowhere: each says what happens by itself, with its one button (docs/121 §3).
+  if (next.unread.length) {
+    var told = el("h2", "group", t("ui.next.inbox.toRead"));
+    told.dataset.toRead = "1";
+    list.appendChild(told);
+    next.unread.forEach(function (item) { var row = inboxRow(item); row.dataset.toRead = "1"; list.appendChild(row); });
+  }
+  if (list.childNodes.length) view.appendChild(list);
 }
 
 /**
@@ -422,7 +436,7 @@ function refresh() {
     var first = Object.keys(next.agents).length === 0;
     next.agents = {}; member.allTools = got[0].allTools || [];
     (got[0].agents || []).forEach(function (agent) { next.agents[agent.id] = agent; });
-    next.mine = got[1].mine || [];
+    next.mine = got[1].mine || []; next.unread = got[1].unread || [];
     next.rows = got[2].tasks || [];
     comeBackWhenDue();
     // An agent named in the address, or remembered, decides which computer is shown; one this person can no

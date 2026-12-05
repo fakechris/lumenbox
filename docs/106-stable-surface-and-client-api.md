@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: compatibility
-     updated: 2026-12-04
+     updated: 2026-12-05
 -->
 # What stays stable: release lines, the stable list, remote access, and the client API
 
@@ -106,7 +106,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Agents | `GET /agents`, `GET /agents/{id}` | `agents:read` |
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
-| Decisions | `GET /inbox` (all discriminated decision kinds waiting on this person: tool approvals, outbox drafts, questions, close proposals, pauses, exceptions), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
+| Decisions | `GET /inbox` (what needs this person, discriminated by kind — tool approvals, outbox drafts, secrets, questions, results set up to be accepted, paused routines, exceptions — each with `ifIgnored`; `include=information` adds what is only to read, `decision: false`, docs/121 §3), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |

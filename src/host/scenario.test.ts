@@ -4416,7 +4416,7 @@ test("a routine that fails three times in a row is paused with why, asks a perso
       const held = (await scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold! }));
       const attention = attentionFor({ principalId: "", identities: [], tasks: [], questions: [], nameOf: id => id, routinesHeld: held, all: true });
       const item = attention.mine.find(entry => entry.kind === "routine-paused");
-      assert.match(item?.title ?? "", /Routine Hourly check is paused: failed 3 times in a row; the last: 401 invalid x-api-key/);
+      assert.match(item?.title ?? "", /Resume the routine Hourly check: paused, failed 3 times in a row; the last: 401 invalid x-api-key/);
 
       assert.equal(scheduler.resume("hourly-check", "the operator"), true);
       await hour();
@@ -5664,7 +5664,7 @@ test("what is in the way decides the buttons, a refusal carries its reason to th
     assert.equal(asked.t1!.ask!.said.find(part => part.key === "meanwhile")?.text, "九月的对账，不受影响。", "waiting on the person, it says what it keeps doing");
     assert.equal(said[0], `t1「十月对账」\n${askLines(asked.t1!.ask!).join("\n")}`, "the chat is sent the lines the card shows");
     assert.equal(said[0], "t1「十月对账」\n请你做：登录供应商后台，下载十月发票\n对账到第 3 步，后台要短信验证码。验证码只发到你的手机。打开 https://vendor.example/login ，把 PDF 放进 inbox/。我同时在做：九月的对账，不受影响。", "the member's own sentences, as one paragraph");
-    assert.deepEqual(mine.map(item => [item.ref, item.title]).sort(), [["t1", "登录供应商后台，下载十月发票"], ["t2", "给 214 位客户发续费通知"], ["t3", "建存储桶"]], "listed across members by what is asked");
+    assert.deepEqual(mine.map(item => [item.ref, item.title]).sort(), [["t1", "登录供应商后台，下载十月发票"], ["t2", "给 214 位客户发续费通知"], ["t3", "Choose how to go on: 建存储桶"]], "listed across members by what is asked");
     assert.equal(asked.t3!.ask, undefined, "nothing written as a request");
     assert.equal(said[2], "t3「建存储桶」卡住了,要人来搭把手:桶放哪个区域？", "so the chat hears the fixed sentence and the note, as before");
     assert.ok(/The person answered on t1 .*我做完了。/s.test(JSON.parse(heard.at(-4)!).at(-1).content), "a press on the card starts the member's turn, with the person's word on the work it answers");

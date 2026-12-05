@@ -252,5 +252,5 @@ test("a paused routine is a decision on the attention list, for everyone", () =>
   });
   const item = answer.mine.find(entry => entry.kind === "routine-paused");
   assert.equal(item?.ref, "hourly");
-  assert.match(item?.title ?? "", /Routine Hourly check is paused: failed 3 times in a row/);
+  assert.match(item?.title ?? "", /Resume the routine Hourly check: paused, failed 3 times in a row/);
 });

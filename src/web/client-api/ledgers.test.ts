@@ -67,9 +67,12 @@ test("the event ledger and a routine's runs: the page and /api/v1 say the same f
   assert.deepEqual([seen.length, seen.some(event => event.words !== undefined || event.conversationId !== undefined)], [3, false]);
   assert.equal((await v1("getLedgerEvent", { id: ledgers.pat, token: service })).status, 404);
 
-  // An urgent item under "Needs you" carries the event it stands for, and its wake says it is urgent.
-  const inbox = (await v1("listInbox")).body.items as { id: string; urgent?: boolean; event?: Event }[];
+  // An urgent event is an urgent line to read (docs/121 §8a row 16): listed with what is to read, carrying the event it stands for,
+  // and its wake says it is urgent — it is told at once, past quiet hours, though it is not under "Needs you".
+  const inbox = (await v1("listInbox", { query: "?include=information" })).body.items as { id: string; urgent?: boolean; decision: boolean; event?: Event }[];
   const item = inbox.find(entry => entry.urgent === true)!;
+  assert.equal(item.decision, false);
+  assert.ok(!((await v1("listInbox")).body.items as { id: string }[]).some(entry => entry.id === item.id), "not under what needs the person");
   assert.deepEqual([item.event?.id, item.event?.words, item.event?.replyTo], [ledgers.refused, "db-1 disk at 99%", { kind: "people" }]);
   const said = await v1("getNotification", { id: String(await box.inboxSeq(dee, item.id)) });
   assert.equal(said.body.urgent, true);

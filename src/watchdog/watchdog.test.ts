@@ -81,7 +81,7 @@ test("end to end: a stalled task gets one flag through the door, lands on the pe
     assert.equal(notices.length, 1);
     assert.match(notices[0]!, /needs a look — Chris: no change on its record/);
     const attention = attentionFor({ principalId: "p1", identities: [], tasks: board.list(), questions: [], nameOf: id => (id === "p1" ? "Chris" : id) });
-    assert.ok(attention.mine.some(item => item.kind === "flagged" && item.ref === stalled.id && /Chris flagged it/.test(item.detail)), "on the needs-you list");
+    assert.ok(attention.unread.some(item => item.kind === "flagged" && item.ref === stalled.id && /Chris flagged it/.test(item.detail)), "on the person's list, to read: a flag changes nothing (docs/121 §8a row 12)");
     assert.equal(board.get(stalled.id)!.status, "doing", "a flag moves nothing");
     now = at(90);
     assert.deepEqual(await watchdog.tick(), [], "the same finding inside the cooldown: nothing said twice");

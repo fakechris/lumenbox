@@ -26,7 +26,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [05-data](05-data.md) | Data | current | 2026-11-29 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
-| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-04 |
+| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-05 |
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
@@ -113,7 +113,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [115-conversation-interaction-polish](115-conversation-interaction-polish.md) | Conversation interaction polish: inline decisions, queue-first composer, and focused review | current | 2026-11-30 |
 | [116-implicit-worker-sessions](116-implicit-worker-sessions.md) | Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure | current | 2026-12-03 |
 | [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
-| [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-04 |
+| [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-05 |
 | [120-routines-and-the-desktop](120-routines-and-the-desktop.md) | Routines and the desktop: a routine borrows a desktop of its own, with the agent's login copied in | current | 2026-12-04 |
 | [121-what-needs-you](121-what-needs-you.md) | What needs you: four kinds of output, three questions per item, and when acceptance exists | current | 2026-12-05 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |

@@ -62,23 +62,22 @@ export interface AgentWaits { awaiting: ReadonlyMap<string, RowAwaiting>; waitin
 
 /**
  * What each agent waits on this person for, from their decisions (decisions.ts), and — for a signed-in person — what it
- * waits on somebody else for, from everyone's, kept to the agents and work this person may see. `extra`: the decisions
- * the page adds for this person on top (an Admin's agent at its spend line, attention.ts `listedItem`). The world is
- * read once however many projections are made of it, so a polled `/api/state` costs one read of the records, not one
+ * waits on somebody else for, from everyone's, kept to the agents and work this person may see. What the server lists
+ * beside the records (`DecisionWorld.listed`) counts as it does in the inbox. The world is read once however many projections are made of it, so a polled `/api/state` costs one read of the records, not one
  * per agent.
  */
-export async function agentWaits(world: DecisionWorld, viewer: Viewer, extra: readonly AttentionItem[] = []): Promise<AgentWaits> {
+export async function agentWaits(world: DecisionWorld, viewer: Viewer): Promise<AgentWaits> {
   const read = readOnce(world);
   const awaiting = new Map<string, RowAwaiting>(), waitingOn = new Map<string, RowWaitingOn>();
-  const mine = [...(await decisionsFor(read, viewer)).mine, ...extra].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind));
+  const mine = [...(await decisionsFor(read, viewer)).mine].sort((a, b) => urgencyOf(a.kind) - urgencyOf(b.kind));
   for (const item of mine) {
-    if (item.agentId !== undefined && isDecision(item.kind) && !awaiting.has(item.agentId)) awaiting.set(item.agentId, { kind: item.kind, reason: item.title.replace(/\s+/g, " ").slice(0, 120) });
+    if (item.agentId !== undefined && isDecision(item) && !awaiting.has(item.agentId)) awaiting.set(item.agentId, { kind: item.kind, reason: item.title.replace(/\s+/g, " ").slice(0, 120) });
   }
   if (viewer.all) return { awaiting, waitingOn }; // the operator: everything is theirs
   const tasks = new Map(read.tasks().map(task => [task.id, task]));
-  for (const item of (await decisionsFor(read, { ...viewer, all: true })).mine) {
+  for (const item of (await decisionsFor({ ...read, listed: undefined }, { ...viewer, all: true })).mine) { // what the server lists is nobody's in particular
     const other = item.for;
-    if (item.agentId === undefined || other === undefined || !isDecision(item.kind) || awaiting.has(item.agentId) || waitingOn.has(item.agentId)) continue;
+    if (item.agentId === undefined || other === undefined || !isDecision(item) || awaiting.has(item.agentId) || waitingOn.has(item.agentId)) continue;
     if (other === viewer.principalId || viewer.identities.includes(other) || !viewer.sees.agent(item.agentId)) continue;
     const task = item.stage !== undefined ? tasks.get(item.ref) : undefined;
     if (task !== undefined && !viewer.sees.task(task)) continue; // somebody's work this person may not see says nothing about them
