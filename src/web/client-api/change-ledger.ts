@@ -28,8 +28,9 @@ export const RETAIN_LINES = 200_000;
  * `inbox`: something now waits on a person, or no longer does (INV-2214); routed by `assigneeId` (its agent) and `requester`.
  * `conversation`: one is new or something was sent in it; `message`: a new entry in `conversationId`. Both routed by `assigneeId`, the agent.
  * `push-test`: a device woke itself as a test (INV-2706), `id` the device: a `seq` for its wake, told to nobody (visibility.ts).
+ * `fork`: a background run took a step (INV-2710), `id` its ledger id; routed by `assigneeId`, its agent, with `conversationId` the one that started it.
  */
-export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable" | "push-test";
+export type ChangeType = "work" | "agent" | "inbox" | "conversation" | "message" | "deliverable" | "push-test" | "fork";
 export type ChangeOp = "upsert" | "delete";
 
 /** A line of the ledger. `seq`, `at`, `type`, `id`, `op` are what a client is shown; the rest is for judging who may be. */
@@ -45,7 +46,7 @@ export interface ChangeLine {
   /** Agent: its box, and a fingerprint of what a client shows of it, so a restart does not announce what did not change. */
   boxId?: string;
   print?: string;
-  /** Message: the conversation it is in (shown to a client). Conversation: how far its messages had been written, `<context>:<entries>`. */
+  /** Message: the conversation it is in; fork: the one that started it (both shown to a client). Conversation: how far its messages had been written, `<context>:<entries>`. */
   conversationId?: string;
   through?: string;
   /** Deliverable: the work it was handed over for (shown to a client), routed as that work is by `requester` and `assigneeId`. */

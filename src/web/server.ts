@@ -207,7 +207,7 @@ import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
 import { threadAnswer, threadSnapshot, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
-import { bindForkBroadcast, type ForkUpdateEvent, forksForConversation, handleForkCancelRoute } from "./fork-routes.ts";
+import { bindForkBroadcast, type ForkUpdateEvent, forkAccess, forkChildrenOf, forksForConversation, handleForkCancelRoute } from "./fork-routes.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
@@ -3083,7 +3083,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
       }),
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
       chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
-      record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), // and which device sent it; desktops (INV-2214)
+      record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), forks: forkAccess(orchestrator, registry, conversationLive, forkUsageRecords), // its device; desktops, forks (INV-2214, INV-2710)
     deliverableBytes: (task, item) => (orchestrator.tasks?.path == null ? undefined : readSnapshot(orchestrator.tasks.path, task.id, item)), pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
     appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault, pushBudget) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
@@ -5849,11 +5849,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
             // can read. Head-of-file only, so a page stays cheap.
             const firstLine = conversation.id === MAIN_CONVERSATION ? undefined : registry.conversationFirstLine(id, conversation.id);
             const reply = only || url.searchParams.get("replies") === "1" ? lastReply(registry.transcriptPathFor(id, conversation.id)) : undefined; // asked for: a tail read per row
-            const children = forks.filter(fork => fork.parent === conversation.id).map(fork => ({
-              id: fork.child, forkId: fork.id, title: fork.title ?? fork.brief, brief: fork.brief, status: fork.status,
-              ...(fork.reason !== undefined ? { reason: fork.reason } : {}),
-              ...(fork.waitingFor !== undefined ? { waitingFor: fork.waitingFor } : {}), lastAt: fork.lastAt,
-            }));
+            const children = forkChildrenOf(forks, conversation.id);
             const chatKey = conversations.chatKeyFor(conversation.id);
             return { ...conversation, ...(firstLine !== undefined ? { firstLine } : {}),
               ...(reply !== undefined ? { lastReply: reply } : {}),

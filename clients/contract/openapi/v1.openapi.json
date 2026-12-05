@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LumenBox client API",
-    "version": "1.16",
+    "version": "1.17",
     "description": "LumenBox client API, v1 (docs/106 §4). Additions only inside v1: a new operation, a new optional field, a new known value — each raises the revision `GET /api/v1/meta` reports.\n\nConventions, the same for every operation:\n- JSON, camelCase. Ids are opaque strings: compare them, never parse them. Times are RFC 3339 in UTC, to the second (`2026-11-28T10:00:00Z`).\n- A field with no value is absent, never null.\n- A client ignores fields it does not know.\n- A string listed with `x-extensible-enum` is an open enumeration: a client treats a value it does not know as \"other\", shows the item's plain words, and offers to open it on the page or the desktop app when it cannot act on it.\n- Lists take `?limit=` (1–100) and `?cursor=` and answer `{ items, nextCursor }`; `nextCursor` is absent on the last page.\n- Errors are `{ code, error, requestId }`: `code` is stable and is what a program reads; `error` is a sentence in the request's language (`Accept-Language`). Every answer carries `X-Request-Id`.\n- An unknown path answers 404 `api-operation-unknown`; a known path with a method it does not take, 405 `api-method-not-allowed`. A resource the caller may not see answers 404 exactly as one that does not exist.\n- Reads carry `ETag`; a request with a matching `If-None-Match` answers 304 with no body.\n- Every `POST` accepts `Idempotency-Key`: a repeat within 24 hours with the same body answers the first answer —\n  within 30 seconds, from memory only, for an operation whose answer or request holds a secret (`x-secret-answer`: a token, or a secret for the vault).\n- 429 carries `Retry-After` in seconds.\n- A deprecated operation answers with `Deprecation` and `Sunset` headers for a full release line before it goes. Operations listed in `meta.preview` may change in any release.\n\nCredentials (`Authorization: Bearer`): a personal token (`lbxp_…`) is a person's own script; a service token (`lbxs_…`) is an integration an Admin named, limited to its view;\na device credential (`lbxd_…`, fifteen minutes, renewed with its refresh token `lbxr_…` at `POST /auth/refresh`) is a person's phone or desktop client.\nA request body is JSON: a field the operation does not take is refused (`api-param-unknown`), and `null` is the same as absent.\nWhat a call may do is the person's role, intersected with the token's scopes, intersected with what that person may see; a token never raises anything.\nCross-origin browser calls are not answered with CORS headers.",
     "license": {
       "name": "GPL-3.0-only",
@@ -4849,6 +4849,871 @@
         }
       }
     },
+    "/api/v1/conversations/{id}/forks": {
+      "get": {
+        "operationId": "listConversationForks",
+        "summary": "The background runs a conversation sent out",
+        "description": "Its newest runs (at most 24), oldest first, as the page's chips over the conversation show them: each with its status, what it waits on, what it is doing now, its handover and its cost. Read as the conversation is: one the caller may not read answers 404. Each run's steps are `fork` changes in `/changes`.\n\nScope `chat:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 400
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Background runs, oldest first — the order they were sent — and how many stand where.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForkList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/work/{id}/forks": {
+      "get": {
+        "operationId": "listWorkForks",
+        "summary": "The background runs sent out for a piece of work",
+        "description": "As the work's panel lists them, oldest first, with how many are done and how many still go: the work's breakdown. Work the caller may not read answers 404.\n\nScope `chat:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The work's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Background runs, oldest first — the order they were sent — and how many stand where.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForkList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/forks/{id}": {
+      "get": {
+        "operationId": "getFork",
+        "summary": "One background run, with its handover and its chain",
+        "description": "What it was handed (the person's words, its scope, what not to touch, when it is done) and every step of it; what it did in its own words is its conversation's (`conversationId`). Read as the conversation that sent it out is: one the caller may not read answers 404, as one that does not exist.\n\nScope `chat:read`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:read",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The background run's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "An `ETag` this client holds: 304 when it still matches.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A background run an agent sent out from a conversation (a fork): its own conversation does the work while the agent goes on. The page's chips and inspector read the same record. It is read-only: steered only by the turn that started it; stopped at `POST /forks/{id}/cancel`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Send it back as `If-None-Match`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fork"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the `ETag` in `If-None-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.",
+            "x-error-codes": [
+              "api-scope-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/forks/{id}/cancel": {
+      "post": {
+        "operationId": "cancelFork",
+        "summary": "Stop a background run",
+        "description": "As the page's stop does: its turn and its jobs end, it is recorded `aborted` and the agent is told; its siblings go on. One stopped already answers `stopped` false. One that finished, or whose stop cannot be confirmed (its sandbox is not reachable), is refused with `fork-cancel-failed`.\n\nScope `chat:write`.",
+        "tags": [
+          "stable"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-scope": "chat:write",
+        "x-tier": "stable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The background run's id.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A key the client keeps for this request: a repeat within 24 hours answers the first answer."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkCancel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run is stopped: its turn and its jobs ended, recorded `aborted`; its sibling runs go on. A repeat answers the same.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForkCancelled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`api-param-invalid`: A parameter has a value the operation does not take.\n`api-param-unknown`: The operation takes no parameter of this name.\n`api-idempotency-key-invalid`: `Idempotency-Key` is 8 to 128 of A–Z, a–z, 0–9, `_ . : -`.",
+            "x-error-codes": [
+              "api-param-invalid",
+              "api-param-unknown",
+              "api-idempotency-key-invalid"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`api-credential-needed`: The operation needs `Authorization: Bearer <token>`.\n`api-credential-invalid`: The token is not one this installation issued, or it was revoked.\n`api-credential-expired`: The token's lifetime is over.\n`access-removed`: The person the token acts for no longer has access, or this device was removed or signed out. A client drops what it stored for this installation.",
+            "x-error-codes": [
+              "api-credential-needed",
+              "api-credential-invalid",
+              "api-credential-expired",
+              "access-removed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`api-scope-needed`: The token does not carry the scope the operation needs.\n`api-role-needed`: The person's role does not allow this answer: answering for an agent takes a driver, saving a secret an Admin.",
+            "x-error-codes": [
+              "api-scope-needed",
+              "api-role-needed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
+            "x-error-codes": [
+              "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`fork-cancel-failed`: The background run could not be stopped, or its stop could not be confirmed (it finished, or its sandbox is not reachable); `error` says why.",
+            "x-error-codes": [
+              "api-idempotency-conflict",
+              "fork-cancel-failed"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`sign-in-limited`: Too many tries with tokens that did not work from this address; wait the seconds `Retry-After` names.\n`api-rate-limited`: Too many requests; wait the seconds `Retry-After` names.",
+            "x-error-codes": [
+              "sign-in-limited",
+              "api-rate-limited"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`api-internal`: The server failed; `requestId` names the failure in its log.",
+            "x-error-codes": [
+              "api-internal"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/approvals/{id}": {
       "post": {
         "operationId": "decideApproval",
@@ -6374,11 +7239,12 @@
             }
           },
           "409": {
-            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`console-context-command`: A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat.\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.",
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`console-context-command`: A context command (`/new`, a recovery, a retry, a goal) is not a message: it is given in a connected private chat.\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
             "x-error-codes": [
               "api-idempotency-conflict",
               "console-context-command",
-              "model-not-configured"
+              "model-not-configured",
+              "fork-read-only"
             ],
             "headers": {
               "X-Request-Id": {
@@ -6604,9 +7470,10 @@
             }
           },
           "409": {
-            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
             "x-error-codes": [
-              "api-idempotency-conflict"
+              "api-idempotency-conflict",
+              "fork-read-only"
             ],
             "headers": {
               "X-Request-Id": {
@@ -6832,11 +7699,12 @@
             }
           },
           "409": {
-            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`surface-work-unavailable`: The card's work has ended or changed, so the press did nothing and made no new work; `error` says why.",
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`model-not-configured`: No model is set up for this agent: an Owner or Admin chooses one on the page.\n`surface-work-unavailable`: The card's work has ended or changed, so the press did nothing and made no new work; `error` says why.\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
             "x-error-codes": [
               "api-idempotency-conflict",
               "model-not-configured",
-              "surface-work-unavailable"
+              "surface-work-unavailable",
+              "fork-read-only"
             ],
             "headers": {
               "X-Request-Id": {
@@ -7034,6 +7902,27 @@
             "description": "`api-not-found`: No such resource, or none the credential may read: the two are one answer.",
             "x-error-codes": [
               "api-not-found"
+            ],
+            "headers": {
+              "X-Request-Id": {
+                "description": "Names this request in the server's log.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
+            "x-error-codes": [
+              "fork-read-only"
             ],
             "headers": {
               "X-Request-Id": {
@@ -7459,9 +8348,10 @@
             }
           },
           "409": {
-            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).",
+            "description": "`api-idempotency-conflict`: This `Idempotency-Key` was used for a different request — another body or another target — within the operation's replay window (its `Idempotency-Key` says how long).\n`fork-read-only`: A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`.",
             "x-error-codes": [
-              "api-idempotency-conflict"
+              "api-idempotency-conflict",
+              "fork-read-only"
             ],
             "headers": {
               "X-Request-Id": {
@@ -8594,7 +9484,9 @@
               "desktop-control-refused",
               "desktop-clipboard-refused",
               "desktop-clipboard-failed",
-              "desktop-unavailable"
+              "desktop-unavailable",
+              "fork-read-only",
+              "fork-cancel-failed"
             ]
           },
           "error": {
@@ -9258,14 +10150,15 @@
           },
           "type": {
             "type": "string",
-            "description": "What changed: `work`, `agent`, `inbox` (something now waits on a person, or no longer does: `GET /inbox`; `upsert` is also what a wake-only push names), `conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`).",
+            "description": "What changed: `work`, `agent`, `inbox` (something now waits on a person, or no longer does: `GET /inbox`; `upsert` is also what a wake-only push names), `conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`), `fork` (a background run took a step: `GET /forks/{id}`; `conversationId` sent it out).",
             "x-extensible-enum": [
               "work",
               "agent",
               "inbox",
               "conversation",
               "message",
-              "deliverable"
+              "deliverable",
+              "fork"
             ]
           },
           "id": {
@@ -9282,7 +10175,7 @@
           },
           "conversationId": {
             "type": "string",
-            "description": "For a `message`: the conversation it is in."
+            "description": "For a `message`: the conversation it is in. For a `fork`: the conversation that sent it out."
           },
           "workId": {
             "type": "string",
@@ -9882,6 +10775,10 @@
           },
           "event": {
             "$ref": "#/components/schemas/LedgerEvent"
+          },
+          "forkId": {
+            "type": "string",
+            "description": "For an `approval` a background run asked for and waits on: that run, what `GET /forks/{id}` names, when the caller may read it."
           }
         },
         "required": [
@@ -11861,6 +12758,274 @@
           "items",
           "failures",
           "doneMeans"
+        ]
+      },
+      "Fork": {
+        "type": "object",
+        "description": "A background run an agent sent out from a conversation (a fork): its own conversation does the work while the agent goes on. The page's chips and inspector read the same record. It is read-only: steered only by the turn that started it; stopped at `POST /forks/{id}/cancel`.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The run: what `/forks/{id}` names."
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "Its own conversation, read-only: what it did, step by step, and its report, at `/conversations/{conversationId}/messages` and `/stream`."
+          },
+          "parentConversationId": {
+            "type": "string",
+            "description": "The conversation that sent it out, where its findings go: what `/conversations/{id}/forks` lists it under."
+          },
+          "agentId": {
+            "type": "string",
+            "description": "The agent it is a run of."
+          },
+          "agentName": {
+            "type": "string",
+            "description": "That agent's name."
+          },
+          "title": {
+            "type": "string",
+            "description": "What it is for, in a line."
+          },
+          "brief": {
+            "type": "string",
+            "description": "The brief it was sent with, in a line."
+          },
+          "status": {
+            "type": "string",
+            "description": "`running`; `waiting` — paused on a person (`waitingFor`, and `waitingApprovalId` when it is an approval); `done` — it reported done; `stuck` — it reported anything else, or its stop could not be confirmed (`reason`); `fenced` — it reached for a tool it was not given (`reason`); `cancelled` — stopped (`reason`); `dropped` — a restart lost it before its findings reached the conversation.",
+            "x-extensible-enum": [
+              "running",
+              "waiting",
+              "done",
+              "stuck",
+              "fenced",
+              "cancelled",
+              "dropped"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it is stuck, fenced or cancelled, in the host's words."
+          },
+          "waitingFor": {
+            "type": "string",
+            "description": "What it waits on, while `waiting`."
+          },
+          "waitingApprovalId": {
+            "type": "string",
+            "description": "The approval it waits on, while `waiting` on one: the `InboxItem.approval.id` the parent's \"Needs you\" lists, answered at `POST /approvals/{id}`."
+          },
+          "activity": {
+            "type": "string",
+            "description": "What it is doing now, in the request's language, while a turn of it runs."
+          },
+          "workId": {
+            "type": "string",
+            "description": "The work it was sent out for, when it was and the caller may read that work."
+          },
+          "handover": {
+            "$ref": "#/components/schemas/ForkHandover"
+          },
+          "mode": {
+            "type": "string",
+            "description": "`explore`: sent to look. `execute`: sent to change things.",
+            "x-extensible-enum": [
+              "explore",
+              "execute"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "description": "The model it runs on, when known."
+          },
+          "worktreeBranch": {
+            "type": "string",
+            "description": "The branch it works on, when it was given a worktree of its own."
+          },
+          "worktreeStatus": {
+            "type": "string",
+            "description": "What became of that worktree: what is in it and whether it was cleaned up or kept, and why."
+          },
+          "tokens": {
+            "type": "integer",
+            "description": "Tokens it has cost so far."
+          },
+          "modelCalls": {
+            "type": "integer",
+            "description": "Model calls it has made so far."
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was sent out."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Its latest step: `startedAt` to this is how long it has taken."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForkStep"
+            },
+            "description": "Its chain, oldest first: on `GET /forks/{id}` only."
+          }
+        },
+        "required": [
+          "id",
+          "conversationId",
+          "parentConversationId",
+          "agentId",
+          "title",
+          "brief",
+          "status",
+          "startedAt",
+          "updatedAt"
+        ]
+      },
+      "ForkHandover": {
+        "type": "object",
+        "description": "What the run was handed: the person's own words it carries, and the bounds it was given.",
+        "properties": {
+          "forwardedRequest": {
+            "type": "string",
+            "description": "The person's request, word for word, as it was forwarded."
+          },
+          "scope": {
+            "type": "string",
+            "description": "What it is to do."
+          },
+          "doNotTouch": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "A thing it must leave alone."
+            },
+            "description": "What it must not touch."
+          },
+          "doneWhen": {
+            "type": "string",
+            "description": "When it is done."
+          }
+        },
+        "required": []
+      },
+      "ForkStep": {
+        "type": "object",
+        "description": "One step of a background run.",
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "`spawned` — sent out; `started` — its first turn began; `waiting` — paused on a person; `resumed`; `steered` — the agent corrected it; `cancelled`; `fenced` — refused a tool it was not given; `reported` — its findings came back; `merged` — they are the conversation's now; `dropped` — a restart lost it.",
+            "x-extensible-enum": [
+              "spawned",
+              "started",
+              "waiting",
+              "resumed",
+              "steered",
+              "cancelled",
+              "fenced",
+              "reported",
+              "merged",
+              "dropped"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          },
+          "status": {
+            "type": "string",
+            "description": "On `reported`: the status it reported (`done`, `blocked`, …); on `merged` and `dropped`, how; on `waiting`, the approval's id."
+          },
+          "detail": {
+            "type": "string",
+            "description": "A line about it from the host: the report's reason, the tool refused, what it waits on, the steer, why it was cancelled."
+          }
+        },
+        "required": [
+          "event",
+          "at"
+        ]
+      },
+      "ForkList": {
+        "type": "object",
+        "description": "Background runs, oldest first — the order they were sent — and how many stand where.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fork"
+            },
+            "description": "The runs."
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many there are."
+          },
+          "done": {
+            "type": "integer",
+            "description": "How many reported done."
+          },
+          "active": {
+            "type": "integer",
+            "description": "How many are running or waiting."
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "done",
+          "active"
+        ]
+      },
+      "ForkCancel": {
+        "type": "object",
+        "description": "Stopping a background run.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "What the agent is told it was stopped for; `stopped by user` when absent.",
+            "maxLength": 1000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "ForkCancelled": {
+        "type": "object",
+        "description": "The run is stopped: its turn and its jobs ended, recorded `aborted`; its sibling runs go on. A repeat answers the same.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The run."
+          },
+          "status": {
+            "type": "string",
+            "description": "Where it stands now: `cancelled`.",
+            "x-extensible-enum": [
+              "cancelled"
+            ]
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "Whether this request stopped it: false when it had been stopped already."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "stopped",
+          "at"
         ]
       }
     }

@@ -1,0 +1,5 @@
+{
+  "code": "fork-cancel-failed",
+  "error": "未能停止该后台运行：pw-loose: there is no active turn or durable child-job record to verify after restart; worktree retained and termination unconfirmed.",
+  "requestId": "00000000-0000-4000-8000-00000000001b"
+}

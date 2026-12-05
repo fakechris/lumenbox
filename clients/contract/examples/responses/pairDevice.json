@@ -1,12 +1,12 @@
 {
   "status": "authenticated",
   "tokens": {
-    "deviceId": "dev_d15f05727aef638e",
+    "deviceId": "dev_94841854a5ea197f",
     "tokenType": "Bearer",
-    "accessToken": "lbxd_6f68012da051ff686a7adcd7f2fcfc4728e7dea12d1a18f370c394c615066e8b",
+    "accessToken": "lbxd_ca9984c25f36429832c6a7fa97e261175e4d7c2b4178d576a0c06cc3b9ffb26d",
     "expiresInSeconds": 900,
     "accessTokenExpiresAt": "2026-11-28T10:15:00Z",
-    "refreshToken": "lbxr_1374793068f3645c26cbbf50b5ea00af7f40266000c83971725713a7e9d4ece1",
+    "refreshToken": "lbxr_4abadcb918d8d7f13c5d8f8c3d256dcbbaac3e5f1328d506f8b869fabdfa7796",
     "refreshTokenExpiresAt": "2026-12-28T10:00:00Z",
     "scopes": [
       "agents:read",
@@ -25,7 +25,7 @@
     "name": "Dee",
     "role": "driver",
     "credential": {
-      "id": "dev_d15f05727aef638e",
+      "id": "dev_94841854a5ea197f",
       "kind": "device",
       "label": "Dee's tablet",
       "scopes": [

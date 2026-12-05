@@ -14,7 +14,7 @@ import { apiTime } from "./times.ts";
 import { sightOf } from "./visibility.ts";
 
 const recordOf = (line: ChangeLine) => ({
-  seq: line.seq, at: apiTime(line.at), type: line.type, id: line.id, op: line.op, ...(line.type === "message" && line.conversationId !== undefined ? { conversationId: line.conversationId } : {}),
+  seq: line.seq, at: apiTime(line.at), type: line.type, id: line.id, op: line.op, ...((line.type === "message" || line.type === "fork") && line.conversationId !== undefined ? { conversationId: line.conversationId } : {}),
   ...(line.type === "deliverable" && line.workId !== undefined ? { workId: line.workId } : {}),
 });
 
