@@ -6666,8 +6666,8 @@ test("a member's first conversation in a box with a required organisation skill 
   const checks: string[] = [];
   let registryOf: AgentRegistry | undefined;
   const setup = new OrgSkillSetup(undefined, {
-    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes(".tools/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root }),
+    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes("$LUMENBOX_TOOLS/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
+    place: () => ({ work: "/home/box/work", root, tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: (agentId, conversation) => {
       const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
       return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
@@ -6726,7 +6726,7 @@ test("a member's first conversation in a box with a required organisation skill 
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
     assert.match(systems[1]!, /the person agreed; install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
-    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' && sh scripts/install.sh`], "the install ran once, after the yes, as written");
+    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
     assert.ok(said.some(line => /enter the code HELLO-1234/.test(line)), "the sign-in's code was given to the person");
     assert.equal(said.some(line => /password/i.test(line)), false, "and nobody was asked for a password");

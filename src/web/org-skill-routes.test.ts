@@ -51,7 +51,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
     const mayConsent = (boxId: string, principalId: string) => owners[boxId] === principalId;
     const checked: string[] = [];
     const setup = new OrgSkillSetup(undefined, {
-      client: () => ({ exec: async (command: string) => { checked.push(command); return { exit_code: 1 }; } }), place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills" }),
+      client: () => ({ exec: async (command: string) => { checked.push(command); return { exit_code: 1 }; } }), place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }),
       personOpened: () => false, boxOf: () => undefined, mayConsent, log: () => {},
     });
     const refusals: string[] = [], told: string[][] = [];

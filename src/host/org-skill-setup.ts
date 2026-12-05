@@ -6,14 +6,20 @@
  * once it is done. This module is the host's half.
  *
  * - **Where the lines run.** In the skill's own directory in the box, with `LUMENBOX_WORK` set to
- *   the box's work directory — `/home/box/work` on the image, the box's own on a host box — so one
- *   skill names a kept place on every kind of box.
+ *   the box's work directory — `/home/box/work` on the image, the box's own on a host box — and
+ *   `LUMENBOX_TOOLS` to the tools directory in it (`toolsDir`), so one skill names a kept place on
+ *   every kind of box.
+ * - **Where a tool goes (INV-2745).** Its program in `$LUMENBOX_TOOLS/bin/<name>`; its sign-in and
+ *   settings in `$LUMENBOX_TOOLS/state/<slug>`, made before every line runs, or `~/.config` for a
+ *   tool that follows XDG; a wrapper `scripts/<name>` in the skill sets the tool's config-directory
+ *   variable to that state directory and execs the program. `fixtures/org-skill-hello` is the example.
  * - **What is kept.** A box's work volume and its `.config` volume survive an image update
  *   (`src/box/docker.ts`, `src/control/kube-box.ts`, docs/12 §1); nothing else does, and a host
  *   box has only its work directory. `setupWarnings` reads an install for the ways it would land
- *   elsewhere — a system package manager, `sudo`, a global install, an absolute path outside the
- *   two — and says so to the Admin at publish. A warning, never a refusal: a line of shell cannot
- *   be read for certain.
+ *   elsewhere — a system package manager, `sudo`, an absolute path outside the two, a tool's state
+ *   in a `~/.<name>` — and says so to the Admin at publish. `npm -g` and `uv tool install` land on
+ *   the work volume (the image points them there, INV-2732). A warning, never a refusal: a line of
+ *   shell cannot be read for certain.
  * - **Nothing runs before the box's person agrees** (decided 2026-11-28). A personal box holds its
  *   member's own sign-ins, and an Admin cannot enter it; a required skill whose lines ran there by
  *   themselves would be an Admin's code running over everybody's credentials. So, per box and per
@@ -48,14 +54,15 @@ export const ORG_SKILL_SETUP_LEDGER = "org-skill-setup.jsonl";
 
 /** The variable a set-up line reads the box's work directory from. */
 export const WORK_VARIABLE = "LUMENBOX_WORK";
+/** The variable a set-up line reads the box's tools directory from: `bin` and `state/<slug>` (`toolsDir`). */
+export const TOOLS_VARIABLE = "LUMENBOX_TOOLS";
 
 const OUTSIDE: readonly { pattern: RegExp; why: string }[] = [
   { pattern: /(^|[\s;&|(])sudo\s/m, why: "uses sudo" },
   { pattern: /\b(apt-get|apt|dpkg|yum|dnf|apk|snap)\s+(-\S+\s+)*(install|add|-i)\b/, why: "installs with the system's package manager" },
-  { pattern: /\b(npm|pnpm|yarn)\b[^\n]*\s(-g|--global|global)\b(?![^\n]*--prefix)/, why: "installs globally" },
   { pattern: /\bpip3?\s+install\b(?![^\n]*(--target|--prefix|-t\s))/, why: "installs with pip and names no --target" },
   { pattern: /(^|[\s"'=:])(\/usr|\/opt|\/etc|\/var|\/root|\/bin|\/sbin)\//m, why: "writes under a system directory" },
-  { pattern: /(~|\$HOME|\$\{HOME\}|\/home\/box)\/(?!work(\/|\b)|\.config(\/|\b))[A-Za-z0-9._-]/, why: "names a place in the home directory that is neither the work volume nor .config" },
+  { pattern: /(~|\$HOME|\$\{HOME\}|\/home\/box)\/(?!work(\/|\b)|\.config(\/|\b))[A-Za-z0-9._-]/, why: "keeps something in the home directory outside the work volume and .config, as a tool's sign-in in ~/.<name> would be" },
 ];
 
 /**
@@ -77,7 +84,12 @@ export function setupWarnings(files: SkillFiles): string[] {
   const warnings: string[] = [];
   for (const [where, text] of read) {
     for (const { pattern, why } of OUTSIDE) {
-      if (pattern.test(text)) warnings.push(`${where} ${why}. Only the work volume ($${WORK_VARIABLE}) and ~/.config survive an image update; what is put anywhere else is gone at the next one.`);
+      if (pattern.test(text)) {
+        warnings.push(
+          `${where} ${why}. Only the work volume ($${WORK_VARIABLE}) and ~/.config survive an image update; what is put anywhere else is gone at the next one. ` +
+            `A program goes in $${TOOLS_VARIABLE}/bin, its state in $${TOOLS_VARIABLE}/state/<slug> through its config-directory variable.`
+        );
+      }
     }
   }
   return [...new Set(warnings)];
@@ -115,8 +127,8 @@ export interface AnswerMessage {
 
 export interface OrgSkillSetupDeps {
   client: (boxId: string) => SetupBox | undefined;
-  /** The box's work directory, and where the organisation's skills are in it. */
-  place: (boxId: string) => { work: string; root: string };
+  /** The box's work directory, where the organisation's skills are in it, and its tools directory. */
+  place: (boxId: string) => SetupPlace;
   /** Whether the last thing said to this agent in this conversation was said by a person: only then has anybody been told. */
   personOpened: (agentId: string, conversation: string | undefined) => boolean;
   boxOf: (agentId: string) => string | undefined;
@@ -146,10 +158,13 @@ interface SetupLine {
 
 export type ConsentState = "agreed" | "declined" | "waiting";
 
-/** A set-up line as it is run: in the skill's directory, with the work directory named. */
-export function setupLine(line: string, place: { work: string; root: string }, slug: string): string {
+/** Where a box's set-up lines run and what they are told: `work`, `root` (the organisation's skills), `tools` (`toolsDir`). */
+export interface SetupPlace { work: string; root: string; tools: string }
+
+/** A set-up line as it is run: in the skill's directory, with the work and tools directories named and the skill's state directory made. */
+export function setupLine(line: string, place: SetupPlace, slug: string): string {
   // Exported first, not prefixed: a prefix is not yet set when the shell expands the line's own "$LUMENBOX_WORK".
-  return `cd '${place.root}/${slug}' && export ${WORK_VARIABLE}='${place.work}' && ${line}`;
+  return `cd '${place.root}/${slug}' && export ${WORK_VARIABLE}='${place.work}' ${TOOLS_VARIABLE}='${place.tools}' && mkdir -p "$${TOOLS_VARIABLE}/state/${slug}" && ${line}`;
 }
 
 const ANSWER = /^\s*(agree|yes|同意|decline|no|拒绝|不同意)\s+([a-z0-9][a-z0-9._-]*)\s*[.!。！]?\s*$/i;
