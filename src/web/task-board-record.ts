@@ -6,6 +6,8 @@ import type { Task } from "../host/tasks.ts";
 import { type DeliveryPart, parseDelivery } from "../host/delivery-report.ts";
 import { askOf, splitAsk } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
+import { DOCKER_WORK } from "../host/box-paths.ts";
+import { deliveredWhere } from "../host/delivered-files.ts";
 const preview = (text: string | undefined, limit: number) => text === undefined ? undefined : text.length > limit ? text.slice(0, limit) + "…" : text;
 /** Who writes a note to keep the books rather than to say what was done. */
 const BOOKKEEPERS: ReadonlySet<string> = new Set(["aging", "audit-guard", "review-guard", "restart", "host", "channel"]);
@@ -38,7 +40,8 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
     // Files handed with the person's word are drawn as files, not as the note the agent reads (INV-2492).
     ...(receipt ? { receipt: receipt.text === undefined ? receipt : withHandedFiles({ ...receipt, text: receipt.text }) } : {}),
     // What was handed over, by name: the card lists the files and opens them where it stands (INV-1923).
-    ...(task.deliverables?.length ? { deliverables: task.deliverables.map(file => ({ id: file.id, name: file.name, note: file.note, size: file.size })) } : {}),
+    // Where each is in the work directory and when, so deliveries of one file are one entry with versions (INV-2740).
+    ...(task.deliverables?.length ? { deliverables: task.deliverables.map(file => ({ id: file.id, name: file.name, note: file.note, size: file.size, at: file.at, relativePath: deliveredWhere(file, DOCKER_WORK) })) } : {}),
     history: last ? [{ at: last.at, by: last.by, status: last.status, note: preview(last.note, 160), ...(last.options?.length ? { options: last.options } : {}) }] : [],
   };
 }

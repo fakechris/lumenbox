@@ -53,6 +53,7 @@ export const SAYS = {
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
     tellWait: "告诉我名字和模板的位置，我就开始建。", tellDone: "收到：按 templates/ops.md 建 Lumen。",
     answeredDone: "清单在 waiting.md 里：合同盖章和十月发票。", consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
+    notesDraft: "发布说明初稿", notesRevised: "标题带上了版本号", notesEvidence: "发布说明正文",
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
     twoWait: "两个都等你点。", localWait: "等你同意在本机运行。", ok: "好的。", closed: "按你说的做完了。",
     workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
@@ -69,6 +70,7 @@ export const SAYS = {
     tellWait: "Tell me the name and where the template is, and I'll start.", tellDone: "Got it: building Lumen from templates/ops.md.",
     answeredDone: "The list is in waiting.md: the contract stamp and the October invoice.", consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
     delivered: "The release notes are with you.", queuedDone: "June checked too: the numbers match.",
+    notesDraft: "the first draft", notesRevised: "the version in the title", notesEvidence: "the release notes",
     laterNote: "Please do: Take the contract to legal for the stamp\nWhy you: You hold the stamp.", laterWait: "Waiting on the stamp.",
     twoWait: "Both wait for your press.", localWait: "Waiting for your yes to run it on this computer.", ok: "OK.", closed: "Done as you said.",
     workerStarted: "The file-check worker is underway.", workerFollowupDone: "Got it; I have noted that follow-up too.", workerDone: "The file has been read.",
@@ -84,6 +86,9 @@ export const SETUP = { url: "https://aimdr.example.test/api", key: "FAKE-KEY-012
 
 /** The file the walk gives the agent in the conversation (INV-2492), and the words in it the agent's answer repeats. */
 export const FILE = { name: "walk-notes.txt", text: "WALK-42" };
+
+/** The release notes the agent writes and delivers twice, a draft and its revision (INV-2740): one file with two versions on its panel. */
+export const NOTES = "/home/box/work/notes.md";
 
 let ids = 0;
 /** A tool call, tagged in its id so the next request can tell which steps of the plan were already taken. */
@@ -188,11 +193,14 @@ export function reply(lang, said, turn) {
   const named = /(?:建一个叫|Create one called) (\w+)/.exec(said)?.[1];
   if (named) return plan([["make", () => call("CreateAgent", { name: named, role: "Runs the ops checklist" }, "make")]], s.consentWait);
   if (has(w.two)) return rounds < 1 ? [call("CreateAgent", { name: "OpsThree", role: "Ops" }), call("CreateAgent", { name: "OpsFour", role: "Ops" })] : [text(s.twoWait)];
-  if (has(w.sendBack)) return plan([["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: s.notesV2, evidence: ["notes.md: the release notes, v2"] }, "submit")]], s.delivered);
+  // The notes as a file, delivered and submitted with a line of evidence naming it by its path in the sandbox; sent back, the same path again.
+  const notes = (words, note) => [["write", () => call("write_file", { path: NOTES, content: words, overwrite: true }, "write")],
+    ["handover", () => call("DeliverFile", { path: NOTES, note, task_id: taskOf(w.deliver) }, "handover")]];
+  const submit = words => ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: words, evidence: [`${NOTES}: ${s.notesEvidence}`] }, "submit")];
+  if (has(w.sendBack)) return plan([...notes(s.notesV2, s.notesRevised), submit(s.notesV2)], s.delivered);
   if (notice) return plan([close(notice)], s.ok);
   if (has(w.deliver)) {
-    return plan([onTask(w.deliver), update(w.deliver, { status: "doing", sign_off: true }),
-      ["submit", () => call("Tasks", { action: "submit", id: taskOf(w.deliver), note: s.notesV1, evidence: ["notes.md: the release notes"] }, "submit")]], s.delivered);
+    return plan([onTask(w.deliver), update(w.deliver, { status: "doing", sign_off: true }), ...notes(s.notesV1, s.notesDraft), submit(s.notesV1)], s.delivered);
   }
   if (has(w.later)) return plan([onTask(w.later), update(w.later, { status: "blocked", note: s.laterNote })], s.laterWait);
   if (has(w.local)) return plan([["run", () => call("local_run", { command: "npm test", why: lang === "zh" ? "看看文件夹里有什么" : "See what is in the folder" }, "run")]], s.localWait);
