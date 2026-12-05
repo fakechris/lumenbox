@@ -4,7 +4,7 @@
       "seq": 9007199254740001,
       "at": "2026-11-28T10:00:00Z",
       "type": "added-later",
-      "id": "00000000-0000-4000-8000-000000000033",
+      "id": "00000000-0000-4000-8000-000000000034",
       "op": "added-later",
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
@@ -14,7 +14,7 @@
       "seq": 9007199254740001,
       "at": "2026-11-28T10:00:00Z",
       "type": "added-later",
-      "id": "00000000-0000-4000-8000-00000000002f",
+      "id": "00000000-0000-4000-8000-000000000030",
       "op": "added-later",
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
@@ -24,17 +24,7 @@
       "seq": 9007199254740001,
       "at": "2026-11-28T10:00:00Z",
       "type": "added-later",
-      "id": "question:vXs6A2gnZj",
-      "op": "added-later",
-      "fieldAddedLater": {
-        "note": "A field this version of the document does not have."
-      }
-    },
-    {
-      "seq": 9007199254740001,
-      "at": "2026-11-28T10:00:00Z",
-      "type": "added-later",
-      "id": "close-proposal:t1",
+      "id": "question:qmxaydrvq1",
       "op": "added-later",
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."

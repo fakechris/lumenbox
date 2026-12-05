@@ -137,13 +137,17 @@ export function messagesOf(conversationId: string, epoch: number, entries: reado
 
 // --- reading -------------------------------------------------------------------------------------
 
-/** The conversation a path names, if the caller may read it; 404 otherwise, as one that does not exist. */
+/**
+ * The conversation a path names, if the caller may read it; 404 otherwise, as one that does not exist. A fork's own conversation
+ * is one too, read as its parent's is (INV-2710): never listed — the page shows it under its parent — and never written in.
+ */
 export function conversationFor(call: Call, id: string): { id: string; agent: AgentFact; conversation: string } {
   const named = conversationOfId(id);
   const sight = sightOf(call);
   const agent = named === undefined ? undefined : call.deps.world.agents().find(fact => fact.id === named.agentId);
   if (named === undefined || agent === undefined || !sight.agent(agent.id) || !sight.text) return refuse("api-not-found");
-  if (!call.deps.chat.conversations(agent.id).some(row => row.id === named.conversation)) return refuse("api-not-found");
+  const kept = call.deps.chat.conversations(agent.id).some(row => row.id === named.conversation);
+  if (!kept && call.deps.forks?.isChild(agent.id, named.conversation) !== true) return refuse("api-not-found");
   return { id, agent, conversation: named.conversation };
 }
 

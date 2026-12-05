@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Role } from "../../host/principals.ts";
 import type { Task } from "../../host/tasks.ts";
+import type { StageWorld } from "../../host/task-stage.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import type { BoardItem } from "../board-order.ts";
 import { requestLocaleOf } from "../page-locale.ts";
@@ -28,6 +29,7 @@ import type { DesktopAccess } from "./desktops.ts";
 import type { DecisionAccess } from "./inbox.ts";
 import type { PushAccess } from "./push.ts";
 import type { LedgerAccess } from "./ledgers.ts";
+import type { ForkAccess } from "../fork-read.ts";
 import { matchRoute, readBody, readParams, type ParamValue } from "./routes.ts";
 import { HANDLERS } from "./handlers.ts";
 import { API_PREFIX, ERRORS, OPERATIONS, UPLOAD_MAX_BYTES, type ApiErrorCode, type Operation, type OperationId } from "./schema.ts";
@@ -69,6 +71,8 @@ export interface ClientWorld {
   tasks(): readonly Task[];
   /** What the person owes and what others wait on, among these tasks, as the page's attention lists it (attention.ts). */
   attention(person: ClientPerson, tasks: readonly Task[]): { mine: readonly BoardItem[]; theirs: readonly BoardItem[] };
+  /** What a task's stage reads beside its record, as the page reads it (task-stage.ts `stageWorldOf`); undefined when it cannot be read, and the stage is then not given. */
+  stageWorld?(task: Task): StageWorld | undefined;
   /** Who an id in a task's history is: a person or an agent; undefined for the installation's own bookkeepers. */
   actor(id: string): { kind: "person" | "agent"; name: string } | undefined;
   /** The durable change ledger (change-ledger.ts). */
@@ -98,6 +102,8 @@ export interface ClientApiDeps {
   push: PushAccess;
   /** The event ledger and routines' runs, as the page reads them (ledgers.ts); absent, those operations answer 404. */
   ledgers?: LedgerAccess;
+  /** Background runs (forks) as the page reads and stops them (fork-read.ts); absent, those operations answer 404. */
+  forks?: ForkAccess;
   /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */
   allowanceSpent?(agentId: string): boolean;
   /** The roster person with this id, now; undefined once they are gone. */

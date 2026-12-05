@@ -5,6 +5,8 @@
  */
 
 import type { LedgerAccess } from "./ledgers.ts";
+import type { ForkAccess } from "../fork-read.ts";
+import { conversationIdOf } from "./conversations.ts";
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
@@ -12,6 +14,7 @@ import type { AgentRegistry } from "../../agents/registry.ts";
 import { attentionFor } from "../../host/attention.ts";
 import type { Principals } from "../../host/principals.ts";
 import type { Task } from "../../host/tasks.ts";
+import type { StageWorld } from "../../host/task-stage.ts";
 import { tr } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/locale.ts";
 import { ACCESS_PREFIX, DeviceStore } from "../device-credentials.ts";
@@ -65,6 +68,8 @@ export function mountClientApi(server: {
   /** The page's two questions about a task in flight, as its attention asks them. */
   taskActive(task: Task): boolean;
   checkPending(task: Task): boolean;
+  /** What a task's stage reads beside its record: the one the page's task view and the side door read (server.ts). */
+  stageWorld?(task: Task): StageWorld;
   /** Told of every task made or changed: the board's own hooks (TaskStore.onCreate, onChange). */
   onTask(listener: (task: Task) => void): void;
   /** `tokens.jsonl` (token-ledger.ts): every device signed in, rotated and ended goes there with who. */
@@ -98,10 +103,14 @@ export function mountClientApi(server: {
   /** The event ledger and routines' runs as the page reads them (ledgers.ts), and the allowance an ordinary wake keeps to (push.ts). */
   ledgers?: LedgerAccess;
   allowanceSpent?(agentId: string): boolean;
+  /** Background runs as the page reads and stops them (fork-read.ts `forkAccess`, INV-2710). */
+  forks?: ForkAccess;
 }) {
   const { registry, principals } = server;
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
   const changes = new ChangeLedger(join(server.home, CHANGES_LEDGER), server.log);
+  // A fork's every step is a change of its own, routed by its agent as its conversation is; the conversation that started it is named.
+  server.forks?.onChange(fork => { changes.append({ type: "fork", id: fork.id, op: "upsert", assigneeId: fork.agentId, conversationId: conversationIdOf(fork.agentId, fork.parent) }); });
   // A deliverable handed over is a change of its own, routed as its work is; each is written once.
   const delivered = new Set(changes.lastOf("deliverable").keys());
   server.onTask(task => {
@@ -148,6 +157,15 @@ export function mountClientApi(server: {
       agentIds: new Set(registry.list().map(agent => agent.id)), personIds: new Set(principals.list().flatMap(entry => [entry.id, ...entry.identities])),
       active: server.taskActive, checkPending: server.checkPending,
     }),
+    // Unreadable, the stage is left out rather than guessed (INV-2709); the log says why.
+    stageWorld: task => {
+      try {
+        return server.stageWorld?.(task);
+      } catch (error) {
+        server.log(`work ${task.id}: its stage could not be read (${error instanceof Error ? error.message : String(error)})`);
+        return undefined;
+      }
+    },
     actor: id => {
       const agent = registry.tryGet(id);
       if (agent !== undefined) return { kind: "agent", name: agent.profile.name };
@@ -295,6 +313,7 @@ export function mountClientApi(server: {
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
     ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
+    ...(server.forks !== undefined ? { forks: server.forks } : {}),
   };
   const api = clientApi(deps);
   // Phones woken as the ledger is written (push.ts), by the dispatcher a device's test goes through too.

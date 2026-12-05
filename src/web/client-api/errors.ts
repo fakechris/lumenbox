@@ -53,6 +53,8 @@ export const ERRORS = {
   "desktop-clipboard-refused": { status: 403, meaning: "Using a desktop clipboard takes a driver or an Admin." },
   "desktop-clipboard-failed": { status: 502, meaning: "The sandbox could not complete the desktop clipboard operation." },
   "desktop-unavailable": { status: 409, meaning: "The agent's sandbox has no desktop to watch now." },
+  "fork-read-only": { status: 409, meaning: "A background run's own conversation is read-only: what it finds goes back to the conversation that started it. Write there; stop it with `POST /forks/{id}/cancel`." },
+  "fork-cancel-failed": { status: 409, meaning: "The background run could not be stopped, or its stop could not be confirmed (it finished, or its sandbox is not reachable); `error` says why." },
 } as const satisfies Record<string, { status: number; meaning: string }>;
 export type ApiErrorCode = keyof typeof ERRORS & ErrorCode;
 

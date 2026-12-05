@@ -108,6 +108,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
 | Decisions | `GET /inbox` (what needs this person, discriminated by kind — tool approvals, outbox drafts, secrets, questions, results set up to be accepted, paused routines, exceptions — each with `ifIgnored`; `include=information` adds what is only to read, `decision: false`, docs/121 §3), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
+| Background runs | `GET /conversations/{id}/forks`, `GET /work/{id}/forks`, `GET /forks/{id}` (status, what it waits on, what it does now, handover, steps; its own conversation read-only), `POST /forks/{id}/cancel` | `chat:read`; `chat:write` to stop |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |
 | Desktop | `POST /desktops/{agentId}/tickets` → a link valid for one use within 60 s, `view` (`control` is refused in v1: §8.1, `src/web/client-api/desktops.ts`) | `desktop:view` |
@@ -353,6 +354,13 @@ Outside it the answer is `api-not-found`, the same as for nothing at all.
   show (`open` is "ready", `doing` "in progress", `review` "in review"). There is no "needs you"
   state: `waitsOnMe` (with `waitKind`) is the page's own mark — the attention it computes for the
   person (`attentionFor`) — and any live state may carry it.
+- **Where work stands** (INV-2709, 1.16): `stage` is the page's own (`taskStage`, docs/99 §4; nine
+  values) with `needsPerson`; `waitReason` and `waitEndsWhen` are why its work waits and what ends
+  that — the page's reason (`workWait`, eleven values) and one ending each from a closed list; `settled`
+  (with `settledAt`) is how the newest wait on a person ended, the page's answered line (`receiptOf`):
+  `closed` and `lapsed` are the end of asking, never `accepted`. All are read from the world the page's
+  task view reads (`stageWorldOf`); where it cannot be read, `stage` and the wait are absent, not guessed.
+  `state`, `waitsOnMe` and `waitKind` mean what they meant.
 - **Top-level work** is a task nothing made (no `origin.parentId`); `topLevelId` is the highest one
   the caller may read, and `?topLevelId=` lists it with what was made for it.
 - **Order**: `/work` most recently changed first (a keyset cursor, exact across pages; work that
@@ -557,7 +565,8 @@ all `work:decide`. What was decided here:
 - **A conversation is an agent's thread** as the page's switcher lists it — `main`, an outside chat's
   (`chat`), another — with an opaque id naming the agent and the thread. A person reads those of every agent
   in a box they may enter (reach.ts), as the page does; an agent hidden from listings is left out of the list
-  and still answers by id. A fork's thread is not a v1 conversation: the page shows it under its parent.
+  and still answers by id. A fork's thread is never listed — the page shows it under its parent — and,
+  since 1.17, is read by id like its parent and written in by nobody (`fork-read-only`; see Background runs).
 - **A message is what the page draws** of the record (`web/transcript.ts`, the page's own reading), in the
   conversation's current context, built field by field: a person's words (`sentIds`: the ids the sends
   answered), the agent's (with `aside` for words beside its steps, and the names of files it sent), a
@@ -614,6 +623,29 @@ all `work:decide`. What was decided here:
   the record of what was sent, `messages.jsonl` (channel `client-api`, the record every door writes), keeps
   the message as sent with `via: device:<id>` (or `token:<id>`) and its `clientMessageId`, and `audit export`
   carries it.
+
+**Background runs (INV-2710, 1.17).** `client-api/forks.ts` and `client-api/schema-forks.ts`, reading
+`web/fork-read.ts` (`forkAccess`). Operations: `GET /conversations/{id}/forks`, `GET /work/{id}/forks`,
+`GET /forks/{id}` (`chat:read`); `POST /forks/{id}/cancel` (`chat:write`). What was decided here:
+
+- **No second fork model.** A `Fork` is the page's own projection of the fork history (`serializeForkSummary`:
+  what `GET /api/transcript?sync=1` and `fork_update` carry, with the live step and the usage), built field by
+  field; a list is the page's — a conversation's newest 24, a work's as its panel lists them — with how many
+  are `done` and how many still go (`running`, `waiting`). Its status is the page's seven (`fenced` included).
+- **What it did is its own conversation**: `conversationId` is read with `/messages` and `/stream` as any other,
+  never listed, and refuses every write (`sendMessage`, `sendNow`, `sendCardAction`, `stopTurn`, `uploadFile`)
+  with `409 fork-read-only`, as the page refuses one: only the turn that sent it out steers it. `GET /forks/{id}`
+  adds the handover (the person's words forwarded, scope, what not to touch, when done) and the chain of steps.
+- **Who may read a run** is who may read the conversation that sent it out: its agent within reach and, for a
+  service token, a view with conversation text; otherwise `api-not-found`, and no change record of it is told.
+- **An approval a run bubbled up** stays on the parent's "Needs you" (INV-2603); the run names it
+  (`waitingApprovalId`) and the inbox item names the run (`InboxItem.forkId`).
+- **Stop is the page's stop** (`cancelForkById` through `POST /api/forks/cancel`'s own function): its turn and
+  jobs end, the ledger records `aborted`, the agent is told, its siblings go on. A run stopped already answers
+  `stopped: false`; one finished, or whose stop cannot be confirmed (no turn, no job, no sandbox), is refused with
+  `fork-cancel-failed` and is never said stopped.
+- **Change records** `fork` (a run took a step), routed by its agent like a conversation's, with the
+  `conversationId` that sent it out; the ledger and its cursor are otherwise unchanged.
 
 **Deliverables and desktops (INV-2214, part 4).** `client-api/deliverables.ts`, `client-api/desktops.ts`;
 the socket's gate is the server's upgrade handler calling the API's (`clientDesktop`, one function). Operations:

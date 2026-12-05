@@ -22,12 +22,16 @@ import { DEVICE_PUSH_OPERATIONS, DEVICE_PUSH_SCHEMAS, INBOX_ACTIONS, INBOX_KINDS
 export { ENDED_WORK_STATES, INBOX_ACTIONS, INBOX_KINDS, NOTIFICATION_KINDS, PUSH_LEVELS } from "./schema-push.ts";
 import { type Param, cursor, idParam, limit } from "./schema-types.ts";
 import { LEDGER_OPERATIONS, LEDGER_SCHEMAS } from "./schema-ledgers.ts";
+import { FORK_OPERATIONS, FORK_SCHEMAS } from "./schema-forks.ts";
+import { TASK_STAGES } from "../../host/task-stage.ts";
+import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
+import { RECEIPT_KINDS } from "../../host/person-word.ts";
 
 export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 15;
+export const API_REVISION = 17;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -49,7 +53,7 @@ export const WORK_STATES = ["open", "doing", "blocked", "review", "done", "dropp
 export const WAIT_KINDS = ["question", "review", "close-proposal", "reauthorize", "flagged", "nudged", "waiting"] as const;
 export const AGENT_STATUSES = ["working", "idle"] as const;
 export const ACTOR_KINDS = ["person", "agent", "system"] as const;
-export const CHANGE_TYPES = ["work", "agent", "inbox", "conversation", "message", "deliverable"] as const;
+export const CHANGE_TYPES = ["work", "agent", "inbox", "conversation", "message", "deliverable", "fork"] as const;
 /** A conversation: an agent's own (`main`, the page's chat), an outside chat's, or another thread. */
 export const CONVERSATION_KINDS = ["main", "chat", "other"] as const;
 /** What one entry of a conversation is, as the page draws it (web/transcript.ts). */
@@ -164,6 +168,31 @@ export const SCHEMAS = {
     deliverableIds: list(text("A deliverable id."), "What it handed over: ids within this work. `deliverables` carries the ids `GET /deliverables/{id}` takes."),
     deliverables: list(ref("DeliverableRef"), "What it handed over, newest last."),
     due: text("When it is due: a date (`2026-12-01`) or a time, as given."),
+    stage: known([
+      "Whom it waits for and what it needs, derived on every read by the page's own rule (`taskStage`, docs/99 §4), never stored:",
+      "`person/delivery` — a message for it could not be delivered; `person/answer` — a question or a choice waits on a person;",
+      "`person/review` — handed in, a person reviews it; `review` — handed in, an agent named as reviewer settles it;",
+      "`person/blocked` — blocked with nothing to choose from; `working/queued` — nobody has started it;",
+      "`working` — something of it runs now; `idle` — it waits for a message, a job or a wake; `ended` — done or dropped.",
+      "Absent when what the rule reads beside the work could not be read: never a guess. The words are the client's to choose.",
+    ].join(" "), TASK_STAGES),
+    needsPerson: flag("Whether its `stage` cannot move without a person (a `person/` stage). Present with `stage`. Not `waitsOnMe`: that one is about the caller."),
+    waitReason: known([
+      "Why it waits, when its work waits (docs/99 §4, the page's own reason): `queue`, `interrupted`, `focus` (set aside for a newer request),",
+      "`capability` (a tool or computer is unavailable), `confirmation`, `dependency` (related work), `plan` (steps left), `execution` (not finished this round),",
+      "or how its last turn ended when that holds it: `empty_output`, `failed`, `model_auth_rejected`. Absent when it does not wait, and with `stage`.",
+    ].join(" "), WAIT_REASONS),
+    waitEndsWhen: known([
+      "What ends that wait, one per `waitReason`: `turn-comes` (queue), `resumed` (interrupted), `focus-returns` (focus), `tool-available` (capability),",
+      "`person-answers` (confirmation), `result-arrives` (dependency), `next-slice` (plan, execution), `person-asks-again` (empty_output),",
+      "`person-decides` (failed), `credentials-replaced` (model_auth_rejected). Present with `waitReason`.",
+    ].join(" "), WAIT_ENDINGS),
+    settled: known([
+      "How the newest wait on a person ended, the line the page's card collapses to: `accepted` (a person accepted the result), `returned` (sent back),",
+      "`answered`, `dropped`, `closed` (ended on delivery, nobody's word) or `lapsed` (nobody answered in time).",
+      "Only `accepted` is an acceptance: `closed` and `lapsed` are the end of asking, never agreement (docs/99 §4.1). Absent while it waits unanswered or never waited.",
+    ].join(" "), RECEIPT_KINDS),
+    settledAt: time("When it was settled. Present with `settled`."),
     createdAt: time("When it was asked for."),
     updatedAt: time("When it last changed."),
   }, ["id", "title", "state", "topLevelId", "waitsOnMe", "deliverableIds", "createdAt", "updatedAt"]),
@@ -198,11 +227,12 @@ export const SCHEMAS = {
     at: time("When it changed."),
     type: known([
       "What changed: `work`, `agent`, `inbox` (something now waits on a person, or no longer does: `GET /inbox`; `upsert` is also what a wake-only push names),",
-      "`conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`).",
+      "`conversation` (it is new, or something was sent in it) or `message` (a new one in `conversationId`: `GET /conversations/{conversationId}/messages?after=`),",
+      "`fork` (a background run took a step: `GET /forks/{id}`; `conversationId` sent it out).",
     ].join(" "), CHANGE_TYPES),
     id: text("Its id."),
     op: known("`upsert`: it is new or changed. `delete`: it is gone.", CHANGE_OPS),
-    conversationId: text("For a `message`: the conversation it is in."),
+    conversationId: text("For a `message`: the conversation it is in. For a `fork`: the conversation that sent it out."),
     workId: text("For a `deliverable`: the work it was handed over for."),
   }, ["seq", "at", "type", "id", "op"]),
   Changes: object([
@@ -324,6 +354,7 @@ export const SCHEMAS = {
     closeProposal: ref("InboxCloseProposal"),
     urgent: flag("An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours and past the daily allowance."),
     event: ref("LedgerEvent"),
+    forkId: text("For an `approval` a background run asked for and waits on: that run, what `GET /forks/{id}` names, when the caller may read it."),
   }, ["id", "kind", "title", "detail", "decision", "actions", "stepUpRequired"]),
   InboxApproval: object("An action waiting for consent (kind `approval`): answered at `POST /approvals/{id}`.", {
     id: text("The approval: what `POST /approvals/{id}` names."),
@@ -558,6 +589,7 @@ export const SCHEMAS = {
   }, ["id", "endedAt"]),
   ...DEVICE_PUSH_SCHEMAS,
   ...LEDGER_SCHEMAS,
+  ...FORK_SCHEMAS,
 } as const satisfies Record<string, Schema>;
 export type SchemaName = keyof typeof SCHEMAS;
 
@@ -771,6 +803,7 @@ export const OPERATIONS = [
     ].join(" "),
   },
   ...LEDGER_OPERATIONS,
+  ...FORK_OPERATIONS,
   {
     operationId: "decideApproval", method: "POST", path: "/approvals/{id}", auth: "credential", scope: "work:decide", tier: "stable", response: "DecisionAck", requestBody: "ApprovalDecision",
     pathParams: [idParam("approval")], errors: ["api-not-found", "api-role-needed", "approval-always-refused", "step-up-required", "step-up-invalid", "inbox-answer-invalid"],
@@ -820,7 +853,7 @@ export const OPERATIONS = [
   {
     operationId: "sendMessage", method: "POST", path: "/conversations/{id}/messages", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "SendMessage",
     pathParams: [conversationParam],
-    errors: ["api-not-found", "api-role-needed", "console-context-command", "model-not-configured", "upload-unknown"],
+    errors: ["api-not-found", "api-role-needed", "console-context-command", "model-not-configured", "upload-unknown", "fork-read-only"],
     summary: "Send the agent a message",
     description: [
       "The person's message, as the page sends one: it reaches the agent through the same path, and a conversation of an outside chat hears it there too.",
@@ -831,19 +864,19 @@ export const OPERATIONS = [
   {
     operationId: "sendNow", method: "POST", path: "/conversations/{id}/messages/{messageId}/send-now",
     auth: "credential", scope: "chat:write", tier: "stable", response: "SendNow",
-    pathParams: [conversationParam, { ...idParam("queued message"), name: "messageId" }], errors: ["api-not-found", "api-role-needed", "api-idempotency-conflict"],
+    pathParams: [conversationParam, { ...idParam("queued message"), name: "messageId" }], errors: ["api-not-found", "api-role-needed", "api-idempotency-conflict", "fork-read-only"],
     summary: "Ask the agent to read the sender's queued message now",
     description: "Interrupts only the current step if possible, or waits for that step. Messages are read in order. Only the sender can do this, while the message is still queued.",
   },
   {
     operationId: "sendCardAction", method: "POST", path: "/conversations/{id}/card-actions", auth: "credential", scope: "chat:write", tier: "stable", response: "MessageSent", requestBody: "CardAction",
-    pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed", "model-not-configured", "surface-work-unavailable"],
+    pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed", "model-not-configured", "surface-work-unavailable", "fork-read-only"],
     summary: "Press a card's action",
     description: "Reaches the agent as the page's press does: one line naming the card and the action, which continues the work the card was drawn for, or is refused.",
   },
   {
     operationId: "stopTurn", method: "POST", path: "/conversations/{id}/stop", auth: "credential", scope: "chat:write", tier: "stable", response: "TurnStop",
-    pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed"],
+    pathParams: [conversationParam], errors: ["api-not-found", "api-role-needed", "fork-read-only"],
     summary: "Stop the agent's turn",
     description: "When the agent is in a turn in this conversation, it is stopped as the page's Stop stops it (the agent's turn, wherever it runs); otherwise nothing happens and `stopped` is false.",
   },
@@ -864,7 +897,7 @@ export const OPERATIONS = [
       { name: "conversationId", description: "The conversation it is for: it is put in that conversation's files in the agent's sandbox.", schema: { type: "string", maxLength: 400 }, required: true },
       { name: "name", description: "The file's name.", schema: { type: "string", maxLength: 120 }, required: true },
     ],
-    errors: ["api-not-found", "api-role-needed", "box-not-running", "upload-too-large", "upload-type-refused"],
+    errors: ["api-not-found", "api-role-needed", "box-not-running", "upload-too-large", "upload-type-refused", "fork-read-only"],
     summary: "Upload an image, a voice note or a file",
     description: [
       "The body is the file's bytes and `Content-Type` its type: an image (`image/png`, `jpeg`, `gif`, `webp`, `heic`, at most 10 MB, its bytes checked), a voice note",

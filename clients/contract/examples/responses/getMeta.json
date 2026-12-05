@@ -1,9 +1,9 @@
 {
-  "api": "1.14",
-  "server": "0.4.21",
+  "api": "1.17",
+  "server": "0.4.22",
   "build": {
-    "version": "0.4.21",
-    "commit": "a0eef4e8"
+    "version": "0.4.22",
+    "commit": "00021379"
   },
   "installation": {
     "mode": "organisation"
@@ -35,6 +35,10 @@
     "listEventLedger",
     "getLedgerEvent",
     "listRoutineRuns",
+    "listConversationForks",
+    "listWorkForks",
+    "getFork",
+    "cancelFork",
     "decideApproval",
     "answerInboxItem",
     "decideWork",

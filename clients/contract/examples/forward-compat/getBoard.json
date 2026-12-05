@@ -10,11 +10,10 @@
           "title": "Plan the issue",
           "state": "added-later",
           "topLevelId": "t1",
-          "agentId": "00000000-0000-4000-8000-00000000002f",
+          "agentId": "00000000-0000-4000-8000-000000000030",
           "agentName": "Writer",
-          "conversationId": "c_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tgyxAnc7EKHdw7BArvKAl",
-          "waitsOnMe": true,
-          "waitKind": "added-later",
+          "conversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
+          "waitsOnMe": false,
           "summary": "delivered plan.md — the plan",
           "description": "Draft the plan for the December issue.",
           "deliverableIds": [
@@ -33,6 +32,8 @@
               }
             }
           ],
+          "stage": "added-later",
+          "needsPerson": true,
           "createdAt": "2026-11-25T10:00:00Z",
           "updatedAt": "2026-11-28T10:00:00Z",
           "fieldAddedLater": {
@@ -46,6 +47,8 @@
           "topLevelId": "t4",
           "waitsOnMe": false,
           "deliverableIds": [],
+          "stage": "added-later",
+          "needsPerson": false,
           "createdAt": "2026-11-28T10:00:00Z",
           "updatedAt": "2026-11-28T10:00:00Z",
           "fieldAddedLater": {
@@ -77,11 +80,13 @@
           "state": "added-later",
           "topLevelId": "t1",
           "parentId": "t1",
-          "agentId": "00000000-0000-4000-8000-00000000002f",
+          "agentId": "00000000-0000-4000-8000-000000000030",
           "agentName": "Writer",
           "waitsOnMe": false,
           "summary": "Halfway through the draft.",
           "deliverableIds": [],
+          "stage": "added-later",
+          "needsPerson": true,
           "createdAt": "2026-11-28T10:00:00Z",
           "updatedAt": "2026-11-28T10:00:00Z",
           "fieldAddedLater": {

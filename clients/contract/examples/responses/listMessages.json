@@ -1,18 +1,18 @@
 {
   "items": [
     {
-      "id": "m_ZEY0hIF0K1eahJXfUPQBox",
-      "conversationId": "c_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tgyxAnc7EKHdw7BArvKAl",
+      "id": "m_T0tpGkxdCrYzf3ftEHSOfa",
+      "conversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
       "kind": "person",
       "at": "2026-11-28T10:00:00Z",
       "text": "The blue one.",
       "sentIds": [
-        "00000000-0000-4000-8000-000000000041"
+        "00000000-0000-4000-8000-000000000045"
       ]
     },
     {
-      "id": "m_AopO_uFcsu1SQeCu9hMMKS",
-      "conversationId": "c_yUdeGmEMq4wbbO1Cjvsb-oKwuXAa2Dr_k3tgyxAnc7EKHdw7BArvKAl",
+      "id": "m_2_WYAxS9qQ1hvf242aXKtM",
+      "conversationId": "c_OaOivsdjz07d7TPh2T11E6wrYVtYVD88BRe1vIYge6YPlHZiHkzOom5",
       "kind": "agent",
       "at": "2026-11-28T10:00:00Z",
       "text": "Done."
