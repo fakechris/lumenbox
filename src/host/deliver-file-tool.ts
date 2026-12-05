@@ -84,9 +84,9 @@ export async function deliverFileTool(context: ToolContext, input: Record<string
   if (broken.length > 0) return refused(`${name} cannot be opened as its name says: ${broken.map(problem => problem.detail).join("; ")}. Regenerate it in the real format, then deliver it`);
 
   const sha256 = writeSnapshot(board.path, task.id, bytes);
-  const again = alreadyDelivered(task, name, sha256);
+  const again = alreadyDelivered(task, path, sha256);
   const item = again ?? board.deliver(task.id, {
-    name, path, size: bytes.length, sha256, note, at: new Date().toISOString(), by: context.agent.id,
+    name, path, relativePath: path.slice(work.length + 1), size: bytes.length, sha256, note, at: new Date().toISOString(), by: context.agent.id,
     ...(context.turnId !== undefined ? { run: context.turnId } : {}),
   });
   if (item === undefined) return refused(`there is no task ${task.id}`);

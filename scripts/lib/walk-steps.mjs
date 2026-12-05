@@ -456,6 +456,28 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-2740: a revision was a second entry with the same name, the panel's files only downloaded (nothing visible in the
+    // desktop app), and the submission's evidence line was an absolute path drawn as a file that opened nothing.
+    name: "the notes delivered twice are one file on the work's panel with two versions, opened in place, with no sandbox path",
+    act: async c => {
+      await c.openNeed(); await c.page.locator("#need-focus button.elsewhere").first().click({ timeout: 5000 });
+      const entries = c.page.locator("#panel-inner .delivered");
+      await entries.first().waitFor({ state: "visible", timeout: 10000 });
+      c.notesEntries = await entries.count(); c.notesVersions = await c.page.locator("#panel-inner .delivered .version").count();
+      c.panelText = await c.page.locator("#panel-inner").innerText();
+      await c.page.locator("#panel-inner .delivered button.file").first().click();
+      const shown = c.page.locator("#panel-inner .delivered .preview");
+      await until(c.page, async () => inc(await shown.first().innerText().catch(() => ""), c.s.notesV2), 10000);
+      c.notesPreview = await shown.first().innerText();
+      await c.page.locator("#panel-close").click();
+    },
+    expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
+      ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
+      ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
+      ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],
+    needs: 1,
+  },
+  {
     name: "accepted: the result card closes into a line",
     act: async c => { await c.dockButton(c.t("ui.next.act.accept")); await until(c.page, async () => !(await c.seen()).dock, 10000); await c.page.waitForTimeout(800); },
     expect: async (c, seen) => want(has(seen.receipts, c.t("ui.next.receipt.accepted", { title: "" }).trim()), `no "${c.t("ui.next.receipt.accepted", { title: "" }).trim()}" line: ${JSON.stringify(seen.receipts)}`),

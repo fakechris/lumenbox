@@ -27,7 +27,7 @@ export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } 
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
 
 /** "1.<revision>": raised by every addition (docs/106 §4.1). The surface ratchet refuses an addition that leaves it. */
-export const API_REVISION = 13;
+export const API_REVISION = 14;
 export const API_VERSION = `1.${API_REVISION}`;
 export const API_PREFIX = "/api/v1";
 
@@ -509,6 +509,7 @@ export const SCHEMAS = {
   DeliverableRef: object("A file the agent handed over for a piece of work: copied when it was handed over, so it is what was delivered whatever the sandbox does next.", {
     id: text("What `GET /deliverables/{id}` names. Opaque."),
     name: text("Its file name."),
+    path: text("Where the file is, relative to the agent's work directory. Deliveries with the same path are versions of one file; the newest is the file as it stands."),
     sizeBytes: { type: "integer", format: "int64", description: "Its size." },
     note: text("What it is, in the agent's words."),
     at: time("When it was handed over."),

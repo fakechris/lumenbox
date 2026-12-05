@@ -163,7 +163,12 @@ function workspacePathAnchorInvalidate(state) {
 
 function workspacePathAnchorOpen(state) {
   if (!workspacePathAnchorCurrent(state)) { workspacePathAnchorInvalidate(state); return; }
-  if (!openSandboxFile(state.path)) workspacePathAnchorReportError(workspacePathFailure());
+  if (!openWorkspacePath(state.path, state.agentId, state.boxId)) workspacePathAnchorReportError(workspacePathFailure());
+}
+
+/** A delivered file opens its newest kept copy, the one its work's panel lists (next-delivered-ui.ts, INV-2740); any other path, the box's file. */
+function openWorkspacePath(path, agentId, boxId) {
+  return (typeof openDeliveredPath === "function" && openDeliveredPath(path, agentId, boxId)) || openSandboxFile(path);
 }
 
 function workspacePathFailure() {
@@ -329,7 +334,7 @@ function workspacePathReplaceText(textNode, root, boxId, agentId, target) {
     link.textContent = match.path;
     link.addEventListener("click", function (event) {
       event.preventDefault();
-      if (workspacePathTargetCurrent(target, agentId, boxId) && typeof openSandboxFile === "function") openSandboxFile(match.path);
+      if (workspacePathTargetCurrent(target, agentId, boxId) && typeof openSandboxFile === "function") openWorkspacePath(match.path, agentId, boxId);
     });
     fragment.appendChild(link);
     cursor = match.end;
