@@ -164,6 +164,8 @@ export type DisplayEntry = (
   background?: true;
   /** The host time this message was received or said; distinct from the transcript time used by the work fold. */
   messageAt?: string;
+  /** The message a press on "Needs you" landed on (request-thread.ts `anchorAt`, INV-2739): the page scrolls to it and marks it. */
+  anchored?: true;
 };
 
 /** Who answered a consent, as a reader is told: a name (or "you") and the door it came through; the host has neither. */

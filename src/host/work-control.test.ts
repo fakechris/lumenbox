@@ -31,7 +31,7 @@ test("the real host revokes a task and its native waits before callbacks, retain
     const pauses=new AgentPauses({dirFor:id=>registry.dirFor(id),interrupt:ids=>host.bus.interruptAgents(ids,"paused"),wake:()=>{},tell:async()=>{},receipt:()=>{},log:()=>{},box:()=>undefined});
     const control=workControlFor(host,pauses,questions,secrets,desktops), target={agentId:mia.id,conversation:"main"};
     const first=control.preview(target);
-    const denied={host,pauses,refusedAdmin:()=>false,mayReadAgent:(id:string)=>id===mia.id,mayReadTask:()=>true,by:()=>"outside-admin",readJson:async()=>({agentId:mia.id,conversation:"main",token:control.preview(target).token})};
+    const denied={host,pauses,refused:()=>false,refusedRole:()=>false,mayReadAgent:(id:string)=>id===mia.id,mayReadTask:()=>true,by:()=>"outside-admin",readJson:async()=>({agentId:mia.id,conversation:"main",token:control.preview(target).token})};
     const hidden=await workControlRoute("GET /api/work-control/preview",new URL(`http://localhost/?agentId=${mia.id}`),control,denied);
     assert.equal(hidden?.status,403,"even an admin cannot read an inaccessible collaborating box");
     const rejected=await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,denied);
@@ -49,7 +49,7 @@ test("the real host revokes a task and its native waits before callbacks, retain
     const orphan=tasks.create({title:"Host work: orphan",requester:"host",assigneeId:mia.id,conversation:"elsewhere",origin:{kind:"internal"}})!;
     const stopOrphan={...denied,readJson:async()=>({taskId:orphan.id})};
     assert.equal(tasks.update(orphan.id,{status:"dropped"},"chris")?.task.status,"open","the board's own rule: only its requester drops a task");
-    assert.equal((await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{...stopOrphan,refusedAdmin:()=>true}))?.status,0);
+    assert.equal((await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{...stopOrphan,refusedRole:()=>true}))?.status,0);
     assert.equal(tasks.get(orphan.id)?.status,"open","refused for who may not stop work");
     assert.equal((await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,stopOrphan))?.status,200);
     assert.equal(tasks.get(orphan.id)?.status,"dropped","the admin's stop ends it");
@@ -90,7 +90,25 @@ test("the real host revokes a task and its native waits before callbacks, retain
     host.bus.deliverSystem(mia.id,"LATE_CANCELLED_RESULT","main",root.id);await host.bus.idle();assert.equal(calls,0);
     await host.prompt(zed.id,"Continue independent work",undefined,{work:other,synthetic:true,origin:"host:jobs"});assert.equal(calls,1);
     let read=false;
-    const response=await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{host,pauses,refusedAdmin:()=>true,mayReadAgent:()=>false,mayReadTask:()=>false,by:()=>"stranger",readJson:async()=>{read=true;return {};}});
+    const response=await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{host,pauses,refused:()=>true,refusedRole:()=>true,mayReadAgent:()=>false,mayReadTask:()=>false,by:()=>"stranger",readJson:async()=>{read=true;return {};}});
     assert.equal(response!.status,0);assert.equal(read,false);
+  } finally {if(previous===undefined)delete process.env.AGENTBOX_HOME;else process.env.AGENTBOX_HOME=previous;rmSync(dir,{recursive:true,force:true});}
+});
+
+test("the preview of a record holding a routine's conversation names the routine that runs there again once it stops (INV-2741)", async()=>{
+  const {routineConversation}=await import("./routine-session.ts");
+  const dir=tempDir("work-control-held-"), previous=process.env.AGENTBOX_HOME;process.env.AGENTBOX_HOME=dir;
+  try {
+    const registry=new AgentRegistry(join(dir,"agents")), mia=registry.create({name:"Mia"}), tasks=new TaskStore(null), conversation=routineConversation("daily-digest");
+    // Made the way the host makes one after a restart: a waiting root, read back as work that was interrupted.
+    tasks.workRoots.save([{id:"held-work",owner:mia.id,conversation,generation:1,epoch:0,status:"waiting",reason:"execution interrupted",wait:"interrupted",messages:[],peers:[],awaiting:[]}] as never,[]);
+    const held=tasks.list().find(task=>task.requester==="host")!;assert.equal(held.conversation,conversation);
+    const host=new Orchestrator({registry,useBox:false,inbox:null,mcp:null,hooks:null,tasks,extensions:null,client:fakeModel(()=>{throw new Error("no turn runs here");})});
+    host.scheduler.status=(async()=>[{slug:"daily-digest",name:"Daily digest"},{slug:"weekly",name:"Weekly review"}]) as never;
+    const pauses=new AgentPauses({dirFor:id=>registry.dirFor(id),interrupt:()=>[],wake:()=>{},tell:async()=>{},receipt:()=>{},log:()=>{},box:()=>undefined});
+    const control=workControlFor(host,pauses,new QuestionWatch(),new Map(),new Map());
+    const deps={host,pauses,refused:()=>false,refusedRole:()=>false,mayReadAgent:()=>true,mayReadTask:()=>true,by:()=>"admin",readJson:async()=>({})};
+    const got=await workControlRoute("GET /api/work-control/preview",new URL(`http://localhost/?taskId=${held.id}`),control,deps);
+    assert.deepEqual((got!.body as {resumes?:string[]}).resumes,["Daily digest"],"the routine whose own conversation it holds, and no other");
   } finally {if(previous===undefined)delete process.env.AGENTBOX_HOME;else process.env.AGENTBOX_HOME=previous;rmSync(dir,{recursive:true,force:true});}
 });

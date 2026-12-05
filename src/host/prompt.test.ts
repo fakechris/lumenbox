@@ -419,7 +419,7 @@ test("every lane is told its closing message must stand alone, worded for its re
     agentsRoot: "/tmp",
     hasBox: true,
   };
-  const standsAlone = /It must stand alone: what was asked, what you did, what came of it/;
+  const standsAlone = /It must stand alone: deliver the answer in their language/;
   const restates = /restates the whole deliverable[^.]*not a reaction to the piece that landed last/;
 
   // The main session: the rule used to be absent here altogether.
@@ -632,7 +632,7 @@ test("the conduct section is stable, ablatable, and carries the four rules that 
   for (const rule of ["Reply first", "Close the loop", "Never fabricate data", "Your knowledge is the past", "Asking for decisions", "Tone and length"]) {
     assert.ok(stable.includes(rule), `stable prompt carries "${rule}"`);
   }
-  assert.match(stable, /Record what was said, not your interpretation/);
+  assert.match(stable, /distinguish\s+your judgment from what a source reports/);
   // How a question is worded is the tool's to say and the schema's to hold (INV-2655): the prompt keeps the rule that
   // deciding is the default, and points at the description that carries the rest — which must then carry it.
   assert.match(stable, /By default you decide and proceed/);

@@ -26,6 +26,12 @@ export const known = (description: string, values: readonly string[]): Schema =>
 export const list = (items: Schema, description: string): Schema => ({ type: "array", items, description });
 /** A resource declared in `SCHEMAS`; the OpenAPI builder refuses a name that is not there. */
 export const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+/** An object schema whose required field names are explicit. */
+export const object = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({
+  type: "object", description, properties: fields, required: [...required],
+});
+/** A request body: an object that takes no field it does not declare. Never an answer, which stays open for new fields. */
+export const request = (description: string, fields: Record<string, Schema>, required: readonly string[]): Schema => ({ ...object(description, fields, required), additionalProperties: false });
 
 /** What a credential may be used for. A token never raises anything: a call needs the person's role, the scope and the person's reach. */
 export const SCOPES = {
@@ -51,3 +57,15 @@ export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 export type ClientTokenKind = Exclude<CredentialKind, "device">;
 /** What a device credential carries: everything a person's own client does, except driving a desktop, which v1 leaves to the page (docs/110 §4). */
 export const DEVICE_SCOPES: readonly Scope[] = SCOPE_NAMES.filter(scope => scope !== "desktop:control");
+
+/** An operation's parameter: in its path or its query. */
+export interface Param {
+  name: string;
+  description: string;
+  schema: Schema;
+  required?: boolean;
+}
+
+export const limit = (description: string, fallback: number): Param => ({ name: "limit", description: `${description} 1 to 100; ${fallback} when absent.`, schema: { type: "integer", minimum: 1, maximum: 100 } });
+export const cursor: Param = { name: "cursor", description: "`nextCursor` from the page before.", schema: { type: "string", maxLength: 512 } };
+export const idParam = (what: string): Param => ({ name: "id", description: `The ${what}'s id.`, schema: { type: "string", maxLength: 200 } });

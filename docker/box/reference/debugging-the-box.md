@@ -86,8 +86,12 @@ What survives a rebuild of the box is what is on the work volume, `/home/box/wor
   installs on the work volume, on your PATH. A project's own packages go in its directory
   under `/home/box/work`.
 - **Anything else** (`sudo apt install`, a downloaded binary in `/usr/local`) works, and is
-  gone after a rebuild. Download a binary into `/home/box/work` instead to keep it. There is
-  no Go or Rust toolchain in the image.
+  gone after a rebuild. To keep a program, put it in `$LUMENBOX_TOOLS/bin` (on your PATH).
+  There is no Go or Rust toolchain in the image.
+- **A program's sign-in and settings** go in `$LUMENBOX_TOOLS/state/<name>`: set the program's
+  own config-directory variable to it (for example `FOO_HOME=$LUMENBOX_TOOLS/state/foo`) every
+  time it runs, or a small wrapper script does. A `~/.<name>` it would make by itself is gone
+  after a rebuild, and so is the sign-in in it; `~/.config` is kept.
 
 When `BOX_REGION=cn`, `apt`, `npm`, `pip`, and `uv` automatically use mainland China
 mirrors; otherwise they use upstream registries.

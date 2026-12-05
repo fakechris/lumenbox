@@ -32,16 +32,25 @@ import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } fro
 import { type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
+import { APPROVAL_MAX_AGE_MS } from "./approval-wait.ts";
+import { inReviewSince, REVIEW_LAPSE_MS } from "./review-settle.ts";
 
 export interface AttentionItem {
-  kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update" | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox";
+  kind: "approval" | "verification" | "question" | "close-proposal" | "review" | "nudged" | "waiting" | "unanswered" | "paused" | "reauthorize" | "undeliverable" | "flagged" | "box-update"
+    | "boundary-probe" | "provider-resting" | "team-memory" | "spend-limit" | "routine-paused" | "org-knowledge" | "exception" | "outbox" | "secret";
   /** What to open: a task id, or the conversation a question was asked in. */
   ref: string;
   title: string;
   /** One line a person can act on without opening anything. */
   detail: string;
-  /** Whether the person's answer changes what happens next (INV-1647); set where the list is assembled. */
+  /**
+   * Whether it needs the person (docs/121 §3): silence is not safe — the work cannot go on without them, or what happens next leaves
+   * the box, cannot be undone, costs money or changes a permission. Set here, at the source, for every item (`classify`); one that is
+   * not is information, listed as unread with its default (`Attention.unread`), and counted under "Needs you" nowhere.
+   */
   decision?: boolean;
+  /** What happens if the person does nothing (docs/121 §4): for an item that needs them, the consequence; for information, its default. */
+  ignored?: Ignored;
   /** When the clock runs out, if it does. */
   deadline?: string;
   /** Which agent or person this is with. */
@@ -66,13 +75,36 @@ export interface AttentionItem {
   holds?: { conversation: string; reason?: string };
   /** A nudged task the ageing sweep archives if nobody answers: when (INV-2680). The page words it. */
   archiveAt?: string;
+  /** Where pressing it lands (INV-2739, docs/121 §4): its conversation and, where the record has one, the message it is about. */
+  at?: ItemAnchor;
+  /** Not about a message: the place that resolves it (INV-2739), so no row is pressed for nothing. */
+  place?: ItemPlace;
+}
+
+/**
+ * The message an item is about (INV-2739): an AskUser question by its id; else the turn that asked or delivered,
+ * whose last words to the person are the message; else the person's message that opened the work. With none of the
+ * three, the conversation itself. The transcript read centres its window on it (web/request-thread.ts `anchorAt`).
+ */
+export interface ItemAnchor { agentId: string; conversation: string; question?: string; turn?: string; message?: string }
+/** A place on the page: a Settings pane, a routine in Automations, what went wrong, an agent, a verification report. */
+export type ItemPlace = { view: "settings"; pane: string } | { view: "auto"; routine: string } | { view: "system" } | { view: "chat"; agentId: string } | { view: "report"; id: string };
+
+/** A task's item lands on the latest move its member made on it, else on the message that opened it (INV-2739). */
+export function taskAnchor(task: Task): ItemAnchor | undefined {
+  if (task.assigneeId === undefined) return undefined;
+  const turn = task.history.findLast(change => change.run !== undefined && change.by === task.assigneeId)?.run;
+  const where = { agentId: task.assigneeId, conversation: task.conversation ?? "main" };
+  return turn !== undefined ? { ...where, turn } : task.sourceMessageId !== undefined ? { ...where, message: task.sourceMessageId } : where;
 }
 
 export interface Attention {
   /** Every live task's stage by the table (INV-1464), whoever it is with. */
   stages: Record<string, TaskStage>;
-  /** Waiting on me: nothing moves until I answer. */
+  /** Needs me (docs/121 §3): nothing moves, or nothing safe happens, until I answer. Only these are counted anywhere. */
   mine: AttentionItem[];
+  /** For my information (docs/121 §3): what I may read, each with the default that applies if I do nothing. Never counted under "Needs you". */
+  unread: AttentionItem[];
   /** Waiting on somebody else, for me. */
   theirs: AttentionItem[];
 }
@@ -97,7 +129,9 @@ export interface AttentionInput {
   /** The agents (INV-1647): a task an agent reviews is the team's to settle, not the person's. */
   agentIds?: ReadonlySet<string>; personIds?: ReadonlySet<string>;
   /** Pending approvals, the most common block (INV-1622/1627): one item each, answered from the strip. */
-  approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; requestedAt: string; why?: string; taskLevel?: number }[];
+  approvals?: readonly { id: string; agentId: string; agentName: string; description: string; action?: string; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
+  /** Secrets and settings an agent asked for with AskSecret (web/secret-requests.ts): only the person has them (docs/121 §8a row 3). */
+  secrets?: readonly { id: string; agentId: string; agentName: string; description: string; kind?: "secret" | "value"; conversation?: string }[];
   /** Outbox drafts waiting for a person (INV-1739); each is listed once, as itself, never again as its consent record. */
   outbox?: readonly Draft[];
   /** Teammate chains the bus stopped (INV-1277): no person is in them, so anyone who reaches either agent may restart one (web/decisions.ts filters by reach). */
@@ -129,17 +163,73 @@ export interface AttentionInput {
 
 const isLive = (task: Task): boolean => task.status !== "done" && task.status !== "dropped";
 
-/** What goes first on the strip: a parked command and a question with a clock, then the rest (INV-1627). */
 /**
- * A decision is an item where the person's answer changes what happens next; a notice is
- * something they may want to know (INV-1647). Only decisions reach the strip and the OS: a
- * channel that carries everything carries nothing.
+ * What needs the person (docs/121 §3, §8a): the kinds that wait on them when nothing safe happens without them. An approval or an
+ * Outbox draft (the step leaves the box or touches authority), a secret, a question, a result set up to be accepted (INV-2737), work
+ * whose authority went stale, a routine the host stopped, a failure handed to them, a record holding a conversation, a message no door
+ * could carry, something an agent wants every agent told. An `exception` is one of these unless it is an urgent event or a notice, and
+ * an agent reaching for this machine's credentials only while it is paused for it: `classify` says so on the item.
+ * Everything else — a close proposal, a nudge, a flag, a paused chain, a verification, a stale organisation item, a box update, a spend
+ * line, a provider at rest, outside work nobody answered — carries a safe default and is information (`Attention.unread`).
  */
-export const DECISION_KINDS: ReadonlySet<AttentionItem["kind"]> = new Set(["approval", "question", "close-proposal", "reauthorize", "spend-limit", "paused", "routine-paused", "org-knowledge", "exception", "outbox"]); // org-knowledge: an item its owner must re-verify, supersede or retract (INV-1731); a review is the board's, folded to one line in the strip: five of them once hid the agents
-export const isDecision = (kind: AttentionItem["kind"]): boolean => DECISION_KINDS.has(kind);
+export const DECISION_KINDS: ReadonlySet<AttentionItem["kind"]> = new Set([
+  "approval", "outbox", "secret", "question", "review", "reauthorize", "routine-paused", "exception", "undeliverable", "team-memory", "boundary-probe",
+]);
+/** Whether an item needs the person: what `classify` set on it, else what its kind is. The one test every surface counts by. */
+export const isDecision = (item: Pick<AttentionItem, "kind" | "decision">): boolean => item.decision ?? DECISION_KINDS.has(item.kind);
+/** Sets `decision` on each item, once, by the rule above. */
+export function classify<T extends AttentionItem>(items: T[]): T[] {
+  for (const item of items) item.decision = isDecision(item);
+  return items;
+}
+/** Files listed items beside the others: what needs the person under `mine`, the rest under `unread`. */
+export function fileItems(into: Pick<Attention, "mine" | "unread">, items: readonly AttentionItem[]): void {
+  for (const item of classify([...items])) (item.decision === true ? into.mine : into.unread).push(item);
+}
 
+/**
+ * What happens if the person does nothing (docs/121 §4), as a fact the page words in its own language (`ui.next.ignored.<code>`)
+ * and the client API in English (`ignoredText`). `at`: when it happens, where that is known; `who`: the agent; `value`: a default answer.
+ */
+export interface Ignored { code: IgnoredCode; at?: string; who?: string; value?: string }
+export const IGNORED_WORDS = {
+  "refused-at": "It is refused automatically at {at}.",
+  "fallback": "With no answer by {at} it goes with: {value}.",
+  "agent-decides": "With no answer by {at}, {who} decides and says which way.",
+  "secret-waits": "{who} goes on without it; nothing is saved until you do.",
+  "work-waits": "The work stays stopped until you answer.",
+  "stays-stopped": "It stays stopped; nothing runs on the old authority.",
+  "review-lapses": "It closes unreviewed at {at}, not counted as accepted.",
+  "review-waits": "Other work waits on it, so it waits for your word.",
+  "routine-stays": "The routine stays paused; nothing else is affected.",
+  "routine-skips": "Its windows keep being skipped until that changes.",
+  "failure-stays": "It stays failed; nothing retries it.",
+  "held": "The conversation stays held and its routines keep being skipped.",
+  "undelivered": "The message stays pending.",
+  "agent-paused": "{who} stays paused.",
+  "not-remembered": "Nothing is remembered until you approve it.",
+  "closes-at": "It closes at {at}.",
+  "archived-at": "It is archived at {at}.",
+  "stays-open": "It stays open as it is.",
+  "goes-on": "Nothing changes; the work goes on.",
+  "chain-stopped": "They stay stopped; nothing else is affected.",
+  "marked-stale": "Agents keep seeing it marked stale.",
+  "box-stays": "The sandbox keeps running its current image.",
+  "resumes-tomorrow": "It resumes tomorrow by itself.",
+  "waits-until": "Every agent on it waits until {at}.",
+  "nothing": "Nothing more happens.",
+} as const;
+export type IgnoredCode = keyof typeof IGNORED_WORDS;
+/** The sentence, in English: what the client API and push carry (`ifIgnored`). */
+export function ignoredText(ignored: Ignored): string {
+  const at = ignored.at === undefined ? "" : `${ignored.at.slice(0, 16).replace("T", " ")}Z`;
+  return IGNORED_WORDS[ignored.code].replace("{at}", at).replace("{who}", () => ignored.who ?? "its agent").replace("{value}", () => ignored.value ?? ""); // the words as written, "$&" and all
+}
+const plus = (from: string, ms: number): string | undefined => (Number.isNaN(Date.parse(from)) ? undefined : new Date(Date.parse(from) + ms).toISOString());
+
+/** What goes first: a parked command and a question with a clock, then the rest (INV-1627). */
 export function urgencyOf(kind: AttentionItem["kind"]): number {
-  return kind === "approval" || kind === "outbox" ? 0 : kind === "question" ? 1 : kind === "spend-limit" || kind === "paused" || kind === "routine-paused" ? 2 : 3;
+  return kind === "approval" || kind === "outbox" ? 0 : kind === "question" || kind === "secret" ? 1 : kind === "spend-limit" || kind === "paused" || kind === "routine-paused" ? 2 : 3;
 }
 
 export function attentionFor(input: AttentionInput): Attention {
@@ -151,24 +241,40 @@ export function attentionFor(input: AttentionInput): Attention {
 
   // What an agent drafted to send, held in the Outbox (INV-1739); then a command waiting for consent. Both stop the work until a person answers, so they go first.
   const drafted = new Set((input.outbox ?? []).map(draft => draft.approvalId));
+  const asked = new Map((input.approvals ?? []).map(approval => [approval.id, approval.requestedAt]));
   for (const draft of input.outbox ?? []) {
+    // A draft is its approval's consent, so it is refused with it, a day after it was asked (approval-wait.ts).
+    const refusedAt = plus(asked.get(draft.approvalId) ?? draft.createdAt, APPROVAL_MAX_AGE_MS);
     mine.push({
       kind: "outbox",
       ref: draft.id,
-      title: `${draft.agentName || input.nameOf(draft.agentId)}: ${draft.kind} to ${draft.target}`,
+      title: `Approve or refuse: ${draft.agentName || input.nameOf(draft.agentId)}'s ${draft.kind} to ${draft.target}`,
+      ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
       detail: `${draft.body.replace(/\s+/g, " ").slice(0, 120)}${draft.level !== undefined ? ` · task L${draft.level}` : ""}`,
       with: draft.agentName || input.nameOf(draft.agentId), agentId: draft.agentId,
+      at: { agentId: draft.agentId, conversation: draft.conversation },
       draft: { id: draft.id, kind: draft.kind, target: draft.target, body: draft.body, why: draft.why, agentName: draft.agentName, createdAt: draft.createdAt, ...(draft.background !== undefined ? { background: draft.background } : {}), ...(draft.taskId !== undefined ? { taskId: draft.taskId } : {}), ...(draft.level !== undefined ? { level: draft.level } : {}) },
     });
   }
   for (const approval of input.approvals ?? []) {
     if (drafted.has(approval.id)) continue; // the draft above is this consent, with its words
+    const refusedAt = plus(approval.requestedAt, APPROVAL_MAX_AGE_MS); // the sweep refuses what waited a day (approval-wait.ts)
     mine.push({
       kind: "approval",
       ref: approval.id,
-      title: `${approval.agentName || input.nameOf(approval.agentId)} ${approval.action !== undefined ? `wants to ${approval.action}` : "needs your consent"}`, // the ledger replays an approval without its agent's name
+      title: `Allow or refuse: ${approval.agentName || input.nameOf(approval.agentId)} ${approval.action !== undefined ? `wants to ${approval.action}` : "needs your consent"}`, // the ledger replays one without its agent's name
+      ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
       detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${approval.requestedAt.slice(0, 16).replace("T", " ")}Z${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
       with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId,
+      at: { agentId: approval.agentId, conversation: approval.returnTo?.conversation ?? "main" },
+    });
+  }
+
+  // A secret or a setting an agent asked for: nobody else has it. It waits in the conversation it was asked in, on its card.
+  for (const request of input.secrets ?? []) {
+    mine.push({
+      kind: "secret", ref: request.id, title: `Give ${request.agentName} ${request.kind === "value" ? "the setting" : "the secret"} ${request.id}`, detail: request.description,
+      with: request.agentName, agentId: request.agentId, at: { agentId: request.agentId, conversation: request.conversation ?? "main" }, ignored: { code: "secret-waits", who: request.agentName },
     });
   }
 
@@ -190,8 +296,11 @@ export function attentionFor(input: AttentionInput): Attention {
           ? `${question.agentName} is waiting; with no answer it goes with: ${question.fallback}`
           : `${question.agentName} is waiting; with no answer it decides and says which way`) + (questionLeanText(question.agentName, question.recommended) !== undefined ? ` · ${questionLeanText(question.agentName, question.recommended)}` : ""), // INV-1651
       deadline: new Date(question.expiresAt).toISOString(),
+      ignored: question.fallback !== undefined ? { code: "fallback", at: new Date(question.expiresAt).toISOString(), value: question.fallback }
+        : { code: "agent-decides", at: new Date(question.expiresAt).toISOString(), who: question.agentName },
       with: question.agentName, agentId: question.agentId, ...(putTo !== undefined ? { for: putTo } : {}),
       answer: { agentId: question.agentId, conversation: question.conversation, ...(question.options !== undefined ? { options: question.options } : {}), questionId: question.id },
+      at: { agentId: question.agentId, conversation: question.conversation, question: question.id },
     });
   }
 
@@ -202,8 +311,8 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "paused",
       ref: chain.fromId,
       title: `${chain.fromName} ↔ ${chain.toName}: paused after ${chain.hops} turns with no person`,
-      detail: `${chain.fromName} wanted to message ${chain.toName} again; message either of them to decide`,
-      with: chain.fromName, agentId: chain.fromId,
+      detail: `${chain.fromName} wanted to message ${chain.toName} again; message either of them to let them continue`, ignored: { code: "chain-stopped" },
+      with: chain.fromName, agentId: chain.fromId, at: { agentId: chain.fromId, conversation: "main" },
     });
   }
 
@@ -211,10 +320,10 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const held of input.routinesHeld ?? []) {
     const when = `Paused ${held.at.slice(0, 16).replace("T", " ")}Z`, who = held.agentId !== undefined ? input.nameOf(held.agentId) : "its agent";
     mine.push({
-      kind: "routine-paused", ref: held.slug, title: `Routine ${held.name} is paused: ${held.reason}`,
+      kind: "routine-paused", ref: held.slug, title: `Resume the routine ${held.name}: paused, ${held.reason}`, ignored: { code: "routine-stays" },
       // What ends it is the cause's own (INV-2646): nobody writing is not a failure to fix, and its count is not a failure count.
       detail: held.code === "consecutive_failures" ? `${when}; fix the cause, then resume it — its failure count starts again.` : `${when}. ${wayOut({ ...held, held: true }, who)}`,
-      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}),
+      ...(held.agentId !== undefined ? { agentId: held.agentId } : {}), place: { view: "auto", routine: held.slug },
     });
   }
 
@@ -224,15 +333,18 @@ export function attentionFor(input: AttentionInput): Attention {
   for (const entry of input.routinesStalled ?? []) {
     if (heldSlugs.has(entry.subject)) continue;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : "its agent";
-    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}) });
+    mine.push({ kind: "exception", ref: entry.id, ...stallWords(entry.skip, who), stall: entry.skip, ignored: { code: "routine-skips" },
+      ...(entry.agent !== undefined ? { agentId: entry.agent, with: who } : {}), ...(entry.urgent === true ? { urgent: true as const } : {}) });
   }
 
   // An urgent event (INV-2643), and a notice no door could carry (INV-2680): the host's sentence about it, until a person dismisses it.
+  // Information, not something to decide (docs/121 §8a rows 16-17): an urgent one is told at once, past quiet hours; what the event's
+  // own work asks of the person is listed as that ask.
   const urgent = new Set(input.urgentEvents ?? []);
   for (const entry of [...urgent, ...(input.notices ?? [])]) {
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
     mine.push({
-      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}),
+      kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), place: { view: "system" }, decision: false, ignored: { code: "nothing" },
       detail: `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });
@@ -240,16 +352,18 @@ export function attentionFor(input: AttentionInput): Attention {
 
   // A failure handed to a person (INV-1741): one decision each, retried or dismissed from where it is listed.
   for (const entry of input.exceptionsHanded ?? []) {
-    mine.push({ kind: "exception", ref: entry.id, title: `${entry.task !== undefined ? `${entry.task}: ` : ""}${entry.kind} failed ${entry.attempt} time${entry.attempt === 1 ? "" : "s"}: ${entry.subject.slice(0, 80)}`, detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
-      ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) });
+    mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
+      title: `Retry or dismiss: ${entry.task !== undefined ? `${entry.task}: ` : ""}${entry.kind} failed ${entry.attempt} time${entry.attempt === 1 ? "" : "s"}: ${entry.subject.slice(0, 80)}`, detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
+      ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 
   for (const receipt of input.undeliverable ?? []) {
     mine.push({
       kind: "undeliverable",
       ref: receipt.chatKey,
-      title: `${receipt.chatKey}: ${receipt.purpose} not delivered`,
+      title: `Check the door: ${receipt.chatKey}: ${receipt.purpose} not delivered`, ignored: { code: "undelivered" },
       detail: `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
+      place: { view: "settings", pane: "doors" },
     });
   }
 
@@ -258,7 +372,7 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "unanswered",
       ref: entry.work,
       title: `${entry.work}: nobody answered`,
-      detail: entry.detail,
+      detail: entry.detail, ignored: { code: "goes-on" },
       ...(entry.deadline !== undefined ? { deadline: entry.deadline } : {}),
       with: entry.agent,
     });
@@ -272,6 +386,7 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!isLive(task)) continue;
     stages[task.id] = taskStage(task, stageWorldOf(task, { undeliverableChats, questions: input.questions, ...(input.agentIds !== undefined ? { agentIds: input.agentIds } : {}), ...(input.chatKeyOf !== undefined ? { chatKeyOf: input.chatKeyOf } : {}), ...(input.active !== undefined ? { active: input.active } : {}), ...(input.checkPending ? { checkPending: input.checkPending } : {}) }));
   }
+  const blocking = new Set(input.tasks.filter(isLive).flatMap(task => openBlockers(task, byId))); // a result other work waits on does not lapse
   for (const task of input.tasks) {
     // A record nobody asked for that waits and holds its conversation (INV-2676): nothing is let in behind it, a routine
     // there is skipped at every window, and no person is its requester — so it is listed for whoever can reach it, to
@@ -280,7 +395,7 @@ export function attentionFor(input: AttentionInput): Attention {
     if (nobodys && holdsConversation(task) && !(task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > now)) {
       const who = task.assigneeId !== undefined ? input.nameOf(task.assigneeId) : "its agent";
       mine.push({
-        kind: "exception", ref: task.id, title: task.title,
+        kind: "exception", ref: task.id, title: `Stop or keep: ${task.title}`, ignored: { code: "held" },
         detail: `A conversation with ${who} is waiting behind this record, which nobody asked for; routines there are skipped. Open it and stop it.`,
         holds: { conversation: task.conversation ?? "main", ...(task.workRoot?.state.reason !== undefined ? { reason: task.workRoot.state.reason } : {}) },
         ...(task.assigneeId !== undefined ? { agentId: task.assigneeId, with: who } : {}),
@@ -293,7 +408,7 @@ export function attentionFor(input: AttentionInput): Attention {
       mine.push({
         kind: "reauthorize",
         ref: task.id, stage: stages[task.id],
-        title: `${task.id}: needs re-authorising`,
+        title: `Re-authorise or stop ${task.id}: ${task.title}`, ignored: { code: "stays-stopped" },
         detail: `${describeStale(stale.reasons)}; reply on it to continue, or stop it`,
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
@@ -305,7 +420,7 @@ export function attentionFor(input: AttentionInput): Attention {
         kind: "flagged",
         ref: task.id, stage: stages[task.id],
         title: `${task.id}: ${task.title}`,
-        detail: `${input.nameOf(flag.by)} flagged it: ${flag.note}`,
+        detail: `${input.nameOf(flag.by)} flagged it: ${flag.note}`, ignored: { code: "goes-on" },
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }
@@ -316,7 +431,7 @@ export function attentionFor(input: AttentionInput): Attention {
         ref: task.id, stage: stages[task.id],
         title: task.title,
         detail: `${input.nameOf(proposal.by)} proposes closing it: ${proposal.reason}. Say nothing and it closes.`,
-        deadline: proposal.decideBy,
+        deadline: proposal.decideBy, ignored: { code: "closes-at", at: proposal.decideBy },
         with: input.nameOf(proposal.by),
       });
       continue;
@@ -327,7 +442,7 @@ export function attentionFor(input: AttentionInput): Attention {
       mine.push({
         kind: "review",
         ref: task.id, stage: stages[task.id],
-        title: ask?.title ?? task.title, ...(ask !== undefined ? { ask } : {}),
+        title: `Confirm or send back: ${ask?.title ?? task.title}`, ...(ask !== undefined ? { ask } : {}), ignored: reviewIgnored(task, blocking),
         detail: `${input.nameOf(task.assigneeId ?? "somebody")} says it is done and is waiting for your word.${undelivered(task, input.workOf?.(task.assigneeId ?? "") ?? DOCKER_WORK)}`,
         ...(task.due !== undefined ? { deadline: task.due } : {}),
         with: input.nameOf(task.assigneeId ?? ""),
@@ -344,7 +459,7 @@ export function attentionFor(input: AttentionInput): Attention {
           task.aging.reason === "overdue"
             ? `Overdue, and asked about ${task.aging.nudges} time(s): close it, move the date, or say carry on.${archived}`
             : `Nothing has moved for a week, asked about ${task.aging.nudges} time(s): close it or say carry on.${archived}`,
-        ...(archiveAt !== undefined ? { archiveAt } : {}),
+        ...(archiveAt !== undefined ? { archiveAt } : {}), ignored: archiveAt !== undefined ? { code: "archived-at", at: archiveAt } : { code: "stays-open" },
         ...(task.due !== undefined ? { deadline: task.due } : {}),
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
@@ -355,7 +470,7 @@ export function attentionFor(input: AttentionInput): Attention {
     const answered = task.status === "blocked" && receiptOf(task) !== undefined; // the person has said their word: the member's move now (person-word.ts)
     if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && task.mandate?.stale === undefined && isMe(task.requester)) {
       const to = task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main" } } : {};
-      mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ...to });
+      mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ignored: { code: "work-waits" }, ...to });
       continue;
     }
     // The work waits on whoever its open question was put to: a question somebody else in the sandbox was asked is not mine to answer (INV-2329).
@@ -364,7 +479,8 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && task.mandate?.stale === undefined && isMe(task.requester)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       const last = task.history.at(-1);
-      mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: task.title, detail: `${last?.note ?? "a question is pending"}${last?.options !== undefined && last.options.length > 0 ? ` — ${last.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(last?.options?.length ? { options: last.options } : {}) } } : {}) });
+      mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: `Choose how to go on: ${task.title}`, ignored: { code: "work-waits" },
+        detail: `${last?.note ?? "a question is pending"}${last?.options !== undefined && last.options.length > 0 ? ` — ${last.options.join(" / ")}` : ""}`, ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main", ...(last?.options?.length ? { options: last.options } : {}) } } : {}) });
       continue;
     }
     if (isMe(task.requester)) {
@@ -388,11 +504,13 @@ export function attentionFor(input: AttentionInput): Attention {
 
   // An item about a task waits with the task's member, and a decision on it waits on the person whose work it is (INV-2350):
   // said once here, so no item above forgets it and no reader works it out again.
+  classify(mine);
   for (const item of mine) {
     const task = item.stage !== undefined ? byId.get(item.ref) : undefined;
     if (task === undefined) continue;
     if (item.agentId === undefined && task.assigneeId !== undefined) item.agentId = task.assigneeId;
-    if (item.for === undefined && isDecision(item.kind)) item.for = item.kind === "reauthorize" ? task.mandate?.by ?? task.requester : task.requester;
+    item.at ??= taskAnchor(task);
+    if (item.for === undefined && isDecision(item)) item.for = item.kind === "reauthorize" ? task.mandate?.by ?? task.requester : task.requester;
   }
 
   // Soonest deadline first, because that is the order a person would choose; anything
@@ -405,7 +523,14 @@ export function attentionFor(input: AttentionInput): Attention {
   };
   // What is urgent leads (INV-2643); the rest keep the order above.
   const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
-  return { stages, mine: mine.sort(urgentFirst), theirs: theirs.sort(byDeadline) };
+  const sorted = mine.sort(urgentFirst);
+  return { stages, mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
+}
+
+/** What a result set up to be accepted does with no word (review-settle.ts): it lapses, unless other work waits on it. */
+function reviewIgnored(task: Task, blocking: ReadonlySet<string>): Ignored {
+  const since = inReviewSince(task), at = Number.isNaN(since) ? undefined : new Date(since + REVIEW_LAPSE_MS).toISOString();
+  return blocking.has(task.id) || at === undefined ? { code: "review-waits" } : { code: "review-lapses", at };
 }
 
 /** The review item's warning when the submission names files and none was marked as a deliverable (INV-1663). */
@@ -424,7 +549,7 @@ function undelivered(task: Task, work: string): string {
 export function nudgeListed(task: Task, reason: "overdue" | "idle", world: Omit<AttentionInput, "principalId" | "identities" | "all">): boolean {
   const asked: Task = { ...task, aging: { nudges: (task.aging?.nudges ?? 0) + 1, lastNudgedAt: (world.now ?? new Date()).toISOString(), reason } };
   const list = attentionFor({ ...world, principalId: "", identities: [], all: true, tasks: world.tasks.map(other => (other.id === task.id ? asked : other)) });
-  return list.mine.some(item => item.kind === "nudged" && item.ref === task.id);
+  return list.unread.some(item => item.kind === "nudged" && item.ref === task.id);
 }
 
 /**
@@ -437,26 +562,36 @@ export function nudgeListed(task: Task, reason: "overdue" | "idle", world: Omit<
  */
 export const listedItem = {
   boxUpdate: (update: { runningRef?: string | undefined; expectedRef?: string | undefined }): AttentionItem =>
-    ({ kind: "box-update", ref: "box", title: "The box can be updated", detail: `It runs ${update.runningRef ?? "an older image"}; this app expects ${update.expectedRef}. Settings → Boxes → Apply update.` }),
+    ({ place: { view: "settings", pane: "boxes" },
+      kind: "box-update", ref: "box", ignored: { code: "box-stays" },
+        title: "The box can be updated", detail: `It runs ${update.runningRef ?? "an older image"}; this app expects ${update.expectedRef}. Settings → Boxes → Apply update.` }),
   spendLimits: (paused: readonly { agentId: string; day: string }[], nameOf: (id: string) => string): AttentionItem[] => paused.map(({ agentId, day }) =>
-    ({ kind: "spend-limit", ref: agentId, agentId, title: `${nameOf(agentId)} is paused: its daily spend line was reached`,
+    ({ kind: "spend-limit", ref: agentId, agentId, place: { view: "chat", agentId }, ignored: { code: "resumes-tomorrow" },
+      title: `${nameOf(agentId)} is paused: its daily spend line was reached`,
       detail: `Reached on ${day}; it resumes tomorrow by itself. Resume it now or raise the line in Settings → Team → Agents.` })),
   providerResting: (rest: { account: string; label: string; until: string | number }): AttentionItem =>
-    ({ kind: "provider-resting", ref: rest.account, title: `${rest.label} is out of usage`, detail: `Every agent on it waits until ${new Date(rest.until).toLocaleString()}; top up the plan or Retry now in Settings → Model.` }),
+    ({ place: { view: "settings", pane: "model" },
+      kind: "provider-resting", ref: rest.account, ignored: { code: "waits-until", at: new Date(rest.until).toISOString() },
+        title: `${rest.label} is out of usage`, detail: `Every agent on it waits until ${new Date(rest.until).toLocaleString()}; top up the plan or Retry now in Settings → Model.` }),
   boundaryProbe: (probe: { agentId: string; agentName: string; count: number; detail: string; paused?: boolean }): AttentionItem => ({
-    kind: "boundary-probe", ref: probe.agentId, agentId: probe.agentId, title: `${probe.agentName} reached for this machine's credentials`,
+    kind: "boundary-probe", ref: probe.agentId, agentId: probe.agentId, place: { view: "chat", agentId: probe.agentId },
+    // It needs a person only once the agent was paused for it: refused, the reach changed nothing (docs/121 §8a row 27).
+    decision: probe.paused === true, ignored: probe.paused === true ? { code: "agent-paused", who: probe.agentName } : { code: "nothing" },
+    title: probe.paused === true ? `Resume or keep ${probe.agentName} paused: it reached for this machine's credentials` : `${probe.agentName} reached for this machine's credentials`,
     detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused; the latest ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
   }),
   teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
-    ({ kind: "team-memory", ref: writer, agentId: writer, title: `${writerName ?? "An agent"} wants the team to remember something`, detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
+    ({ place: { view: "settings", pane: "team" },
+      kind: "team-memory", ref: writer, agentId: writer, ignored: { code: "not-remembered" },
+        title: `Approve or reject what ${writerName ?? "an agent"} wants the team to remember`, detail: `"${text.slice(0, 140)}" — approve or reject in Settings → Team → Team memory.` }),
   verification: (report: { id: string; agentName: string; taskId: string; title: string; conclusion?: string | undefined }, counts: { passed: number; failed: number; unchecked: number }): AttentionItem => ({
-    kind: "verification", ref: report.id, with: report.agentName,
+    kind: "verification", ref: report.id, with: report.agentName, place: { view: "report", id: report.id }, ignored: { code: "goes-on" },
     title: `${report.agentName} verified ${report.taskId}: ${report.title}`,
     detail: `${counts.passed} passed · ${counts.failed} failed${counts.unchecked ? ` · ${counts.unchecked} not checked` : ""} — ${report.conclusion ?? ""}`.slice(0, 300),
   }),
   orgKnowledge: (id: string, text: string, staleness: { kind: "review-due" } | { kind: "evidence"; ref: string; change: string }): AttentionItem => ({
     kind: "org-knowledge",
-    ref: id,
+    ref: id, place: { view: "settings", pane: "memory" }, ignored: { code: "marked-stale" },
     title: staleness.kind === "review-due" ? `An organisation item you own is due for review (${id})` : `An organisation item you own is stale: ${staleness.ref} was ${staleness.change} (${id})`,
     detail: `"${text.slice(0, 140)}" — ${staleness.kind === "review-due" ? "re-verify it, supersede it or retract it" : "supersede it with an item that cites current evidence, or retract it"}.`
       + ` Until then agents see it marked ${staleness.kind === "review-due" ? "review due" : "stale"}, after everything current.`,

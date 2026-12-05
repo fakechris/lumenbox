@@ -4,13 +4,14 @@ description: Each morning - what needs an answer today, what is due this week, a
 schedule: "30 7 * * *"
 timezone: {timezone}
 deliver: {chat}
+deliver_when: always
 paused: true
 connectors: mcp:mail, mcp:calendar
 ---
 
 Do this morning's review with the skill "Affairs review": read new mail since the last
 run, the calendar for the next 7 days, and the ledger in /home/box/work/affairs/ledger.md. Update the
-ledger, then write the message in the skill's shape.
+ledger, then lead with the change that matters today. Revisit earlier open items when new evidence resolves them.
 
 Draft replies only as the skill "Reply drafting" says. Send nothing, pay nothing, and
 answer no invitation in this run.

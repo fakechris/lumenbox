@@ -31,6 +31,7 @@ import { NEXT_AGENT_TOOLS_JS } from "./next-agent-tools-ui.ts";
 import { NEXT_SHELF_JS } from "./next-shelf-ui.ts";
 import { NEXT_TEAMS_JS } from "./next-teams-ui.ts";
 import { NEXT_PANEL_MORE_JS } from "./next-panel-more-ui.ts";
+import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
 import { NEXT_ACTIVITY_JS } from "./next-activity-ui.ts"; import { NEXT_HISTORY_SEARCH_JS } from "./next-history-search-ui.ts";
 import { NEXT_MANAGE_JS } from "./next-manage-ui.ts";
 import { NEXT_TEACH_JS } from "./next-teach-ui.ts";
@@ -58,12 +59,15 @@ import { NEXT_BOXES_JS } from "./next-boxes-ui.ts"; import { PERSONAL_BOX_DIALOG
 import { NEXT_CARDS_CSS, NEXT_CARDS_JS } from "./next-cards-ui.ts";
 import { NEXT_ASK_CSS, NEXT_ASK_JS } from "./next-ask-ui.ts";
 import { NEXT_NEED_JS } from "./next-need-ui.ts";
+import { NEXT_DELIVERED_JS } from "./next-delivered-ui.ts";
 import { NEXT_DOCK_CSS, NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_FOCUS_CSS, NEXT_FOCUS_JS } from "./next-focus-ui.ts";
 import { NEXT_REVIEW_CSS, NEXT_REVIEW_JS } from "./next-review-ui.ts";
+import { NEXT_CONTROLS_CSS } from "./next-controls-ui.ts";
 import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
+import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
 
 const STYLE = `
@@ -193,7 +197,8 @@ h2.group:first-child { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .livebar .live-text { animation: none; background: none; color: var(--soft); } }
 .composer { flex: none; padding: 10px 24px 16px; }
 .composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 10px 14px; line-height: 1.45; box-sizing: border-box; field-sizing: content; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
+#composer-send { height: 44px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
 .composer-quote {
   width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
   display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
@@ -301,6 +306,9 @@ body[data-view="chat"] #view-title { cursor: pointer; }
 button.file { width: 100%; text-align: left; background: none; cursor: pointer; font: inherit; color: inherit; } button.file[aria-expanded="true"] { border-color: var(--border-strong); }
 .preview { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; background: var(--surface); }
 .preview img, .preview video { max-width: 100%; max-height: 420px; border-radius: 6px; align-self: flex-start; } .preview pre { margin: 0; overflow: auto; max-height: 320px; font-size: 12.5px; }
+.delivered { margin: 6px 0; } .delivered-row { display: flex; align-items: center; gap: 8px; } .delivered-row .file { flex: 1; min-width: 0; margin: 0; }
+.delivered .versions { margin: 4px 0 0 12px; font-size: 12.5px; } .delivered .version { display: block; background: none; border: 0; padding: 2px 0; font: inherit; color: var(--soft); cursor: pointer; text-align: left; }
+.delivered .version[aria-expanded="true"] { color: var(--text); } .delivered .embeds { margin-top: 6px; } .evidence { font-size: 13px; color: var(--soft); margin: 4px 0; overflow-wrap: anywhere; }
 .preview .report { max-height: 320px; overflow: auto; } .needbox .parts { margin: 8px 0; } .needbox input { width: 100%; margin-top: 10px; }
 .card-plain .why, .panel .why { white-space: normal; }
 /* What waits on the person: one entry at the end of the conversation, above the box you type in; the thread scrolls above it.
@@ -358,10 +366,17 @@ button.fact { width: 100%; text-align: left; }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }
 .teams { display: flex; gap: 6px; align-items: center; padding: 0 4px 6px; } .teams[hidden] { display: none; }
-.teams select, .teams input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
+.teams select, .teams input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 12.5px; }
+.teams select {
+  appearance: none; -webkit-appearance: none; padding-right: 28px;
+  background-repeat: no-repeat; background-position: right 9px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2378716c' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
 .teams button { font-size: 12px; color: var(--muted); }
 /* The plus sits at the right of the row under it (first-screen-ui.ts .side-add); the team picker leaves it that room (INV-2370). */
-.teams:not([hidden]) { padding-right: 34px; }
+.teams:not([hidden]) { padding-right: 38px; }
+.side-add:has(+ .teams:not([hidden])) { top: 0; margin: 0 4px; }
+.side-add:has(+ .teams:not([hidden])) button { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
 /* Making an agent (INV-2370): the three ways, then the templates, each row saying what it brings. */
 .ways { display: flex; flex-direction: column; gap: 10px; }
 .way { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
@@ -386,6 +401,7 @@ button.link { text-align: left; font-weight: 600; text-decoration: underline; te
 .connector-callback[hidden] + label { margin-top: 12px; }
 .files img { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); }
 .files pre.raw { max-height: none; }
+.files .report { max-height: none; overflow: visible; border-left: 0; padding-left: 0; margin-top: 8px; }
 .setting > label select, .setting > label input { width: 100%; max-width: 420px; }
 .setting .acts > input { flex: 1; min-width: 120px; width: auto; }
 .setting .fact .acts { flex-wrap: wrap; justify-content: flex-end; } .setting .fact select { padding: 4px 8px; font-size: 12.5px; max-width: 180px; }
@@ -468,7 +484,7 @@ export const NEXT_HTML = `<!doctype html>
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
 <style>${STYLE}${NEXT_SET_DIRECTORY_CSS}${NEXT_SET_ORG_SKILLS_CSS}${FIRST_SCREEN_CSS}${NEXT_SET_ORGANISATION_CSS}${NEXT_SET_DOORS_CSS}${NEXT_SET_CLIENT_TOKENS_CSS}${NEXT_AUTO_HOOKS_CSS}${NEXT_SET_THIS_COMPUTER_CSS}${NEXT_LOCAL_CSS}
-${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}</style>
+${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}</style>
 </head>
 <body>
 <script>
@@ -644,6 +660,7 @@ ${NEXT_AGENT_TOOLS_JS}
 ${NEXT_SHELF_JS}
 ${NEXT_TEAMS_JS}
 ${NEXT_PANEL_MORE_JS}
+${NEXT_STOP_WORK_JS}
 ${NEXT_ACTIVITY_JS}
 ${NEXT_HISTORY_SEARCH_JS}
 ${NEXT_MANAGE_JS}
@@ -675,6 +692,7 @@ ${NEXT_CARDS_JS}
 ${NEXT_ASK_JS}
 ${NEXT_LOCAL_JS}
 ${NEXT_NEED_JS}
+${NEXT_DELIVERED_JS}
 ${NEXT_DOCK_JS}
 ${NEXT_FOCUS_JS}
 ${NEXT_REVIEW_JS}
@@ -682,6 +700,7 @@ ${NEXT_FORK_JS}
 ${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
+${NEXT_EVENTS_JS}
 nextStart();
 </script>
 <script>${INSTALLATIONS_JS}</script>

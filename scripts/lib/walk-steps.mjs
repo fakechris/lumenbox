@@ -7,6 +7,7 @@
 import { needsCount, until } from "./walk-page.mjs";
 import { FILE, SETUP } from "./walk-script.mjs";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 /** Whether a text says these words, whatever spacing the page put between Latin and Chinese ("Ada 需要你同意"). */
 const sq = text => String(text ?? "").replace(/\s+/g, "");
@@ -39,6 +40,35 @@ export const STEPS = [
     name: "the turn ends with the agent's answer",
     act: async c => { await c.idle(); },
     expect: async (c, seen) => want(inc(seen.visible, c.s.reportDone), `no "${c.s.reportDone}" in the thread`),
+    needs: 0,
+  },
+  {
+    // INV-2738 (docs/121 §3): what carries a safe default is to read, never counted; it says what happens by itself, and has its one button.
+    name: "a close proposal is to read: Needs you does not count it, and the inbox lists it under For your information, saying when it closes, with Keep it open",
+    when: c => c.meta.closing !== undefined,
+    act: async c => {
+      const read = await c.get("/api/attention");
+      c.closeItem = (read.unread ?? []).find(item => item.ref === c.meta.closing.id);
+      c.closeCounted = (read.mine ?? []).some(item => item.ref === c.meta.closing.id);
+      await c.open();
+      const toRead = c.page.locator("#needs-meta .side-to-read");
+      c.closeSaid = await toRead.waitFor({ state: "visible", timeout: 10000 }).then(() => toRead.innerText(), () => "");
+      if (c.closeSaid) await toRead.click();
+      const row = c.page.locator("#view .row[data-to-read]", { hasText: c.meta.closing.title }).first();
+      c.closeRow = await row.waitFor({ state: "visible", timeout: 10000 }).then(() => row.innerText(), () => "");
+      c.closeHeading = await c.page.locator("#view h2[data-to-read]").count();
+      c.closeKeep = c.closeRow ? await row.locator("button", { hasText: c.t("ui.next.act.keepOpen") }).count() : 0;
+      await c.open();
+    },
+    expect: async c => {
+      const [before, after] = c.t("ui.next.ignored.closes-at", { at: "|" }).split("|");
+      return [
+        ...want(c.closeItem?.decision === false && c.closeItem?.ignored?.code === "closes-at" && !c.closeCounted, `the close proposal is not to read with its default: ${JSON.stringify(c.closeItem)}, counted: ${c.closeCounted}`),
+        ...want(inc(c.closeSaid, c.t("ui.next.side.toRead", { n: 1 })), `the sidebar does not say there is one to read: "${c.closeSaid}"`),
+        ...want(c.closeHeading === 1 && inc(c.closeRow, before) && inc(c.closeRow, after), `the inbox does not list it under "${c.t("ui.next.inbox.toRead")}" saying when it closes: "${c.closeRow}"`),
+        ...want(c.closeKeep === 1, `its row has no "${c.t("ui.next.act.keepOpen")}"`),
+      ];
+    },
     needs: 0,
   },
   {
@@ -336,6 +366,45 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-2739, docs/121 §4: an item is answered where it was asked. The pill lands on the agent's message that asked,
+    // centred and marked, and the card opens from beside it; so it does when that message is older than the window the
+    // conversation opened with — the read is centred on it instead of the newest part.
+    name: "pressing \"1 needs you\" lands on the message that asked, centred and marked, also when it is older than the loaded window",
+    act: async c => {
+      if (await c.page.locator("#need-focus").isVisible()) await c.page.keyboard.press("Escape");
+      const land = async () => {
+        await c.page.locator("#need-pill .need-pill").click();
+        const marked = await until(c.page, async () => (await c.page.locator(".thread .landed", { hasText: c.s.parkWait }).count()) === 1, 10000, 50);
+        await c.page.waitForTimeout(400);
+        return c.page.evaluate(marked => {
+          const node = document.querySelector(".thread .landed"), view = document.getElementById("view"), a = node?.getBoundingClientRect(), b = view.getBoundingClientRect();
+          return { marked, text: node ? node.innerText : "", off: a ? Math.round((a.top + a.bottom - b.top - b.bottom) / 2) : null, half: Math.round(b.height / 2),
+            inView: !!a && a.top >= b.top - 1 && a.bottom <= b.bottom + 1, atEnd: view.scrollTop + view.clientHeight >= view.scrollHeight - 2, card: !document.getElementById("need-focus").hidden };
+        }, marked);
+      };
+      c.landNear = await land();
+      // Older than the window: 450 of Ada's lines after it, then the conversation opened again; now it has lines below it to be centred among.
+      await fetch(`${c.meta.model}/walk/filler?n=450`, { method: "POST" });
+      await c.open();
+      c.outOfWindow = (await c.page.locator(".thread .msg", { hasText: c.s.parkWait }).count()) === 0;
+      c.landFar = await land();
+      await c.page.locator(".thread .land-open").first().click();
+      c.cardFromBeside = await until(c.page, async () => !!(await c.seen()).dock?.open, 5000, 50);
+      await c.page.keyboard.press("Escape");
+      await fetch(`${c.meta.model}/walk/filler-remove`, { method: "POST" });
+      await c.open();
+    },
+    expect: async c => [["in the window", c.landNear], ["older than the window", c.landFar]].flatMap(([where, got]) => [
+      ...want(got?.marked === true && inc(got.text, c.s.parkWait), `${where}: the pill did not land on the asking message "${c.s.parkWait}": ${JSON.stringify(got)}`),
+      // The newest message cannot be scrolled above the end; one with lines below it is in the middle.
+      ...want(got?.inView === true && (Math.abs(got.off ?? Infinity) < got.half / 2 || (where === "in the window" && got.atEnd)), `${where}: the asking message is not in the middle of the view: ${JSON.stringify(got)}`),
+      ...want(got?.card === false, `${where}: a card covers the message the pill landed on`),
+    ]).concat(want(c.outOfWindow, "the asking message was still in the loaded window, so the case was not walked"),
+      want(c.cardFromBeside, "the card did not open from beside the landed message")),
+    needs: 1,
+    note: c => `${c.landNear?.off}px and ${c.landFar?.off}px from the middle`,
+  },
+  {
     name: "the person's next message answers it, no button pressed: one bubble, an Answered line, exactly one turn",
     act: async c => {
       await c.send(c.w.aside);
@@ -428,6 +497,12 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a question answered in a file and submitted asks nothing: no Confirm, nothing under Needs you",
+    act: async c => { await c.send(c.w.answered); await until(c.page, async () => inc((await c.seen()).visible, c.s.answeredDone), 15000); await c.idle(); await c.page.waitForTimeout(800); },
+    expect: async (c, seen) => want(!seen.needPill && !seen.dock, `an answered question waits to be accepted: ${JSON.stringify(seen.dock)}`),
+    needs: 0,
+  },
+  {
     name: "the agent delivers a result to look at",
     act: async c => { await c.send(c.w.deliver); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.result = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.all, c.s.notesV1), `the result card does not carry the result: ${JSON.stringify(seen.dock?.all)}`),
@@ -453,6 +528,28 @@ export const STEPS = [
         ...want(has(seen.bubbles.map(b => b.text), c.w.sendBack) || has(seen.receipts, c.w.sendBack), `the reason "${c.w.sendBack}" is nowhere in the thread`)];
     },
     said: c => c.w.sendBack,
+    needs: 1,
+  },
+  {
+    // INV-2740: a revision was a second entry with the same name, the panel's files only downloaded (nothing visible in the
+    // desktop app), and the submission's evidence line was an absolute path drawn as a file that opened nothing.
+    name: "the notes delivered twice are one file on the work's panel with two versions, opened in place, with no sandbox path",
+    act: async c => {
+      await c.openNeed(); await c.page.locator("#need-focus button.elsewhere").first().click({ timeout: 5000 });
+      const entries = c.page.locator("#panel-inner .delivered");
+      await entries.first().waitFor({ state: "visible", timeout: 10000 });
+      c.notesEntries = await entries.count(); c.notesVersions = await c.page.locator("#panel-inner .delivered .version").count();
+      c.panelText = await c.page.locator("#panel-inner").innerText();
+      await c.page.locator("#panel-inner .delivered button.file").first().click();
+      const shown = c.page.locator("#panel-inner .delivered .preview");
+      await until(c.page, async () => inc(await shown.first().innerText().catch(() => ""), c.s.notesV2), 10000);
+      c.notesPreview = await shown.first().innerText();
+      await c.page.locator("#panel-close").click();
+    },
+    expect: async c => [...want(c.notesEntries === 1, `${c.notesEntries} entries on the panel for the notes delivered twice, not 1`),
+      ...want(c.notesVersions === 2, `${c.notesVersions} versions listed under the notes, not 2`),
+      ...want(!c.panelText.includes("/home/box/work"), `the panel shows a sandbox path: "${c.panelText.slice(Math.max(0, c.panelText.indexOf("/home/box/work") - 40), c.panelText.indexOf("/home/box/work") + 60)}"`),
+      ...want(inc(c.notesPreview, c.s.notesV2), `pressing the notes did not show the newest notes in place: ${JSON.stringify(c.notesPreview)}`)],
     needs: 1,
   },
   {
@@ -1422,6 +1519,10 @@ export const STEPS = [
       };
       c.page.on("response", onResponse);
       await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
+      // The first press says what becomes of what the run found and of what it was sent for (INV-2741); the second stops it.
+      const stopWords = c.page.locator(`.fork-pane [data-fork-stop-words="${c.workerId}"]`);
+      c.workerStopWords = await stopWords.waitFor({ state: "visible", timeout: 5000 }).then(() => stopWords.innerText(), () => "");
+      await c.page.locator(`.fork-pane [data-fork-stop-confirm="${c.workerId}"]`).click();
       await waitUntil("worker cancelled after Stop", async () => c.page.evaluate(id =>
         (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
       c.page.off("response", onResponse);
@@ -1449,6 +1550,7 @@ export const STEPS = [
       ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
       ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
       ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the inspector redrew"),
+      ...want(inc(c.workerStopWords, c.t("ui.next.stopWork.fork.findings", { agent: "Ada" })) && inc(c.workerStopWords, c.t("ui.next.stopWork.fork.final")), `Stop did not first say what becomes of the run's findings and that it cannot be resumed: "${c.workerStopWords}"`),
       ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
       ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
       ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop rerendered the inspector"),
@@ -1491,7 +1593,9 @@ export const STEPS = [
       await row.locator("button.open").click();
       await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
       c.heldPanel = await c.page.locator("#panel-inner h3").innerText();
-      c.heldStop = await c.page.locator("#panel-inner .foot button.act-danger").innerText();
+      // Stop is in the work's "…" menu, not a red button at the foot (INV-2741).
+      c.heldStop = await c.page.locator("#panel-inner .foot .split-act .split-menu button").first().textContent();
+      c.heldRedStop = await c.page.locator("#panel-inner .foot button.act-danger").count();
       await c.open();
     },
     expect: async c => [
@@ -1502,24 +1606,27 @@ export const STEPS = [
       ...want(c.heldInDefault === 0, "All work lists the host's own record beside what people asked for"),
       ...want(inc(c.heldHint, c.t("ui.next.work.systemHint")), `the list does not say what System work is: "${c.heldHint}"`),
       ...want(c.heldPanel === c.meta.hostWork.title, `its row did not open its panel: "${c.heldPanel}"`),
-      ...want(c.heldStop === c.t("ui.next.act.stop"), `the panel offers no "${c.t("ui.next.act.stop")}": "${c.heldStop}"`),
+      ...want(c.heldStop === c.t("ui.next.stopWork.item") && c.heldRedStop === 0, `the panel's "…" menu offers no "${c.t("ui.next.stopWork.item")}", or Stop is still a red button: "${c.heldStop}", ${c.heldRedStop}`),
     ],
     needs: 1,
   },
   {
-    name: "stopped from its panel in two steps: the record has ended, its conversation is no longer held, and it has left System work, Needs you and its agent's page",
+    // INV-2741: Stop moved into the "…" menu and says what it cuts off; with nothing running or waiting it stops at once.
+    name: "stopped from its panel's \"…\" menu: nothing was running or waiting, so it stops at once and says what ended; the record has ended, its conversation is no longer held, and it has left System work, Needs you and its agent's page",
     when: c => c.meta.hostWork !== undefined,
     act: async c => {
       const held = c.meta.hostWork, foot = c.page.locator("#panel-inner .foot");
       await c.page.locator('[data-nav="work"]').click();
       await c.page.locator("#work-system").click();
       await c.page.locator("#view .row", { hasText: held.title }).locator("button.open").click();
-      await foot.locator("button.act-danger").click();
-      const confirm = foot.locator("button.act-danger", { hasText: c.t("ui.next.act.stopConfirm") });
-      await confirm.waitFor({ state: "visible", timeout: 10000 });
-      c.heldAfterFirst = (await c.get(`/api/tasks/item?task=${held.id}`)).task?.status; // the first press only says what stops
-      c.heldNote = await foot.innerText();
-      await confirm.click();
+      await foot.locator(".split-act > button").click();
+      await foot.locator(".split-menu button", { hasText: c.t("ui.next.stopWork.item") }).click();
+      // Nothing of it runs or waits: no confirmation, and the page says what ended. A confirmation here would be a list of
+      // what it cuts off, read as it stands, and pressed so the rest of the step still runs.
+      const said = c.page.locator("#toast", { hasText: held.title });
+      c.heldAsked = await foot.locator("[data-stop-work]").waitFor({ state: "visible", timeout: 1500 }).then(() => foot.locator("[data-stop-work]").innerText(), () => "");
+      if (c.heldAsked) await foot.locator("[data-stop-work] button.act-danger").click();
+      c.heldSaid = await said.waitFor({ state: "visible", timeout: 10000 }).then(() => said.innerText(), () => "");
       const ended = async () => ["dropped", "done"].includes((await c.get(`/api/tasks/item?task=${held.id}`)).task?.status);
       await until(c.page, ended, 15000, 200);
       c.heldEnded = (await c.get(`/api/tasks/item?task=${held.id}`)).task;
@@ -1533,7 +1640,7 @@ export const STEPS = [
       c.heldLineLeft = await c.page.locator(".thread .pin[data-holds]").count();
     },
     expect: async c => [
-      ...want(c.heldAfterFirst !== "dropped" && inc(c.heldNote, c.t("ui.next.panel.stopNote")), `the first press did not stop short and say what stopping means: ${c.heldAfterFirst}, "${c.heldNote}"`),
+      ...want(c.heldAsked === "" && inc(c.heldSaid, c.t("ui.next.stopWork.endedNothing", { title: c.meta.hostWork.title })), `with nothing running or waiting it did not stop at once and say what ended: asked "${c.heldAsked}", said "${c.heldSaid}"`),
       ...want(c.heldEnded?.status === "dropped", `the record did not end: ${JSON.stringify({ status: c.heldEnded?.status, work: c.heldEnded?.work })}`),
       ...want(c.heldAfter?.status !== "waiting", `its conversation is still held: ${JSON.stringify(c.heldAfter)}`),
       ...want(c.heldListed === 0 && inc(c.heldEmpty, c.t("ui.next.work.systemEmpty")), `System work still lists what was stopped: "${c.heldEmpty.slice(0, 200)}"`),
@@ -1594,6 +1701,37 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-2695: what became of a question in a chat could be read only from a file on the server.
+    name: "System → Events: a question taken to the background reads as still owed and opens its background work; one whose result was delivered reads as delivered",
+    when: c => c.meta.events !== undefined,
+    act: async c => {
+      const { owed, delivered } = c.meta.events;
+      await c.page.evaluate(() => navigateView("system"));
+      const row = id => c.page.locator(`#view .event-row[data-event="${id}"]`);
+      c.eventsShown = await row(owed).waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.eventOwed = c.eventsShown ? await row(owed).innerText() : "";
+      c.eventDelivered = await row(delivered).innerText().catch(() => "");
+      c.eventOpens = await row(owed).locator("button[data-fork]").count();
+      if (c.eventOpens > 0) {
+        // The press shows the agent's thread with the conversation the event was taken in asked for by name, and the inspector
+        // on its run. That conversation is a door's chat, which the walk has none of (its words would be bubbles nobody typed
+        // here), so the page asking for it is what is read; showing a topic that exists is the panel's walked path (openTaskFork).
+        const asked = c.page.waitForRequest(request => request.url().includes("/api/conversations?") && request.url().includes("ids=feishu-oc_walk"), { timeout: 10000 }).then(() => "feishu-oc_walk", () => "");
+        await row(owed).locator("button[data-fork]").click();
+        c.eventForkWanted = [await c.page.evaluate(() => next.view), await asked, ...(await c.page.evaluate(() => [forkUi.wanted, screen2.tab]))].join(" ");
+      }
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.eventsShown, "the System page lists no Events"),
+      ...want(inc(c.eventOwed, c.meta.events.words) && inc(c.eventOwed, c.t("ui.next.events.how.accepted")) && inc(c.eventOwed, c.t("ui.next.events.owed")), `the question still owed does not say so, with its words: "${c.eventOwed}"`),
+      ...want(inc(c.eventOwed, c.t("ui.next.events.toChat", { chat: "feishu:oc_walk" })), `it does not say where its answer goes: "${c.eventOwed}"`),
+      ...want(inc(c.eventDelivered, c.t("ui.next.events.how.delivered")) && !inc(c.eventDelivered, c.t("ui.next.events.owed")), `the delivered one does not read as delivered: "${c.eventDelivered}"`),
+      ...want(c.eventOpens === 1 && c.eventForkWanted === "chat feishu-oc_walk pw-walk-1 worker", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
     // Last, so no step after it moves in time.
     name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",
@@ -1622,6 +1760,8 @@ export const STEPS = [
       return [
         ...want(c.stallItem?.stall?.code === "member_paused" && c.stallItem?.stall?.count >= 1 && c.stallItem?.decision === true, `the routine's skipped windows are not one decision that waits: ${JSON.stringify(c.stallItem)}`),
         ...want(inc(c.stallRow, title) && inc(c.stallRow, way), `the inbox row does not say "${title}…" and "…${way}": ${JSON.stringify(c.stallRow)}`),
+        // What silence does, on every item that needs the person (INV-2738, docs/121 §4).
+        ...want(inc(c.stallRow, c.t("ui.next.ignored.routine-skips")), `the inbox row does not say what happens if nobody acts: ${JSON.stringify(c.stallRow)}`),
       ];
     },
     needs: 1,
@@ -1653,5 +1793,46 @@ export const STEPS = [
     expect: async c => want(c.resumeTaken, "the agent did not start on the note it was resumed with"),
     needs: 0,
     reload: "after the resume",
+  },
+  {
+    // INV-2747: before every sandbox carries an organisation skill, the Admin reads in one block what its set-up does; and a
+    // check line that looks at nothing a rebuild keeps is refused, in the page's language. Read on an organisation, then back.
+    name: "Settings → Team: an organisation skill says what it installs, where, where its state goes, who signs in and how each check decides; a check a rebuild cannot keep is refused",
+    act: async c => {
+      await c.addOtherPerson();
+      try {
+        const files = Object.fromEntries(["SKILL.md", "scripts/install.sh", "scripts/hello", "vendor/hello"].map(path => [path, readFileSync(new URL(`../../src/host/fixtures/org-skill-hello/${path}`, import.meta.url), "utf8")]));
+        await c.api("/api/org-skills/publish", { files });
+        const unkept = { "SKILL.md": files["SKILL.md"].replace(/^installed: .*$/m, "installed: command -v hello") };
+        c.unkeptRefusal = await c.api(`/api/org-skills/publish?lang=${c.lang}`, { files: unkept }).then(() => "published", error => String(error.message));
+        await c.page.evaluate(() => { team.people = null; orgSkills.data = null; openSettingsPane("team"); });
+        const row = c.page.locator('[data-org-skill="hello-tool"]');
+        await row.waitFor({ state: "visible", timeout: 15000 });
+        await row.locator("summary").first().click();
+        const block = row.locator("[data-org-skill-setup]");
+        await block.waitFor({ state: "visible", timeout: 5000 });
+        c.setupBlock = await block.innerText();
+      } finally {
+        await c.restorePersonalRoster();
+        await c.open();
+      }
+    },
+    expect: async c => {
+      const sentences = [
+        c.t("ui.next.orgSkills.setup.title"),
+        c.t("ui.next.orgSkills.setup.install", { run: "sh scripts/install.sh" }),
+        c.t("ui.next.orgSkills.setup.programs", { paths: "$LUMENBOX_TOOLS/bin/hello" }),
+        c.t("ui.next.orgSkills.setup.state", { paths: "$LUMENBOX_TOOLS/state/hello-tool" }),
+        c.t("ui.next.orgSkills.setup.signIn", { name: "Hello", start: "sh scripts/hello login" }),
+        c.t("ui.next.orgSkills.setup.installed", { check: 'test -x "$LUMENBOX_TOOLS/bin/hello"' }),
+        c.t("ui.next.orgSkills.setup.signedIn", { check: 'test -s "$LUMENBOX_TOOLS/state/hello-tool/session"' }),
+      ];
+      const refusal = c.t("err.org-skill-unkept", { why: "installed: command -v hello" });
+      return [
+        ...sentences.flatMap(words => want(inc(c.setupBlock, words), `the set-up block does not say "${words}": ${JSON.stringify(c.setupBlock)}`)),
+        ...want(inc(c.unkeptRefusal, '"code":"org-skill-unkept"') && inc(c.unkeptRefusal, refusal.slice(0, 40)), `a check line on no volume was not refused in this language: ${c.unkeptRefusal}`),
+      ];
+    },
+    needs: 0,
   },
 ];

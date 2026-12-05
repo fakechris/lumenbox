@@ -9,7 +9,7 @@
  * text: a skill is its files.
  *
  * What members offered waits here too, each with its files as they would be published, what the
- * checks say of them and the warnings about where its install goes; Approve publishes it as the
+ * checks say of them, what its set-up does (`orgSkillSetupBlock`) and the warnings about where its install goes; Approve publishes it as the
  * Admin's act, Decline asks for the reason the member reads. A member offers from Settings → Mine
  * (`offerSkillBlock`), and reads there what became of each offer.
  */
@@ -29,6 +29,22 @@ function loadOrgSkills() {
 }
 /** What the Admin is told with a publish: where an install looks to land outside what a box keeps. */
 function warnOf(got) { if (got && got.warnings && got.warnings.length) orgSkills.note = t("ui.next.orgSkills.warned") + " " + got.warnings.join(" "); }
+/** One block of what a skill's set-up does, from its frontmatter lines: what it installs, where, where its state goes, who signs in, how each check decides. */
+function orgSkillSetupBlock(setup) {
+  if (!setup || (!setup.install && !setup.signIn)) return null;
+  var part = el("div", ""), say = function (text) { part.appendChild(el("p", "why", text)); };
+  part.setAttribute("data-org-skill-setup", "");
+  part.appendChild(el("h4", "group", t("ui.next.orgSkills.setup.title")));
+  if (setup.install) {
+    say(t("ui.next.orgSkills.setup.install", { run: setup.install.run }));
+    say(setup.programs.length ? t("ui.next.orgSkills.setup.programs", { paths: setup.programs.join(", ") }) : t("ui.next.orgSkills.setup.noPrograms"));
+  }
+  say(setup.state.length ? t("ui.next.orgSkills.setup.state", { paths: setup.state.join(", ") }) : t("ui.next.orgSkills.setup.stateDefault", { path: setup.stateDir }));
+  if (setup.signIn) say(t("ui.next.orgSkills.setup.signIn", { name: setup.signIn.name, start: setup.signIn.start }));
+  if (setup.install) say(t("ui.next.orgSkills.setup.installed", { check: setup.install.check }));
+  if (setup.signIn) say(t("ui.next.orgSkills.setup.signedIn", { check: setup.signIn.check }));
+  return part;
+}
 function keepOrgSkills(got) { orgSkills.data = got; orgSkills.note = ""; render(); }
 function orgSkillsRefused(error) { orgSkills.note = error && error.message ? error.message : String(error); render(); }
 
@@ -109,6 +125,7 @@ function orgSkillRow(skill) {
   fold.setAttribute("data-org-skill", skill.slug);
   fold.appendChild(head);
   body.appendChild(el("p", "why", skill.description));
+  var setupBlock = orgSkillSetupBlock(skill.setup); if (setupBlock) body.appendChild(setupBlock);
   (skill.warnings || []).forEach(function (line) { var w = el("p", "why", line); w.setAttribute("data-org-skill-warning", ""); body.appendChild(w); });
   if (skill.consent) {
     // Where each box's person stands on what it runs: counts, and who declined by name. Nothing here asks them again.
@@ -156,7 +173,10 @@ function orgOfferRow(offer) {
   fold.appendChild(el("summary", "", t("ui.next.orgSkills.offerHead", { name: offer.name, who: offer.byName, when: agoText(offer.at) })));
   body.appendChild(el("p", "why", offer.description));
   if (offer.replaces) body.appendChild(el("p", "why", t("ui.next.orgSkills.offerReplaces", { version: offer.replaces })));
-  body.appendChild(el("p", "why", offer.check && offer.check.ok ? t("ui.next.orgSkills.offerChecked") : t("ui.next.orgSkills.offerRefused", { why: (offer.check || {}).why || "" })));
+  var refusal = offer.check || {};
+  // A check line no rebuild keeps: the line, why, and how to fix it, as the publish would say it.
+  body.appendChild(el("p", "why", refusal.ok ? t("ui.next.orgSkills.offerChecked") : refusal.code === "unkept" ? t("err.org-skill-unkept", { why: refusal.why || "" }) : t("ui.next.orgSkills.offerRefused", { why: refusal.why || "" })));
+  var setupBlock = orgSkillSetupBlock(offer.setup); if (setupBlock) body.appendChild(setupBlock);
   (offer.warnings || []).forEach(function (line) { body.appendChild(el("p", "why", line)); });
   Object.keys(offer.content || {}).sort().forEach(function (path) {
     var file = el("details", "fold"); file.appendChild(el("summary", "", path));
@@ -230,7 +250,7 @@ function consentBlock() {
 }
 
 /** Settings → Mine: offer a skill from a box you may enter, and what became of what you offered. On an organisation only. */
-var mySkillOffers = { data: null, box: "", skills: null };
+var mySkillOffers = { data: null, box: "", skills: null, warned: "" };
 function offerSkillBlock() {
   if (mySkillOffers.data === null) {
     mySkillOffers.data = false;
@@ -258,13 +278,18 @@ function offerSkillBlock() {
     go.disabled = !mySkillOffers.skills.length;
     go.addEventListener("click", function () {
       go.disabled = true;
-      postJson("/api/org-skills/offer", { box: mySkillOffers.box, skill: skillPick.value }).then(function () {
-        toast(t("ui.next.orgSkills.offered")); mySkillOffers.data = null; render();
+      postJson("/api/org-skills/offer", { box: mySkillOffers.box, skill: skillPick.value }).then(function (got) {
+        toast(t("ui.next.orgSkills.offered"));
+        // Read again in the background: the warnings are this answer's, and need no second request to show.
+        getJson("/api/org-skills/offers/mine").then(function (fresh) { mySkillOffers.data = fresh; render(); }, function () {});
+        mySkillOffers.warned = got && got.warnings && got.warnings.length ? t("ui.next.orgSkills.offerWarned") + " " + got.warnings.join(" ") : "";
+        render();
       }, function (error) { go.disabled = false; failed(error); });
     });
   }
   line.appendChild(go);
   box.appendChild(line);
+  if (mySkillOffers.warned) { var warned = el("p", "why", mySkillOffers.warned); warned.setAttribute("role", "alert"); warned.setAttribute("data-my-offer-warning", ""); box.appendChild(warned); }
   (mySkillOffers.data.offers || []).slice().reverse().forEach(function (offer) {
     var text = offer.name + " · " + agoText(offer.at) + " — " + t("ui.next.orgSkills.offerState." + offer.state) + (offer.reason ? ": " + offer.reason : "");
     var p = el("p", "why", text); p.setAttribute("data-my-offer", offer.state); box.appendChild(p);

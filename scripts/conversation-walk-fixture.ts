@@ -10,7 +10,7 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -67,6 +67,44 @@ if (existsSync(join(root, "src/i18n/ui-next-system-work.ts"))) {
   // Put off until the walk reaches it: a record that holds a conversation is under "Needs you", and every step before counts what waits.
   if (made) store.update(made.id, { snoozeUntil: "2099-01-01T00:00:00.000Z" }, "host");
   if (made) hostWork = { id: made.id, title: made.title, conversation };
+}
+
+// Work Chris asked for three days ago, which Ada proposes closing (INV-2738): it closes by itself if he says nothing, so it
+// is his to read under "For your information", never counted under "Needs you" — in every step of the walk, not only its own.
+let closing: { id: string; title: string } | undefined;
+if (existsSync(join(root, "src/i18n/ui-next-ignored.ts"))) {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const store = new TaskStore();
+  const asked = store.create({ title: "Tidy the walk notes", requester: "chris", assigneeId: ada.id, conversation: "walk-close", origin: { kind: "user" }, now: new Date(Date.now() - 3 * 86_400_000) });
+  if (asked && "task" in store.proposeClose(asked.id, ada.id, "the notes were tidied in another request")) closing = { id: asked.id, title: asked.title };
+}
+
+// The event ledger (INV-2695): a question in a chat taken to the background whose result is still owed, and one whose result
+// was delivered, written by the intake's own rules before the server reads them. The walk finds both under System → Events.
+let events: { owed: string; delivered: string; words: string } | undefined;
+if (existsSync(join(root, "src/host/event-ledger.ts"))) {
+  const { EventIntake } = await from("src/host/event-intake.ts");
+  const { forkTag } = await from("src/host/pending-work.ts");
+  const forks = [{ id: "pw-walk-1", agentId: ada.id, parent: "feishu-oc_walk", child: "fork/pw-walk-1", status: "running" }, { id: "pw-walk-2", agentId: ada.id, parent: "feishu-oc_walk", child: "fork/pw-walk-2", status: "running" }];
+  const said = new Map<string, unknown[]>();
+  const intake = new EventIntake({
+    path: join(agentboxHome(), "events.jsonl"), bus: { supersede: () => [], isActive: () => false, personTurnsOf: () => [] }, forks: () => forks, settleIn: async () => {},
+    readTranscript: (_agent: string, conversation: string) => said.get(conversation) ?? [], replyFor: () => (lang === "zh" ? "本周新增 12 个订阅。" : "12 new subscribers this week."),
+    parked: () => false, toChat: async () => ({ delivered: true }), toPeople: async () => ({ delivered: true }), localeOf: () => lang, nameOf: () => "Ada",
+  });
+  const asked = (subject: string, fork: (typeof forks)[number]) => intake.answer({ agentId: ada.id, conversation: "feishu-oc_walk", replyTo: "feishu:oc_walk", subject }, async () => {
+    intake.forkEvent({ event: "fork.spawned", id: fork.id }, fork);
+    return lang === "zh" ? "好的，我在后台做。" : "On it.";
+  });
+  const words = lang === "zh" ? "这个月新增了多少订阅？" : "How many people subscribed this month?";
+  await asked(lang === "zh" ? "这周新增了多少订阅？" : "How many people subscribed this week?", forks[1]!);
+  forks[1]!.status = "done";
+  said.set("feishu-oc_walk", [{ role: "user", text: `${forkTag("pw-walk-2")} A fork you started has finished`, causedBy: ["walk-wake"] }]);
+  intake.forkEvent({ event: "fork.merged", id: "pw-walk-2" }, forks[1]!);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await asked(words, forks[0]!);
+  const [delivered, owed] = intake.list().map((event: { id: string }) => event.id);
+  events = { owed, delivered, words };
 }
 
 type Block = Record<string, unknown>;
@@ -155,6 +193,17 @@ const model = createServer((req, res) => {
       } catch (error) { res.writeHead(500); res.end(String(error)); }
       return;
     }
+    // Ada's lines after the newest message, so what was asked before them is older than the window a conversation opens with
+    // (INV-2739); and taken out again, so the walk goes on with the conversation it had.
+    if (req.url?.startsWith("/walk/filler")) {
+      const path = registry.transcriptPathFor(ada.id), n = Number(new URL(req.url, modelUrl).searchParams.get("n") ?? "0");
+      if (req.url.startsWith("/walk/filler-remove")) {
+        const kept = readFileSync(path, "utf8").split("\n").filter(line => line !== "" && !line.includes('"turnId":"walk-filler"'));
+        writeFileSync(`${path}.walk`, kept.map(line => `${line}\n`).join("")); renameSync(`${path}.walk`, path);
+      } else for (let i = 0; i < n; i++) registry.appendTranscript(ada.id, { role: "assistant", text: `(${i + 1})`, at: new Date().toISOString(), turnId: "walk-filler" });
+      res.writeHead(200, { "content-type": "application/json" }); res.end("{}");
+      return;
+    }
     const body = JSON.parse(raw || "{}");
     answer(body).then(blocks => respond(res, body, blocks), error => { res.writeHead(500); res.end(String(error)); });
   });
@@ -222,5 +271,5 @@ const stop = await startWebServer({
 personalRosterFile = readFileSync(principalsPath(), "utf8");
 const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file can be given in the conversation (INV-2492)
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, hostWork, events, closing }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

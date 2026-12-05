@@ -51,7 +51,7 @@ async function messages() {
   return { zh: { ...mine.zh, ...theirs?.zh }, en: { ...mine.en, ...theirs?.en } };
 }
 const fill = (text, vars = {}) => String(text).replace(/\{(\w+)\}/g, (whole, key) => (key in vars ? String(vars[key]) : whole));
-const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt", "aimdr", "AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY", "copilot"];
+const ALLOW_ENGLISH = ["Ada", "OpsOne", "OpsTwo", "OpsThree", "OpsFour", "Lumen", "agent", "templates/ops.md", "inbox/", "python", "walk-mac", "LumenBox", "WALK-42", "walk-notes.txt", "notes.md", "aimdr", "AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY", "copilot"];
 
 async function walk(lang, browser, words) {
   const started = Date.now(), fixture = await startFixture({ root, lang, fixture: join(here, "conversation-walk-fixture.ts") });
@@ -70,6 +70,9 @@ async function walk(lang, browser, words) {
       if (await page.locator("#need-focus").isHidden()) {
         await page.locator("#need-pill .need-pill").waitFor({ state: "visible", timeout: 15000 });
         await page.locator("#need-pill .need-pill").click();
+        // The pill lands on the message the item is about (INV-2739); its card opens from beside it, or by itself where none is held.
+        await until(page, async () => (await page.locator("#need-focus").isVisible()) || (await page.locator(".thread .land-open").count()) > 0, 10000, 50);
+        if (await page.locator("#need-focus").isHidden()) await page.locator(".thread .land-open").first().click();
         await page.locator("#need-focus").waitFor({ state: "visible", timeout: 5000 });
       }
     },
@@ -95,7 +98,7 @@ async function walk(lang, browser, words) {
     fetchTurns: async () => (await fetch(fixture.meta.model + "/walk/turns")).json(),
     open: async () => {
       await page.goto(`${fixture.meta.base}/?ui=next&lang=${lang}&agent=${fixture.meta.agent}`);
-      await page.waitForSelector(".agent"); await page.locator(".agent", { hasText: "Ada" }).first().click(); await page.waitForTimeout(900);
+      await page.waitForSelector(".agent"); await page.locator(".agent .title").getByText("Ada", { exact: true }).first().click(); await page.waitForTimeout(900);
     },
   };
   const check = async (step, when) => {

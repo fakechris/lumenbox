@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: compatibility
-     updated: 2026-11-29
+     updated: 2026-12-05
 -->
 # What stays stable: release lines, the stable list, remote access, and the client API
 
@@ -45,7 +45,7 @@ else is Internal. That sentence is the rule that stops a promise being made by a
 | S1 | Data in the installation's home (profiles, conversations, memory, work, ledgers, vault, credentials) | Loads unchanged | Upgrades in place from the previous line, automatically, after a backup. Downgrade is refused with a message, never attempted | §6 home format + upgrade fixture |
 | S2 | Box volumes (work, browser profile) | Kept across update and rollback | Same | Existing update path (docs/12) + fixture |
 | S3 | `config.json` keys, and the environment variables `agentbox help` lists | Not renamed, removed or re-meant | A removed key is still read for one line and reported at start | Surface snapshot (§7) |
-| S4 | CLI commands for running an installation: `box up/down/status/upgrade/rollback/rebuild/logs/attach/detach/list`, `backup`, `web`, `chat`, `agents`, `agent new`, `template import/share/download`, `mcp`, `usage`, `audit export`, `control up/status` | Names, flags, exit status. Printed text is not a contract; files written by `audit export` are | One line of warning before removal | Surface snapshot |
+| S4 | CLI commands for running an installation: `box up/down/status/upgrade/rollback/rebuild/logs/attach/detach/list`, `backup`, `web`, `chat`, `agents`, `agent new`, `template import/share/download`, `mcp`, `usage`, `audit export`, `control up/status`, `events` | Names, flags, exit status. Printed text is not a contract; files written by `audit export` are | One line of warning before removal | Surface snapshot |
 | S5 | The MCP side door (`/mcp`): its tools, terminal states, idempotency key, capability map | Additions only | Removal after one line of deprecation | `mcp-contract.ts` + snapshot |
 | S6 | Webhook routines (`POST /hooks/<id>`): authentication headers, `?wait`, status codes | Unchanged | Same | Snapshot |
 | S7 | Files a person writes: template format `lumenbox-template/1`, skill frontmatter, rule files | A file that loaded keeps loading and meaning the same | A new template format number; the old one still imports | Format check + snapshot |
@@ -106,7 +106,7 @@ moves to `/api/v1` feature by feature; a feature a second client needs is built 
 | Agents | `GET /agents`, `GET /agents/{id}` | `agents:read` |
 | Work (All work) | `GET /work` (filter by state, agent, top-level work, "waits on me"), `GET /work/{id}`, `GET /work/{id}/history` | `work:read` |
 | Board | `GET /board` — the same work as columns and ordered cards, the projection the page shows | `work:read` |
-| Decisions | `GET /inbox` (all discriminated decision kinds waiting on this person: tool approvals, outbox drafts, questions, close proposals, pauses, exceptions), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
+| Decisions | `GET /inbox` (what needs this person, discriminated by kind — tool approvals, outbox drafts, secrets, questions, results set up to be accepted, paused routines, exceptions — each with `ifIgnored`; `include=information` adds what is only to read, `decision: false`, docs/121 §3), `GET /notifications/{seq}` (summary for wake-only push, docs/110 §5), `POST /work/{id}/decisions` (count as done, put off, stop), `POST /approvals/{id}` (allow `once` or `session`, deny; requires a server-verifiable biometric step-up proof bound to `(approvalId, decision)` when `stepUpRequired` is true, docs/110 §4), `POST /inbox/{id}/answer` (questions, outbox drafts, secret prompts to vault) | `work:decide` |
 | Conversations | `GET /conversations`, `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages` (`clientMessageId` + `attachmentIds`), `POST /conversations/{id}/card-actions` (structured `ShowUI` actions), `POST /conversations/{id}/stop`, `POST /uploads` (scoped image, file and voice attachments) | `chat:read`, `chat:write` |
 | Results | `GET /deliverables/{id}`, content by a link that expires in minutes | `files:read` |
 | Live changes | `GET /conversations/{id}/stream` (ephemeral live turn deltas while a conversation is open), `GET /events` (resumable SSE for durable changes), `GET /changes?since=<durableSeq>` (ledger-backed incremental sync for a phone waking from background sleep, independent of the in-memory SSE ring) | as the resource |
@@ -671,8 +671,25 @@ was decided here that docs/110 §5 and INV-2215 left open:
   (`push: change <seq> woke nobody`) and not retried: the phone catches up from `/changes` when it opens.
 - **Preferences**, per device, replaced whole by each `PUT`: `level` `needs-you` (the default) or
   `needs-you-and-completions`; quiet hours `quietFrom`/`quietUntil` (`HH:MM`) in `timeZone` (IANA, checked
-  when it is set), together or not at all. In quiet hours a wake is dropped, not held: what waits is still
-  in `/inbox` afterwards. Turning push off is `DELETE`; there is no `off` level.
+  when it is set), together or not at all. Turning push off is `DELETE`; there is no `off` level.
+- **Quiet hours hold back completions only** (INV-2705, 1.12; was: every wake, through 1.11). What needs the
+  person still wakes the phone, and `GET /notifications/{seq}` says `silent: true` so it is shown without
+  sound; a completion in quiet hours is dropped and not sent again when they end (`quietCatchUp: none`). The
+  classes and what holds each back are one table, docs/101 §2.1.
+- **One request is enough** (INV-2704, 1.12): for an inbox item, `Notification` carries the item's own
+  `actions`, `stepUpRequired`, `agentId`, `agentName`, `conversationId` and `workId`, taken from the one
+  `/inbox` reckoning (absent where the item's are); `work` and `test` carry none. The push is unchanged.
+- **Diagnostics and a test wake** (INV-2706, 1.12): `GET /devices/self/push/diagnostics` gives the calling
+  device's last 20 wakes of the last 7 days (in memory: a restart starts it again) — `seq`, kind, outcome
+  (`sent`, `level`, `quiet-hours`, `not-registered`, `push-off`, `device-not-registered`, `gateway-refused`
+  with the gateway's code, `gateway-unreachable`) and a sentence — never a token, the words, or the gateway's
+  address. `POST /devices/self/push/test` wakes the device through the same dispatcher, about a `push-test`
+  change record that `/changes` and `/events` tell nobody of; its words are kind `test`, to that device only.
+- **The event ledger, routines' runs, and urgent wakes** (INV-2712, INV-2711, INV-2695, 1.13): `GET /event-ledger`,
+  `GET /event-ledger/{id}` and `GET /routines/{id}/runs` (docs/118 §6); `InboxItem.urgent` and `.event`,
+  `Notification.urgent`, `Message.routineId`, `Conversation.routineId`. Wakes gain a third class, `urgent`, which
+  nothing holds back and which is never silent; an ordinary needs-you is held once its agent has spent its daily
+  allowance of unprompted messages (outcome `daily-allowance`). Same table, docs/101 §2.1 (`wake-rules.ts`).
 - **Cleanup**: a `DeviceNotRegistered` ticket forgets that capability, on whichever device held it; the
   same capability given by a second device moves to it (one app on one phone); a person removed from the
   roster is woken no more at once (their sign-in no longer holds) and their devices end.

@@ -537,6 +537,9 @@ test("a delivering run is told its words reach people; a silent one is told to w
   assert.match(delivering, /your reply is delivered to a chat/);
   assert.match(delivering, /make it the thing itself/);
   assert.match(delivering, /read on a phone/);
+  const daily = triggerPrompt("Pulse", "/p", "daily", "chat", "/work", "always");
+  assert.match(daily, /Report every run/);
+  assert.doesNotMatch(daily, /call NothingToSay/);
   // Both still say a person is not waiting to answer questions.
   assert.match(silent, /\[scheduled\]/);
   assert.match(delivering, /Nobody will answer a question/);

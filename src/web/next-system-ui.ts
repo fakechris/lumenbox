@@ -22,7 +22,7 @@ function loadSystem() {
     system.failed = got[0] === null;
     if (got[0] !== null) system.state = got[0];
     system.meta = got[4];
-    system.exceptions = got[1]; system.history = got[2]; system.archive = got[3];
+    system.exceptions = got[1]; system.history = got[2]; system.archive = got[3]; eventsUi.list = null; eventsUi.failed = false;
     if (next.view === "system") render();
   });
 }
@@ -93,6 +93,7 @@ function renderSystem(view) {
   else if (open.length === 0) wrong.appendChild(el("p", "why", t("ui.next.system.nothingWrong")));
   open.slice(0, 30).forEach(function (entry) { wrong.appendChild(exceptionRow(entry)); });
   view.appendChild(wrong);
+  view.appendChild(eventsBlock()); // what happened and how each was handled (INV-2695)
 
   view.appendChild(activityBlock());
   view.appendChild(manageBlock2());

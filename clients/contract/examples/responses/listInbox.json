@@ -2,9 +2,11 @@
   "items": [
     {
       "kind": "outbox",
-      "title": "Writer: message to the newsletter list",
+      "title": "Approve or refuse: Writer's message to the newsletter list",
       "detail": "The December issue is out.",
       "decision": true,
+      "ifIgnored": "It is refused automatically at 2026-11-29 09:59Z.",
+      "deadline": "2026-11-29T10:00:00Z",
       "agentName": "Writer",
       "id": "outbox:dr-1",
       "actions": [
@@ -13,7 +15,7 @@
         "reject"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002e",
       "draft": {
         "kind": "message",
         "target": "the newsletter list",
@@ -23,9 +25,11 @@
     },
     {
       "kind": "approval",
-      "title": "Writer wants to send a message outside the box",
-      "detail": "post the issue to the newsletter list · asked 2026-11-28 10:00Z",
+      "title": "Allow or refuse: Writer wants to send a message outside the box",
+      "detail": "post the issue to the newsletter list · asked 2026-11-28 09:59Z",
       "decision": true,
+      "ifIgnored": "It is refused automatically at 2026-11-29 09:59Z.",
+      "deadline": "2026-11-29T10:00:00Z",
       "agentName": "Writer",
       "id": "approval:ap-reach",
       "actions": [
@@ -33,7 +37,7 @@
         "deny"
       ],
       "stepUpRequired": true,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002e",
       "approval": {
         "id": "ap-reach",
         "description": "post the issue to the newsletter list",
@@ -48,9 +52,11 @@
     },
     {
       "kind": "approval",
-      "title": "Writer needs your consent",
-      "detail": "rename draft.md to issue.md · asked 2026-11-28 10:00Z",
+      "title": "Allow or refuse: Writer needs your consent",
+      "detail": "rename draft.md to issue.md · asked 2026-11-28 09:59Z",
       "decision": true,
+      "ifIgnored": "It is refused automatically at 2026-11-29 09:59Z.",
+      "deadline": "2026-11-29T10:00:00Z",
       "agentName": "Writer",
       "id": "approval:ap-self",
       "actions": [
@@ -58,7 +64,7 @@
         "deny"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
+      "agentId": "00000000-0000-4000-8000-00000000002e",
       "approval": {
         "id": "ap-self",
         "description": "rename draft.md to issue.md",
@@ -75,38 +81,18 @@
       "title": "Which cover, the red or the blue?",
       "detail": "Writer is waiting; with no answer it decides and says which way",
       "decision": true,
+      "ifIgnored": "With no answer by 2026-11-28 10:59Z, Writer decides and says which way.",
       "deadline": "2026-11-28T11:00:00Z",
       "agentName": "Writer",
-      "id": "question:AY1Mu8aGzG",
+      "id": "question:qmxaeqvba1",
       "actions": [
         "answer"
       ],
       "stepUpRequired": false,
-      "agentId": "00000000-0000-4000-8000-00000000002c",
-      "conversationId": "c_idWFs4_kjStko-FBYWQSUuBa4X5ehV2o5YPVFYPGwDi6XL8GdO41EWo",
+      "agentId": "00000000-0000-4000-8000-00000000002e",
+      "conversationId": "c_u7MueNMLEeuIsjXWjNPdeHaJXKAxRlBcyKj66S6VmUBjv-MEnwNun3t",
       "question": {
         "conversation": "main"
-      }
-    },
-    {
-      "kind": "close-proposal",
-      "title": "Plan the issue",
-      "detail": "Writer proposes closing it: the plan is in the shared folder. Say nothing and it closes.",
-      "decision": true,
-      "deadline": "2026-11-30T10:00:00Z",
-      "agentName": "Writer",
-      "id": "close-proposal:t1",
-      "actions": [
-        "done",
-        "keep-open"
-      ],
-      "stepUpRequired": false,
-      "workId": "t1",
-      "agentId": "00000000-0000-4000-8000-00000000002c",
-      "closeProposal": {
-        "by": "Writer",
-        "reason": "the plan is in the shared folder",
-        "decideBy": "2026-11-30T10:00:00Z"
       }
     }
   ]

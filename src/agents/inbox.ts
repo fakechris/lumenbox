@@ -127,6 +127,13 @@ export class Inbox<T> {
     return seq;
   }
 
+  /** Replace the payload of an unstarted admission under the same sequence and timestamp. */
+  revise(seq: number, agentId: string, message: T, at: string): void {
+    if (!this.pendingSeqs.has(seq) || !this.append({ seq, event: "admitted", agentId, message, at })) {
+      throw new Error("Cannot revise pending inbox admission");
+    }
+  }
+
   /** Records that a turn has taken these messages. Called before anything runs. */
   start(seqs: readonly (number | undefined)[]): void {
     for (const seq of seqs) {

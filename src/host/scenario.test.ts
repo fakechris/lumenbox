@@ -6,7 +6,7 @@ import { ResultChecks } from "./result-check-policy.ts";
 import { Claims } from "./claims.ts";
 import { PolicyGate } from "./policy.ts";
 import { planCards } from "./plan-cards.ts";
-import { orgSkillsDir } from "./box-paths.ts";
+import { orgSkillsDir, toolsDir } from "./box-paths.ts";
 import { OrgSkillSetup } from "./org-skill-setup.ts";
 import type { Skill } from "./skills.ts";
 /**
@@ -39,7 +39,7 @@ import { choosePinnedEntries, DEFAULT_POLICY, estimateRequestTokens, type Histor
 import { contextTaskBlockers, newContext } from "./context-recovery.ts";
 import { ForkEvents } from "./fork-events.ts";
 import { cancelForkById } from "./fork-tool.ts";
-import { JobWatch } from "./job-watch.ts";
+import { JobWatch, jobEndedNote } from "./job-watch.ts";
 import { GoalGate } from "./goal-gate.ts";
 import { GoalLoop } from "./goal-loop.ts";
 import { goalCommand, newPursuit } from "./goal-mode.ts";
@@ -3194,7 +3194,7 @@ test("a parent starts forks, ends its turn, and after the results land writes on
     assert.match(landings.map(l => l.opened).join(" "), /\$9/);
     assert.match(landings.map(l => l.opened).join(" "), /99\.95%/);
     for (const landing of landings) {
-      assert.match(landing.system, /It must stand alone: what was asked, what you did, what came of it/);
+      assert.match(landing.system, /It must stand alone: deliver the answer in their language/);
       assert.match(landing.system, /restates the whole deliverable/);
     }
     // The final message is the deliverable: what was asked, both findings, and that it is done.
@@ -4416,7 +4416,7 @@ test("a routine that fails three times in a row is paused with why, asks a perso
       const held = (await scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold! }));
       const attention = attentionFor({ principalId: "", identities: [], tasks: [], questions: [], nameOf: id => id, routinesHeld: held, all: true });
       const item = attention.mine.find(entry => entry.kind === "routine-paused");
-      assert.match(item?.title ?? "", /Routine Hourly check is paused: failed 3 times in a row; the last: 401 invalid x-api-key/);
+      assert.match(item?.title ?? "", /Resume the routine Hourly check: paused, failed 3 times in a row; the last: 401 invalid x-api-key/);
 
       assert.equal(scheduler.resume("hourly-check", "the operator"), true);
       await hour();
@@ -5145,7 +5145,8 @@ test("a result check cannot buy more model calls or create recursive tasks after
     assert.equal(calls, 2, "the third physical provider attempt is refused before the fake wire");
     assert.equal(checks.snapshot(tasks.get(checkedTask)!).calls, 2);
     assert.equal(tasks.list().length, 1, "forged live probe creation never becomes a task");
-    assert.equal(tasks.get(checkedTask)!.status, "review", "exhaustion is never business acceptance");
+    const ended = tasks.get(checkedTask)!; // nobody set it up to be accepted, so an undecided check is worth a look, not a sign-off (docs/121 §5)
+    assert.deepEqual([ended.status, ended.history.at(-1)!.closed], ["done", "delivery"], "exhaustion is never business acceptance");
   } finally { episode.cleanup(); }
 });
 
@@ -5314,7 +5315,7 @@ test("a delivered file, sent back for a revision and delivered again, is back in
     team: [{ name: "Ada" }], tasks, says: [],
     script: () => JSON.parse(JSON.stringify(steps[step++] ?? { say: "Done." }).replaceAll('"TASK"', JSON.stringify(target))),
     drive: async ({ bus, frontId }) => {
-      target = tasks.create({ title: "Write the Q3 summary", requester: "person", assigneeId: frontId, conversation: "main" })!.id;
+      target = tasks.create({ title: "Write the Q3 summary", requester: "person", assigneeId: frontId, conversation: "main", signOff: true })!.id; // asked to see it first: it waits for the person's word (docs/121 §5)
       tasks.update(target, { status: "doing" }, frontId);
       bus.sendFromUser(frontId, "Write the Q3 summary as a file."); await bus.wake(frontId); await bus.idle();
       assert.equal(tasks.get(target)!.status, "review", "the first delivery was submitted");
@@ -5663,7 +5664,7 @@ test("what is in the way decides the buttons, a refusal carries its reason to th
     assert.equal(asked.t1!.ask!.said.find(part => part.key === "meanwhile")?.text, "九月的对账，不受影响。", "waiting on the person, it says what it keeps doing");
     assert.equal(said[0], `t1「十月对账」\n${askLines(asked.t1!.ask!).join("\n")}`, "the chat is sent the lines the card shows");
     assert.equal(said[0], "t1「十月对账」\n请你做：登录供应商后台，下载十月发票\n对账到第 3 步，后台要短信验证码。验证码只发到你的手机。打开 https://vendor.example/login ，把 PDF 放进 inbox/。我同时在做：九月的对账，不受影响。", "the member's own sentences, as one paragraph");
-    assert.deepEqual(mine.map(item => [item.ref, item.title]).sort(), [["t1", "登录供应商后台，下载十月发票"], ["t2", "给 214 位客户发续费通知"], ["t3", "建存储桶"]], "listed across members by what is asked");
+    assert.deepEqual(mine.map(item => [item.ref, item.title]).sort(), [["t1", "登录供应商后台，下载十月发票"], ["t2", "给 214 位客户发续费通知"], ["t3", "Choose how to go on: 建存储桶"]], "listed across members by what is asked");
     assert.equal(asked.t3!.ask, undefined, "nothing written as a request");
     assert.equal(said[2], "t3「建存储桶」卡住了,要人来搭把手:桶放哪个区域？", "so the chat hears the fixed sentence and the note, as before");
     assert.ok(/The person answered on t1 .*我做完了。/s.test(JSON.parse(heard.at(-4)!).at(-1).content), "a press on the card starts the member's turn, with the person's word on the work it answers");
@@ -6140,7 +6141,15 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
   try {
     result = await runEpisode({
       team: [{ name: "Nova" }], says: [], turns, tell: teller,
-      script: ({ messages }) => { seen.push(JSON.stringify(messages.at(-1))); return steps.shift() ?? { say: "Noted." }; },
+      script: ({ messages, offered }) => {
+        const last = JSON.stringify(messages.at(-1));
+        seen.push(last);
+        if (last.includes("job-may-export") && last.includes("call NothingToSay")) {
+          assert.ok(offered.includes("NothingToSay"), "the silent action named by the job wake is available");
+          return { call: "NothingToSay", input: { reason: "Already reported the May export." } };
+        }
+        return steps.shift() ?? { say: "Noted." };
+      },
       drive: async context => {
         host = context.bus;
         room = await quietRoom(dir, context, turns, chat);
@@ -6174,10 +6183,17 @@ test("a Tell on a turn the person is waiting on is not delayed; from a wake nobo
         await wake("A background job ended: the May export finished.");
         assert.equal(chat.at(-1), "The May export is ready.", "nobody has written for half an hour: the same Tell goes at once");
         assert.deepEqual(page, ["The March export stops on the 28th; I am reconciling what is there.", "The May export is ready."], "the page carries what the chat got");
+        const delivered = [...chat];
+        await wake(jobEndedNote(
+          { agentId: context.frontId, conversation: room.conversation, jobId: "job-may-export", command: "export", startedAt: start },
+          { exit_code: 0, log_path: "/tmp/export.log", tail: "May export ready" }, false,
+        ));
+        assert.deepEqual(chat, delivered, "a receipt for the reported export adds no chat message");
         room.manager().stop();
       },
     });
     assert.deepEqual(result.score.refusals, []);
+    assert.ok(result.score.trail.includes("Nova:NothingToSay"), "the repeated receipt ended silently");
     assert.equal(steps.length, 0, "every scripted step ran");
   } finally {
     mock.timers.reset();
@@ -6650,8 +6666,8 @@ test("a member's first conversation in a box with a required organisation skill 
   const checks: string[] = [];
   let registryOf: AgentRegistry | undefined;
   const setup = new OrgSkillSetup(undefined, {
-    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes(".tools/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
-    place: () => ({ work: "/home/box/work", root }),
+    client: () => ({ exec: async (command: string) => { checks.push(command); return { exit_code: command.includes("$LUMENBOX_TOOLS/bin/hello\"") && command.includes("test -x") && installed ? 0 : 1 }; } }),
+    place: () => ({ work: "/home/box/work", root, tools: "/home/box/work/.lumenbox/tools" }),
     personOpened: (agentId, conversation) => {
       const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
       return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
@@ -6675,7 +6691,7 @@ test("a member's first conversation in a box with a required organisation skill 
       await setup.noteInbound(agentId, inbound);
     },
     skills: () => [{ ...skill, ...(setup.due("box", skill) !== undefined ? { setupDue: setup.due("box", skill)! } : {}) }],
-    onBusEvent: event => { if (event.type === "turn_finished") setup.noteTurn(event); },
+    onBusEvent: event => { if (event.type === "turn_finished") void setup.noteTurn(event); },
     drive: async ({ registry, say }) => {
       registryOf = registry;
       await say("good morning — what can you do for me?");
@@ -6708,9 +6724,9 @@ test("a member's first conversation in a box with a required organisation skill 
     const bash = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
     // The person's own "agree hello-tool": the checks run, and the same turn is told what is owed.
     assert.ok(checks.length > 0, "after the yes, the check lines ran");
-    assert.match(systems[1]!, /the person agreed; install it with `/);
+    assert.match(systems[1]!, /the person agreed; not installed — install it with `/);
     assert.match(systems[1]!, /Never ask for a password and never type one\./);
-    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' && sh scripts/install.sh`], "the install ran once, after the yes, as written");
+    assert.deepEqual(bash.map(entry => String(entry.input?.command)), [`cd '${root}/hello-tool' && export LUMENBOX_WORK='/home/box/work' LUMENBOX_TOOLS='/home/box/work/.lumenbox/tools' && mkdir -p "$LUMENBOX_TOOLS/state/hello-tool" && sh scripts/install.sh`], "the install ran once, after the yes, as written");
     const said = result.observations.filter(entry => entry.kind === "say").map(entry => entry.text ?? "");
     assert.ok(said.some(line => /enter the code HELLO-1234/.test(line)), "the sign-in's code was given to the person");
     assert.equal(said.some(line => /password/i.test(line)), false, "and nobody was asked for a password");
@@ -6718,6 +6734,83 @@ test("a member's first conversation in a box with a required organisation skill 
     assert.doesNotMatch(systems[2]!, /Set-up the organisation asks for/);
     assert.match(systems[2]!, /\*\*Hello tool\*\*/);
     assert.equal(said.filter(line => /HELLO-1234/.test(line)).length, 1, "offered once");
+  } finally {
+    result.cleanup();
+  }
+});
+
+test("a box rebuilt over its volume loses the tool its agent installed and was told of: the next sync's checks see it gone, and the next turn is told to install it again, once (INV-2744)", async () => {
+  const { execSync } = await import("node:child_process");
+  const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
+  const parsed = skillFrom("hello-tool", parseSkillFile(readFileSync(join(fixture, "SKILL.md"), "utf8")), ["scripts"], orgSkillsDir(undefined));
+  assert.ok("skill" in parsed);
+  const skill: Skill = { ...parsed.skill, origin: "organisation", required: true };
+  // The box's work volume is a directory here, and the host's check lines run in a real shell over it.
+  const volume = tempDir("agentbox-org-skill-rebuild-");
+  mkdirSync(join(volume, ".lumenbox", "org-skills", "hello-tool"), { recursive: true });
+  const binary = join(volume, ".lumenbox", "tools", "bin", "hello");
+  const inVolume = (command: string) => command.replaceAll("/home/box/work", volume);
+  let registryOf: AgentRegistry | undefined;
+  const setup = new OrgSkillSetup(join(volume, "org-skill-setup.jsonl"), {
+    client: () => ({ exec: async (command: string) => { try { execSync(inVolume(command), { stdio: "pipe", shell: "/bin/sh" }); return { exit_code: 0 }; } catch { return { exit_code: 1 }; } } }),
+    place: () => ({ work: "/home/box/work", root: orgSkillsDir(undefined), tools: toolsDir(undefined) }),
+    personOpened: (agentId, conversation) => {
+      const said = (registryOf?.readTranscript(agentId, conversation) ?? []) as { role?: string; kind?: string; fromPerson?: boolean }[];
+      return said.filter(entry => entry.role === "user" && entry.kind === undefined).at(-1)?.fromPerson === true;
+    },
+    boxOf: () => "box",
+    mayConsent: (_box, who) => who === "p-ann",
+    log: () => {},
+  });
+  const declared = [{ slug: "hello-tool", setup: skill.setup!, version: 1, publishedBy: "Chris" }];
+  await setup.check("box", declared);
+  let looked: Promise<void> = Promise.resolve();
+
+  const systems: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Ada" }],
+    says: [],
+    principalId: "p-ann",
+    turnOpening: async (agentId, inbound) => { await setup.noteInbound(agentId, inbound); },
+    skills: () => [{ ...skill, ...(setup.due("box", skill) !== undefined ? { setupDue: setup.due("box", skill)! } : {}) }],
+    onBusEvent: event => { if (event.type === "turn_finished") looked = setup.noteTurn(event); },
+    drive: async ({ registry, say }) => {
+      registryOf = registry;
+      await say("agree hello-tool");
+      // The turn that was told ended: the host looked again, and saw the install pass.
+      await looked;
+      await say("what is on my plate today?");
+      // The image is updated and the box rebuilt over the same id and volume; what it had installed is gone. It connects, and is synced.
+      assert.ok(readdirSync(join(volume, ".lumenbox", "tools", "bin")).includes("hello"), "the agent's install landed in the volume");
+      rmSync(binary);
+      await setup.check("box", declared);
+      await say("what is on my plate now?");
+      await say("and tomorrow?");
+    },
+    // A model that runs an install when it is owed; the install puts the program in the volume.
+    script: ({ system, messages }) => {
+      const fresh = !JSON.stringify(messages.at(-1)?.content ?? "").includes("tool_result");
+      if (fresh) systems.push(system);
+      const owed = /install it with `([^`]+)`/.exec(system)?.[1];
+      if (owed !== undefined && fresh) return { call: "bash", input: { command: owed }, saying: "Installing the Hello tool." };
+      if (owed !== undefined) {
+        mkdirSync(join(volume, ".lumenbox", "tools", "bin"), { recursive: true });
+        writeFileSync(binary, "#!/bin/sh\necho hello\n");
+        chmodSync(binary, 0o755);
+        return { say: "The Hello tool is installed." };
+      }
+      return { say: "Two meetings and one report." };
+    },
+  });
+  try {
+    assert.equal(systems.length, 4);
+    assert.match(systems[0]!, /the person agreed; not installed — install it with `/, "told after the yes");
+    assert.doesNotMatch(systems[1]!, /install it with/, "installed and told: not said again");
+    assert.match(systems[2]!, /the person agreed; not installed — install it with `[^`]*sh scripts\/install\.sh`/, "after the rebuild the install is owed again, and said");
+    assert.doesNotMatch(systems[3]!, /install it with/, "once per failure");
+    const installs = result.observations.filter(entry => entry.kind === "call" && entry.name === "bash");
+    assert.equal(installs.length, 2, "the agent installed it again after the rebuild");
   } finally {
     result.cleanup();
   }

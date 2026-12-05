@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { settleReviews, REVIEW_LAPSE_MS, settleDelivered, signOffReasons, signOffView, SETTLE_ACTOR, type SettleWorld } from "./review-settle.ts";
+import { settleReviews, REVIEW_LAPSE_MS, settleDelivered, signOffReasons, signOffView, SETTLE_ACTOR, deliveredClose, type SettleWorld } from "./review-settle.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 
 const DAY = 86_400_000;
@@ -56,15 +56,17 @@ test("a result waits for the person exactly when their word changes something", 
   settleDelivered(named.board, named.id, named.world());
   assert.equal(named.board.get(named.id)!.status, "done", "and once it has passed, nothing is left to ask");
 
-  // Handed back unfinished — out of budget or stuck — is not a delivery (Devin on #734).
+  // Handed back unfinished — out of budget or stuck — is not a delivery (Devin on #734), and not a result to accept either:
+  // it asks the person what next, with the three answers on it (docs/121 §5).
   const board = new TaskStore(null);
-  const stuck = board.create({ title: "index the tools", requester: "feishu:ou_chris", assigneeId: "bob" })!;
+  const stuck = board.create({ title: "index the tools", requester: "feishu:ou_chris", assigneeId: "bob", signOff: true })!;
   board.update(stuck.id, { status: "doing" }, "bob");
   board.deliveryCommand(stuck.id, "handoff", "bob", { note: "incomplete (turn_budget): handed back" });
-  assert.equal(board.get(stuck.id)!.status, "review");
-  assert.deepEqual(signOffReasons(board.get(stuck.id)!, board, isAgent), ["unfinished"]);
-  settleDelivered(board, stuck.id, { board, isAgent, checking: () => false });
-  assert.equal(board.get(stuck.id)!.status, "review", "unfinished work never ends as if delivered");
+  const handed = board.get(stuck.id)!;
+  assert.equal(handed.status, "blocked", "a choice for the person, even where acceptance was set up");
+  assert.deepEqual([handed.history.at(-1)!.note, handed.history.at(-1)!.options], ["incomplete (turn_budget): handed back\nIt stopped before finishing. Continue, change the plan, or stop?", ["Continue", "Change the plan", "Stop"]]);
+  const legacy: Task = { ...handed, status: "review" }; // a review an older hand-back left: never ended as if delivered
+  assert.equal(deliveredClose(legacy, { board, isAgent, checking: () => false }), undefined, "unfinished work never ends as if delivered");
 
   // "Show me first" holds when the turn ends, not only after an explicit submit; written criteria are asked for too.
   const shown = board.create({ title: "draft the brief", requester: "feishu:ou_chris", assigneeId: "bob", signOff: true })!;
@@ -76,29 +78,26 @@ test("a result waits for the person exactly when their word changes something", 
   board.turnFinished(criteria.id);
   assert.deepEqual(signOffReasons(board.get(criteria.id)!, board, isAgent), ["asked"]);
 
-  // A check could not settle it.
+  // A check could not settle it: a person decides where acceptance was set up; elsewhere the check's words are worth a look.
   const undecided = delivered();
   undecided.board.update(undecided.id, { note: "reviewers disagree; a person decides", decide: true }, "review-guard");
-  assert.deepEqual(signOffReasons(undecided.board.get(undecided.id)!, undecided.board, isAgent), ["undecided"]);
+  assert.deepEqual(signOffReasons(undecided.board.get(undecided.id)!, undecided.board, isAgent), []);
+  undecided.board.update(undecided.id, { signOff: true }, "bob");
+  assert.deepEqual(signOffReasons(undecided.board.get(undecided.id)!, undecided.board, isAgent), ["asked", "undecided"]);
   // A check that ran on this evidence and never moved the task — exhausted, interrupted — gave no verdict either (CodeRabbit on #734).
   const cut = delivered(), ran = { running: () => false, checked: () => true };
-  assert.deepEqual(signOffReasons(cut.board.get(cut.id)!, cut.board, isAgent, ran), ["undecided"]);
+  cut.board.update(cut.id, { signOff: true }, "bob");
+  assert.deepEqual(signOffReasons(cut.board.get(cut.id)!, cut.board, isAgent, ran), ["asked", "undecided"]);
   cut.board.update(cut.id, { status: "review", note: "verified complete by Ada" }, "review-guard");
-  assert.deepEqual(signOffReasons(cut.board.get(cut.id)!, cut.board, isAgent, ran), [], "a check that moved it gave its verdict");
+  assert.deepEqual(signOffReasons(cut.board.get(cut.id)!, cut.board, isAgent, ran), ["asked"], "a check that moved it gave its verdict");
 
-  // Somebody wrote about the result after it was delivered — the 2026-11-02 note said it did not hold.
+  // Neither a remark after delivery nor a file handed over asks for acceptance (docs/121 §5): a remark is a message to the
+  // agent, a file is listed and opened.
   const remarked = delivered();
-  remarked.board.update(remarked.id, { note: "不能按原样验收：卡面三项数字不成立" }, "bob");
-  remarked.board.update(remarked.id, { note: "nudge 1/2: idle" }, "aging");
-  assert.deepEqual(signOffReasons(remarked.board.get(remarked.id)!, remarked.board, isAgent), ["remarked"], "the sweep's own notes are not remarks");
-  const answered = delivered();
-  answered.board.update(answered.id, { note: "数字不对，先别用" }, "feishu:ou_chris");
-  assert.deepEqual(signOffReasons(answered.board.get(answered.id)!, answered.board, isAgent), ["remarked"], "the requester's own word on it holds it too");
-
-  // Files handed over are looked at before they are used.
-  const files = delivered();
-  const withFiles: Task = { ...files.board.get(files.id)!, deliverables: [{ id: "d1", name: "brief.md", path: "brief.md", size: 10, sha256: "x", at: "2026-11-17T08:00:00Z", by: "bob" }] as Task["deliverables"] };
-  assert.deepEqual(signOffReasons(withFiles, files.board, isAgent), ["files"]);
+  remarked.board.update(remarked.id, { note: "数字不对，先别用" }, "feishu:ou_chris");
+  const withFiles: Task = { ...remarked.board.get(remarked.id)!, deliverables: [{ id: "d1", name: "brief.md", path: "brief.md", size: 10, sha256: "x", at: "2026-11-17T08:00:00Z", by: "bob" }] as Task["deliverables"] };
+  assert.deepEqual(signOffReasons(withFiles, remarked.board, isAgent), []);
+  assert.match(deliveredClose(withFiles, remarked.world()) ?? "", /ended on delivery/);
 });
 
 test("delivery does not end what is not a person's plain request, or what a check is still reading", () => {
@@ -116,7 +115,7 @@ test("delivery does not end what is not a person's plain request, or what a chec
 test("a review nobody answered for a week ends unreviewed, unless work waits on it", () => {
   const at = new Date("2026-11-01T08:00:00Z");
   const { board, id, world } = delivered(at);
-  board.update(id, { note: "不能按原样验收" }, "bob", undefined, at); // remarked: it waits for the person, and still lapses
+  board.update(id, { signOff: true }, "bob", undefined, at); // asked: it waits for the person, and still lapses
   assert.deepEqual(settleReviews(board, world(), new Date(at.getTime() + REVIEW_LAPSE_MS - DAY)), [], "six days is still asking");
   board.update(id, { snoozeUntil: new Date(at.getTime() + 10 * DAY).toISOString() }, "feishu:ou_chris", undefined, at);
   assert.deepEqual(settleReviews(board, world(), new Date(at.getTime() + 8 * DAY)), [], "not now means not now");

@@ -837,7 +837,7 @@ export class Scheduler {
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
   private opening(skill: Scheduled, agent: string, check = this.checks.owed(skill.slug)): string {
     const prior = this.deps.priorCommitments?.(skill.slug);
-    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent));
+    const trigger = triggerPrompt(skill.name, skill.path, describeSchedule(skill.schedule), skill.deliver, this.deps.workDirOf?.(agent), skill.deliverWhen);
     const desktop = this.deps.lostDesktop?.(skill, agent, ranInMain(this.records, skill.slug)) ?? "";
     return trigger + skippedNote(this.stalls.of(skill.slug)) + check + desktop + this.past(skill.slug) + (prior !== undefined ? `\n\n${prior}` : "");
   }

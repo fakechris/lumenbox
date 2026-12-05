@@ -6,6 +6,7 @@ import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
 import { parseDeliverWhen } from "./routine-resolve.ts";
 import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from "./skill-authoring-skill.ts";
+import { setupDueLines } from "./skill-setup-due.ts";
 import { routineCheckFrom } from "./routine-check.ts";
 import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { declaredTools } from "./side-effects.ts";
@@ -166,7 +167,7 @@ export interface Skill {
   shadows?: string;
   /** What the skill says must be installed and signed in to before it works (INV-2222, docs/93 §2a). A statement; the agent does the work. */
   setup?: SkillSetup;
-  /** What of that set-up this box still owes and has not been told of yet, as the sentence the index carries; set by the loader for an organisation's required skill. */
+  /** What of that set-up this box still owes and has not been told of yet, as the sentence the index carries; set by the loader for a required organisation skill or the box's own (INV-2746). */
   setupDue?: string;
 }
 
@@ -199,9 +200,10 @@ export function skillSetupFrom(slug: string, meta: Record<string, string>): { se
  * places them in, and the slugs an Admin marked required.
  */
 export interface OrgSkillRoot {
-  root: string;
+  /** Absent on a personal installation: no second root, only `due` for the box's own skills. */
+  root?: string;
   required: ReadonlySet<string>;
-  /** What this box still owes of a required skill's set-up and has not been told of (`org-skill-setup.ts`), or undefined. */
+  /** What this box still owes of a required or its own skill's set-up and has not been told of (`org-skill-setup.ts`), or undefined. */
   due?: (skill: Skill) => string | undefined;
 }
 
@@ -643,8 +645,7 @@ export function renderSkills(skills: readonly Skill[]): string {
     );
   }
   // Said while it is owed and not yet said (org-skill-setup.ts): nothing for a box that owes nothing.
-  const due = skills.filter(skill => skill.setupDue !== undefined);
-  if (due.length > 0) lines.push("", SETUP_DUE_HEAD, ...due.map(skill => `- **${skill.name}** (\`${skill.path}\`): ${skill.setupDue}`));
+  lines.push(...setupDueLines(skills));
   const organisation = skills.find(skill => skill.origin === "organisation");
   if (organisation !== undefined) {
     lines.push("", `Skills under \`${posix.dirname(posix.dirname(organisation.path))}\` are the organisation's: the same in every box and read-only here. Use them as written; an Admin changes them.`);
@@ -675,13 +676,6 @@ export function renderSkills(skills: readonly Skill[]): string {
     skills.some(skill => skill.slug === SKILL_AUTHORING.slug) ? ROUTINE_POINTER : ROUTINE_GUIDE,
   ].join("\n");
 }
-
-/** What opens the set-up an organisation's required skills declare (docs/109 §5). The rule about passwords is docs/15's, said where it applies. */
-export const SETUP_DUE_HEAD =
-  "**Set-up the organisation asks for in this box.** Nothing a skill below declares runs here until the person has agreed to it. " +
-  "Where it asks for agreement: show them exactly the lines it names, ask once in this reply, and run nothing of it. " +
-  "Where they agreed: run the install, say in one line that you did, and offer the sign-in — start it and give them the link or code it prints, or hand over the desktop. " +
-  "Never ask for a password and never type one. If they would rather not, leave it; you will not be reminded.";
 
 /** What the index says of whose a skill is: nothing for a box's own with no namesake, which is every skill of an installation with no organisation skills. */
 function whoseOf(skill: Skill): string {
@@ -762,7 +756,7 @@ export async function loadSkills(
   const skills: Skill[] = [];
   const problems: string[] = [];
   const seen = new Map<string, string>();
-  const fromOrg = (root: string) => org !== undefined && root === org.root;
+  const fromOrg = (root: string) => org?.root !== undefined && root === org.root;
   const readRoot = async (root: string, list: { name: string; type: string }[]) => {
     for (const entry of list) {
       if (entry.type !== "directory") continue;
@@ -800,7 +794,7 @@ export async function loadSkills(
       const result = skillFrom(entry.name, parseSkillFile(text), helpers, root);
       if ("skill" in result) {
         const mine: Skill = fromOrg(root) ? { ...result.skill, origin: "organisation", ...(org!.required.has(entry.name) ? { required: true as const } : {}) } : result.skill;
-        const due = mine.required === true ? org?.due?.(mine) : undefined;
+        const due = mine.origin !== "organisation" || mine.required === true ? org?.due?.(mine) : undefined;
         skills.push(due === undefined ? mine : { ...mine, setupDue: due });
         seen.set(entry.name, root);
         if (result.note !== undefined) problems.push(result.note);
@@ -811,7 +805,7 @@ export async function loadSkills(
   // and the box's own is not; any other organisation skill gives way to the box's own, as an
   // installed one always has. An organisation's directory that is not there yet is a box not
   // synced yet, or an organisation with no skills: nothing, and nothing to say.
-  const orgList = org === undefined ? [] : await source.listDir(org.root).then(listed => listed.entries, () => []);
+  const orgList = org?.root === undefined ? [] : await source.listDir(org.root).then(listed => listed.entries, () => []);
   await readRoot(org?.root ?? dir, orgList.filter(entry => org!.required.has(entry.name)));
   await readRoot(dir, entries);
   await readRoot(org?.root ?? dir, orgList.filter(entry => !org!.required.has(entry.name)));

@@ -33,8 +33,10 @@ export function outcomeOf(task: Pick<Task, "status" | "history">): TaskOutcome {
   switch (task.status) {
     case "done":
       return { status: "completed" };
-    case "blocked":
-      return { status: "failed", reason: "blocked" };
+    case "blocked": { // handed back unfinished waits blocked on the person's choice (docs/121 §5): still the turn's own stop
+      const reason = INCOMPLETE_NOTE.exec(task.history.findLast(change => change.status === "blocked")?.note ?? "")?.[1] as IncompleteReason | undefined;
+      return reason !== undefined ? { status: "incomplete", reason } : { status: "failed", reason: "blocked" };
+    }
     case "dropped":
       return { status: "cancelled", reason: "dropped" };
     case "review": {

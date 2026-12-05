@@ -13,6 +13,8 @@ import { randomBytes } from "node:crypto";
 import type { Task } from "../../host/tasks.ts";
 import type { TaskDeliverable } from "../../host/task-deliverables.ts";
 import { inlineTypeOf } from "../../host/task-deliverables.ts";
+import { DOCKER_WORK } from "../../host/box-paths.ts";
+import { deliveredWhere } from "../../host/delivered-files.ts";
 import { type Call, refuse, stream } from "./frame.ts";
 import { apiTime } from "./times.ts";
 import { sightOf } from "./visibility.ts";
@@ -43,10 +45,10 @@ function deliverableOf(call: Call, id: string): { task: Task; item: TaskDelivera
   return task === undefined || item === undefined ? undefined : { task, item };
 }
 
-/** What `Work.deliverables` lists. */
+/** What `Work.deliverables` lists: every delivery, with where the file is so a client lists the deliveries of one file as its versions (INV-2740). */
 export function deliverableRefs(task: Task) {
   return (task.deliverables ?? []).map(item => ({
-    id: deliverableIdOf(task.id, item.id), name: item.name, sizeBytes: item.size, ...(item.note !== "" ? { note: item.note } : {}), at: apiTime(item.at),
+    id: deliverableIdOf(task.id, item.id), name: item.name, path: deliveredWhere(item, DOCKER_WORK), sizeBytes: item.size, ...(item.note !== "" ? { note: item.note } : {}), at: apiTime(item.at),
   }));
 }
 

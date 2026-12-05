@@ -36,7 +36,8 @@ async function api(t: TestContext) {
   const vault: { id: string; value?: string; grants?: { holder: string }[] }[] = [], told: string[] = [], logs: string[] = [];
   const secretDeps = { pending, vault: { setSecret: (input: { id: string; value?: string; grants?: { holder: string }[] }) => { vault.push(input); } }, deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => logs.push(line) };
   const decisions = {
-    inbox: async () => ({ items: [], approvals: [], drafts: [], tasks: [], secrets: [...pending.values()] }),
+    // The items as attention.ts lists a secret request (decisions.ts), beside the records they were made from.
+    inbox: async () => ({ items: [...pending.values()].map(request => ({ kind: "secret", ref: request.id, title: `Give ${request.agentName} the secret ${request.id}`, detail: request.description, agentId: request.agentId })), approvals: [], drafts: [], tasks: [], secrets: [...pending.values()] }),
     saveSecret: (id: string, value: string, by: string, forAgent: string) => answerSecret(secretDeps, id, value, by, forAgent),
     stepUpKeyOf: (id: string) => (id === "dev_ann" ? { id: "key-1", publicKey: deviceKey.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } : undefined),
   } as unknown as DecisionAccess;
@@ -147,8 +148,8 @@ test("what the review found: a question settles only once its answer is admitted
     paused: () => [{ fromId: "a1", fromName: "A", toId: "a2", toName: "B", hops: 9, at: "2026-11-28T00:00:00.000Z" }], nameOf: (id: string) => id, personIds: () => new Set<string>(), agentIds: () => new Set(["a1", "a2"]),
     chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as DecisionWorld;
   const viewing = (reached: string) => ({ principalId: "dee", identities: [], all: false, sees: { agent: (id: string) => id === reached, box: () => true, task: () => true } });
-  assert.deepEqual((await decisionsFor(world, viewing("a9"))).mine.map(item => item.kind), [], "neither agent");
-  assert.deepEqual((await decisionsFor(world, viewing("a2"))).mine.map(item => item.kind), ["paused"], "one of them");
+  assert.deepEqual((await decisionsFor(world, viewing("a9"))).unread.map(item => item.kind), [], "neither agent");
+  assert.deepEqual((await decisionsFor(world, viewing("a2"))).unread.map(item => item.kind), ["paused"], "one of them: to read, stopped is the safe state");
 
   // One sandbox everyone may enter, two people in it (INV-2329): a question put to Dee is hers alone, on the page and in /inbox
   // alike; one put to nobody in particular waits on both.

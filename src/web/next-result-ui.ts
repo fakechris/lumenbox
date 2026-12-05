@@ -58,7 +58,7 @@ function nameConversation(agentId, id, then) {
 /** Why a result waits for the person, one line per reason, saying what their word changes (INV-1904). */
 function signOffLines(task) {
   return (task.signOffBecause || []).map(function (reason) {
-    var n = reason === "blocks" ? (task.blocks || []).length : reason === "files" ? (task.deliverables || []).length : 0;
+    var n = reason === "blocks" ? (task.blocks || []).length : 0;
     return el("div", "why", t("ui.next.because." + reason, n ? { n: n } : undefined));
   });
 }

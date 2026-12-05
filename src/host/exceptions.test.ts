@@ -193,7 +193,7 @@ test("Hand to me makes it a decision on the attention strip; Dismiss resolves it
     const item = attention.mine.find(candidate => candidate.kind === "exception");
     assert.equal(item?.ref, entry.id);
     assert.match(item?.title ?? "", /routine failed 1 time: digest/);
-    assert.equal(isDecision("exception"), true, "counted with the decisions, not a row of its own");
+    assert.equal(isDecision(item!), true, "counted with the decisions, not a row of its own");
 
     f.ledger.dismiss(entry.id, "Chris");
     assert.equal(f.ledger.get(entry.id)!.resolution, "dismissed");

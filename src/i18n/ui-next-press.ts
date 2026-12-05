@@ -5,6 +5,10 @@
  */
 export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.inbox.go": ["去{place}处理", "Go to {place}"],
+  // Pressing an item under "Needs you" lands on its message (INV-2739): beside it, the way to its card, else to its work.
+  "ui.next.land.answer": ["在这里回应", "Answer it"],
+  "ui.next.land.open": ["打开这项工作", "Open the work"],
+  "ui.next.land.report": ["报告", "the report"],
   // Which agent answers a person's direct messages in a chat channel, and the press that makes it this one (INV-2221).
   "ui.next.member.makeHome": ["让它接手我的私聊", "Have it answer my direct messages"],
   "ui.next.member.isHome": ["你在聊天渠道里的私聊，不 @ 名字时由它接手。", "It answers your direct messages in a chat channel, when you name nobody."],
@@ -22,7 +26,7 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.adjust.title": ["放手程度和要等的工作", "How far it goes alone, and what it waits on"],
   "ui.next.act.markDone": ["算它完成了", "Count it as done"],
   "ui.next.done.markedDone": ["已算作完成", "Counted as done"],
-  "ui.next.panel.footHint": ["“算它完成了”：这件事到此结束，{name}不再做它，也不再等你。“停止这件工作”：中断它正在做的，已经在外面发生的变化要你核对。", "“Count it as done” closes it: {name} stops working on it and nothing waits on you. “Stop this work” interrupts what it is doing; check what already happened outside."],
+  "ui.next.panel.footHint": ["“算它完成了”：这件事到此结束，{name}不再做它，也不再等你。要停止它，在“…”里：先说清会停下什么。", "“Count it as done” closes it: {name} stops working on it and nothing waits on you. To stop it instead, use “…”: it says first what stopping cuts off."],
   "ui.next.need.next": ["下一件", "Next"],
   // The card above the box you type in, folded to its title and buttons, and what each button does next (INV-2422).
   "ui.next.need.more": ["展开", "Show more"],

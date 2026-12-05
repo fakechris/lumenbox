@@ -54,6 +54,12 @@ If a due date is not written, do not invent one. Write "no date given".
 
 ## 4. Update the ledger
 
+Revisit open questions against new mail and calendar changes. Keep what would resolve
+each question in the existing item. Bring it back when its status, urgency or next useful
+occasion changes. A relevant meeting can be a good time to raise a prepared question.
+For undated requests that still need a reply, revisit them at the agreed review cadence
+or include them in the next weekly review. Record when you reminded the person.
+
 One line per item:
 ```
 | id | type | what | from | due | state | source |
@@ -71,26 +77,17 @@ Move it to `closed.md` with the date and the reason.
 
 ## 5. The message
 
-```
-<Weekday, date>
-
-Answer today
-- A3 <who>: <what they need, one line>. <Draft ready / Say "draft A3">
-
-Due this week
-- A5 <bill|form|renewal>: <what>, <amount if any>, due <date>.
-
-Calendar
-- <day time>: <event> overlaps <event>. Which one should I suggest moving?
-- <invitation> from <who>, <day time>: not answered yet.
-
-Still open from before
-- A1 <what>, due <date> (<n> days left)
-```
+Lead with the change or decision that matters most today. Include the item ID when
+the person can act on it. Connect related mail, dates and meetings in one place.
+For instance, if revised figures are due before a call, give the deadline and say
+which draft is ready for review. Group the remaining items by reply, due date or
+calendar conflict as useful. Mention a closed item if it resolves an earlier alert.
 
 - Write in the language the person writes to you in.
 - Overdue items go first in their group, marked "overdue".
-- Leave out a group that has nothing in it.
+- Leave out a group that has nothing in it. A zero-duration calendar entry can still be
+  a deadline. Surface a first reminder, an approaching cutoff or a changed action.
+  Skip repeated reminders when the person already knows and nothing actionable changed.
 - When nothing needs the person: "Nothing needs you today. <n> items are open, the next
   one due <date>."
 

@@ -79,6 +79,7 @@ test("the rules a headless box's commands run under: rw roots and temp writable,
     assert.equal(env.CLAUDE_CONFIG_DIR, join(state, "claude"));
     assert.equal(env.CODEX_HOME, join(state, "codex"));
     assert.ok(existsSync(env.CODEX_HOME!), "each one exists before the engine starts; Codex refuses one that does not");
+    assert.equal(env.LUMENBOX_TOOLS, join(m.dirs.work, ".lumenbox", "tools"), "and a program it installs has the place a Docker box's image names (INV-2745)");
     const denies = (op: string) => profile.slice(profile.indexOf(`(deny ${op}* (subpath`)).split(")(")[0]!;
     for (const engine of [".claude", ".codex"]) {
       assert.ok(denies("file-read").includes(`(subpath "${join(m.dirs.home, engine)}")`), `the person's own ${engine} is hidden`);

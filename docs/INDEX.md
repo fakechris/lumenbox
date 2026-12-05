@@ -26,7 +26,7 @@ this file and the headers disagree. Edit the header, not this table.
 | [05-data](05-data.md) | Data | current | 2026-11-29 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
-| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-11-29 |
+| [106-stable-surface-and-client-api](106-stable-surface-and-client-api.md) | What stays stable: release lines, the stable list, remote access, and the client API | current | 2026-12-05 |
 | [109-organisation-onboarding](109-organisation-onboarding.md) | Joining an organisation: activation, a box and an agent each, the first chat, and what boxes share | current | 2026-11-29 |
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-09-28 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-11-29 |
@@ -36,9 +36,9 @@ this file and the headers disagree. Edit the header, not this table.
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-02 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
-| [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-04 |
+| [93-skills](93-skills.md) | Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine | current | 2026-12-05 |
 | [94-catalog](94-catalog.md) | The catalog: experts, crews, connectors and shelf templates | current | 2026-11-29 |
-| [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-11-30 |
+| [99-user-work](99-user-work.md) | A person's work: requests, work, and what happens inside it | current | 2026-12-05 |
 | [glossary](glossary.md) | Glossary and controlled vocabulary | current | 2026-11-30 |
 
 ## manual
@@ -46,7 +46,7 @@ this file and the headers disagree. Edit the header, not this table.
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-11-30 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-04 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-12-04 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-04 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
@@ -107,14 +107,16 @@ this file and the headers disagree. Edit the header, not this table.
 | [102-verification-reports](102-verification-reports.md) | 带录像的验证报告：场景与断言两级、时间轴、结论，在对话里是一张卡 | current | 2026-11-20 |
 | [104-axiomatic-design](104-axiomatic-design.md) | LumenBox 功能需求提取与 MIT 公理设计分析 | current | 2026-11-26 |
 | [107-organisation-sign-in](107-organisation-sign-in.md) | Signing in to an organisation with DingTalk: activation by an Admin, a box on first sign-in | superseded by [109-organisation-onboarding](109-organisation-onboarding.md) — activation now makes the person, their box and their agent at once; the rest is restated there | 2026-11-27 |
-| [110-mobile-clients](110-mobile-clients.md) | Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push | current | 2026-11-28 |
+| [110-mobile-clients](110-mobile-clients.md) | Native mobile clients: two repositories, one API over two transports, encrypted relay, and wake-only push | current | 2026-12-04 |
 | [112-one-vocabulary-both-editions](112-one-vocabulary-both-editions.md) | One vocabulary and one first screen for the personal and the organisation editions | current | 2026-11-29 |
 | [114-architecture-assessment-2026-11-29](114-architecture-assessment-2026-11-29.md) | Architecture assessment, 2026-11-29: where the code departs from seven engineering properties | current | 2026-11-29 |
 | [115-conversation-interaction-polish](115-conversation-interaction-polish.md) | Conversation interaction polish: inline decisions, queue-first composer, and focused review | current | 2026-11-30 |
 | [116-implicit-worker-sessions](116-implicit-worker-sessions.md) | Implicit worker sessions: persistent outcome owners, steerable background forks, and progressive disclosure | current | 2026-12-03 |
 | [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
-| [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-04 |
+| [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-05 |
 | [120-routines-and-the-desktop](120-routines-and-the-desktop.md) | Routines and the desktop: a routine borrows a desktop of its own, with the agent's login copied in | current | 2026-12-04 |
+| [121-what-needs-you](121-what-needs-you.md) | What needs you: four kinds of output, three questions per item, and when acceptance exists | current | 2026-12-05 |
+| [122-skill-provisioning](122-skill-provisioning.md) | Skill provisioning: installs and state that survive a box rebuild | current | 2026-12-05 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |

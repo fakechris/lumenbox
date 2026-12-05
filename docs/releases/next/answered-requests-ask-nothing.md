@@ -1,0 +1,5 @@
+section: Conversations
+inv: INV-2737
+
+- A question you asked and the agent answered no longer waits for you to confirm it. Before, an answer the agent wrote into a file and delivered read "Finished, waiting for you to look", offered **Confirm and close** and **Send back**, and counted under "Needs you" — while the same answer given without the file ended quietly. Now a request ends when its result is delivered, however the agent finished; the files it handed over are listed and open as before, and if the answer is wrong, say so and it reopens. **Confirm** and **Send back** stay for work you asked to see first, work with acceptance criteria, work a person is named to review, and work other tasks wait on.
+- Work an agent hands back unfinished (out of budget, or stuck) is no longer a result to accept: it is a question to you, saying where it stopped and why, with **Continue**, **Change the plan** and **Stop**. Through the MCP door `task_status` still reads it `incomplete`, with its reason.

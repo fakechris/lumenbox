@@ -1,7 +1,7 @@
 {
-  "ticket": "lbxt_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAK",
-  "path": "/desktop/1/websockify?ticket=lbxt_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAK",
-  "relayPath": "/vnc-ro/1/websockify?ticket=lbxt_NqT_68BYoyX60lDg7FmvW1uf0aQy7OAK",
+  "ticket": "lbxt_Y_JbkxEvBFeEtNaDvLlajynKwgpqJAzj",
+  "path": "/desktop/1/websockify?ticket=lbxt_Y_JbkxEvBFeEtNaDvLlajynKwgpqJAzj",
+  "relayPath": "/vnc-ro/1/websockify?ticket=lbxt_Y_JbkxEvBFeEtNaDvLlajynKwgpqJAzj",
   "mode": "added-later",
   "expiresInSeconds": 60,
   "expiresAt": "2026-11-28T10:01:00Z",

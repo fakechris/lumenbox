@@ -124,14 +124,46 @@ Pick one shape.
 
 Keep the file to what is needed every time it runs. Put long references, examples and templates in files beside it and say when to read each ("read \`pricing.md\` only for a pricing question").
 
+## When someone will read the result
+
+Name the reader, the decision this supports, and the coverage they asked for. For a metric,
+define who counts. Separately define which authorized records can explain a change and
+which details this audience may see. Make sure the helper returns that context to the writer.
+Group related evidence by outcome. Keep requested detail available behind the summary.
+For a recurring brief, carry open questions and their sources forward. Revisit them when new
+evidence arrives. Try an ordinary case and an ambiguous one before saving: would a reader
+infer a blocker or a recovery that the records do not establish?
+
 ## If it runs by itself
 
 A scheduled, listening or webhook run starts cold: it gets the skill and nothing of the conversation you wrote it in. So:
 
 - Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
 - Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
-- Record what you last reported before telling anyone, so the next run does not tell them again. When nothing changed, say nothing.
+- Record what you last reported before telling anyone, so the next run does not tell them again.
+  For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
 - Say what to do when a source fails, and after how many failures to mention that coverage is thin.
+
+## If it needs a program or a sign-in
+
+A box is rebuilt over its volume, and whatever its skill put anywhere else is gone. So a skill that runs an outside
+program says so in its frontmatter, and the host checks it in every box and tells the agent what is missing:
+
+\`\`\`
+install: sh install.sh
+installed: test -x "$LUMENBOX_TOOLS/bin/acme"
+sign_in: Acme
+sign_in_start: "$LUMENBOX_TOOLS/bin/acme" login
+signed_in: "$LUMENBOX_TOOLS/bin/acme" auth status
+\`\`\`
+
+- \`install:\` with \`installed:\` for the program; \`sign_in:\`, \`sign_in_start:\` and \`signed_in:\` when the person must sign in.
+  Each runs in the skill's own folder.
+- Place it as docs/93 §2a says: the program in \`$LUMENBOX_TOOLS/bin\`, its state in \`$LUMENBOX_TOOLS/state/<slug>\`, through a
+  wrapper that points the tool there — never \`sudo\`, a system package manager or a global install.
+- The checks look at both: \`installed:\` that the program is there, \`signed_in:\` that its saved sign-in still works. Exit 77
+  from \`signed_in:\` when signed in to an account without the access the skill needs: that is for an Admin.
+- Not \`command -v acme || <install it>\` in the body: move the install into \`install:\` and the check into \`installed:\`.
 
 ## Writing a routine
 

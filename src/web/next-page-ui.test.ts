@@ -12,6 +12,7 @@ import { MESSAGES } from "../i18n/messages.ts";
 import { nextLogic } from "./next-logic-ui.ts";
 import { DELIVERY_BRIEF, DELIVERY_SECTIONS, deliveryLabel } from "../host/delivery-report.ts";
 import { ASK_SENTENCES, askProse, askShown, splitAsk } from "../host/person-ask.ts";
+import { deliveredFiles } from "../host/delivered-files.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
@@ -55,7 +56,7 @@ test("work process distinguishes delivered files from a task metadata update fai
     tag, cls, text, kids: [] as unknown[],
     appendChild(child: unknown) { this.kids.push(child); },
   });
-  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" } });
+  const context = vm.createContext({ el: node, t: (key: string) => key, agentName: () => "Ada", MSG: { "ui.next.step.failed": "failed" }, DELIVERED_WORK: "/home/box/work" });
   vm.runInContext(NEXT_PANEL_JS, context);
   vm.runInContext(`panel.steps = [
     { name: "Tasks", detail: "update", metadataUpdate: true, outcome: "failed" },
@@ -474,7 +475,7 @@ test("the working line says what the tool is doing in the reader's language, nev
   const recorded = toDisplayEntries([{ role: "user", text: "你可以创建agent吗", fromPerson: true, at: "t" }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "先看参数。" }, { type: "tool_use", id: "1", name: "Tasks", input: {} }] },
     { role: "user", kind: "results", at: "t", blocks: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }, { role: "assistant", kind: "blocks", at: "t", blocks: [{ type: "text", text: "能建。我先看一下任务板。" }, { type: "tool_use", id: "2", name: "Tasks", input: {} }] }] as never, []);
   assert.deepEqual(recorded.filter(entry => entry.kind === "text").map(entry => [entry.text, (entry as { live?: true }).live ?? (entry as { opening?: true }).opening]), [["你可以创建agent吗", undefined], ["先看参数。", true], ["能建。我先看一下任务板。", true]], "the record says the same: the first line said first, the next said before its step");
-  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) as (target: Fake, entries: unknown[]) => unknown;
+  const thread = fakeEl("div", "thread"), drawEntries = pageFunction("drawEntries", { el: fakeEl, t: (key: string) => key, workedFor: () => "", fold: () => fakeEl("details", "fold"), drawnSaid: pageFunction("drawnSaid", { bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) }) }) as (target: Fake, entries: unknown[]) => unknown;
   drawEntries(thread, [said, { kind: "text", role: "assistant", aside: true, text: "a draft a gate sent back" }]);
   assert.deepEqual(thread.kids.map(node => node.text), ["能建。我先看一下任务板。"], "drawn as said; commentary nobody was shown stays out");
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "turn_finished" });
@@ -1430,7 +1431,7 @@ test("a result waiting for the person says where it came from and what was repor
   const reportBlock = pageFunction("reportBlock", { el, t, rich }) as (report: unknown, keys: readonly string[]) => Fake;
   const need = { refusing: "", previews: {} };
   const fileRow = pageFunction("fileRow", { el, t, need, encodeURIComponent, PREVIEW_KIND: { md: "text" }, failed: () => {} });
-  const embedInto = pageFunction("embedInto", { el, t, need, fileRow });
+  const embedInto = pageFunction("embedInto", { el, t, need, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
   const laterButton = pageFunction("laterButton", { el, t, nextLaterTimes: nextLogic.nextLaterTimes, postJson: () => Promise.resolve({}), toast: () => {}, failed: () => {} });
   const askBrief = pageFunction("askBrief", { el, t, rich, askProse });
   const resultGlobals = {
@@ -1440,14 +1441,14 @@ test("a result waiting for the person says where it came from and what was repor
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
   };
   const resultCard = pageFunction("resultCard", { ...resultGlobals, resultActs: pageFunction("resultActs", resultGlobals) });
-  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["files", "remarked"] };
+  const row = { id: "t1", title: "October report", assigneeId: "mia", requester: "feishu:ou_1", createdAt: "2026-11-01T00:00:00.000Z", deliverables: files, report: { at: "2026-11-02T00:00:00.000Z", by: "ada", note: "Checked: **cannot be accepted as is**." }, signOffBecause: ["blocks", "undecided"], blocks: ["t7", "t8"] };
   const card = resultCard(row) as Fake;
   const chips = (from: Fake) => seen(from).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
   // Folded above the box you type in (INV-2422), the card is what to decide and its buttons; the rest is one "Show more" away.
   assert.deepEqual(card.kids.map(kid => kid.cls), ["card-head", "more", "acts"], "the title, what it folds, the buttons: no paragraph under them");
   const work = seen(card).find(kid => kid.text === "October report · ui.next.origin.feishu · 3d")!;
   assert.equal(work.cls, "elsewhere", "which work, and where the request came from, in one line that opens it");
-  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.files6", "ui.next.because.remarked"], "why it waits for the person (INV-1904)");
+  assert.deepEqual(seen(card).filter(kid => kid.text.startsWith("ui.next.because.")).map(kid => kid.text), ["ui.next.because.blocks2", "ui.next.because.undecided"], "why it waits for the person (INV-1904), never that files were handed over (docs/121 §5)");
   assert.ok(seen(card).some(kid => kid.cls === "report" && kid.text.includes("cannot be accepted")), "what was reported is on the card");
   assert.equal(chips(card).filter(kid => kid.cls === "chip-file").length, 4, "the files are names in one row, not a box each");
   assert.ok(chips(card).some(kid => kid.text === "ui.next.chat.moreFiles2"), "the rest are counted, not listed");
@@ -1522,22 +1523,26 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   assert.equal(buttons("review").length, 0, "a row with nothing to decide on it has no buttons");
   assert.deepEqual([buttons("question", "t5").map(kid => kid.text), buttons("review", "t6").map(kid => kid.text)], [["needActs t5"], ["resultActs t6"]], "what its card asks, answered here");
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
-  const opened: string[] = [];
+  const opened: string[] = [], routines: { open?: string; runs?: unknown } = {};
   const placed = pageFunction("inboxRow", {
     el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: pageFunction("inboxPlace", {
-      INBOX_PLACES: { "box-update": ["settings", "boxes"], "routine-paused": ["auto", ""] }, INBOX_AGENT_KINDS: ["spend-limit"], next: { agents: { mia: {} } }, agentName: () => "Mia",
-      t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
-      openSettingsPane: (pane: string) => opened.push("settings " + pane), navigateView: (view: string) => opened.push(view), openChat: (id: string) => opened.push("chat " + id),
+      next: { agents: { mia: {} } }, agentName: () => "Mia", t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+      // The place is the item's own (host/attention.ts, INV-2739); the page only goes there.
+      placeOf: pageFunction("placeOf", {
+        next: { agents: { mia: {} } }, agentName: () => "Mia", auto: routines, canOperateInstallation: () => true, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
+        openSettingsPane: (pane: string) => opened.push("settings " + pane), navigateView: (view: string) => opened.push(view), openChat: (id: string) => opened.push("chat " + id),
+      }),
     }),
   }) as (item: unknown) => Fake;
-  const update = placed({ kind: "box-update", ref: "box", title: "The box can be updated" });
+  const update = placed({ kind: "box-update", ref: "box", title: "The box can be updated", place: { view: "settings", pane: "boxes" } });
   const go = update.kids.slice(1).flatMap(kid => kid.kids)[0]!;
   assert.equal(go.text, "ui.next.inbox.go(ui.pane.boxes)", "the button names the place");
   go.press!(); update.kids[0]!.press!();
-  placed({ kind: "routine-paused", ref: "t12", title: "x" }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
-  placed({ kind: "spend-limit", ref: "mia", title: "x" }).kids[0]!.press!();
+  placed({ kind: "routine-paused", ref: "t12", title: "x", place: { view: "auto", routine: "t12" } }).kids[0]!.press!(); // a routine whose slug looks like a work id still goes to Automation
+  placed({ kind: "spend-limit", ref: "mia", title: "x", place: { view: "chat", agentId: "mia" } }).kids[0]!.press!();
   assert.deepEqual(opened, ["settings boxes", "settings boxes", "auto", "chat mia"]);
+  assert.equal(routines.open, "t12", "the routine's own row is the one opened");
 
   // A routine whose windows keep being skipped (INV-2646): the row says it in the page's language and goes to what is in the way.
   const said = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
@@ -1553,7 +1558,7 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
     assert.ok(UI_NEXT_STALL[`ui.next.stall.${code}`]?.every(words => words.trim() !== ""), `both languages have ui.next.stall.${code}`);
   const stalled = pageFunction("inboxRow", {
     el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
-    inboxPlace: pageFunction("inboxPlace", { INBOX_PLACES: {}, INBOX_AGENT_KINDS: [], next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
+    inboxPlace: pageFunction("inboxPlace", { placeOf: () => null, next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
       openPanel: (id: string) => opened.push("panel " + id), openChat: (id: string) => opened.push("chat " + id) }),
   }) as (item: unknown) => Fake;
   const behindCard = stalled({ kind: "exception", ref: "x1", title: "the server's English", detail: "", agentId: "mia", with: "Mia", stall: busy });
@@ -1577,13 +1582,13 @@ test("a draft waiting to be sent and a proposal to close are decided on their in
   const questionRow = pageFunction("inboxRow", {
     el, t: (key: string) => key, owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
     failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), inboxPlace: () => ({ go: () => questionRoute.push("place"), label: "other place" }),
-    openInboxQuestion: (question: { answer: { questionId: string } }) => questionRoute.push("question " + question.answer.questionId),
+    landOn: (question: { at: { question: string } }) => questionRoute.push("question " + question.at.question),
     questionAnswerForm: () => el("div"), next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
   }) as (item: unknown) => Fake;
-  const question = questionRow({ kind: "question", ref: "t12", title: "Which region?", answer: { agentId: "ada", questionId: "q-12" } });
+  const question = questionRow({ kind: "question", ref: "t12", title: "Which region?", answer: { agentId: "ada", questionId: "q-12" }, at: { agentId: "ada", conversation: "main", question: "q-12" } });
   question.kids[0]!.press!();
   assert.equal(question.dataset.questionId, "q-12");
-  assert.deepEqual(questionRoute, ["question q-12"], "a question target wins over both a place and its work reference");
+  assert.deepEqual(questionRoute, ["question q-12"], "the message it is about wins over both a place and its work reference");
 });
 
 test("a turn's process is one line saying how long it took, a teammate's messages one line saying who and how many; a click opens all of it", () => {
@@ -1592,7 +1597,8 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const document = { createTextNode: (text: string) => fakeEl("#text", "", text) };
   const workedFor = pageFunction("workedFor", { t, Date, Math }) as (from: string, to: string) => string;
   const tCount = pageFunction("tCount", { t, MSG: MESSAGES.en });
-  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble: (entry: { text: string }) => fakeEl("div", "msg", entry.text) };
+  const bubble = (entry: { text: string }) => fakeEl("div", "msg", entry.text);
+  const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
   const long = "Checked the DST branch. ".repeat(20).trim();
   const entries = [
@@ -1661,21 +1667,23 @@ test("a turn's process is one line saying how long it took, a teammate's message
 });
 
 test("opening an Inbox question selects its agent, conversation and exact question; a failed answer can be retried", async () => {
-  const item = { kind: "question", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" } };
-  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", questionFocusId: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
+  const item = { kind: "question", ref: "feishu-oc_7", answer: { agentId: "ada", conversation: "feishu-oc_7", questionId: "q-7" }, at: { agentId: "ada", conversation: "feishu-oc_7", question: "q-7" } };
+  const next = { view: "inbox", mine: [item] }, chat = { agentId: "ada", anchor: null as unknown, landed: "", markQuestion: "", tail: 20, loading: "", loadedFor: "ada", entries: ["old"], conversation: "feishu-oc_7", focus: "", focusAsked: "", topics: { "feishu-oc_7": { entries: ["stale"] } } };
   const opened: string[] = [], focusAtOpen: string[] = [], failed: unknown[] = [], posts: unknown[] = [];
-  const openInboxQuestion = pageFunction("openInboxQuestion", {
-    next, chat,
+  // An AskUser question is one case of landing on an item's message (next-land-ui.ts, INV-2739).
+  const landOn = pageFunction("landOn", {
+    next, chat, isTask: (ref: string) => /^t\d+$/.test(ref), questionWaits: pageFunction("questionWaits", { next, chat }),
     openChat: (agentId: string) => { opened.push("agent " + agentId); focusAtOpen.push(chat.focus); },
     showConversation: (agentId: string, conversation: string) => opened.push(`conversation ${agentId}/${conversation}`),
     render: () => opened.push("render"),
     failed: (error: unknown) => failed.push(error), refreshSoon: () => opened.push("refresh"),
     t: (key: string) => key, Error,
   }) as (question: typeof item) => void;
-  openInboxQuestion(item);
+  landOn(item);
   assert.deepEqual(opened, ["agent ada", "conversation ada/feishu-oc_7"]);
   assert.deepEqual(focusAtOpen, ["feishu-oc_7"], "the target conversation is set before openChat renders the pending question");
-  assert.equal(chat.questionFocusId, "q-7");
+  assert.deepEqual(JSON.parse(JSON.stringify(chat.anchor)), { question: "q-7" });
+  assert.equal((pageFunction("anchorQuery", { chat, encodeURIComponent }) as () => string)(), "&questionId=q-7", "the read is centred on the question, as before");
   assert.equal(chat.tail, 0); assert.equal(chat.loading, ""); assert.equal(chat.loadedFor, ""); assert.equal(chat.entries.length, 0);
   chat.loadedFor = "ada"; chat.entries = ["old"];
   let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
@@ -1700,12 +1708,12 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   let sent = 0;
   sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual([next.view, chat.loadedFor, chat.questionFocusId, chat.entries.length, loads, sent], ["inbox", "", "", 0, 0, 1], "an Inbox answer stays in the Inbox, clears its resolved focus and invalidates the matching chat snapshot");
+  assert.deepEqual([next.view, chat.loadedFor, chat.anchor, chat.entries.length, loads, sent], ["inbox", "", null, 0, 0, 1], "an Inbox answer stays in the Inbox, clears its resolved focus and invalidates the matching chat snapshot");
   assert.deepEqual(topicReads, [["feishu-oc_7", true]], "an already-open topic is quietly reloaded after the answer");
   next.view = "chat"; chat.loadedFor = "ada"; chat.entries = ["old"];
   sendQuestionAnswer(item, "Europe", [field, button], () => { sent++; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual([chat.questionFocusId, chat.loadedFor, chat.entries.length, loads, sent], ["", "", 0, 1, 2], "answering in chat reloads the exact question thread without stale question focus");
+  assert.deepEqual([chat.anchor, chat.loadedFor, chat.entries.length, loads, sent], [null, "", 0, 1, 2], "answering in chat reloads the exact question thread without stale question focus");
   assert.deepEqual(topicReads, [["feishu-oc_7", true], ["feishu-oc_7", true]]);
 });
 
@@ -2440,7 +2448,8 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   const row = (id: string, at: string, extra: Record<string, unknown> = {}) => ({ id, lastAt: at, firstLine: `asked in ${id}`, ...extra });
   const chat = { agentId: "bob", conversation: "main", conversations: [] as { id: string }[], conversationsTotal: 0, topicsFor: "bob", topics: {} as Record<string, { entries?: unknown[] }>,
     topicExtra: [], topicAsked: 0, olderPending: false, focus: "", entries: [] as unknown[] };
-  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {} };
+  const globals = { chat, next: { view: "chat", agents: {} }, getJson, encodeURIComponent, render: () => {}, topicsOf: () => {}, topicsSeen: () => {}, postJson: () => Promise.resolve({}), refreshSoon: () => {}, failed: () => {},
+    anchorQuery: pageFunction("anchorQuery", { chat, encodeURIComponent }) };
 
   const load = pageFunction("loadConversations", globals);
   chat.conversations = [row("main", "1"), row("t9", "2"), row("t8", "1")]; // t8 came from an older page the person asked for
@@ -2524,7 +2533,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const receiptSaid = pageFunction("receiptSaid", {});
   const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
   const fileRow = pageFunction("fileRow", { ...shared, PREVIEW_KIND: { png: "image" } });
-  const embedInto = pageFunction("embedInto", { ...shared, fileRow });
+  const embedInto = pageFunction("embedInto", { ...shared, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
   const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
   const sayNeed = pageFunction("sayNeed", shared);
   let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
@@ -2555,7 +2564,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.deepEqual(seen(acting).find(kid => kid.cls === "yours")!.kids.map(kid => kid.text), ["ui.next.ask.unverified", "The invoice header."], "what it did not verify is not folded into it");
   assert.ok(!seen(acting).some(kid => kid.cls === "parts"), "no label over each sentence on the card");
   const strip = seen(acting).find(kid => kid.cls === "embeds")!.kids[0]!.kids;
-  assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "download"], ["ui.next.need.check.failed", "said"]], "a picture opens where it stands, a sheet is downloaded, and the check's conclusion closes the row");
+  assert.deepEqual(strip.map(kid => [kid.text, kid.cls === "chip-file" ? kid.attrs["aria-expanded"] ?? "download" : "said"]), [["step-3.png", "false"], ["ledger.xlsx", "false"], ["ui.next.need.check.failed", "said"]], "every file opens where it stands, a sheet as well, with its download inside (INV-2740), and the check's conclusion closes the row");
   assert.deepEqual(buttons(acting).map(kid => [kid.text, kid.title]), [["ui.next.need.done", "ui.next.need.title.done(Mia)"],
     ["ui.next.need.reply", "ui.next.need.title.reply"], ["ui.next.act.snooze", "ui.next.need.title.later"]], "Done, Reply, Remind me later: each says in its title what follows; no Skip, which posted a canned message and started a turn (INV-2491)");
   await press(buttons(acting)[1]!);
@@ -2844,7 +2853,8 @@ test("a person's words are their bubble as typed, and words said on a card quote
 test("the panel's result is what the agent said, in the order it said it, without the request standing above it", () => {
   const t = (key: string) => key, el = fakeEl, names: Record<string, string> = { ada: "Ada" };
   const resultBlock = pageFunction("resultBlock", { el, t, section: (title: string) => el("section", "", title), agentName: (id: string) => names[id] ?? id, agoText: (at: string) => at,
-    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String }) as (task: unknown) => Fake;
+    HOST_NOTES: { host: 1 }, REPORT_ORDER: [], reportBlock: (report: { note: string }) => el("div", "report", report.note), encodeURIComponent, bytes: String,
+    deliveredInto: () => ({ files: [], evidence: [] }) }) as (task: unknown) => Fake;
   const ask = "需要你：把你做好的那个 template 贴给我\n发生了什么：我没在工作区找到模板。";
   const task = { id: "t1", assigneeId: "ada", createdAt: "0", ask: { title: "把你做好的那个 template 贴给我" }, report: { at: "4", by: "web:chris", note: "你能够访问我们 local的文件吗" }, history: [
     { at: "0", by: "web:chris", note: "created" }, { at: "1", by: "ada", note: "先看 CreateAgent 的参数。" }, { at: "2", by: "ada", status: "blocked", note: ask },
@@ -2959,30 +2969,36 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   // A status picker (open, doing, blocked, review, done, dropped) was the panel's way to decide, and nobody knew why they would use it.
   const changes: Record<string, unknown>[] = [];
   let admin = true;
+  const tk = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
+  const roles = { canOperateInstallation: () => admin, canDriveAgents: () => true, settings: { me: { role: "driver", identity: "web:me" } } };
   const stopBlock = pageFunction("stopBlock", {
-    el: fakeEl, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), agentName: () => "Mia", encodeURIComponent, Date, canOperateInstallation: () => admin,
-    updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf, getJson: () => new Promise(() => {}), postJson: () => Promise.resolve({}),
+    el: fakeEl, t: tk, agentName: () => "Mia", encodeURIComponent, Date, ...roles,
+    updateTask: (change: Record<string, unknown>) => changes.push(change), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
+    // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
+    mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"),
   }) as (task: unknown) => Fake;
-  const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main" });
+  const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me" });
   const acts = foot.kids.find(kid => kid.cls === "acts")!;
-  assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["ui.next.act.stop", "act-danger"]]);
+  assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["…", "split-act"]], "stop is not a button of its own");
   assert.equal(foot.kids.find(kid => kid.cls === "why")!.text, "ui.next.panel.footHint(Mia)", "and one line says what each leads to");
   acts.kids[0]!.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ status: "done" }], "the person's word that it is finished");
-  const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
-  assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "ui.next.act.stop"], "put off is offered once, by the request above");
+  const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", requester: "web:me", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
+  assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "…"], "put off is offered once, by the request above");
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");
   // INV-2679: only an admin can stop a record the host opened for itself; the server refuses anyone else.
   const hostWork = { id: "t5", status: "blocked", assigneeId: "mia", requester: "host", ask: { kind: "do" } };
   const actsOf = (node: Fake) => node.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text);
-  assert.ok(actsOf(stopBlock(hostWork)).includes("ui.next.act.stop"), "an admin is offered the stop");
+  assert.ok(actsOf(stopBlock(hostWork)).includes("…"), "an admin is offered the stop");
   admin = false;
   const member = stopBlock(hostWork);
-  assert.ok(!actsOf(member).includes("ui.next.act.stop"), "a person who is not an admin is not offered a stop the server refuses");
+  assert.ok(!actsOf(member).includes("…"), "a person who is not an admin is not offered a stop the server refuses");
   assert.ok(member.kids.some(kid => kid.text === "ui.next.panel.stopAdminOnly"), "and is told who can stop it");
-  assert.ok(actsOf(stopBlock({ ...hostWork, requester: "web:other" })).includes("ui.next.act.stop"), "their own work they still stop");
+  assert.ok(actsOf(stopBlock({ ...hostWork, requester: "web:me" })).includes("…"), "their own work they still stop");
+  const others = stopBlock({ ...hostWork, requester: "web:other" });
+  assert.ok(!actsOf(others).includes("…") && others.kids.some(kid => kid.text === "ui.next.stopWork.notYours"), "another person's work is theirs or an admin's to stop, and the panel says so");
 });
 
 test("this computer in the conversation: two chips then +N, a grey one offline; a command card names where, what and which sites, and \"always\" offers the exact text or the host's pattern (INV-2394)", () => {
@@ -3269,6 +3285,9 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   };
   world.openFocusNeed = pageFunction("openFocusNeed", world);
   world.closeFocusNeed = pageFunction("closeFocusNeed", world);
+  // The pill lands on the message of the item it shows (INV-2739); with none held for it, it opens the card.
+  const landed: unknown[] = [], anchored: Record<string, unknown> = {};
+  world.pressNeedPill = pageFunction("pressNeedPill", { landingFor: (ref: string) => anchored[ref] ?? null, landOn: (item: unknown) => landed.push(item), openFocusNeed: (id?: string) => (world.openFocusNeed as (id?: string) => void)(id) });
   const renderFocusNeed = pageFunction("renderFocusNeed", world) as (agent: unknown) => boolean;
   world.renderFocusNeed = renderFocusNeed;
   const placeDock = pageFunction("placeDock", world) as (dock: unknown, agent: unknown) => void;
@@ -3299,6 +3318,10 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   needState.focusOpen = true;
   nav.kids[2]!.press!(); // close ×
   assert.deepEqual([needState.focusOpen, needState.replying], [false, ""]);
+  anchored.t2 = { ref: "t2", at: { agentId: "ada", conversation: "main", turn: "turn-2" } }; needState.page.ada = "t2";
+  placeDock(fakeEl("div", "needdock"), { id: "ada", name: "Ada" });
+  pillBar.kids[0]!.press!();
+  assert.deepEqual([landed, needState.focusOpen], [[anchored.t2], false], "the item the pill shows is about a message: it lands there, and no card covers it");
 
   // 3. Inline decision checkpoints: live task matching strikes through settled tasks; partial -> Needs you; all done -> Addressed.
   const opened: string[] = [];
@@ -3340,11 +3363,13 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   const sideBox = makeBox(), sideNeeds = makeBox(), sideList = makeBox(), sideMeta = makeBox();
   const jumped: string[] = [];
   const nowIso = new Date().toISOString();
+  const goToItem = pageFunction("goToItem", { landOn: (item: { ref: string }) => jumped.push(`land:${item.ref}`), inboxPlace: (item: { place?: { view: string } }) => (item.place ? { go: () => jumped.push(`place:${item.place!.view}`) } : null) });
   const renderSideNeeds = pageFunction("renderSideNeeds", {
     el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "",
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
     next: {
       mine: [{ ref: "t1", title: "Approve 0.4.19 release" }],
+      unread: [{ ref: "t9", title: "Close the old thread?", kind: "close-proposal" }], // to read: said beside, never counted (INV-2738)
       rows: [
         { id: "t1", assigneeId: "ada" },
         { id: "t2", assigneeId: "ada", snoozeUntil: "2999-01-01T00:00:00.000Z" },
@@ -3354,12 +3379,20 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
     openChat: (id: string) => jumped.push(`chat:${id}`),
     openFocusNeed: (id: string) => jumped.push(`focus:${id}`),
     navigateView: (v: string) => jumped.push(`nav:${v}`),
+    goToItem,
   }) as () => void;
   renderSideNeeds();
   assert.deepEqual([sideBox.hidden, sideList.kids.length, sideList.kids[0]!.kids[0]!.text], [false, 1, "Approve 0.4.19 release"]);
-  assert.deepEqual(sideMeta.kids.map(k => k.text), ["ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]);
+  assert.deepEqual([(sideNeeds as { textContent?: string }).textContent, sideMeta.kids.map(k => k.text)], ["ui.next.side.needs(1)", ["ui.next.side.toRead(1)", "ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]]);
   sideList.kids[0]!.press!();
-  assert.deepEqual(jumped, ["chat:ada", "focus:t1"]);
+  assert.deepEqual(jumped, ["chat:ada", "focus:t1"], "an item that says neither where its message is nor its place opens its agent and card, as before");
+  // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
+  const sideNext = { mine: [{ ref: "t1", title: "a", at: { agentId: "ada", conversation: "main", turn: "x" } }, { ref: "r", title: "b", place: { view: "auto" } }], rows: [] };
+  (pageFunction("renderSideNeeds", { el: fakeEl, t, putOff: () => false, owedText: () => "", next: sideNext, goToItem,
+    $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
+  jumped.length = 0;
+  for (const kid of sideList.kids) kid.press!();
+  assert.deepEqual(jumped, ["land:t1", "place:auto"]);
 });
 
 test("in-conversation entity pills, structured Review / Diff pane, and local host status + CLI fallback (INV-2547)", () => {
@@ -3410,6 +3443,10 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
     reportBlock: (report: { note?: string; parts?: Array<{ key: string; text: string }> }) => makeEl("div", "parts", report.parts ? report.parts.map(p => p.text).join(" | ") : (report.note || "")),
     openReviewPane: (ref: string) => { screen2.reviewRef = ref; },
     chat: { entries: [] }, next: { rows: [] },
+    deliveredInto: (box: Fake, task: { id: string; deliverables: { name: string }[] }) => {
+      box.appendChild(makeEl("div", "delivered", `${task.id}: ${task.deliverables.map(file => file.name).join(", ")}`));
+      return { files: task.deliverables, evidence: [] };
+    },
   };
   reviewGlobals.extractEntityRefs = extractEntityRefs;
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
@@ -3475,9 +3512,9 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   assert.equal(filled.kids[0]!.kids[0]!.text, "lumenbox#1000");
   assert.equal(filled.kids[1]!.kids[1]!.text, "Delivered review tab | 552 tests pass");
   assert.equal(filled.kids[2]!.text, "ui.next.review.showAll");
-  const deliverableLink = filled.kids[3]!.kids[1]! as Fake & { href?: string };
-  assert.equal(deliverableLink.text, "report.md");
-  assert.equal(deliverableLink.href, "/api/tasks/deliverable?task=t1&id=d1");
+  // The files are the work panel's entries, drawn by the same function (next-delivered-ui.ts, INV-2740), counted per file.
+  const delivered = filled.kids[3]! as Fake, heading = delivered.kids[0]! as Fake & { textContent?: string };
+  assert.deepEqual([heading.textContent, delivered.kids[1]!.text], ["ui.next.review.deliverables(1)", "t1: report.md"]);
 
   // Conversation-wide view (empty reviewRef) shows only applied diffs, excluding error & incomplete edits.
   screen2.reviewRef = "";
@@ -3630,6 +3667,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   };
   const { runInNewContext } = await import("node:vm");
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
+  runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
   const visibleText = sandbox.forkVisibleText as (value: string) => string;
   assert.equal(visibleText('Quoted prose says "HANDOFF: is a label".'), 'Quoted prose says "HANDOFF: is a label".');
   assert.equal(visibleText("Quoted prose: HANDOFF: not a structured line"), "Quoted prose: HANDOFF: not a structured line");
@@ -3745,11 +3783,19 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   guideBtn.listeners.click![0]!();
   assert.match(composerInput.value, /iOS flows/);
 
-  // Stop action calls POST /api/forks/cancel and transitions status to cancelled.
+  // Stop says first what becomes of what the run found and of the work it served (INV-2741); the second press calls
+  // POST /api/forks/cancel and the run is cancelled.
   const stopBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkStop === "pw-1")!;
   contract.open = false;
   contract.listeners.toggle![0]!();
   stopBtn.listeners.click![0]!();
+  assert.equal(posted.length, 0, "the first press stops nothing");
+  const asking = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  const words = asking.kids[0]!.kids.find(k => k.dataset.forkStopWords === "pw-1")!.text;
+  assert.match(words, /ui\.next\.stopWork\.fork\.findings\(Ada\)/, "it says what becomes of what the run found");
+  assert.match(words, /ui\.next\.stopWork\.fork\.(work|chat)/, "and of what it was sent out for");
+  assert.match(words, /ui\.next\.stopWork\.fork\.final/, "and that it cannot be resumed");
+  asking.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids.find(k => k.dataset.forkStopConfirm === "pw-1")!.listeners.click![0]!();
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.url, "/api/forks/cancel");
@@ -3812,4 +3858,52 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(back.text, "ui.next.fork.ofWork(Ship iOS parity)", "the inspector says which work the run belongs to");
   back.listeners.click![0]!();
   assert.equal(went.at(-1), "panel t7", "and leads back to it");
+});
+
+test("sidebar agents sort by latest message arrival (newest first) with name tie-breaker", () => {
+  const next = {
+    agents: {
+      jian: { id: "jian", name: "Jian", boxId: "b1", facts: { lastActivityAt: "2026-12-04T08:00:00Z" } },
+      mia: { id: "mia", name: "Mia", boxId: "b1", facts: {} },
+      pa: { id: "pa", name: "Personal affairs", boxId: "b1", facts: { lastActivityAt: "2026-12-04T10:30:00Z" } },
+      vic: { id: "vic", name: "Vic", boxId: "b1", facts: { lastActivityAt: "2026-12-04T09:15:00Z" } },
+      alpha: { id: "alpha", name: "Alpha", boxId: "b1" },
+    },
+  };
+  const agentsHere = pageFunction("agentsHere", { next, chat: { box: "b1" } }) as () => { id: string }[];
+  assert.deepEqual(
+    Array.from(agentsHere(), a => a.id),
+    ["pa", "vic", "jian", "alpha", "mia"],
+    "newest lastActivityAt comes first; agents without messages follow in alphabetical order",
+  );
+});
+
+test("fork inspector CSS keeps contract, stream, and read-only footer from shrinking into each other", async () => {
+  const { NEXT_FORK_CSS } = await import("./next-fork-ui.ts");
+  assert.match(NEXT_FORK_CSS, /\.fork-pane-head\s*\{[^}]*flex:\s*none/);
+  assert.match(NEXT_FORK_CSS, /\.fork-contract\s*\{[^}]*flex:\s*none/);
+  assert.match(NEXT_FORK_CSS, /\.fork-stream\s*\{[^}]*flex:\s*1 0 auto/);
+  assert.match(NEXT_FORK_CSS, /\.fork-readonly\s*\{[^}]*flex:\s*none/);
+});
+
+test("sizeChatComposer expands when wrapped placeholder overflows clientHeight", () => {
+  const sizeChatComposer = pageFunction("sizeChatComposer", {}) as (input: { value: string; scrollHeight: number; clientHeight: number; style: { height: string } }) => void;
+  const wrapped = { value: "", scrollHeight: 64, clientHeight: 42, style: { height: "" } };
+  sizeChatComposer(wrapped);
+  assert.equal(wrapped.style.height, "64px");
+  const single = { value: "", scrollHeight: 42, clientHeight: 42, style: { height: "64px" } };
+  sizeChatComposer(single);
+  assert.equal(single.style.height, "");
+});
+
+test("NEXT_PAGE includes unified control tokens and custom select chevron primitives", () => {
+  for (const html of [NEXT_PAGE("en"), NEXT_PAGE("zh")]) {
+    assert.match(html, /--ctrl-sm:\s*30px/);
+    assert.match(html, /--ctrl-md:\s*34px/);
+    assert.match(html, /--ctrl-lg:\s*44px/);
+    assert.match(html, /--ctrl-select-pr:\s*28px/);
+    assert.match(html, /appearance:\s*none/);
+    assert.ok(html.includes(".setting > .acts:has(> label)"));
+    assert.match(html, /\.files \.report \{[^}]*max-height:\s*none/);
+  }
 });

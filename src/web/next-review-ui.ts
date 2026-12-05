@@ -212,13 +212,10 @@ function reviewBlock(agent) {
 
   var hasDeliverables = !!(target && target.deliverables && target.deliverables.length);
   if (hasDeliverables) {
-    var delSec = el("section", "review-section");
-    delSec.appendChild(el("h4", "", t("ui.next.review.deliverables", { n: target.deliverables.length })));
-    target.deliverables.forEach(function (file) {
-      var link = el("a", "file", file.name);
-      link.href = "/api/tasks/deliverable?task=" + encodeURIComponent(target.id) + "&id=" + encodeURIComponent(file.id);
-      delSec.appendChild(link);
-    });
+    // The same entries as the work's panel: one per file, opened in place, download beside it (INV-2740).
+    var delSec = el("section", "review-section"), heading = el("h4", "");
+    delSec.appendChild(heading);
+    heading.textContent = t("ui.next.review.deliverables", { n: deliveredInto(delSec, target, []).files.length });
     box.appendChild(delSec);
   }
 

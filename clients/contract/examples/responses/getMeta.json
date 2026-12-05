@@ -1,9 +1,9 @@
 {
-  "api": "1.11",
-  "server": "0.4.19",
+  "api": "1.14",
+  "server": "0.4.21",
   "build": {
-    "version": "0.4.19",
-    "commit": "dd86568f"
+    "version": "0.4.21",
+    "commit": "a0eef4e8"
   },
   "installation": {
     "mode": "organisation"
@@ -29,7 +29,12 @@
     "deleteDevice",
     "setDevicePush",
     "clearDevicePush",
+    "getPushDiagnostics",
+    "testDevicePush",
     "listInbox",
+    "listEventLedger",
+    "getLedgerEvent",
+    "listRoutineRuns",
     "decideApproval",
     "answerInboxItem",
     "decideWork",

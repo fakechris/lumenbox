@@ -296,7 +296,7 @@ test("work from no chat is asked about by its row in the list, or of the agent t
     const pushed: string[] = [], told: string[] = [], announced: string[] = [], paused = new Set<string>();
     const ledger = new PendingWork(join(dir, "pending-work.jsonl")), exceptions = new ExceptionLedger(join(dir, "exceptions.jsonl"));
     const world = (now: Date) => ({ tasks: store.list(), questions: [], nameOf: (id: string) => id, agentIds, now });
-    const listedFor = (person: string, now: Date) => attentionFor({ ...world(now), principalId: person, identities: [] }).mine.filter(item => item.kind === "nudged").map(item => item.ref);
+    const listedFor = (person: string, now: Date) => attentionFor({ ...world(now), principalId: person, identities: [] }).unread.filter(item => item.kind === "nudged").map(item => item.ref);
     const asks = (taskId: string) => ledger.open().filter(row => row.child === "task-ageing" && row.data?.taskId === taskId);
     const sweep = (now: Date) => sweepTaskAging({
       board: store, followUps: new FollowUpBudget(), log: () => {}, announce: event => announced.push(event.task.id),
@@ -349,9 +349,9 @@ test("work from no chat is asked about by its row in the list, or of the agent t
     // The archive of a person's work from no chat is said to the agent's own person; an agent's own note is the agent's.
     assert.deepEqual(told.map(line => line.split(":")[0]), ["bot"]);
     assert.match(told[0]!, new RegExp(`^bot: ${asked.id} "the Q3 summary" was archived`));
-    // With no chat door to say it through, it is left under "Needs you" until somebody dismisses it.
+    // With no chat door to say it through, it is left to read — never under "Needs you" (docs/121 §8a row 17) — until somebody dismisses it.
     const notices = () => exceptions.list().filter(entry => entry.notice === true && entry.resolvedAt === undefined);
-    const needs = attentionFor({ ...world(plus(16 * 86_400_000)), principalId: "p-chris", identities: [], notices: notices() }).mine.filter(item => item.kind === "exception");
+    const needs = attentionFor({ ...world(plus(16 * 86_400_000)), principalId: "p-chris", identities: [], notices: notices() }).unread.filter(item => item.kind === "exception");
     assert.deepEqual(needs.map(item => [item.agentId, item.title.startsWith(`${deskOnly.id} "file the receipts" was archived`)]), [["eve", true]]);
     exceptions.dismiss(needs[0]!.ref, "p-chris");
     assert.deepEqual(notices(), [], "dismissed, it is gone");

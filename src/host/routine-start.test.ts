@@ -173,7 +173,7 @@ test("an agent paused through sixteen windows is one entry on the exception list
     assert.match(entry.reason, /Routine Mia's heartbeat is not running: 16 windows skipped since 2026-12-03 05:00Z\. Mia is paused by LumenBox \(spend limit\)\. Resume Mia and it runs at its next window\./, "why, and the way out");
     const [item, ...others] = needsYou();
     assert.deepEqual(others, [], "and one item under Needs you");
-    assert.deepEqual([item?.kind, item?.ref, item?.agentId, isDecision(item!.kind)], ["exception", entry.id, mia.id, true], "which waits on a person, with the agent it is about");
+    assert.deepEqual([item?.kind, item?.ref, item?.agentId, isDecision(item!)], ["exception", entry.id, mia.id, true], "which waits on a person, with the agent it is about");
     assert.match(`${item?.title} — ${item?.detail}`, /16 windows skipped since 2026-12-03 05:00Z — Mia is paused by LumenBox \(spend limit\)\. Resume Mia/);
     assert.deepEqual(told, ["Mia's heartbeat: member_paused"], "a person is told once in sixteen windows");
 

@@ -13,12 +13,20 @@ var chat = { sent: [], agentId: "", conversation: "main", conversations: [], for
   loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, expired: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicLive: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
-  unread: [], expandedMsgs: {}, questionFocusId: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
+  unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
 function agentsHere() {
-  return Object.keys(next.agents).map(function (id) { return next.agents[id]; }).filter(function (agent) { return !chat.box || agent.boxId === chat.box; });
+  return Object.keys(next.agents)
+    .map(function (id) { return next.agents[id]; })
+    .filter(function (agent) { return !chat.box || agent.boxId === chat.box; })
+    .sort(function (a, b) {
+      var atA = (a && a.facts && a.facts.lastActivityAt) || "";
+      var atB = (b && b.facts && b.facts.lastActivityAt) || "";
+      if (atB !== atA) return atB > atA ? 1 : -1;
+      return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+    });
 }
 /** The sandboxes to choose between: the ones the server lists, else the ones the agents name. */
 function boxesKnown() {
@@ -132,7 +140,12 @@ function renderSide() {
   // Before the agents are read there is nobody to compare with: a link that names an agent keeps naming it until then.
   if (Object.keys(next.agents).length && !everyone.some(function (agent) { return agent.id === chat.agentId; })) chat.agentId = here[0] ? here[0].id : "";
   list.replaceChildren();
-  var all = Object.keys(next.agents).map(function (id) { return next.agents[id]; });
+  var all = Object.keys(next.agents).map(function (id) { return next.agents[id]; }).sort(function (a, b) {
+    var atA = (a && a.facts && a.facts.lastActivityAt) || "";
+    var atB = (b && b.facts && b.facts.lastActivityAt) || "";
+    if (atB !== atA) return atB > atA ? 1 : -1;
+    return String((a && a.name) || "").localeCompare(String((b && b.name) || ""));
+  });
   sandboxes.forEach(function (box) {
     list.appendChild(sandboxHeading(box));
     var why = sandboxWhy(box); if (why) list.appendChild(why);
@@ -153,6 +166,7 @@ function openChat(agentId) {
   // Another agent's half-written words and its thread are not this one's.
   if (agentId !== chat.agentId) {
     chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.entries = []; chat.unread = []; chat.conversation = "main"; chat.plan = null; chat.liveSurfaces = {};
+    chat.landed = ""; chat.markQuestion = ""; // what a press on "Needs you" landed on was this agent's (next-land-ui.ts)
     if (typeof need !== "undefined") need.focusOpen = false;
     if (typeof clearChatJump === "function") clearChatJump();
   }
@@ -371,7 +385,9 @@ function fold(summary, lines) {
 }
 /** A question the agent put to the person, answerable where it was asked. */
 function askCard(tool, agent, agentId, conversation) {
+  var marked = typeof chat !== "undefined" && !!chat.markQuestion && chat.markQuestion === tool.question.questionId; // landed on (next-land-ui.ts)
   var card = el("div", "ask"), acts = el("div", "acts"), choices = [];
+  if (marked && card.classList) card.classList.add("landed");
   if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
   card.appendChild(el("div", "why", t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
   card.appendChild(el("div", "", tool.question.question));
@@ -478,7 +494,7 @@ function drawEntries(target, entries, between, conversation) {
     if (entry.kind === "text" && entry.aside && !entry.live) return; // commentary nobody was shown: the fold's, not the thread's
     flush(entry.at);
     since = entry.at || ""; // after an untimed entry nothing can be timed: the fold says how many steps instead
-    if (entry.kind === "text") { var said = bubble(entry); said.dataset.entry = index; target.appendChild(said); }
+    if (entry.kind === "text") target.appendChild(drawnSaid(entry, index)); // next-land-ui.ts
     else if (entry.kind === "peer") target.appendChild(fold(withMembers(entry.messages || []), (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; })));
     else if (entry.kind === "sent") target.appendChild(sentRow(entry));
     else if (entry.kind === "consent") target.appendChild(consentLine(entry));
@@ -562,28 +578,15 @@ function renderThread(view) {
   if (thread.childNodes.length === 0) thread.appendChild(el("p", "empty", t(agent ? "ui.next.chat.empty" : "ui.next.chat.none")));
   view.appendChild(thread);
   if (focusTopic(view)) {
-    focusQuestion(view);
-    if (!chat.questionFocusId) { chat.focus = ""; chat.focusAsked = ""; }
+    focusAnchor(view);
+    if (!chat.anchor) { chat.focus = ""; chat.focusAsked = ""; }
     return;
   }
-  if (focusQuestion(view)) return;
+  if (focusAnchor(view)) return; // next-land-ui.ts
   // Follow the newest words only for somebody who was already reading the end (measured before the redraw).
   if (next.atEnd || chat.jump) scrollToEnd(view); else view.scrollTop = next.scrollTop; // next-dock-ui.ts
   chat.jump = false;
   if (typeof noteChatJumpEntries === "function") noteChatJumpEntries(view); if (typeof renderChatJump === "function") renderChatJump(view);
-}
-
-function focusQuestion(view) {
-  if (!chat.questionFocusId) return false;
-  if (!questionWaits(chat.questionFocusId, chat.agentId, chat.focus || chat.conversation)) { chat.questionFocusId = ""; refreshSoon(); return false; }
-  var target = Array.prototype.filter.call(view.querySelectorAll("[data-question-id]"), function (node) { return node.dataset.questionId === chat.questionFocusId; })[0];
-  if (!target) return false;
-  if (typeof target.scrollIntoView === "function") {
-    target.scrollIntoView({ block: "center" });
-    next.scrollTop = view.scrollTop; next.atEnd = false; chat.jump = false;
-  }
-  chat.questionFocusId = "";
-  return true;
 }
 
 function renderChat(view) {
@@ -596,9 +599,11 @@ function renderChat(view) {
   renderWatchOnly();
   syncChatComposer(agent ? chatTarget() : "");
   var shortcut = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "⌘↵" : "Ctrl+Enter";
-  $("composer-text").placeholder = !agent ? "" : chat.live
+  var composerInput = $("composer-text");
+  composerInput.placeholder = !agent ? "" : chat.live
     ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: shortcut })
     : t("ui.next.chat.placeholder", { name: agent.name });
+  if (typeof sizeChatComposer === "function") sizeChatComposer(composerInput);
   if (agent && chat.loading !== chat.agentId && chat.loadedFor !== chat.agentId) loadThread();
   if (chat.loadedFor === chat.agentId || !agent) renderThread(view);
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
@@ -692,7 +697,7 @@ function loadThread() {
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
   chat.loading = id;
-  var question = chat.questionFocusId && !chat.focus ? "&questionId=" + encodeURIComponent(chat.questionFocusId) : "";
+  var question = !chat.focus && typeof anchorQuery === "function" ? anchorQuery() : ""; // what a press on "Needs you" landed on (next-land-ui.ts)
   getJson("/api/transcript?sent=1&requests=1&unread=1&sync=1" + question + (chat.tail ? "&tail=" + chat.tail : "") + "&agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (snapshot) {
     if (!chatReadCurrent(read)) return;
     chatReadFinish(read, snapshot, function (entries) {
@@ -729,8 +734,11 @@ function addressed(text) {
 function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation]); }
 
 function sizeChatComposer(input) {
+  if (!input || !input.style) return;
   input.style.height = "";
-  if (input.value) input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  if (input.value || (input.scrollHeight && input.clientHeight && input.scrollHeight > input.clientHeight)) {
+    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  }
 }
 
 function chatDraft(key) {
