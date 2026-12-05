@@ -124,6 +124,16 @@ Pick one shape.
 
 Keep the file to what is needed every time it runs. Put long references, examples and templates in files beside it and say when to read each ("read \`pricing.md\` only for a pricing question").
 
+## When someone will read the result
+
+Name the reader, the decision this supports, and the coverage they asked for. For a metric,
+define who counts. Separately define which authorized records can explain a change and
+which details this audience may see. Make sure the helper returns that context to the writer.
+Group related evidence by outcome. Keep requested detail available behind the summary.
+For a recurring brief, carry open questions and their sources forward. Revisit them when new
+evidence arrives. Try an ordinary case and an ambiguous one before saving: would a reader
+infer a blocker or a recovery that the records do not establish?
+
 ## If it runs by itself
 
 A scheduled, listening or webhook run starts cold: it gets the skill and nothing of the conversation you wrote it in. So:

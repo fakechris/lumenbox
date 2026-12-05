@@ -126,7 +126,8 @@ export function jobEndedNote(job: WatchedJob, ended: Ended, killed: boolean): st
     `Command: ${job.command.slice(0, 200)}\n` +
     `Full log: ${ended.log_path}\n\n` +
     `Last output:\n${tail}\n\n` +
-    `Pick the work up from here. If the person is waiting on this, tell them the result; if it changes nothing they need to hear, say nothing.`
+    "Continue any unfinished work. Report a result the person is waiting for, a changed conclusion, or a blocker that needs them. " +
+    "For a duplicate or superseded result with nothing new to deliver, call NothingToSay with the reason when available."
   );
 }
 
